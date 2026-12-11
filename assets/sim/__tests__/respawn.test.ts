@@ -1,0 +1,168 @@
+/**
+ * 怪物重生：一窝全死光后过一阵，在没人看得见、又还在安全区里的时候整窝原地复活。
+ * 目的是整局都有怪可割（第二轮反馈：全 AI 一分钟就把外圈清空了，真人没怪可打）。
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  MONSTER_RESPAWN_CLEAR_RADIUS,
+  MONSTER_RESPAWN_EDGE_MARGIN,
+  MONSTER_TIERS,
+  MONSTER_TOTAL_BUDGET,
+  TICKS_PER_SECOND,
+} from '../config.ts';
+import { createMatch, stepMatch } from '../match.ts';
+import { campRange } from '../monsters.ts';
+import type { MatchState, Monster } from '../types.ts';
+import { runActiveHuman } from './active-human.ts';
+
+/** 全是不动的真人的一局；找一窝离所有人都很远的 tier 档怪。 */
+function setup(tier: number): { state: MatchState; camp: Monster[] } {
+  const state = createMatch({ seed: 21, humanCount: 8 });
+  const range = { start: 0, end: 0 };
+  for (const m of state.monsters) {
+    if (m.tier !== tier) continue;
+    let far = true;
+    for (const f of state.fighters) if (Math.hypot(f.x - m.x, f.z - m.z) < MONSTER_RESPAWN_CLEAR_RADIUS + 30) far = false;
+    if (!far) continue;
+    campRange(m.id, m.tier, range);
+    return { state, camp: state.monsters.slice(range.start, range.end) };
+  }
+  throw new Error('没找到合适的窝');
+}
+
+/** 直接把一窝怪标成“这一步刚死”。 */
+function wipe(state: MatchState, camp: Monster[]): void {
+  for (const m of camp) {
+    m.alive = false;
+    m.hp = 0;
+    m.deathTick = state.tick;
+    m.x += 3;
+  }
+}
+
+function run(state: MatchState, seconds: number): void {
+  for (let i = 0; i < seconds * TICKS_PER_SECOND; i++) stepMatch(state, []);
+}
+
+describe('怪物重生', () => {
+  it('配置：三档小怪都会重生，越往里越慢；首领不重生', () => {
+    const [t1, t2, t3, boss] = MONSTER_TIERS.map((c) => c.respawnSeconds);
+    expect(t1).toBeGreaterThan(0);
+    expect(t2!).toBeGreaterThanOrEqual(t1!);
+    expect(t3!).toBeGreaterThanOrEqual(t2!);
+    expect(boss).toBe(0);
+    // 重生点要在“看不见”的距离之外（画面层 40 米以内才画怪）。
+    expect(MONSTER_RESPAWN_CLEAR_RADIUS).toBeGreaterThan(40);
+  });
+
+  it('一窝全死光：到时间前不重生，到时间后整窝在老地方满血复活（沿用原来的 id）', () => {
+    const { state, camp } = setup(1);
+    const seconds = MONSTER_TIERS[0]!.respawnSeconds;
+    const total = state.monsters.length;
+    run(state, 1);
+    wipe(state, camp);
+    run(state, seconds - 2);
+    expect(camp.every((m) => !m.alive)).toBe(true);
+    run(state, 4);
+    for (const m of camp) {
+      expect(m.alive).toBe(true);
+      expect(m.hp).toBe(m.maxHp);
+      expect(m.x).toBe(m.homeX);
+      expect(m.z).toBe(m.homeZ);
+      expect(m.targetFighterId).toBe(-1);
+      expect(m.returning).toBe(false);
+      expect(m.deathTick).toBe(-1);
+      expect(state.monsters[m.id]).toBe(m);
+    }
+    expect(state.monsters.length).toBe(total);
+    expect(total).toBeLessThanOrEqual(MONSTER_TOTAL_BUDGET);
+  });
+
+  it('还有一只活着就不算“死光”：不重生', () => {
+    const { state, camp } = setup(1);
+    run(state, 1);
+    wipe(state, camp.slice(1));
+    run(state, MONSTER_TIERS[0]!.respawnSeconds + 10);
+    expect(camp[0]!.alive).toBe(true);
+    expect(camp.slice(1).every((m) => !m.alive)).toBe(true);
+  });
+
+  it('附近有人就先不重生，等人走远了才重生', () => {
+    const { state, camp } = setup(1);
+    const seconds = MONSTER_TIERS[0]!.respawnSeconds;
+    const f = state.fighters[0]!;
+    const oldX = f.x;
+    const oldZ = f.z;
+    run(state, 1);
+    wipe(state, camp);
+    // 0 号站在离窝 30 米的地方（看得见）。
+    f.x = camp[0]!.homeX;
+    f.z = camp[0]!.homeZ + (camp[0]!.homeZ > 0 ? -30 : 30);
+    run(state, seconds + 10);
+    expect(camp.every((m) => !m.alive)).toBe(true);
+    f.x = oldX;
+    f.z = oldZ;
+    run(state, 2);
+    expect(camp.every((m) => m.alive)).toBe(true);
+  });
+
+  it('窝已经在毒圈外（或紧贴圈边）：不再重生', () => {
+    const { state, camp } = setup(1);
+    run(state, 1);
+    wipe(state, camp);
+    // 把圈直接缩到这窝怪的里面。
+    const d = Math.hypot(camp[0]!.homeX, camp[0]!.homeZ);
+    state.circle.radius = d + MONSTER_RESPAWN_EDGE_MARGIN - 8;
+    state.circle.fromRadius = state.circle.radius;
+    // 别让真人在圈外被毒死而结束比赛：全部挪进圈里远离这窝怪的另一侧。
+    for (const f of state.fighters) {
+      f.x = -camp[0]!.homeX * 0.3 + f.id;
+      f.z = -camp[0]!.homeZ * 0.3;
+    }
+    run(state, MONSTER_TIERS[0]!.respawnSeconds + 10);
+    expect(camp.every((m) => !m.alive)).toBe(true);
+  });
+
+  it('首领死了不重生', () => {
+    const state = createMatch({ seed: 21, humanCount: 8 });
+    const boss = state.monsters[state.monsters.length - 1]!;
+    run(state, 1);
+    wipe(state, [boss]);
+    run(state, 110);
+    expect(boss.alive).toBe(false);
+  });
+});
+
+describe('整局都有怪可打', () => {
+  it('全 AI 对局：1～4 分钟每个时刻，圈里活着的小怪都不少于 100 只（不会一分钟就清空）', () => {
+    const lines: string[] = [];
+    for (const seed of [1, 7, 42]) {
+      const state = createMatch({ seed, humanCount: 0 });
+      const cells: string[] = [];
+      for (const sec of [60, 120, 180, 240, 300, 420]) {
+        while (state.tick < sec * TICKS_PER_SECOND && state.phase === 'running') stepMatch(state, []);
+        const byTier = [0, 0, 0, 0];
+        let inCircle = 0;
+        for (const m of state.monsters) {
+          if (!m.alive) continue;
+          byTier[m.tier - 1]!++;
+          if (m.tier < 4 && Math.hypot(m.x, m.z) < state.circle.radius) inCircle++;
+        }
+        cells.push(`${sec}s ${byTier.join('/')} 圈内${inCircle}`);
+        if (sec <= 240) expect(inCircle, `seed ${seed} 第 ${sec} 秒`).toBeGreaterThanOrEqual(100);
+        expect(state.monsters.filter((m) => m.alive).length).toBeLessThanOrEqual(MONSTER_TOTAL_BUDGET);
+      }
+      lines.push(`seed ${seed}: ` + cells.join(' | '));
+    }
+    console.log('\n活着的怪（史莱姆/狼/石像魔/首领）：\n' + lines.join('\n') + '\n');
+  });
+
+  it('只在外圈转悠的真人：前两分钟每分钟都有怪打，不会打完第一波就没了', () => {
+    for (const seed of [5, 23, 61, 87]) {
+      const r = runActiveHuman(seed, { seconds: 120, maxTier: 1 });
+      expect(r.dead, `seed ${seed}`).toBe(false);
+      expect(r.killsPerMinute[0]!, `seed ${seed} 第 1 分钟`).toBeGreaterThanOrEqual(8);
+      expect(r.killsPerMinute[1]!, `seed ${seed} 第 2 分钟`).toBeGreaterThanOrEqual(4);
+    }
+  });
+});

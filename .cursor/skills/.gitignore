@@ -1,0 +1,31 @@
+# BEGIN FORGEAX MANAGED SKILLS
+/forgeax-engine-3a
+/forgeax-engine-app
+/forgeax-engine-assets
+/forgeax-engine-audio
+/forgeax-engine-authoring
+/forgeax-engine-cli
+/forgeax-engine-cloud-authoring
+/forgeax-engine-debug
+/forgeax-engine-debug-draw
+/forgeax-engine-ecs
+/forgeax-engine-evolve
+/forgeax-engine-material
+/forgeax-engine-math
+/forgeax-engine-modeling
+/forgeax-engine-navigation
+/forgeax-engine-performance
+/forgeax-engine-physics
+/forgeax-engine-render-pipeline
+/forgeax-engine-rhi
+/forgeax-engine-rhi-debug
+/forgeax-engine-shader
+/forgeax-engine-state
+/forgeax-engine-ui
+/forgeax-engine-vfx
+/forgeax-engine-water
+/forgeax-engine-wechat
+/forgeax-scriptable-pack-review
+/forgeax-view-cli
+/forgeax-view-start
+# END FORGEAX MANAGED SKILLS

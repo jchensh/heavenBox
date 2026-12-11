@@ -1,0 +1,153 @@
+/**
+ * 键盘 / 鼠标 → 模拟输入的换算（纯函数，可单测）。
+ *  - W/A/S/D 是相对屏幕的：镜头角度固定，所以 W 永远往屏幕上方（北，+Z）走，D 永远往屏幕右边走；
+ *  - 按住鼠标左键 = 朝指针指着的地面走（暗黑式）；松开后会走到最后指的那一点再停；键盘一按就以键盘为准；
+ *    松开后如果被树、石头、地图边缘挡住走不过去（约半秒没有靠近目的地），就自动停下，不会一直顶着障碍原地跑；
+ *  - 技能键是“按下那一下”，画面帧和模拟步不是一一对应的，所以先记在 latch 里，等下一个模拟步取走。
+ */
+import type { FighterInput } from '../sim/types.ts';
+import { SCREEN_RIGHT, SCREEN_UP } from './royale-camera.ts';
+
+/** 输入快照里键盘的那两个方法（引擎的 InputSnapshot.keyboard 满足它，测试里用假键盘）。 */
+export interface KeyReader {
+  downCode(code: string): boolean;
+  justPressedCode(code: string): boolean;
+}
+
+export const KEYS = {
+  forward: 'KeyW',
+  back: 'KeyS',
+  left: 'KeyA',
+  right: 'KeyD',
+  dash: 'Space',
+  whirlwind: 'KeyQ',
+  restart: 'KeyR',
+} as const;
+
+/** 还没被模拟步取走的“按了一下”。 */
+export interface InputLatch {
+  dash: boolean;
+  whirlwind: boolean;
+  restart: boolean;
+}
+
+export function createLatch(): InputLatch {
+  return { dash: false, whirlwind: false, restart: false };
+}
+
+/** 每个画面帧调用：把这一帧新按下的键记进 latch。 */
+export function latchKeys(keyboard: KeyReader, latch: InputLatch): void {
+  if (keyboard.justPressedCode(KEYS.dash)) latch.dash = true;
+  if (keyboard.justPressedCode(KEYS.whirlwind)) latch.whirlwind = true;
+  if (keyboard.justPressedCode(KEYS.restart)) latch.restart = true;
+}
+
+/** 当前按住的方向：horizontal 屏幕右正左负，vertical 屏幕上正下负。 */
+export function readAxes(keyboard: KeyReader): { horizontal: number; vertical: number } {
+  return {
+    horizontal: (keyboard.downCode(KEYS.right) ? 1 : 0) - (keyboard.downCode(KEYS.left) ? 1 : 0),
+    vertical: (keyboard.downCode(KEYS.forward) ? 1 : 0) - (keyboard.downCode(KEYS.back) ? 1 : 0),
+  };
+}
+
+/**
+ * 屏幕方向 → 世界坐标系下的移动方向（斜着走也不会更快）。
+ * 镜头固定看向 +Z：W 得到 (0, +1)；屏幕右边是世界 -X，所以 D 得到 (-1, 0)。
+ */
+export function screenMove(horizontal: number, vertical: number): { x: number; z: number } {
+  let x = SCREEN_RIGHT.x * horizontal + SCREEN_UP.x * vertical;
+  let z = SCREEN_RIGHT.z * horizontal + SCREEN_UP.z * vertical;
+  const length = Math.hypot(x, z);
+  if (length > 1) {
+    x /= length;
+    z /= length;
+  }
+  // “+ 0” 把 -0 变成 0（方向乘出来的 -0 进了模拟 / 序列化会很难看）。
+  return { x: x + 0, z: z + 0 };
+}
+
+/** “朝指针走”的目的地（世界坐标）。active = 还没走到。 */
+export interface MoveGoal {
+  active: boolean;
+  x: number;
+  z: number;
+  /** 设定目的地以来离它最近到过多少米（判断“卡住”用）。 */
+  best: number;
+  /** 已经连续多少个模拟步没有比 best 更近。 */
+  stalledTicks: number;
+}
+
+export function createMoveGoal(): MoveGoal {
+  return { active: false, x: 0, z: 0, best: Infinity, stalledTicks: 0 };
+}
+
+/** 设定（或更新）目的地，并把“卡住”的计数清零。按住左键时每个画面帧都会调用，所以按住期间不会被判定卡住。 */
+export function setMoveGoal(goal: MoveGoal, x: number, z: number): void {
+  goal.active = true;
+  goal.x = x;
+  goal.z = z;
+  goal.best = Infinity;
+  goal.stalledTicks = 0;
+}
+
+/** 取消“朝指针走”。 */
+export function clearMoveGoal(goal: MoveGoal): void {
+  goal.active = false;
+  goal.best = Infinity;
+  goal.stalledTicks = 0;
+}
+
+/** 离目的地这么近就算到了。 */
+export const GOAL_STOP_RADIUS = 0.35;
+/** 离目的地这么近开始减速（避免在终点来回抖）。 */
+export const GOAL_SLOW_RADIUS = 1.2;
+
+/** 连续这么多个模拟步（约半秒）没有更靠近目的地，就算被挡住了，取消目的地。 */
+export const GOAL_STALL_TICKS = 30;
+/** 比之前最近的距离至少再近这么多米才算“有进展”（正常走路每步至少前进一两厘米）。 */
+const GOAL_PROGRESS_EPSILON = 0.002;
+
+/**
+ * 从 (selfX, selfZ) 朝目的地走的方向；到了就把 goal 关掉并返回 (0, 0)。每个模拟步调用一次。
+ * 目的地在树 / 石头里、地图外，或者路被挡死时永远走不到：连续 GOAL_STALL_TICKS 步没有靠近就同样关掉。
+ */
+export function goalMove(goal: MoveGoal, selfX: number, selfZ: number): { x: number; z: number } {
+  if (!goal.active) return { x: 0, z: 0 };
+  const dx = goal.x - selfX, dz = goal.z - selfZ;
+  const distance = Math.hypot(dx, dz);
+  if (distance <= GOAL_STOP_RADIUS) {
+    clearMoveGoal(goal);
+    return { x: 0, z: 0 };
+  }
+  if (distance < goal.best - GOAL_PROGRESS_EPSILON) {
+    goal.best = distance;
+    goal.stalledTicks = 0;
+  } else {
+    goal.stalledTicks += 1;
+    if (goal.stalledTicks >= GOAL_STALL_TICKS) {
+      clearMoveGoal(goal);
+      return { x: 0, z: 0 };
+    }
+  }
+  const k = Math.min(1, distance / GOAL_SLOW_RADIUS) / distance;
+  return { x: dx * k, z: dz * k };
+}
+
+/**
+ * 取走 latch 里的技能键，合成这一步的输入。
+ * 键盘有方向就用键盘（并取消“朝指针走”）；否则朝 goal 走；都没有就不动。
+ */
+export function takeFighterInput(keyboard: KeyReader | undefined, latch: InputLatch, goal?: MoveGoal, selfX = 0, selfZ = 0): FighterInput {
+  const axes = keyboard === undefined ? { horizontal: 0, vertical: 0 } : readAxes(keyboard);
+  let move: { x: number; z: number };
+  if (axes.horizontal !== 0 || axes.vertical !== 0) {
+    if (goal !== undefined) clearMoveGoal(goal);
+    move = screenMove(axes.horizontal, axes.vertical);
+  } else {
+    move = goal === undefined ? { x: 0, z: 0 } : goalMove(goal, selfX, selfZ);
+  }
+  const input: FighterInput = { moveX: move.x, moveZ: move.z, dash: latch.dash, whirlwind: latch.whirlwind };
+  latch.dash = false;
+  latch.whirlwind = false;
+  return input;
+}

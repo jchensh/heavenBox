@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import {
+  FIGHTER_LABEL_MAX, MONSTER_LABEL_MAX, monsterPriority, monsterShowsName, selectLabels, THREAT_RATIO, threatOf,
+} from '../label-priority.ts';
+import { makeLabel } from './fixtures.ts';
+
+const monster = (id: number, over: Parameters<typeof makeLabel>[0] = {}) => makeLabel({ kind: 'monster', id, name: '史莱姆', power: 1, ...over });
+
+describe('危险 / 可击杀', () => {
+  it(`对方战力超过我的 ${THREAT_RATIO} 倍 = 危险；我超过对方 ${THREAT_RATIO} 倍 = 可击杀；中间不标`, () => {
+    expect(threatOf(1000, 1301)).toBe('danger');
+    expect(threatOf(1000, 1300)).toBeNull();
+    expect(threatOf(1000, 1000)).toBeNull();
+    expect(threatOf(1000, 770)).toBeNull();
+    expect(threatOf(1000, 769)).toBe('prey');
+  });
+  it('战力为 0 也不出错', () => {
+    expect(threatOf(0, 0)).toBeNull();
+    expect(threatOf(0, 500)).toBe('danger');
+  });
+});
+
+describe('怪物标签的详略', () => {
+  it('小怪不带名字；精英 / 首领 / 当前目标带名字', () => {
+    expect(monsterShowsName({ power: 1, targeted: false })).toBe(false);
+    expect(monsterShowsName({ power: 2, targeted: false })).toBe(false);
+    expect(monsterShowsName({ power: 2, targeted: true })).toBe(true);
+    expect(monsterShowsName({ power: 3, targeted: false })).toBe(true);
+    expect(monsterShowsName({ power: 4, targeted: false })).toBe(true);
+  });
+  it('优先级：目标 > 首领 > 精英 > 掉过血的 > 满血小怪', () => {
+    expect(monsterPriority({ power: 1, targeted: true, hpFraction: 1 })).toBe(0);
+    expect(monsterPriority({ power: 4, targeted: false, hpFraction: 1 })).toBe(1);
+    expect(monsterPriority({ power: 3, targeted: false, hpFraction: 1 })).toBe(2);
+    expect(monsterPriority({ power: 1, targeted: false, hpFraction: 0.4 })).toBe(3);
+    expect(monsterPriority({ power: 2, targeted: false, hpFraction: 1 })).toBe(4);
+  });
+});
+
+describe('挑哪些标签来画', () => {
+  it('不超过上限时全留：玩家在前，怪物在后', () => {
+    const out = selectLabels([monster(1), makeLabel({ id: 2 }), monster(3)]);
+    expect(out.map((l) => `${l.kind}:${l.id}`)).toEqual(['fighter:2', 'monster:1', 'monster:3']);
+  });
+  it(`怪太多：最多 ${MONSTER_LABEL_MAX} 个，目标和首领一定留，离画面中心近的优先`, () => {
+    const crowd = Array.from({ length: 40 }, (_, i) => monster(i, { sx: 0.5 + (i + 1) * 0.01, sy: 0.5 }));
+    crowd.push(monster(100, { sx: 0.99, sy: 0.99, targeted: true }));
+    crowd.push(monster(101, { sx: 0.01, sy: 0.01, power: 4, name: '天宫守卫' }));
+    crowd.push(monster(102, { sx: 0.98, sy: 0.5, hpFraction: 0.5 }));
+    const out = selectLabels(crowd);
+    expect(out).toHaveLength(MONSTER_LABEL_MAX);
+    expect(out.slice(0, 3).map((l) => l.id)).toEqual([100, 101, 102]);
+    expect(out.slice(3).map((l) => l.id)).toEqual(Array.from({ length: MONSTER_LABEL_MAX - 3 }, (_, i) => i));
+  });
+  it(`玩家最多 ${FIGHTER_LABEL_MAX} 个，不会被怪物挤掉`, () => {
+    const fighters = Array.from({ length: 12 }, (_, i) => makeLabel({ id: i, sx: 0.5 + i * 0.02 }));
+    const monsters = Array.from({ length: 30 }, (_, i) => monster(i));
+    const out = selectLabels([...monsters, ...fighters]);
+    expect(out.filter((l) => l.kind === 'fighter')).toHaveLength(FIGHTER_LABEL_MAX);
+    expect(out.filter((l) => l.kind === 'monster')).toHaveLength(MONSTER_LABEL_MAX);
+    expect(out[0]).toMatchObject({ kind: 'fighter', id: 0 });
+  });
+  it('不改传进来的数组；上限可以调', () => {
+    const input = [monster(2, { sx: 0.9 }), monster(1, { sx: 0.5 })];
+    const out = selectLabels(input, 8, 1);
+    expect(out.map((l) => l.id)).toEqual([1]);
+    expect(input.map((l) => l.id)).toEqual([2, 1]);
+  });
+});

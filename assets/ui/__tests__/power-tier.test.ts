@@ -1,0 +1,84 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { FIGHTER_BASE, GEAR_TABLE, POWER_WEIGHTS } from '../../sim/config.ts';
+import { computePower, computeStats } from '../../sim/gear.ts';
+
+/** assets/ui 下所有非测试的源码（原文），用来检查引入边界。 */
+const UI_DIR = new URL('../', import.meta.url);
+const UI_SOURCES: Record<string, string> = Object.fromEntries(
+  readdirSync(UI_DIR).filter((name) => name.endsWith('.ts')).map((name) => [name, readFileSync(new URL(name, UI_DIR), 'utf8')]),
+);
+import {
+  attainablePowerRange, derivePowerTierThresholds, fullSetPower, POWER_TIER_NAMES, POWER_TIER_THRESHOLDS, powerTierInfo, tierNextText, tierUpText,
+} from '../power-tier.ts';
+
+/** 不借助模拟层，直接按 config 的表手算“全身某档品质”的战力，用来核对门槛确实是从 config 推出来的。 */
+function handPower(rarity: number): number {
+  const at = (table: readonly number[] | undefined) => (rarity >= 0 ? (table?.[rarity] ?? 0) : 0);
+  const atk = FIGHTER_BASE.atk + at(GEAR_TABLE.weapon.atk);
+  const def = FIGHTER_BASE.def + at(GEAR_TABLE.armor.def);
+  const maxHp = FIGHTER_BASE.maxHp + at(GEAR_TABLE.helmet.maxHp) + at(GEAR_TABLE.armor.maxHp) + at(GEAR_TABLE.boots.maxHp);
+  const speedBonus = at(GEAR_TABLE.boots.speed);
+  return Math.round(atk * POWER_WEIGHTS.atk + def * POWER_WEIGHTS.def + maxHp / POWER_WEIGHTS.hpDivisor + speedBonus * POWER_WEIGHTS.speedBonus);
+}
+
+describe('战力段位：门槛从 config 推出来', () => {
+  it('全身同一档品质的战力和按装备表手算的一致', () => {
+    for (const r of [-1, 0, 1, 2, 3] as const) expect(fullSetPower(r)).toBe(handPower(r));
+  });
+  it('和模拟层的战力公式（sim/gear.ts）逐档一致——模拟层改了公式这里会报错', () => {
+    for (const r of [-1, 0, 1, 2, 3] as const) expect(fullSetPower(r)).toBe(computePower(computeStats([r, r, r, r])));
+  });
+  it('界面代码不引入模拟层的规则模块，只引入数值表和类型', () => {
+    const offenders: string[] = [];
+    for (const [path, source] of Object.entries(UI_SOURCES)) {
+      for (const m of source.matchAll(/^import\s+(type\s+)?[^;]*?from\s+'(\.\.\/sim\/[^']+)'/gm)) {
+        const typeOnly = m[1] !== undefined;
+        if (!typeOnly && m[2] !== '../sim/config.ts') offenders.push(`${path} -> ${m[2]}`);
+      }
+    }
+    expect(Object.keys(UI_SOURCES).length).toBeGreaterThan(5);
+    expect(offenders).toEqual([]);
+  });
+  it('5 个段位：光身 / 全白 / 全绿 / 全蓝 / 蓝紫正中间，严格递增，都在能达到的范围内', () => {
+    const t = derivePowerTierThresholds();
+    const { min, max } = attainablePowerRange();
+    expect(POWER_TIER_NAMES).toEqual(['凡人', '勇士', '精英', '传说', '天神']);
+    expect(t).toHaveLength(POWER_TIER_NAMES.length);
+    expect(t).toEqual([handPower(-1), handPower(0), handPower(1), handPower(2), Math.round((handPower(2) + handPower(3)) / 2)]);
+    for (let i = 1; i < t.length; i++) expect(t[i]!).toBeGreaterThan(t[i - 1]!);
+    expect(t[0]).toBe(min);
+    expect(t.at(-1)!).toBeLessThanOrEqual(max);
+    expect(POWER_TIER_THRESHOLDS).toEqual(t);
+  });
+});
+
+describe('战力段位：查询', () => {
+  const t = [300, 460, 640, 900, 1070];
+  it('刚开局是凡人，进度 0', () => {
+    expect(powerTierInfo(300, t)).toEqual({ index: 0, name: '凡人', nextName: '勇士', nextAt: 460, remaining: 160, progress: 0 });
+  });
+  it('段内进度按比例；踩到门槛就升段', () => {
+    expect(powerTierInfo(380, t)).toMatchObject({ index: 0, progress: 0.5, remaining: 80 });
+    expect(powerTierInfo(459, t)).toMatchObject({ index: 0, remaining: 1 });
+    expect(powerTierInfo(460, t)).toMatchObject({ index: 1, name: '勇士', nextName: '精英', progress: 0 });
+    expect(powerTierInfo(899.5, t)).toMatchObject({ index: 2, remaining: 1 });
+  });
+  it('最高段：没有下一段，进度满', () => {
+    expect(powerTierInfo(5000, t)).toEqual({ index: 4, name: '天神', nextName: null, nextAt: null, remaining: 0, progress: 1 });
+  });
+  it('坏数据和低于起点的数都算最低段', () => {
+    expect(powerTierInfo(Number.NaN, t).index).toBe(0);
+    expect(powerTierInfo(-5, t)).toMatchObject({ index: 0, progress: 0 });
+  });
+  it('文字', () => {
+    expect(tierNextText(powerTierInfo(380, t))).toBe('距「勇士」还差 80');
+    expect(tierNextText(powerTierInfo(2000, t))).toBe('已达最高段位');
+    expect(tierUpText({ name: '精英' })).toBe('战力晋升「精英」！');
+  });
+  it('用真实数值表：光身是凡人，全身紫装是天神', () => {
+    expect(powerTierInfo(fullSetPower(-1)).name).toBe('凡人');
+    expect(powerTierInfo(fullSetPower(0)).name).toBe('勇士');
+    expect(powerTierInfo(fullSetPower(3)).name).toBe('天神');
+  });
+});

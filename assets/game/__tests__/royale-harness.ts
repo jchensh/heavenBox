@@ -1,0 +1,181 @@
+/**
+ * 测试辅助（不是测试文件）：直接调用根插件（royale.pack.ts）的 apply，把它装进一个没有渲染器的 World，
+ * 用 Node 的 MessageChannel 充当 GameHost.port，假键盘 / 假鼠标充当输入，再用 gameProjection 的只读接口读对局摘要。
+ * dispose 时核对插件拆完后没有漏放的网格 / 材质句柄。
+ *
+ * 这不是引擎真正的启动流程，下面这些是“替身”，只有真机运行（forgeax_run_current_game + 无界面截图）才能证明：
+ *  - ctx 是手搭的：effect() 是这里自己写的简化版（按相反顺序执行清理函数），没有经过引擎的插件运行时和 inject 解析；
+ *  - gameHost 只有 port / gameProjection / setPointerLockAllowed（只记录调用）/ drawingBufferSize（固定 1600×900）；
+ *  - 输入快照只有假键盘和假鼠标，没有真实的浏览器事件；指针位置直接按画布像素（1600×900）给。
+ */
+import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
+import type { World } from '@forgeax/engine/ecs';
+import { INPUT_SNAPSHOT_RESOURCE_KEY, type InputSnapshot } from '@forgeax/engine/input';
+import { MessageChannel, type MessagePort } from 'node:worker_threads';
+import { isHudMessage, type HudCommand, type HudEvent, type HudState } from '../../shared/royale-protocol.ts';
+import { royale, type RoyaleConfig } from '../royale.pack.ts';
+import { assetWorld } from './asset-world.ts';
+
+export const DT = 1 / 60;
+
+export interface RoyaleRead {
+  matchId: number;
+  seed: number;
+  tick: number;
+  phase: 'running' | 'finished';
+  alive: number;
+  winnerId: number;
+  autopilot: boolean;
+  timescale: number;
+  self: { alive: boolean; hp: number; maxHp: number; power: number; x: number; z: number; rank: number };
+  circleRadius: number;
+  cameraTarget: number;
+  /** 镜头水平朝向（模拟层约定，固定为 0 = 看向 +Z）。 */
+  cameraYaw: number;
+  cameraDistance: number;
+  cameraEye: [number, number, number];
+  cameraLook: [number, number, number];
+  pointerLockAllowed: boolean;
+  /** “朝指针走”的目的地；没有为 null。 */
+  moveGoal: { x: number; z: number } | null;
+  selfAuraTier: number;
+  monsters: number;
+  monsterWrites: number;
+  fxEmitted: Record<string, number>;
+  secondsSinceFinish: number;
+  meshEntities: number;
+  materials: number;
+}
+
+/** 测试里的键盘：down = 按住的键，pressed = 这一帧刚按下的键（每帧清空）。 */
+export class FakeKeyboard {
+  readonly down = new Set<string>();
+  readonly pressed = new Set<string>();
+  downCode(code: string): boolean {
+    return this.down.has(code);
+  }
+  justPressedCode(code: string): boolean {
+    return this.pressed.has(code);
+  }
+}
+
+/**
+ * 测试里的鼠标：movementDelta / wheelDelta 是“这一帧”的量，每帧结束清零；
+ * position = 指针在画布上的像素位置（没有指针时为 undefined）；buttons = 按住的键（0 左 1 中 2 右）。
+ */
+export class FakeMouse {
+  pointerLocked = false;
+  readonly movementDelta = { x: 0, y: 0 };
+  wheelDelta = 0;
+  position: { x: number; y: number } | undefined = undefined;
+  readonly buttons = new Set<number>();
+  button(i: number): boolean {
+    return this.buttons.has(i);
+  }
+}
+
+export interface Harness {
+  world: World;
+  assets: AssetRegistry;
+  front: MessagePort | null;
+  keyboard: FakeKeyboard;
+  mouse: FakeMouse;
+  /** 插件每次调用 gameHost.setPointerLockAllowed 传的值，按先后顺序。 */
+  lockCalls: boolean[];
+  read: () => RoyaleRead;
+  messages: unknown[];
+  send: (command: HudCommand) => void;
+  frame: (n?: number) => Promise<void>;
+  dispose: () => void;
+}
+
+const harnesses: Harness[] = [];
+
+/** 在 afterEach 里调用：拆掉本文件装过的所有插件实例。 */
+export function disposeHarnesses(): void {
+  let first: unknown = null;
+  for (const h of harnesses.splice(0)) {
+    try {
+      h.dispose();
+    } catch (error) {
+      first ??= error;
+    }
+  }
+  if (first !== null) throw first;
+}
+
+/** 让 MessageChannel 把排队的消息送到（Node 里是宏任务）。 */
+export const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+export function install(options: { port?: boolean; config?: RoyaleConfig } = {}): Harness {
+  const { world, assets, liveAssets } = assetWorld();
+  const keyboard = new FakeKeyboard();
+  const mouse = new FakeMouse();
+  const lockCalls: boolean[] = [];
+  world.insertResource(INPUT_SNAPSHOT_RESOURCE_KEY, { keyboard, mouse } as unknown as InputSnapshot);
+  const channel = options.port === false ? null : new MessageChannel();
+  const front = channel?.port2 ?? null;
+  const messages: unknown[] = [];
+  front?.on('message', (data: unknown) => messages.push(data));
+  let reader: (() => unknown) | null = null;
+  const cleanups: (() => void)[] = [];
+  const ctx = {
+    world,
+    assets,
+    gameHost: {
+      port: channel?.port1,
+      setPointerLockAllowed: (allowed: boolean) => void lockCalls.push(allowed),
+      drawingBufferSize: () => ({ width: 1600, height: 900 }),
+      gameProjection: {
+        registerRead(entry: { read: () => unknown }) {
+          reader = entry.read;
+          return () => {
+            reader = null;
+          };
+        },
+      },
+    },
+    effect(gen: () => Generator<(() => void) | undefined, void, unknown>) {
+      const it = gen();
+      for (let r = it.next(); !r.done; r = it.next()) if (typeof r.value === 'function') cleanups.push(r.value);
+    },
+  };
+  (royale.apply as unknown as (c: typeof ctx, config: RoyaleConfig) => void)(ctx, options.config ?? { seed: 20261211 });
+  const harness: Harness = {
+    world,
+    assets,
+    front,
+    keyboard,
+    mouse,
+    lockCalls,
+    messages,
+    read: () => reader!() as RoyaleRead,
+    send: (command) => front?.postMessage(command),
+    async frame(n = 1) {
+      // 先让前端刚发的命令送达（引擎在下一个固定步执行）。
+      await flush();
+      for (let i = 0; i < n; i += 1) {
+        world.update(DT).unwrap();
+        keyboard.pressed.clear();
+        mouse.movementDelta.x = 0;
+        mouse.movementDelta.y = 0;
+        mouse.wheelDelta = 0;
+        if (i % 30 === 29) await flush();
+      }
+      await flush();
+    },
+    dispose() {
+      for (const fn of cleanups.splice(0).reverse()) fn();
+      const leaked = liveAssets();
+      channel?.port1.close();
+      front?.close();
+      assets.dispose();
+      if (leaked !== 0) throw new Error(`根插件拆除后还有 ${leaked} 个资产句柄没有释放`);
+    },
+  };
+  harnesses.push(harness);
+  return harness;
+}
+
+export const hudStates = (h: Harness): HudState[] => h.messages.filter((m): m is HudState => isHudMessage(m) && m.type === 'br-hud');
+export const hudEvents = (h: Harness): HudEvent[] => h.messages.filter((m): m is HudEvent => isHudMessage(m) && m.type === 'br-event');

@@ -1,0 +1,15 @@
+{
+  "id": "tiangong-royale",
+  "name": "天宫大逃杀",
+  "schemaVersion": "3.0.0",
+  "assetRoots": [
+    "assets"
+  ],
+  "assetLibraries": [
+    "@forgeax/engine/content"
+  ],
+  "roots": {
+    "engine": "c1295672-2fd9-5227-bd87-63fc2b990221",
+    "frontend": "62f18971-a9ff-584c-aa55-f695fefadba6"
+  }
+}

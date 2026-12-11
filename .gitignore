@@ -1,0 +1,28 @@
+# 依赖与构建产物（都可以重新生成）
+node_modules/
+dist/
+release/
+
+# 引擎 / 插件的本地生成状态、缓存、预览日志
+.forgeax/
+
+# 本地素材工作区：原始下载与解压副本
+.assetlib/downloads/
+.assetlib/staging/
+
+# 本机私有设置
+.claude/settings.local.json
+
+# 系统与编辑器杂项
+Thumbs.db
+.DS_Store
+*.log
+
+# 局域网对战服务器自动生成的自签名证书和私钥（tools/lan-cert.ts），绝不能提交
+.lan-cert/
+
+# 0.5.1 起 `forgeax project play` / `project capture` 的输出目录
+artifacts/
+
+# 无界面截图的输出（验证用，不进仓库）
+.shots/

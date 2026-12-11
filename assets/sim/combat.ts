@@ -1,0 +1,274 @@
+/**
+ * 玩家的战斗：自动普攻（选目标 + 出手；打怪时带顺劈）和旋风斩。
+ * 冲刺的位移在 movement.ts；冲刺期间（dashTicks > 0）免疫普攻/技能/怪物伤害，但不免毒圈。
+ */
+import {
+  ATTACK_INTERVAL_SECONDS,
+  ATTACK_RANGE,
+  BOT_PROVOKE_HITS,
+  FIGHTER_RADIUS,
+  MELEE_CLEAVE,
+  SKILL_WHIRLWIND,
+  TICKS_PER_SECOND,
+} from './config.ts';
+import { hurtFighter, hurtMonster, rollDamage, wasHitBy } from './damage.ts';
+import type { Fighter, FighterInput, MatchState, Monster } from './types.ts';
+
+const ATTACK_COOLDOWN_TICKS = Math.round(ATTACK_INTERVAL_SECONDS * TICKS_PER_SECOND);
+const WHIRLWIND_COOLDOWN_TICKS = Math.round(SKILL_WHIRLWIND.cooldownSeconds * TICKS_PER_SECOND);
+/** 顺劈最多额外砍中几只（主目标之外）。 */
+const CLEAVE_EXTRA = MELEE_CLEAVE.maxTargets > 1 ? Math.floor(MELEE_CLEAVE.maxTargets) - 1 : 0;
+const CLEAVE_COS = Math.cos((MELEE_CLEAVE.halfAngleDegrees * Math.PI) / 180);
+/** 顺劈选中的怪（每次出手重写的临时草稿）：按离我从近到远排。 */
+const cleaveIds: number[] = [];
+const cleaveGaps: number[] = [];
+/** 打玩家时的圆心距离上限。 */
+const FIGHTER_REACH = FIGHTER_RADIUS * 2 + ATTACK_RANGE;
+
+/**
+ * 这个在普攻距离内的玩家 o，是不是 f “该优先打”的人（排在怪物前面）：
+ *  - 真人：正在和 o 交手（o 刚打过我，或者我刚用普攻打过 o）。
+ *    旋风斩顺带扫到的人不算“我打过他”：清怪时技能蹭到路人，不会因此丢下怪去追着他砍。
+ *  - AI：o 是我决定要打的人；或者 o 连着打了我好几下（认定他是真要打我）。
+ */
+function isHostileTarget(f: Fighter, o: Fighter, tick: number): boolean {
+  if (!f.isBot) {
+    if (wasHitBy(f, o, tick)) return true;
+    // o 最近挨的那一下是我打的，而且不是我那次旋风斩扫到的。
+    return wasHitBy(o, f, tick) && o.lastAttackerTick !== f.lastWhirlwindTick;
+  }
+  if (f.goal === 'fight' && f.brain.goalId === o.id) return true;
+  return f.lastAttackerHits >= BOT_PROVOKE_HITS && wasHitBy(f, o, tick);
+}
+
+/**
+ * 自动选普攻目标，写进 f.targetKind / f.targetId（规矩见 config.ts 的 FIGHTER_HOSTILE_SECONDS）：
+ *  1. 攻击范围内有“该优先打”的玩家（刚打过我的 / AI 决定要打的）→ 打他（优先保持原目标，否则打最近的）
+ *  2. 否则范围内有怪 → 打怪（同样优先保持原目标）；这时旁边站着的其他玩家不会被自动攻击
+ *  3. 范围内没有怪、只有别的玩家 → 真人站定时会打最近的那个（走到别人身边停下 = 想打他）；跑动中不会，AI 也不会
+ *  4. 都没有 → 无目标
+ */
+export function selectTarget(state: MatchState, f: Fighter): void {
+  const fighters = state.fighters;
+  const tick = state.tick;
+  let best = -1;
+  let bestD2 = Infinity;
+  /** 范围内最近的“不相干”的玩家（第 3 条用）。 */
+  let bystander = -1;
+  let bystanderD2 = Infinity;
+  for (let i = 0; i < fighters.length; i++) {
+    const o = fighters[i]!;
+    if (o === f || !o.alive) continue;
+    const dx = o.x - f.x;
+    const dz = o.z - f.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > FIGHTER_REACH * FIGHTER_REACH) continue;
+    // 距离一样时取 id 小的（循环顺序保证），结果确定。
+    if (isHostileTarget(f, o, tick)) {
+      if (f.targetKind === 'fighter' && f.targetId === i) {
+        best = i;
+        bestD2 = -1;
+      } else if (d2 < bestD2) {
+        best = i;
+        bestD2 = d2;
+      }
+    } else if (d2 < bystanderD2) {
+      bystander = i;
+      bystanderD2 = d2;
+    }
+  }
+  if (best >= 0) {
+    f.targetKind = 'fighter';
+    f.targetId = best;
+    return;
+  }
+
+  const monsters = state.monsters;
+  best = -1;
+  let bestGap = Infinity;
+  for (let i = 0; i < monsters.length; i++) {
+    const m = monsters[i]!;
+    if (!m.alive) continue;
+    const reach = FIGHTER_RADIUS + m.radius + ATTACK_RANGE;
+    const dx = m.x - f.x;
+    const dz = m.z - f.z;
+    if (dx > reach || dx < -reach || dz > reach || dz < -reach) continue;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > reach * reach) continue;
+    if (f.targetKind === 'monster' && f.targetId === i) {
+      best = i;
+      break;
+    }
+    const gap = Math.sqrt(d2) - m.radius;
+    if (gap < bestGap) {
+      best = i;
+      bestGap = gap;
+    }
+  }
+  if (best >= 0) {
+    f.targetKind = 'monster';
+    f.targetId = best;
+  } else if (bystander >= 0 && !f.isBot && f.moveSpeed === 0) {
+    f.targetKind = 'fighter';
+    f.targetId = bystander;
+  } else {
+    f.targetKind = 'none';
+    f.targetId = -1;
+  }
+}
+
+/** 旋风斩：对周围一圈的其他玩家和怪物各结算一次伤害。 */
+function castWhirlwind(state: MatchState, f: Fighter): void {
+  const tick = state.tick;
+  f.skillCdTicks[1] = WHIRLWIND_COOLDOWN_TICKS;
+  f.lastWhirlwindTick = tick;
+  f.lastAttackTick = tick;
+  f.lastCombatTick = tick;
+  state.events.push({ type: 'whirlwind', fighterId: f.id, x: f.x, z: f.z });
+  const atk = f.stats.atk * SKILL_WHIRLWIND.damageMultiplier;
+  const fighters = state.fighters;
+  for (let i = 0; i < fighters.length; i++) {
+    const o = fighters[i]!;
+    if (o === f || !o.alive || o.dashTicks > 0) continue;
+    const reach = SKILL_WHIRLWIND.radius + FIGHTER_RADIUS;
+    const dx = o.x - f.x;
+    const dz = o.z - f.z;
+    if (dx * dx + dz * dz > reach * reach) continue;
+    const dmg = rollDamage(state, atk, o.stats.def);
+    state.events.push({
+      type: 'attack', attackerKind: 'fighter', attackerId: f.id,
+      targetKind: 'fighter', targetId: i, damage: dmg, x: o.x, z: o.z, skill: true,
+    });
+    hurtFighter(state, o, dmg, 'fighter', f.id);
+    if (state.phase !== 'running') return;
+  }
+  const monsters = state.monsters;
+  for (let i = 0; i < monsters.length; i++) {
+    const m = monsters[i]!;
+    if (!m.alive) continue;
+    const reach = SKILL_WHIRLWIND.radius + m.radius;
+    const dx = m.x - f.x;
+    const dz = m.z - f.z;
+    if (dx > reach || dx < -reach || dz > reach || dz < -reach) continue;
+    if (dx * dx + dz * dz > reach * reach) continue;
+    const dmg = rollDamage(state, atk, 0);
+    state.events.push({
+      type: 'attack', attackerKind: 'fighter', attackerId: f.id,
+      targetKind: 'monster', targetId: i, damage: dmg, x: m.x, z: m.z, skill: true,
+    });
+    hurtMonster(state, m, dmg, f);
+  }
+}
+
+/** 普攻一次当前目标（目标正在冲刺免疫时先不出手，留着这一刀）。 */
+function autoAttack(state: MatchState, f: Fighter): void {
+  const tick = state.tick;
+  if (f.targetKind === 'fighter') {
+    const o = state.fighters[f.targetId]!;
+    if (o.dashTicks > 0) return;
+    if (f.moveSpeed === 0) f.yaw = Math.atan2(o.x - f.x, o.z - f.z);
+    const dmg = rollDamage(state, f.stats.atk, o.stats.def);
+    f.attackCdTicks = ATTACK_COOLDOWN_TICKS;
+    f.lastAttackTick = tick;
+    f.lastCombatTick = tick;
+    state.events.push({
+      type: 'attack', attackerKind: 'fighter', attackerId: f.id,
+      targetKind: 'fighter', targetId: o.id, damage: dmg, x: o.x, z: o.z, skill: false,
+    });
+    hurtFighter(state, o, dmg, 'fighter', f.id);
+  } else if (f.targetKind === 'monster') {
+    const m = state.monsters[f.targetId]!;
+    if (f.moveSpeed === 0) f.yaw = Math.atan2(m.x - f.x, m.z - f.z);
+    f.attackCdTicks = ATTACK_COOLDOWN_TICKS;
+    f.lastAttackTick = tick;
+    f.lastCombatTick = tick;
+    // 先选好顺劈会带到的怪（主目标死了位置也不会变，所以先选后打结果一样）。
+    const extra = CLEAVE_EXTRA > 0 ? selectCleaveTargets(state, f, m) : 0;
+    hitMonster(state, f, m);
+    for (let k = 0; k < extra; k++) hitMonster(state, f, state.monsters[cleaveIds[k]!]!);
+  }
+}
+
+/** 普攻砍中一只怪：掷伤害、发事件、结算。 */
+function hitMonster(state: MatchState, f: Fighter, m: Monster): void {
+  const dmg = rollDamage(state, f.stats.atk, 0);
+  state.events.push({
+    type: 'attack', attackerKind: 'fighter', attackerId: f.id,
+    targetKind: 'monster', targetId: m.id, damage: dmg, x: m.x, z: m.z, skill: false,
+  });
+  hurtMonster(state, m, dmg, f);
+}
+
+/**
+ * 顺劈：以“我 → 主目标”为中线的扇形里、同样在普攻距离内的其他怪，挑离我最近的几只。
+ * 选中的 id 写进 cleaveIds（从近到远），返回选中了几只。
+ */
+function selectCleaveTargets(state: MatchState, f: Fighter, primary: Monster): number {
+  let fx = primary.x - f.x;
+  let fz = primary.z - f.z;
+  const fl = Math.sqrt(fx * fx + fz * fz);
+  if (fl > 1e-6) {
+    fx /= fl;
+    fz /= fl;
+  } else {
+    fx = Math.sin(f.yaw);
+    fz = Math.cos(f.yaw);
+  }
+  const monsters = state.monsters;
+  let count = 0;
+  for (let i = 0; i < monsters.length; i++) {
+    const o = monsters[i]!;
+    if (!o.alive || o === primary) continue;
+    const reach = FIGHTER_RADIUS + o.radius + ATTACK_RANGE;
+    const dx = o.x - f.x;
+    const dz = o.z - f.z;
+    if (dx > reach || dx < -reach || dz > reach || dz < -reach) continue;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > reach * reach) continue;
+    const d = Math.sqrt(d2);
+    // 贴在我身上的（d≈0）算在扇形里。
+    if (d > 1e-6 && dx * fx + dz * fz < d * CLEAVE_COS) continue;
+    const gap = d - o.radius;
+    // 插入排序：只保留最近的 CLEAVE_EXTRA 只；一样近时 id 小的优先（循环顺序保证）。
+    let pos = count;
+    while (pos > 0 && cleaveGaps[pos - 1]! > gap) pos--;
+    if (pos >= CLEAVE_EXTRA) continue;
+    const last = count < CLEAVE_EXTRA ? count : CLEAVE_EXTRA - 1;
+    for (let k = last; k > pos; k--) {
+      cleaveIds[k] = cleaveIds[k - 1]!;
+      cleaveGaps[k] = cleaveGaps[k - 1]!;
+    }
+    cleaveIds[pos] = i;
+    cleaveGaps[pos] = gap;
+    if (count < CLEAVE_EXTRA) count++;
+  }
+  return count;
+}
+
+/**
+ * 所有玩家的战斗步：选目标 → 旋风斩（按了且冷却好）→ 普攻（冷却好且有目标）。
+ * 每步轮换从谁开始结算，避免同一步互杀时总是 id 小的占便宜。
+ */
+export function stepFighterCombat(state: MatchState, inputs: readonly (FighterInput | undefined)[]): void {
+  const fighters = state.fighters;
+  const n = fighters.length;
+  const offset = state.tick % n;
+  for (let k = 0; k < n; k++) {
+    const i = (k + offset) % n;
+    const f = fighters[i]!;
+    if (!f.alive) continue;
+    selectTarget(state, f);
+    if (f.dashTicks > 0) continue;
+    const input = inputs[i];
+    if (input !== undefined && input.whirlwind && f.skillCdTicks[1] === 0) {
+      castWhirlwind(state, f);
+      if (state.phase !== 'running') return;
+      // 旋风斩可能把目标打死了，重新选一次。
+      selectTarget(state, f);
+    }
+    if (f.attackCdTicks === 0 && f.targetKind !== 'none') {
+      autoAttack(state, f);
+      if (state.phase !== 'running') return;
+    }
+  }
+}

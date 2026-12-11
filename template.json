@@ -1,0 +1,12 @@
+{
+  "id": "tiangong-royale",
+  "purpose": "3D 第三人称 RPG 大逃杀（由 game-3d 模板改造）",
+  "defaultIdentity": {
+    "name": "tiangong-royale",
+    "packageName": "@local/tiangong-royale"
+  },
+  "journeys": [
+    "typecheck",
+    "unit"
+  ]
+}

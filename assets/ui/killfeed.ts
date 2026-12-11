@@ -1,0 +1,81 @@
+/**
+ * 右侧的击杀播报（最新 5 条）和拾取提示。
+ * 数据在 hud-store.ts（纯逻辑）里；这里只负责把列表同步成 DOM：
+ * 每条播报一个节点（按 id 对应），新来的追加在下面，过期的移除，快过期的加 fade 类淡出。
+ * 播报一局也就十几条，所以不用池。
+ */
+import { setStyle, setText } from './dom-util.ts';
+import { FEED_TTL_MS, isFading, TOAST_TTL_MS, type FeedEntry, type HudStore, type ToastEntry } from './hud-store.ts';
+
+interface Row {
+  el: HTMLElement;
+  cls: string;
+}
+
+/** 把 entries 同步到 container：返回新增了几条。 */
+function syncRows<E extends { id: number }>(
+  container: HTMLElement,
+  rows: Map<number, Row>,
+  entries: readonly E[],
+  build: (el: HTMLElement, entry: E) => void,
+  className: (entry: E) => string,
+): number {
+  const doc = container.ownerDocument!;
+  const alive = new Set<number>();
+  let added = 0;
+  for (const entry of entries) {
+    alive.add(entry.id);
+    let row = rows.get(entry.id);
+    if (!row) {
+      row = { el: doc.createElement('div'), cls: '' };
+      build(row.el, entry);
+      rows.set(entry.id, row);
+      container.append(row.el);
+      added++;
+    }
+    const cls = className(entry);
+    if (row.cls !== cls) {
+      row.cls = cls;
+      row.el.className = cls;
+    }
+  }
+  for (const [id, row] of rows) {
+    if (alive.has(id)) continue;
+    row.el.remove();
+    rows.delete(id);
+  }
+  return added;
+}
+
+export function feedRowClass(entry: FeedEntry, nowMs: number): string {
+  return `feed-row${entry.self ? ' self' : ''}${entry.circle ? ' circle' : ''}${isFading(entry.bornMs, FEED_TTL_MS, nowMs) ? ' fade' : ''}`;
+}
+
+export function toastClass(entry: ToastEntry, nowMs: number): string {
+  return `toast${entry.equipped ? '' : ' plain'}${isFading(entry.bornMs, TOAST_TTL_MS, nowMs) ? ' fade' : ''}`;
+}
+
+export interface KillfeedView {
+  /** 按仓库里的列表刷新 DOM。 */
+  render(store: Pick<HudStore, 'feed' | 'toasts'>, nowMs: number): void;
+}
+
+export function createKillfeedView(feedEl: HTMLElement, toastsEl: HTMLElement): KillfeedView {
+  const feedRows = new Map<number, Row>();
+  const toastRows = new Map<number, Row>();
+  return {
+    render(store, nowMs) {
+      syncRows(feedEl, feedRows, store.feed, (el, e) => setText(el, e.text), (e) => feedRowClass(e, nowMs));
+      syncRows(
+        toastsEl,
+        toastRows,
+        store.toasts,
+        (el, e) => {
+          setText(el, e.text);
+          setStyle(el, '--fx-q', e.equipped ? e.color : null);
+        },
+        (e) => toastClass(e, nowMs),
+      );
+    },
+  };
+}

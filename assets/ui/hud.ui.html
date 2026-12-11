@@ -1,0 +1,111 @@
+<div class="vignette" data-ui-part="vignette" aria-hidden="true"></div>
+
+<div class="labels" data-ui-part="labels" aria-hidden="true"></div>
+<div class="floaters" data-ui-part="floaters" aria-hidden="true"></div>
+
+<section class="top" aria-label="对局状态">
+  <div class="top-row">
+    <div class="pill alive"><span class="key">存活</span><strong data-ui-part="alive">8/8</strong></div>
+    <div class="pill clock"><strong data-ui-part="timer">00:00</strong></div>
+    <div class="pill dmg"><span class="key">圈外伤害</span><strong data-ui-part="circle-dmg">1%/秒</strong></div>
+  </div>
+  <div class="circle-line" data-ui-part="circle-line">第 1/7 圈  02:00 后缩圈</div>
+  <div class="warn" data-ui-part="warn" aria-live="assertive">你在毒圈外！</div>
+  <div class="banner" data-ui-part="banner" aria-live="polite"></div>
+</section>
+
+<section class="side" aria-label="小地图与战报">
+  <div class="map">
+    <div class="map-canvas" data-ui-part="minimap"></div>
+    <span class="map-n" aria-hidden="true">北</span>
+  </div>
+  <div class="feed" data-ui-part="feed" aria-live="polite"></div>
+  <div class="toasts" data-ui-part="toasts" aria-live="polite"></div>
+</section>
+
+<section class="hint" data-ui-part="hint" aria-label="操作说明">
+  <strong>操作说明</strong>
+  <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span>
+  <span>按住<kbd>鼠标左键</kbd>朝光标移动</span>
+  <span><kbd>空格</kbd> 冲刺</span>
+  <span><kbd>Q</kbd> 旋风斩</span>
+  <span>靠近敌人自动攻击</span>
+  <span><kbd>滚轮</kbd> 拉近 / 拉远镜头</span>
+</section>
+
+<section class="upgrade" data-ui-part="upgrade" aria-label="战力提升" aria-live="polite">
+  <div class="upgrade-card" data-ui-part="upgrade-card">
+    <div class="upgrade-sweep" aria-hidden="true"></div>
+    <strong class="upgrade-title" data-ui-part="upgrade-title"></strong>
+    <span class="upgrade-total" data-ui-part="upgrade-total"></span>
+    <span class="upgrade-stats" data-ui-part="upgrade-stats"></span>
+    <span class="upgrade-items" data-ui-part="upgrade-items"></span>
+  </div>
+</section>
+
+<section class="streak" data-ui-part="streak" aria-label="连杀">
+  <strong class="streak-count" data-ui-part="streak-count"></strong>
+  <div class="streak-track"><div class="streak-fill" data-ui-part="streak-bar"></div></div>
+</section>
+
+<section class="status" aria-label="我的状态">
+  <div class="power-box">
+    <div class="power-head"><span class="key">战力</span><span class="tier tier-0" data-ui-part="tier">凡人</span></div>
+    <strong class="power" data-ui-part="power">0</strong>
+    <span class="power-delta" data-ui-part="power-delta"></span>
+    <div class="tier-track"><div class="tier-fill" data-ui-part="tier-fill"></div></div>
+    <span class="tier-next" data-ui-part="tier-next"></span>
+    <span class="power-rank" data-ui-part="power-rank"></span>
+  </div>
+  <div class="core">
+    <div class="core-head">
+      <span class="self-name" data-ui-part="self-name">玩家</span>
+      <span class="stats">
+        <span class="stat">攻击 <b data-ui-part="stat-atk">0</b><span class="stat-d" data-ui-part="stat-atk-d"></span></span>
+        <span class="stat">防御 <b data-ui-part="stat-def">0</b><span class="stat-d" data-ui-part="stat-def-d"></span></span>
+        <span class="stat">生命 <b data-ui-part="stat-hp">0</b><span class="stat-d" data-ui-part="stat-hp-d"></span></span>
+        <span class="stat">移速 <b data-ui-part="stat-spd">0</b><span class="stat-d" data-ui-part="stat-spd-d"></span></span>
+      </span>
+    </div>
+    <div class="hp">
+      <div class="hp-lag" data-ui-part="hp-lag"></div>
+      <div class="hp-fill" data-ui-part="hp-fill"></div>
+      <span class="hp-text" data-ui-part="hp-text">0 / 0</span>
+    </div>
+    <div class="gear">
+      <div class="slot" data-ui-part="slot-0"><span class="slot-name">武器</span><b data-ui-part="slot-0-q">空</b></div>
+      <div class="slot" data-ui-part="slot-1"><span class="slot-name">头盔</span><b data-ui-part="slot-1-q">空</b></div>
+      <div class="slot" data-ui-part="slot-2"><span class="slot-name">铠甲</span><b data-ui-part="slot-2-q">空</b></div>
+      <div class="slot" data-ui-part="slot-3"><span class="slot-name">靴子</span><b data-ui-part="slot-3-q">空</b></div>
+    </div>
+  </div>
+  <div class="skills">
+    <div class="skill" data-ui-part="skill-0">
+      <div class="skill-sweep" data-ui-part="skill-0-sweep"></div>
+      <span class="skill-name">闪避冲刺</span>
+      <span class="skill-cd" data-ui-part="skill-0-cd"></span>
+      <kbd>空格</kbd>
+    </div>
+    <div class="skill" data-ui-part="skill-1">
+      <div class="skill-sweep" data-ui-part="skill-1-sweep"></div>
+      <span class="skill-name">旋风斩</span>
+      <span class="skill-cd" data-ui-part="skill-1-cd"></span>
+      <kbd>Q</kbd>
+    </div>
+  </div>
+</section>
+
+<section class="result off" data-ui-part="result" aria-label="结算" hidden>
+  <div class="result-card">
+    <h1 data-ui-part="result-title">第 2 名</h1>
+    <p class="result-sub" data-ui-part="result-sub"></p>
+    <dl class="result-grid">
+      <div><dt>击败玩家</dt><dd data-ui-part="result-kills">0</dd></div>
+      <div><dt>击杀怪物</dt><dd data-ui-part="result-monsters">0</dd></div>
+      <div><dt>最终战力</dt><dd data-ui-part="result-power">0</dd></div>
+      <div><dt>存活时间</dt><dd data-ui-part="result-time">00:00</dd></div>
+    </dl>
+    <button type="button" tabindex="-1" class="restart" data-ui-part="result-restart">再来一局 (R)</button>
+    <p class="result-tip">用鼠标点上面的按钮，或者直接按 <kbd>R</kbd> 键</p>
+  </div>
+</section>

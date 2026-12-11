@@ -1,0 +1,756 @@
+/**
+ * AI 对手：每一步为一个 AI 玩家算出一份 FighterInput（和真人的输入格式完全一样）。
+ *
+ * 做法分两层：
+ *  - “想”（每 10 步一次）：看看周围，决定现在干什么（goal）以及要不要放技能。
+ *    优先级：出圈了先进圈 → 该逃就逃（被没打算打的人贴上了就让开）→ 有能打的人就打 → 提前转移进下一个圈 → 捡更好的装备 → 打合适的怪 → 找人/游走。
+ *    对人的态度：开局 BOT_PEACE_SECONDS 秒内不主动打人；别人只蹭到一下不还手，连着挨打才算“他真要打我”。
+ *  - “走”（每一步）：朝目标走，路上绕开障碍物；卡住了会换个方向绕。
+ *
+ * AI 的记忆全在 fighter.brain / fighter.goal 里（纯数据），本文件里的模块级变量只是每步都会重写的临时草稿。
+ */
+import {
+  ATTACK_INTERVAL_SECONDS,
+  ATTACK_RANGE,
+  BOT_ENGAGE_POWER_RATIO,
+  BOT_FLEE_HP_FRACTION,
+  BOT_PEACE_SECONDS,
+  BOT_PROVOKE_HITS,
+  BOT_SIGHT_RADIUS,
+  BOT_TIER_MIN_POWER,
+  DAMAGE_VARIANCE,
+  FIGHTER_RADIUS,
+  MAP_RADIUS,
+  MONSTER_AGGRO_RADIUS,
+  MONSTER_TIERS,
+  RARITY_COUNT,
+  SKILL_WHIRLWIND,
+  TICKS_PER_SECOND,
+} from './config.ts';
+import { expectedDamage, wasHitBy } from './damage.ts';
+import { isUpgrade } from './gear.ts';
+import { campRange } from './monsters.ts';
+import { getObstacleGrid, gridCellIndex } from './movement.ts';
+import { nextFloat } from './rng.ts';
+import type { Fighter, FighterInput, MatchState, Monster } from './types.ts';
+
+// ───────────── AI 行为参数（只影响 AI 的决策，不是玩法数值） ─────────────
+
+/** 多少步重新决策一次。 */
+const THINK_INTERVAL = 10;
+/** 离缩圈开始还有这么多秒时，就按“下一个圈”来规划（提前转移）。 */
+const ROTATE_EARLY_SECONDS = 45;
+/** 离规划圈的边缘不到这么多米就往里走。 */
+const ROTATE_MARGIN = 8;
+/** 转移时走到规划圈边缘以内这么多米。 */
+const ROTATE_DEPTH = 26;
+/** 圈小于这个半径后进入决战：见人就打，不再逃。 */
+const ENDGAME_RADIUS = 60;
+/** 主动开打要求“我杀他的时间 ≤ 他杀我的时间 × 这个系数”；系数随缩圈轮数变大（越到后面越敢打）。 */
+const AGGRESSION_BASE = 0.55;
+const AGGRESSION_PER_PHASE = 0.05;
+/** 对手残血到“我杀他比他杀我快很多”时，不看战力直接追。 */
+const OPPORTUNIST_RATIO = 0.45;
+/** 被人认真打了（连着挨了 BOT_PROVOKE_HITS 下），只要不是明显打不过就还手。 */
+const RETALIATE_RATIO = 1.2;
+/**
+ * 没打算打的人贴到这么近、还把我当成了普攻目标（多半是真人打完怪顺手蹭过来）：我自己走开，不还手也不用冲刺。
+ * 他要是追上来接着打，挨够 BOT_PROVOKE_HITS 下就算他真要打，那时再按“还手 / 逃跑”处理。
+ */
+const BUMP_RADIUS = 7;
+/**
+ * 给真人留怪：真人离一只怪不到 HUMAN_RESERVE_RADIUS 米时，我要比他近出 HUMAN_YIELD_MARGIN 米以上才去打它，
+ * 否则留给他、我换一窝（不跟真人抢他眼前的怪）。
+ * 这样开局真人走向最近的那窝怪时，不会和同出生点的 AI 挤到一起。
+ */
+const HUMAN_RESERVE_RADIUS = 80;
+const HUMAN_YIELD_MARGIN = 16;
+/** 明显打不过的人靠到这么近就跑。 */
+const THREAT_RADIUS = 16;
+const OUTGUNNED_RATIO = 1.4;
+/** 逃跑状态要回到这个血量比例才结束。 */
+const FLEE_RECOVER_HP_FRACTION = 0.5;
+/** 怪物旁边这么近已经有别的玩家（而且比我近）时，这只怪让给他。 */
+const CONTEST_RADIUS = 12;
+/** 同路的玩家离我不到这么远、又比我离怪更近时，这只怪也让给他（开局同一出生点的两个人不会挤去打同一窝）。 */
+const NEIGHBOUR_RADIUS = 18;
+/**
+ * 没打算打的人，走路时绕开他这么远（圆心距离）。
+ * AI 自己不会对“没打算打的人”出手，但真人站定时会自动打普攻距离（双方半径 + ATTACK_RANGE）内的人，
+ * 所以 AI 不想打的时候要主动留出这段距离，别往真人身上蹭。
+ */
+const FIGHTER_AVOID_RADIUS = FIGHTER_RADIUS * 2 + ATTACK_RANGE + 1;
+/** 追人：对方在跑、我又不比他快、距离还超过这么多米、冲刺也没好，就不追了。 */
+const CHASE_GIVE_UP_DISTANCE = 7;
+/** 多远以内的更好装备值得专门去捡。 */
+const LOOT_SEEK_RADIUS = 45;
+/** 打怪时预留的安全余量：预计掉血不能超过（当前血 − 逃跑线）× 这个比例。 */
+const FARM_SAFETY = 0.85;
+/** 估算打怪时间时，给“走位、转身”留的一点时间（秒）。 */
+const BOT_HIT_LATENCY = 0.5;
+/** 打一窝怪时，实际掉血大约是“一只一只砍、全程被围着打”这个算法的多少（按全 AI 对局实测校准）。 */
+const BOT_PACK_DAMAGE_FACTOR = 0.55;
+/** 技能带来的额外输出估计。 */
+const SKILL_DPS_BONUS = 1.12;
+/** 没怪可打时，从第几轮缩圈开始满地图找人打。 */
+const HUNT_FROM_PHASE = 5;
+/** 不打首领时，绕开它这么远。 */
+const BOSS_AVOID_RADIUS = MONSTER_AGGRO_RADIUS + 2;
+/** 探路看多远（米）。 */
+const LOOK_AHEAD = 5;
+/** 判断卡住：这么多步里位移不到 STUCK_DISTANCE 米（而且本来想走）。 */
+const STUCK_CHECK_TICKS = 90;
+const STUCK_DISTANCE = 1.5;
+const DETOUR_TICKS = 45;
+const DETOUR_ANGLE = 1.2;
+
+const ROTATE_EARLY_TICKS = ROTATE_EARLY_SECONDS * TICKS_PER_SECOND;
+const PEACE_TICKS = BOT_PEACE_SECONDS * TICKS_PER_SECOND;
+const MELEE_STOP = ATTACK_RANGE * 0.6;
+
+// ───────────── 每步重写的临时草稿（不是状态） ─────────────
+
+const botInputs: FighterInput[] = [];
+const goalPoint = { x: 0, z: 0, stop: 0, valid: false };
+const steerOut = { x: 0, z: 0 };
+const camp = { start: 0, end: 0 };
+const tierValue = [0, 0, 0, 0];
+
+function inputFor(id: number): FighterInput {
+  while (botInputs.length <= id) botInputs.push({ moveX: 0, moveZ: 0, dash: false, whirlwind: false });
+  return botInputs[id]!;
+}
+
+/** 首领是最后一只怪。 */
+function bossOf(state: MatchState): Monster | undefined {
+  const m = state.monsters[state.monsters.length - 1];
+  return m !== undefined && m.tier === 4 && m.alive ? m : undefined;
+}
+
+/**
+ * 估算能不能安全打掉这只怪（连同它同一窝的同伴）：
+ * 预计挨的总伤害 ≤ （当前血 − 逃跑线）× 安全余量。
+ */
+export function botCanKill(state: MatchState, f: Fighter, m: Monster): boolean {
+  const cfg = MONSTER_TIERS[m.tier - 1]!;
+  const incomingDps = expectedDamage(m.atk, f.stats.def) / cfg.attackIntervalSeconds;
+  campRange(m.id, m.tier, camp);
+  let mates = 0;
+  for (let i = camp.start; i < camp.end; i++) if (state.monsters[i]!.alive) mates++;
+  if (mates < 1) mates = 1;
+  let firstTime: number;
+  let eachTime: number;
+  if (m.tier === 4) {
+    // 首领血厚：按持续输出算（含技能加成）。
+    const myDps = (f.stats.atk / ATTACK_INTERVAL_SECONDS) * SKILL_DPS_BONUS;
+    firstTime = m.hp / myDps;
+    eachTime = m.maxHp / myDps;
+  } else {
+    // 小怪血薄：按“几刀一只”算（按最低伤害算，保守一点），第一刀是立刻出手的所以少算一个间隔。
+    const hit = f.stats.atk * (1 - DAMAGE_VARIANCE);
+    firstTime = (Math.ceil(m.hp / hit) - 1) * ATTACK_INTERVAL_SECONDS + BOT_HIT_LATENCY;
+    eachTime = Math.ceil(m.maxHp / hit) * ATTACK_INTERVAL_SECONDS;
+  }
+  // 一窝 n 只同时打我：第一只死之前挨 n 份伤害，之后依次减少。
+  let taken = incomingDps * (firstTime * mates + (eachTime * (mates - 1) * mates) / 2);
+  // 实际上怪是陆续跑过来的，顺劈和旋风斩又会一次带走好几只，所以一窝怪打下来掉的血比“一只一只砍”少得多。
+  if (mates > 1) taken *= BOT_PACK_DAMAGE_FACTOR;
+  const budget = (f.hp - f.stats.maxHp * BOT_FLEE_HP_FRACTION) * FARM_SAFETY;
+  return taken <= budget;
+}
+
+/** 打这一档怪对我有多大价值：掉落里“比我身上好”的期望提升量。 */
+function computeTierValues(f: Fighter): void {
+  for (let t = 0; t < MONSTER_TIERS.length; t++) {
+    const cfg = MONSTER_TIERS[t]!;
+    let v = 0;
+    for (let r = 0; r < RARITY_COUNT; r++) {
+      const w = cfg.dropRarityWeights[r]!;
+      if (w <= 0) continue;
+      let gain = 0;
+      for (let s = 0; s < 4; s++) {
+        const have = f.gear[s]!;
+        if (r > have) gain += r - have;
+      }
+      v += (w * gain) / 4;
+    }
+    tierValue[t] = v * cfg.dropCount * cfg.dropChance;
+  }
+}
+
+/** 把 AI 当前目标换算成“要走到的点”和“离多近就可以停”。目标失效时 valid = false。 */
+function resolveGoal(state: MatchState, f: Fighter): void {
+  const b = f.brain;
+  goalPoint.valid = true;
+  if (f.goal === 'fight') {
+    const t = state.fighters[b.goalId];
+    if (t === undefined || !t.alive) {
+      goalPoint.valid = false;
+      return;
+    }
+    goalPoint.x = t.x;
+    goalPoint.z = t.z;
+    goalPoint.stop = FIGHTER_RADIUS * 2 + MELEE_STOP;
+  } else if (f.goal === 'farm') {
+    const m = state.monsters[b.goalId];
+    if (m === undefined || !m.alive || m.returning) {
+      goalPoint.valid = false;
+      return;
+    }
+    goalPoint.x = m.x;
+    goalPoint.z = m.z;
+    goalPoint.stop = FIGHTER_RADIUS + m.radius + MELEE_STOP;
+  } else if (f.goal === 'loot') {
+    const l = state.loot[b.goalId];
+    if (l === undefined || !l.alive) {
+      goalPoint.valid = false;
+      return;
+    }
+    goalPoint.x = l.x;
+    goalPoint.z = l.z;
+    goalPoint.stop = 0.2;
+  } else {
+    goalPoint.x = b.goalX;
+    goalPoint.z = b.goalZ;
+    goalPoint.stop = 1.5;
+  }
+}
+
+/**
+ * 探路：想朝 (dx,dz) 走（已归一化），如果前方几米内有障碍物挡路，就改成朝障碍物旁边绕。
+ * 结果写进 steerOut。
+ */
+function steer(state: MatchState, f: Fighter, dx: number, dz: number, goalDist: number): void {
+  const b = f.brain;
+  if (state.tick < b.detourUntilTick && b.detour !== 0) {
+    // 卡住后的脱困：一段时间内整体偏转一个角度。
+    const a = DETOUR_ANGLE * b.detour;
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    const rx = dx * cos + dz * sin;
+    const rz = dz * cos - dx * sin;
+    dx = rx;
+    dz = rz;
+  }
+  const look = goalDist < LOOK_AHEAD ? goalDist : LOOK_AHEAD;
+  let bestAlong = Infinity;
+  let bestLat = 0;
+  let bestX = 0;
+  let bestZ = 0;
+  let bestClear = 0;
+  /** 挡路的是一个“不想打的人”，而且已经贴得比安全距离还近。 */
+  let tooClose = false;
+
+  const map = state.map;
+  const grid = getObstacleGrid(map);
+  const c = gridCellIndex(grid, f.x, f.z);
+  const end = grid.start[c + 1]!;
+  for (let k = grid.start[c]!; k < end; k++) {
+    const o = map.obstacles[grid.items[k]!]!;
+    const rx = o.x - f.x;
+    const rz = o.z - f.z;
+    const along = rx * dx + rz * dz;
+    if (along <= 0 || along > look + o.r) continue;
+    const lat = dx * rz - dz * rx;
+    const clear = o.r + FIGHTER_RADIUS + 0.35;
+    if (lat >= clear || lat <= -clear) continue;
+    if (along < bestAlong) {
+      bestAlong = along;
+      bestLat = lat;
+      bestX = o.x;
+      bestZ = o.z;
+      bestClear = clear;
+    }
+  }
+
+  // 首领当成一个大障碍物绕开（除非我就是来打它的、它已经盯上我、或者目标点就在它身边）。
+  const boss = bossOf(state);
+  if (boss !== undefined && boss.targetFighterId !== f.id && !(f.goal === 'farm' && b.goalId === boss.id)) {
+    const rx = boss.x - f.x;
+    const rz = boss.z - f.z;
+    const dBoss2 = rx * rx + rz * rz;
+    const gx = goalPoint.x - boss.x;
+    const gz = goalPoint.z - boss.z;
+    const r = BOSS_AVOID_RADIUS;
+    if (dBoss2 > r * r && gx * gx + gz * gz > r * r) {
+      const along = rx * dx + rz * dz;
+      if (along > 0 && along <= look + r + 4 && along < goalDist) {
+        const lat = dx * rz - dz * rx;
+        if (lat < r + 1 && lat > -(r + 1) && along < bestAlong) {
+          bestAlong = along;
+          bestLat = lat;
+          bestX = boss.x;
+          bestZ = boss.z;
+          bestClear = r + 1;
+        }
+      }
+    }
+  }
+
+  // 不打算打的人也当成障碍物绕开，免得“路过”变成自动互砍。
+  // 正在打人/逃跑（逃跑有自己的方向）、决战阶段、或者目标点就在他身边时不绕。
+  if (f.goal !== 'fight' && f.goal !== 'flee' && state.circle.radius >= ENDGAME_RADIUS) {
+    const fighters = state.fighters;
+    const r = FIGHTER_AVOID_RADIUS;
+    for (let i = 0; i < fighters.length; i++) {
+      const o = fighters[i]!;
+      if (o === f || !o.alive) continue;
+      const rx = o.x - f.x;
+      const rz = o.z - f.z;
+      const along = rx * dx + rz * dz;
+      if (along <= 0 || along > look + r || along >= bestAlong) continue;
+      const lat = dx * rz - dz * rx;
+      if (lat >= r || lat <= -r) continue;
+      const gx = goalPoint.x - o.x;
+      const gz = goalPoint.z - o.z;
+      if (gx * gx + gz * gz <= r * r) continue;
+      bestAlong = along;
+      bestLat = lat;
+      bestX = o.x;
+      bestZ = o.z;
+      bestClear = r;
+      tooClose = rx * rx + rz * rz < r * r;
+    }
+  }
+
+  if (bestAlong !== Infinity) {
+    // 障碍物在我前进路线的哪一侧，就从另一侧绕。
+    const side = bestLat > 0 ? -1 : 1;
+    let tx = bestX + -dz * side * (bestClear + 0.4) - f.x;
+    let tz = bestZ + dx * side * (bestClear + 0.4) - f.z;
+    if (tooClose) {
+      // 已经在安全距离以内：朝“绕行点”走还是会越走越近，改成横着让开并稍微往后撤。
+      const ox = bestX - f.x;
+      const oz = bestZ - f.z;
+      const od = Math.sqrt(ox * ox + oz * oz);
+      tx = -dz * side;
+      tz = dx * side;
+      if (od > 1e-6) {
+        tx -= (ox / od) * 0.6;
+        tz -= (oz / od) * 0.6;
+      }
+    }
+    const len = Math.sqrt(tx * tx + tz * tz);
+    if (len > 1e-6) {
+      dx = tx / len;
+      dz = tz / len;
+    }
+  }
+  steerOut.x = dx;
+  steerOut.z = dz;
+}
+
+/** “想”：更新 goal / brain，并决定这一步放不放技能。 */
+function think(state: MatchState, f: Fighter, input: FighterInput): void {
+  const b = f.brain;
+  const tick = state.tick;
+  const c = state.circle;
+  const fighters = state.fighters;
+  const monsters = state.monsters;
+  b.nextThinkTick = tick + THINK_INTERVAL;
+
+  const maxHp = f.stats.maxHp;
+  const hpFrac = f.hp / maxHp;
+  const cdx = f.x - c.cx;
+  const cdz = f.z - c.cz;
+  const distC = Math.sqrt(cdx * cdx + cdz * cdz);
+  // 规划用的安全区：快缩圈了就按下一个圈算。
+  const planR = c.shrinking || c.ticksToNextChange < ROTATE_EARLY_TICKS ? c.toRadius : c.radius;
+  const endgame = c.radius < ENDGAME_RADIUS;
+  const aggression = AGGRESSION_BASE + AGGRESSION_PER_PHASE * c.phase;
+  /** 开局发育期：不主动找人打。 */
+  const peace = tick < PEACE_TICKS;
+  const lowHp = hpFrac < (f.goal === 'flee' ? FLEE_RECOVER_HP_FRACTION : BOT_FLEE_HP_FRACTION);
+
+  // ── 看人 ──
+  let preyId = -1;
+  let preyScore = Infinity;
+  let preyDist = 0;
+  let awayX = 0;
+  let awayZ = 0;
+  let threatened = false;
+  let nearestThreat = Infinity;
+  let whirlFighters = 0;
+  /** 旋风斩会波及、但我并不想打的人（路过的邻居）。 */
+  let whirlBystanders = 0;
+  const whirlReach = SKILL_WHIRLWIND.radius + FIGHTER_RADIUS - 0.3;
+  for (let i = 0; i < fighters.length; i++) {
+    const o = fighters[i]!;
+    if (o === f || !o.alive) continue;
+    const dx = o.x - f.x;
+    const dz = o.z - f.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d > BOT_SIGHT_RADIUS) continue;
+    // 互相砍死对方各要多少秒（普攻间隔一样，所以直接比“血 ÷ 每刀伤害”）。
+    const myTime = o.hp / expectedDamage(f.stats.atk, o.stats.def);
+    const theirTime = f.hp / expectedDamage(o.stats.atk, f.stats.def);
+    /** 他把我当成了普攻目标（可能只是站得近）。 */
+    const targetingMe = o.targetKind === 'fighter' && o.targetId === f.id;
+    /** 他是真要打我：刚连着打了我好几下。只蹭到一下不算。 */
+    const attackingMe = f.lastAttackerHits >= BOT_PROVOKE_HITS && wasHitBy(f, o, tick);
+    const engage =
+      endgame ||
+      (!peace &&
+        ((f.power >= o.power * BOT_ENGAGE_POWER_RATIO && myTime <= theirTime * aggression) ||
+          myTime <= theirTime * OPPORTUNIST_RATIO)) ||
+      (attackingMe && myTime <= theirTime * RETALIATE_RATIO);
+    // 旋风斩只算“我决定要打的人”：已经判定要打、本来就是我的目标、或者他真的在打我。
+    // 只是路过的邻居（比如同一出生点的另一个人）不算，免得一个技能把两人拖进一场谁也没打算打的决斗。
+    if (engage || attackingMe || (f.goal === 'fight' && b.goalId === i)) {
+      if (d <= whirlReach && o.dashTicks === 0) whirlFighters++;
+    } else if (d <= SKILL_WHIRLWIND.radius + FIGHTER_RADIUS + 0.5) {
+      whirlBystanders++;
+    }
+    // 追不上的不追：对方正背着我跑、速度不比我慢、离得又远，而我的冲刺还没好。
+    let uncatchable = false;
+    if (!endgame && d > CHASE_GIVE_UP_DISTANCE && f.skillCdTicks[0] > 0 && o.moveSpeed >= f.stats.speed - 0.2) {
+      const away = (Math.sin(o.yaw) * dx + Math.cos(o.yaw) * dz) / d;
+      if (away > 0.6) uncatchable = true;
+    }
+    if (engage && !uncatchable) {
+      let score = d + myTime * 3;
+      if (f.goal === 'fight' && b.goalId === i) score -= 6;
+      if (score < preyScore) {
+        preyScore = score;
+        preyId = i;
+        preyDist = d;
+      }
+    } else if (!engage && d < THREAT_RADIUS && (lowHp || attackingMe || myTime > theirTime * OUTGUNNED_RATIO)) {
+      threatened = true;
+      if (d < nearestThreat) nearestThreat = d;
+      if (d > 1e-6) {
+        awayX -= dx / d;
+        awayZ -= dz / d;
+      }
+    } else if (!engage && targetingMe && d < BUMP_RADIUS) {
+      // 被没打算打的人贴上了：让开（不算紧急威胁，所以不记 nearestThreat、不会交冲刺）。
+      threatened = true;
+      if (d > 1e-6) {
+        awayX -= dx / d;
+        awayZ -= dz / d;
+      }
+    }
+  }
+
+  // ── 看怪（只关心盯上我的，和旋风斩够得着的）──
+  let whirlMonsters = 0;
+  let whirlWorth = false;
+  for (let i = 0; i < monsters.length; i++) {
+    const m = monsters[i]!;
+    if (!m.alive) continue;
+    const onMe = m.targetFighterId === f.id;
+    if (!onMe && !(f.targetKind === 'monster' && f.targetId === i)) continue;
+    const dx = m.x - f.x;
+    const dz = m.z - f.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d <= SKILL_WHIRLWIND.radius + m.radius - 0.3) {
+      whirlMonsters++;
+      if (m.hp > f.stats.atk) whirlWorth = true;
+    }
+    // 盯上我的怪：残血时、或者估计打不过时，都算威胁。
+    if (onMe && (lowHp || !botCanKill(state, f, m))) {
+      threatened = true;
+      if (d < nearestThreat) nearestThreat = d;
+      if (d > 1e-6) {
+        awayX -= dx / d;
+        awayZ -= dz / d;
+      }
+    }
+  }
+
+  // ── 技能：旋风斩 ──
+  // 清怪用的旋风斩：旁边站着不想打的人时先不放（会把他卷进来，变成一场谁也没打算打的架）。
+  const whirlForMonsters = whirlBystanders === 0 && (whirlMonsters >= 2 || (whirlMonsters >= 1 && whirlWorth));
+  if (f.skillCdTicks[1] === 0 && (whirlFighters >= 1 || whirlForMonsters)) {
+    input.whirlwind = true;
+  }
+  const dashReady = f.skillCdTicks[0] === 0 && f.dashTicks === 0;
+
+  const outside = distC > c.radius - 1.5;
+  const finalBrawl = c.radius < 10;
+
+  if (outside && !finalBrawl) {
+    // 1. 已经在圈外：什么都不管，先进圈。
+    setRotateGoal(f, cdx, cdz, distC, Math.min(planR, c.radius));
+    if (dashReady && distC > c.radius + 2) input.dash = true;
+  } else if (threatened && !endgame) {
+    // 2. 逃跑：背离威胁；快出圈了就改成贴着圈往里拐。
+    let fx = awayX;
+    let fz = awayZ;
+    let len = Math.sqrt(fx * fx + fz * fz);
+    if (len < 1e-6 && distC > 1e-6) {
+      fx = -cdx / distC;
+      fz = -cdz / distC;
+      len = 1;
+    }
+    if (len > 1e-6) {
+      fx /= len;
+      fz /= len;
+    }
+    if (distC > planR - 14 && distC > 1e-6) {
+      const rx = cdx / distC;
+      const rz = cdz / distC;
+      const out = fx * rx + fz * rz;
+      if (out > 0) {
+        fx -= rx * out;
+        fz -= rz * out;
+      }
+      fx -= rx * 0.7;
+      fz -= rz * 0.7;
+      len = Math.sqrt(fx * fx + fz * fz);
+      if (len > 1e-6) {
+        fx /= len;
+        fz /= len;
+      }
+    }
+    f.goal = 'flee';
+    b.goalId = -1;
+    b.goalX = f.x + fx * 18;
+    b.goalZ = f.z + fz * 18;
+    if (dashReady && nearestThreat < 9) input.dash = true;
+  } else if (preyId >= 0) {
+    // 3. 打人。
+    f.goal = 'fight';
+    b.goalId = preyId;
+    if (dashReady && preyDist > 6 && preyDist < 14) input.dash = true;
+  } else if (finalBrawl) {
+    // 决战圈里没看到人：往圆心走。
+    f.goal = 'rotate';
+    b.goalId = -1;
+    b.goalX = c.cx;
+    b.goalZ = c.cz;
+  } else if (distC > planR - ROTATE_MARGIN) {
+    // 4. 提前转移进下一个圈。
+    setRotateGoal(f, cdx, cdz, distC, planR);
+  } else if (!pickLoot(state, f, planR) && !pickMonster(state, f, planR) && !pickHunt(state, f)) {
+    // 5～7 都没有合适的：沿着适合自己战力的环带游走。
+    setRoamGoal(state, f, cdx, cdz, planR);
+  }
+
+  // ── 卡住检测 ──
+  if (tick - b.stuckTick >= STUCK_CHECK_TICKS) {
+    const mx = f.x - b.stuckX;
+    const mz = f.z - b.stuckZ;
+    if (mx * mx + mz * mz < STUCK_DISTANCE * STUCK_DISTANCE) {
+      resolveGoal(state, f);
+      if (goalPoint.valid) {
+        const gx = goalPoint.x - f.x;
+        const gz = goalPoint.z - f.z;
+        if (gx * gx + gz * gz > goalPoint.stop * goalPoint.stop) {
+          b.detour = nextFloat(state) < 0.5 ? -1 : 1;
+          b.detourUntilTick = tick + DETOUR_TICKS;
+        }
+      }
+    }
+    b.stuckX = f.x;
+    b.stuckZ = f.z;
+    b.stuckTick = tick;
+  }
+}
+
+/** 往圆心方向走到规划圈里面去。 */
+function setRotateGoal(f: Fighter, cdx: number, cdz: number, distC: number, planR: number): void {
+  const b = f.brain;
+  let targetR = planR - ROTATE_DEPTH;
+  if (targetR < planR * 0.4) targetR = planR * 0.4;
+  const k = distC > 1e-6 ? targetR / distC : 0;
+  f.goal = 'rotate';
+  b.goalId = -1;
+  b.goalX = cdx * k;
+  b.goalZ = cdz * k;
+}
+
+/** 5. 附近有比身上好的装备就去捡。 */
+function pickLoot(state: MatchState, f: Fighter, planR: number): boolean {
+  const loot = state.loot;
+  const boss = bossOf(state);
+  let best = -1;
+  let bestD2 = LOOT_SEEK_RADIUS * LOOT_SEEK_RADIUS;
+  // 只捡“走过去也不会触发往里转移”的，否则会在捡装备和进圈之间来回横跳。
+  const safeR = planR - ROTATE_MARGIN + 1;
+  const safe2 = safeR > 0 ? safeR * safeR : 0;
+  for (let i = 0; i < loot.length; i++) {
+    const l = loot[i]!;
+    if (!l.alive) continue;
+    const dx = l.x - f.x;
+    const dz = l.z - f.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= bestD2) continue;
+    if (!isUpgrade(f.gear, l.item)) continue;
+    if (l.x * l.x + l.z * l.z > safe2) continue;
+    if (boss !== undefined && boss.targetFighterId !== f.id) {
+      const bx = l.x - boss.x;
+      const bz = l.z - boss.z;
+      if (bx * bx + bz * bz < BOSS_AVOID_RADIUS * BOSS_AVOID_RADIUS) continue;
+    }
+    best = i;
+    bestD2 = d2;
+  }
+  if (best < 0) return false;
+  f.goal = 'loot';
+  f.brain.goalId = best;
+  return true;
+}
+
+/** 6. 挑一只“打得过、掉落对我有用、来回最划算”的怪。 */
+function pickMonster(state: MatchState, f: Fighter, planR: number): boolean {
+  const monsters = state.monsters;
+  const b = f.brain;
+  // 正在打的怪只要还打得过就接着打，不换来换去。
+  if (f.goal === 'farm') {
+    const cur = monsters[b.goalId];
+    if (cur !== undefined && cur.alive && !cur.returning && cur.targetFighterId === f.id && botCanKill(state, f, cur)) {
+      return true;
+    }
+  }
+  computeTierValues(f);
+  const myDps = (f.stats.atk / ATTACK_INTERVAL_SECONDS) * SKILL_DPS_BONUS;
+  const safe = planR - ROTATE_MARGIN - 2 > 0 ? planR - ROTATE_MARGIN - 2 : 0;
+  const phase = state.circle.phase;
+  let best = -1;
+  let bestRate = 0;
+  for (let i = 0; i < monsters.length; i++) {
+    const m = monsters[i]!;
+    if (!m.alive || m.returning) continue;
+    const value = tierValue[m.tier - 1]!;
+    if (value <= 0) continue;
+    // 战力还不够打这一档的先不去（已经盯上我的除外：反正要打）。
+    if (f.power < BOT_TIER_MIN_POWER[m.tier - 1]! && phase < m.tier - 1 && m.targetFighterId !== f.id) continue;
+    if (m.x * m.x + m.z * m.z > safe * safe) continue;
+    const dx = m.x - f.x;
+    const dz = m.z - f.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    const rate = value / (d / f.stats.speed + m.hp / myDps + 2);
+    if (rate <= bestRate) continue;
+    if (m.targetFighterId !== f.id && isContested(state, f, m, d)) continue;
+    if (!botCanKill(state, f, m)) continue;
+    best = i;
+    bestRate = rate;
+  }
+  if (best < 0) return false;
+  f.goal = 'farm';
+  b.goalId = best;
+  return true;
+}
+
+/**
+ * 这只怪是不是已经有别人在打/更近：有的话让给他，换一只。
+ * （两个人挤在同一窝怪旁边，怪一死完就容易擦枪走火，所以 AI 主动错开；真人眼前的怪更是优先留给真人。）
+ */
+function isContested(state: MatchState, f: Fighter, m: Monster, myDist: number): boolean {
+  const fighters = state.fighters;
+  const monsters = state.monsters;
+  // 按“一窝”来比：同一窝的怪挨得很近，两个人各打一只也会互砍。
+  campRange(m.id, m.tier, camp);
+  for (let k = camp.start; k < camp.end; k++) {
+    const mate = monsters[k]!;
+    // 这一窝已经盯上别人了：有人正在打，让给他。
+    if (mate.alive && mate.targetFighterId >= 0 && mate.targetFighterId !== f.id) return true;
+  }
+  for (let i = 0; i < fighters.length; i++) {
+    const o = fighters[i]!;
+    if (o === f || !o.alive) continue;
+    const dx = o.x - m.x;
+    const dz = o.z - m.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    // 真人眼前的怪：除非我近得多，否则留给他（见 HUMAN_YIELD_MARGIN）。
+    if (!o.isBot && d < HUMAN_RESERVE_RADIUS && d < myDist + HUMAN_YIELD_MARGIN) return true;
+    // 其余只有两种人算竞争者：已经在怪旁边的，和就在我身边同路的（比如同一出生点的另一个人）。
+    if (d > CONTEST_RADIUS) {
+      const nx = o.x - f.x;
+      const nz = o.z - f.z;
+      if (nx * nx + nz * nz > NEIGHBOUR_RADIUS * NEIGHBOUR_RADIUS) continue;
+    }
+    // 对方离怪更近（一样近时 id 小的优先）就算被他占了。
+    if (d < myDist || (d === myDist && o.id < f.id)) return true;
+  }
+  return false;
+}
+
+/** 7. 没怪可打了：到了后期就满地图找打得过的人。 */
+function pickHunt(state: MatchState, f: Fighter): boolean {
+  if (state.circle.phase < HUNT_FROM_PHASE) return false;
+  if (f.hp < f.stats.maxHp * 0.6) return false;
+  const fighters = state.fighters;
+  let best = -1;
+  let bestD2 = Infinity;
+  for (let i = 0; i < fighters.length; i++) {
+    const o = fighters[i]!;
+    if (o === f || !o.alive) continue;
+    if (f.power < o.power * BOT_ENGAGE_POWER_RATIO) continue;
+    const myTime = o.hp / expectedDamage(f.stats.atk, o.stats.def);
+    const theirTime = f.hp / expectedDamage(o.stats.atk, f.stats.def);
+    if (myTime > theirTime) continue;
+    const dx = o.x - f.x;
+    const dz = o.z - f.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < bestD2) {
+      best = i;
+      bestD2 = d2;
+    }
+  }
+  if (best < 0) return false;
+  f.goal = 'fight';
+  f.brain.goalId = best;
+  return true;
+}
+
+/** 游走：沿着适合自己战力的那一档怪物环带绕圈走（也顺便回血），不会原地发呆。 */
+function setRoamGoal(state: MatchState, f: Fighter, cdx: number, cdz: number, planR: number): void {
+  const b = f.brain;
+  // 已经有一个还没走到的游走点就继续走，不要每次都换。
+  if (f.goal === 'idle') {
+    const gx = b.goalX - f.x;
+    const gz = b.goalZ - f.z;
+    const gr2 = b.goalX * b.goalX + b.goalZ * b.goalZ;
+    if (gx * gx + gz * gz > 9 && gr2 <= (planR - 4) * (planR - 4)) return;
+  }
+  let tierIndex = 0;
+  if (f.power >= 800) tierIndex = 2;
+  else if (f.power >= 450) tierIndex = 1;
+  const cfg = MONSTER_TIERS[tierIndex]!;
+  let ringR = ((cfg.ringInner + cfg.ringOuter) / 2) * MAP_RADIUS;
+  const maxR = planR - 15 > planR * 0.5 ? planR - 15 : planR * 0.5;
+  if (ringR > maxR) ringR = maxR;
+  // 奇数号顺时针、偶数号逆时针，大家会迎面碰上。
+  const dir = f.id % 2 === 0 ? 1 : -1;
+  const stepAngle = ringR > 1 ? Math.min(1.2, 30 / ringR) : 1.2;
+  const angle = Math.atan2(cdx, cdz) + dir * stepAngle + (nextFloat(state) - 0.5) * 0.3;
+  f.goal = 'idle';
+  b.goalId = -1;
+  b.goalX = state.circle.cx + Math.sin(angle) * ringR;
+  b.goalZ = state.circle.cz + Math.cos(angle) * ringR;
+}
+
+/** “走”：朝当前目标点移动，带探路绕障。 */
+function drive(state: MatchState, f: Fighter, input: FighterInput): void {
+  resolveGoal(state, f);
+  if (!goalPoint.valid) {
+    // 目标没了（被别人打死/捡走）：下一步马上重新想。
+    f.brain.nextThinkTick = state.tick;
+    return;
+  }
+  const dx = goalPoint.x - f.x;
+  const dz = goalPoint.z - f.z;
+  const d = Math.sqrt(dx * dx + dz * dz);
+  if (d <= goalPoint.stop) {
+    // 走到了：打架/打怪就站着输出；其他目标马上重新想下一步去哪。
+    if (f.goal !== 'fight' && f.goal !== 'farm') f.brain.nextThinkTick = state.tick;
+    return;
+  }
+  steer(state, f, dx / d, dz / d, d);
+  input.moveX = steerOut.x;
+  input.moveZ = steerOut.z;
+}
+
+/** 算出一个 AI 玩家这一步的输入。返回的对象是复用的，调用方用完即可，不要存起来。 */
+export function computeBotInput(state: MatchState, f: Fighter): FighterInput {
+  const input = inputFor(f.id);
+  input.moveX = 0;
+  input.moveZ = 0;
+  input.dash = false;
+  input.whirlwind = false;
+  if (state.tick >= f.brain.nextThinkTick) think(state, f, input);
+  drive(state, f, input);
+  return input;
+}

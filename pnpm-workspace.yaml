@@ -1,0 +1,13 @@
+allowBuilds:
+  "@forgeax/engine-dawn-node": true
+  "@forgeax/engine-codec": true
+  "@forgeax/engine-fbx": true
+  "@forgeax/engine-wgpu-wasm": true
+  esbuild: true
+  webgpu: true
+minimumReleaseAgeExclude:
+  - "@forgeax/*"
+trustLockfile: true
+verifyDepsBeforeRun: install
+frozenLockfile: true
+enableGlobalVirtualStore: false
