@@ -1,0 +1,65 @@
+/**
+ * 地上散件的美术模型：槽位 prop.loot_gear 有模型时，散件图标的网格换成“这个部位、这一档品质对应的那件装备”，
+ * 材质换成按品质染过色的金属 / 镶边；没有时什么也不做（继续用程序画的占位图标）。
+ * loot-view.ts 在给池子里的一个位置换散件时调一次 apply；图标怎么转、怎么浮、光柱怎么画仍然归 loot-view。
+ *
+ * 摆法不归这里管：loot-view 会把它抬到离地 1 米、往后仰 30°、慢慢自转并上下浮动、按品质放大（1～1.49 倍）——
+ * 所以散件模型要做成“竖直展示的姿势、原点在几何中心”（docs/asset-list.md 3.4），不是平放在地上的姿势。
+ *
+ * 这里不实例化模型，只“借网格”：模板模型在场景里藏着放一份，按节点名（weapon_a … boots_c）取它的网格。
+ */
+import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
+import type { EntityHandle, World } from '@forgeax/engine/ecs';
+import { MeshFilter, MeshRenderer } from '@forgeax/engine/render';
+import type { AssetHandle } from '@forgeax/engine/types';
+import { acquireModelRegistry, type ModelRegistryLease } from './model-registry.ts';
+import { GEAR_SLOT_KEYS, gearNodeFor, type ModelSlotId } from './model-slots.ts';
+
+const SLOT: ModelSlotId = 'prop.loot_gear';
+
+export class LootGearKit {
+  private readonly lease: ModelRegistryLease;
+  /** 一共换上过几次美术模型（测试 / 调试用）。 */
+  applied = 0;
+
+  constructor(
+    private readonly world: World,
+    assets: AssetRegistry,
+  ) {
+    this.lease = acquireModelRegistry(world, assets);
+  }
+
+  /**
+   * 把图标实体换成美术模型。slotIndex = 部位（0 武器 / 1 头盔 / 2 铠甲 / 3 靴子），rarity = 品质 0～7。
+   * 返回 false = 没有可用的模型，什么都没改（调用方之前设的占位网格和材质保持原样）。
+   */
+  apply(icon: EntityHandle, slotIndex: number, rarity: number): boolean {
+    const registry = this.lease.registry;
+    if (!registry.ready(SLOT)) return false;
+    const slot = registry.resolved(SLOT)!;
+    const key = GEAR_SLOT_KEYS[slotIndex];
+    if (slot.gear === null || key === undefined) return false;
+    const template = registry.template(SLOT);
+    if (template === null) return false;
+    const node = gearNodeFor(slot.gear, key, rarity, (name) => template.hasNode(name));
+    const mesh = node === null ? null : template.nodeMesh(node);
+    if (mesh === null) return false;
+    const materials: AssetHandle<'material'>[] = [];
+    for (const name of mesh.slots) {
+      const rule = slot.tints.find((t) => t.material === name);
+      // 染色材质只能用这个文件自己的：引擎里一个材质要么给蒙皮网格用、要么给不蒙皮的用，战士文件里的装备材质是蒙皮的，
+      // 套到这里的静态网格上会画不出来（material-skin-attr-missing）。
+      const handle = rule === undefined ? registry.baseMaterial(SLOT, name) : registry.tint(SLOT, name, rule.by, rarity);
+      if (handle === null) return false;
+      materials.push(handle);
+    }
+    this.world.set(icon, MeshFilter, { assetHandle: mesh.mesh }).unwrap();
+    this.world.set(icon, MeshRenderer, { materials }).unwrap();
+    this.applied += 1;
+    return true;
+  }
+
+  dispose(): void {
+    this.lease.release();
+  }
+}

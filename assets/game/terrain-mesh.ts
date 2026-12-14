@@ -1,8 +1,9 @@
 /**
  * 地形：一张 3 米一格的高度网格，高度来自模拟层的 terrainHeight(x, z)（所以和规则用的是同一份地形）。
  * - HeightField.sample() 按网格三角形插值取高度，和画出来的三角面完全一致，角色的脚正好踩在面上；
- * - 顶点色按“离中心多远”分三环：外圈青草 → 中圈干土碎石 → 内圈暗色石地，正中是 Boss 的石台色；
- * - 地图半径之外做成往下掉的悬崖（浮空岛的边缘），下面交给雾。
+ * - 顶点色按“离中心多远”分四环（颜色来自 palette.ts 的 GROUND）：外环苍翠古林 → 中环荒风原野 → 内环残垣废堡 → 正中龙眠王座，
+ *   每一环是“主色 + 大块亮斑 / 暗斑”的干净色块，环与环之间约 15 米渐变；
+ * - 地图半径之外做成往下掉的悬崖（世界断崖）：风化的暖灰岩渐变到蓝黑的深谷，崖下是 cloud-sea.ts 的雾海。
  * 网格切成 5×5 块，引擎可以按块做视锥剔除。
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
@@ -13,7 +14,8 @@ import { Mobility, MobilityKindValue, Transform } from '@forgeax/engine/scene';
 import type { AssetHandle } from '@forgeax/engine/types';
 import { MAP_RADIUS, MONSTER_TIERS } from '../sim/config.ts';
 import { BOSS_ARENA_RADIUS, terrainHeight } from '../sim/map.ts';
-import { hex, mix, type Rgb } from './mesh-kit.ts';
+import { hex, mix, shade, type Rgb } from './mesh-kit.ts';
+import { CLIFF as CLIFF_COLORS, GROUND } from './palette.ts';
 
 /** 网格一格的边长（米）。 */
 export const TERRAIN_CELL = 3;
@@ -33,14 +35,20 @@ export const RING_MID = MONSTER_TIERS[0]!.ringInner;
 export const RING_INNER = MONSTER_TIERS[1]!.ringInner;
 export const RING_ARENA = BOSS_ARENA_RADIUS / MAP_RADIUS;
 
-const GRASS_A = hex('#5f9c3a');
-const GRASS_B = hex('#86b247');
-const DRY_A = hex('#a8935a');
-const DRY_B = hex('#8a7f66');
-const STONE_A = hex('#3d3b47');
-const STONE_B = hex('#555262');
-const ARENA = hex('#7a7385');
-const CLIFF = hex('#5a5048');
+/** 四个环带的地面色（线性）：下标 0 外环苍翠古林、1 中环荒风原野、2 内环残垣废堡、3 中心龙眠王座。 */
+/**
+ * 地面颜色的整体倍数（线性空间）。第 4 轮是 0.84（把糖果绿压回去）；第 5 轮的调色板本身就是偏暗的大地色，
+ * 主光 + 天光 + 轮廓光合计约 0.87（见 environment.ts），不用再压，取 1。
+ */
+export const GROUND_GAIN = 1;
+const RING_COLORS = GROUND.map((g) => ({ base: shade(hex(g.base), GROUND_GAIN), light: shade(hex(g.light), GROUND_GAIN), dark: shade(hex(g.dark), GROUND_GAIN) }));
+/** 每一环亮斑 / 暗斑的大致尺寸（米）：镜头里能看到二十来米宽的地面，斑块做到“一屏一两块”。 */
+const PATCH_SIZE = [30, 36, 24, 18] as const;
+/** 环与环之间渐变带的宽度（占地图半径的比例；0.05 ≈ 15 米，林地慢慢稀成原野、原野慢慢露出石板，没有硬边）。 */
+const BAND_WIDTH = 0.05;
+const CLIFF_TOP = hex(CLIFF_COLORS.top);
+const CLIFF_SIDE = hex(CLIFF_COLORS.side);
+const CLIFF_DEEP = hex(CLIFF_COLORS.deep);
 
 export interface HeightField {
   /** 画面上 (x, z) 处的地面高度（米）。 */
@@ -93,24 +101,51 @@ export function createHeightField(): HeightField {
   };
 }
 
-/** (x, z) 处的地面颜色：按环带取色，交界处过渡，再加两层噪声做斑驳。 */
+function smooth(edge0: number, edge1: number, v: number): number {
+  const t = Math.min(1, Math.max(0, (v - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** 环带的边界不是正圆：用大尺度噪声把“离中心多远”抖动几米。返回抖动后的比例（0 = 中心，1 = 地图边）。 */
+function wobbledFraction(x: number, z: number): number {
+  return Math.hypot(x, z) / MAP_RADIUS + (valueNoise(x, z, 38) - 0.5) * 0.04;
+}
+
+/** (x, z) 落在哪一环（0 外环古林、1 中环原野、2 内环废堡、3 中心王座）。摆设和装饰按它换样子。 */
+export function groundRing(x: number, z: number): 0 | 1 | 2 | 3 {
+  if (Math.hypot(x, z) / MAP_RADIUS < RING_ARENA) return 3;
+  const f = wobbledFraction(x, z);
+  return f < RING_INNER ? 2 : f < RING_MID ? 1 : 0;
+}
+
+/** 一环之内的颜色：主色上浮着大块的亮斑和暗斑（各占四分之一左右），边界是柔的，没有细碎噪点。 */
+function ringColor(ring: number, x: number, z: number): Rgb {
+  const c = RING_COLORS[ring]!;
+  const size = PATCH_SIZE[ring]!;
+  const v = valueNoise(x + ring * 311, z - ring * 173, size) * 0.7 + valueNoise(x - 700, z + 500, size * 0.45) * 0.3;
+  // 过渡带放宽：地形是 3 米一格的顶点色，边界太陡会沿着格子露出一段段直边（多边形的色块）。清楚的小色斑交给 ground-decor.ts 的贴花。
+  return mix(mix(c.base, c.light, smooth(0.54, 0.7, v)), c.dark, smooth(0.46, 0.3, v));
+}
+
+/**
+ * (x, z) 处的地面颜色：四个环带各有自己的色块，环与环之间约 15 米的渐变带；
+ * 地图半径之外是悬崖：崖顶暖灰岩 → 崖壁冷褐 → 深谷蓝黑（下面接雾海）。
+ */
 export function groundColor(x: number, z: number): Rgb {
   const r = Math.hypot(x, z);
-  const f = r / MAP_RADIUS;
-  const big = valueNoise(x, z, 38);
-  const small = valueNoise(x + 900, z - 400, 9);
-  // 环带边界用噪声抖一下，不是一条正圆线。
-  const edge = f + (big - 0.5) * 0.06;
-  const band = (from: number, width: number) => Math.min(1, Math.max(0, (edge - from) / width + 0.5));
-  const grass = mix(GRASS_A, GRASS_B, small);
-  const dry = mix(DRY_A, DRY_B, big);
-  const stone = mix(STONE_A, STONE_B, small * 0.7);
-  let color = mix(stone, dry, band(RING_INNER, 0.05));
-  color = mix(color, grass, band(RING_MID, 0.06));
-  color = mix(ARENA, color, Math.min(1, Math.max(0, (f - RING_ARENA) / 0.012 + 0.5)));
-  if (r > MAP_RADIUS) color = mix(color, CLIFF, Math.min(1, (r - MAP_RADIUS) / 10));
-  const light = 0.86 + small * 0.2 + (big - 0.5) * 0.12;
-  return [color[0] * light, color[1] * light, color[2] * light];
+  const edge = wobbledFraction(x, z);
+  const band = (from: number) => smooth(from - BAND_WIDTH / 2, from + BAND_WIDTH / 2, edge);
+  let color = mix(ringColor(2, x, z), ringColor(1, x, z), band(RING_INNER));
+  color = mix(color, ringColor(0, x, z), band(RING_MID));
+  // 王座场地的边是齐的（上面还盖着 landmark.ts 的石板），不参与抖动。
+  color = mix(ringColor(3, x, z), color, smooth(RING_ARENA - 0.006, RING_ARENA + 0.006, r / MAP_RADIUS));
+  if (r > MAP_RADIUS - 1) {
+    color = mix(color, CLIFF_TOP, smooth(MAP_RADIUS - 1, MAP_RADIUS + 3, r));
+    const depth = (r - CLIFF_START) / CLIFF_WIDTH;
+    color = mix(color, CLIFF_SIDE, smooth(0, 0.35, depth));
+    color = mix(color, CLIFF_DEEP, smooth(0.35, 1, depth));
+  }
+  return color;
 }
 
 export interface TerrainView {
@@ -143,7 +178,7 @@ function buildChunk(field: HeightField, ci: number, cj: number) {
       const c = groundColor(x, z);
       // 陡坡（主要是悬崖）压暗一点，显出立面。
       const steep = Math.min(1, Math.hypot(dx, dz) * 0.6);
-      color.set([c[0] * (1 - steep * 0.45), c[1] * (1 - steep * 0.45), c[2] * (1 - steep * 0.45), 1], v * 4);
+      color.set([c[0] * (1 - steep * 0.25), c[1] * (1 - steep * 0.25), c[2] * (1 - steep * 0.25), 1], v * 4);
     }
   }
   const limit = TERRAIN_HALF * TERRAIN_HALF;

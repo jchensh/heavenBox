@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { createMatch, stepMatch } from '../match.ts';
 import type { FighterInput, MatchState } from '../types.ts';
+import { runActiveHuman } from './active-human.ts';
 
 /** 一段固定的“假真人”操作：按步数算出来的走位和技能，两次调用结果一样。 */
 function scriptedInput(tick: number): FighterInput {
@@ -14,6 +15,10 @@ function scriptedInput(tick: number): FighterInput {
     moveZ: Math.cos(a * 0.7),
     dash: tick % 430 === 0,
     whirlwind: tick % 777 === 0,
+    // 时不时按一下 F、乱选一通、改一次自动分解门槛：这些也都是输入，必须同样确定。
+    interact: tick % 37 === 0,
+    lootChoice: tick % 53 === 0 ? 'replace' : tick % 71 === 0 ? 'dismantle' : 'none',
+    autoDismantleBelow: tick === 900 ? 2 : undefined,
   };
 }
 
@@ -73,6 +78,58 @@ describe('确定性', () => {
     }
     expect(original.phase).toBe('finished');
     expect(snapshot(restored)).toBe(snapshot(original));
+  });
+});
+
+describe('搜刮也是确定的、可存档的', () => {
+  it('会按 F、会选替换 / 分解的脚本真人：同种子的两局完全一致', () => {
+    const a = runActiveHuman(44, { seconds: 150, whirlwind: true });
+    const b = runActiveHuman(44, { seconds: 150, whirlwind: true });
+    expect(a.lootReplaces).toBeGreaterThan(0);
+    expect(a.lootDismantles).toBeGreaterThan(0);
+    expect(a.state.nextItemUid).toBeGreaterThan(1);
+    expect(snapshot(a.state)).toBe(snapshot(b.state));
+  });
+
+  it('有人正开着搜刮窗口、地上有散件和遗物时存档 → 读档接着跑，完全一致', () => {
+    const original = createMatch({ seed: 2025, humanCount: 0 });
+    // 跑到“已经有遗物、而且此刻有人开着窗口”的一步。
+    let guard = 0;
+    while (guard++ < 60 * 60 * 14 && !(original.bags.length > 0 && original.fighters.some((f) => f.alive && f.looting !== null))) {
+      stepMatch(original, []);
+    }
+    expect(original.phase).toBe('running');
+    const looter = original.fighters.find((f) => f.alive && f.looting !== null)!;
+    expect(looter).toBeDefined();
+    const restored = JSON.parse(snapshot(original)) as MatchState;
+    expect(restored).toEqual(original);
+    expect(restored.fighters[looter.id]!.looting).toEqual(looter.looting);
+    let steps = 0;
+    while (original.phase === 'running' && steps < 60 * 60 * 16) {
+      stepMatch(original, []);
+      stepMatch(restored, []);
+      steps++;
+      if (steps < 300 || steps % 500 === 0) expect(snapshot(restored)).toBe(snapshot(original));
+    }
+    expect(original.phase).toBe('finished');
+    expect(snapshot(restored)).toBe(snapshot(original));
+  });
+
+  it('状态里没有 undefined 字段、没有非纯数据（事件里的装备也一样）', () => {
+    const state = createMatch({ seed: 31, humanCount: 0 });
+    const check = (value: unknown, path: string): void => {
+      if (value === undefined) throw new Error(`${path} 是 undefined`);
+      if (value === null || typeof value !== 'object') return;
+      const proto = Object.getPrototypeOf(value);
+      if (proto !== Object.prototype && proto !== Array.prototype) throw new Error(`${path} 不是纯对象`);
+      for (const k of Object.keys(value)) check((value as Record<string, unknown>)[k], `${path}.${k}`);
+    };
+    for (let t = 0; t < 60 * 240; t++) {
+      stepMatch(state, []);
+      if (state.events.length > 0) check(state.events, 'events');
+      if (t % 600 === 0) check(state, 'state');
+    }
+    check(state, 'state');
   });
 });
 

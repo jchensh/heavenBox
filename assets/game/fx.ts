@@ -1,28 +1,53 @@
 /**
  * 便宜的小特效。每种一个小池子（开场建好、循环复用），不用粒子系统、不加灯光；
- * 每个特效只是一个网格在很短的时间里放大（外加上升）然后隐藏。
+ * 每个特效只是一个网格在很短的时间里“弹出来（冲过头）→ 停一下 → 缩没”，然后隐藏。
+ * 第 5 轮（写实方向）：形状是细的十字闪光、细环、拖尾的火花和暗土色的尘（见 fx-meshes.ts），亮度大多压在泛光阈值上下；大小仍走“冲过头再回来”的曲线；
+ * 命中星 / 暴击星芒 / 闪避 / 吸血这四种是薄片，整体朝镜头立起来（镜头角度固定，所以用一个固定的倾角就行）。
  *
- *   spark   命中火花（每一下都有；武器品质越高越大）
- *   slash   刀光：朝出手方向的一道弧，颜色和大小跟武器品质走（白 → 绿 → 蓝 → 紫）
- *   burst   怪物死亡的“爆开”：一圈碎片炸出去（配合 monster-view.ts 的压扁缩没）
- *   ring    旋风斩的扩散环
- *   puff    冲刺 / 玩家死亡的烟团
- *   pillar  换上更强装备：一根品质色的光柱从脚下升起（跟着角色走）
- *   halo    换上更强装备：一圈品质色的地面光环扩散出去（跟着角色走）
+ *   spark   命中：一道细的十字闪光 + 朝受击方向甩出去的拖尾火花（每一下都有；武器品质越高越大）
+ *   slash   刀光：朝出手方向的一道细长的弧形刃痕，颜色和大小跟武器品质走
+ *   burst   怪物倒下扬起的土：几小团贴地的暗土色尘 + 这只怪主色的几块碎屑崩出去（配合 monster-view.ts 的倒地缩没）
+ *   ring    钢刃回旋：一道边转边扩散的暖钢色细刃痕，带六道顺着圈甩出去的刃光
+ *   puff    冲刺（沿路留三团）/ 玩家倒地的烟团
+ *   pillar  替换上更强的装备 / 升阶位：围着人往上升的几根光条 + 脚下一圈光（跟着角色走，不罩住人）；装备用品质色，阶位用大阶位的代表色
+ *   halo    同上：一圈带小星的地面光环扩散出去（跟着角色走）
+ *   nova    跨大阶位（扈从 → 骑士 → 领主）：一圈冲击环（半径 NOVA_RADIUS），配上大一号的光条和两圈光环
+ *   crit    暴击：一颗八角的黄色大星芒 + 一圈环（命中星和刀光也跟着放大）
+ *   whiff   闪避：被打的人身上一左一右两道淡蓝的月牙和几团小烟，没有命中星（这一下没打中）
+ *   heal    吸血：出手的人身上几颗往上飘的绿色水滴
+ * 连击多打的那一下：刀光斜着再来一道，和第一道交叉；反击的那一下：刀光是红色的、更大；打晕：头顶再炸一颗大星。
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import type { EntityHandle, World } from '@forgeax/engine/ecs';
 import { MeshFilter, MeshRenderer, ShadowParticipation, Visibility, VisibilityStateValue } from '@forgeax/engine/render';
 import { Transform } from '@forgeax/engine/scene';
-import { SKILL_WHIRLWIND } from '../sim/config.ts';
+import type { AssetHandle } from '@forgeax/engine/types';
+import { REALMS, SKILL_WHIRLWIND } from '../sim/config.ts';
 import type { MatchState, SimEvent } from '../sim/types.ts';
+import { burstKit, critKit, haloKit, healKit, pillarKit, puffKit, slashKit, sparkKit, whiffKit, whirlKit } from './fx-meshes.ts';
+import { popIn, popOut } from './fx-shapes.ts';
 import type { MaterialHandle, RoyaleMaterials } from './materials.ts';
-import { hex, MeshKit, shade, type Rgb, type Vec3 } from './mesh-kit.ts';
+import type { MeshKit } from './mesh-kit.ts';
+import { MONSTERS } from './palette.ts';
+import { colorRarity, gearRarity, lookLevel } from './rarity-look.ts';
+import { CAMERA_PITCH } from './royale-camera.ts';
 import type { HeightField } from './terrain-mesh.ts';
 
-export type FxKind = 'spark' | 'slash' | 'burst' | 'ring' | 'puff' | 'pillar' | 'halo';
-const KINDS: readonly FxKind[] = ['spark', 'slash', 'burst', 'ring', 'puff', 'pillar', 'halo'];
+export type FxKind = 'spark' | 'slash' | 'burst' | 'ring' | 'puff' | 'pillar' | 'halo' | 'nova' | 'crit' | 'whiff' | 'heal';
+const KINDS: readonly FxKind[] = ['spark', 'slash', 'burst', 'ring', 'puff', 'pillar', 'halo', 'nova', 'crit', 'whiff', 'heal'];
 
+/**
+ * 三个大阶位（扈从 / 骑士 / 领主）的升级特效用哪一档的品质色材质：白、青、金，
+ * 和 config 的 REALM_MAJOR_COLORS（灰白 / 天青 / 金）对得上，不用为阶位另建材质。
+ */
+export const REALM_FX_RARITY = [0, 6, 4] as const;
+/** 反击的刀光用哪一档的品质色（龙血 = 红）。 */
+const COUNTER_SLASH_RARITY = 5;
+
+/**
+ * 每种特效的池子大小（和第 3 轮一样，一共 111 个实体）、时长（秒）、大小和上升高度。
+ * “弹出来”的那几种：大小 = scaleTo × 弹出曲线（scaleFrom 不用）；“扩散 / 挥过去”的那几种：从 scaleFrom 匀减速放大到 scaleTo。
+ */
 interface FxSpec {
   readonly pool: number;
   readonly life: number;
@@ -31,114 +56,45 @@ interface FxSpec {
   readonly rise: number;
 }
 
+/**
+ * 跨大阶位的冲击环最大半径（米）：约两个半角色宽。除了钢刃回旋（按技能的真实半径画）以外，
+ * 所有环形特效都不超过它——特效不能盖住一屏的人（docs/art-direction.md 第 14 节）。
+ */
+export const NOVA_RADIUS = 3.2;
+/** 命中星最大放到几倍（星的半径 0.62 米 × 它）。 */
+export const SPARK_MAX_SIZE = 1.8;
+/** 跨大阶位时光柱 / 光环比平时大多少。 */
+export const MAJOR_UPLIFT_SIZE = 1.3;
+
 const SPECS: Record<FxKind, FxSpec> = {
-  spark: { pool: 24, life: 0.16, scaleFrom: 0.3, scaleTo: 1.3, rise: 0 },
-  slash: { pool: 12, life: 0.18, scaleFrom: 0.7, scaleTo: 1.25, rise: 0 },
-  burst: { pool: 16, life: 0.26, scaleFrom: 0.35, scaleTo: 1.9, rise: 0.5 },
-  ring: { pool: 8, life: 0.36, scaleFrom: 0.8, scaleTo: SKILL_WHIRLWIND.radius, rise: 0 },
-  puff: { pool: 10, life: 0.55, scaleFrom: 0.4, scaleTo: 1.8, rise: 1.4 },
-  pillar: { pool: 6, life: 0.9, scaleFrom: 1, scaleTo: 1, rise: 0 },
-  halo: { pool: 6, life: 0.7, scaleFrom: 0.5, scaleTo: 4.2, rise: 0 },
+  spark: { pool: 24, life: 0.22, scaleFrom: 0, scaleTo: 1, rise: 0 },
+  slash: { pool: 12, life: 0.2, scaleFrom: 0.7, scaleTo: 1.25, rise: 0 },
+  burst: { pool: 16, life: 0.34, scaleFrom: 0, scaleTo: 1.15, rise: 0.4 },
+  ring: { pool: 8, life: 0.4, scaleFrom: 0.8, scaleTo: SKILL_WHIRLWIND.radius, rise: 0 },
+  puff: { pool: 10, life: 0.5, scaleFrom: 0.4, scaleTo: 1.35, rise: 1.0 },
+  pillar: { pool: 8, life: 0.9, scaleFrom: 1, scaleTo: 1, rise: 0 },
+  halo: { pool: 10, life: 0.6, scaleFrom: 0.5, scaleTo: 1.6, rise: 0 },
+  nova: { pool: 3, life: 0.9, scaleFrom: 1, scaleTo: NOVA_RADIUS, rise: 0 },
+  crit: { pool: 8, life: 0.3, scaleFrom: 0, scaleTo: 0.85, rise: 0.2 },
+  whiff: { pool: 6, life: 0.32, scaleFrom: 0.7, scaleTo: 1.6, rise: 0.25 },
+  heal: { pool: 6, life: 0.6, scaleFrom: 0, scaleTo: 1.1, rise: 1.3 },
 };
 
-/** 武器品质（-1 没武器～3 紫）→ 刀光 / 火花的大小倍数。 */
+/** 地面光环 / 冲击环的亮度（乘在品质色材质上；1 以下不会泛光发白）。 */
+export const HALO_STRENGTH = 0.85;
+
+/** 整体朝镜头立起来的特效（网格是躺平画的薄片）。 */
+const FACING: Record<FxKind, boolean> = { spark: true, slash: false, burst: false, ring: false, puff: false, pillar: false, halo: false, nova: false, crit: true, whiff: true, heal: true };
+/** 把躺平的薄片立到正对镜头：绕 X 轴转 -(90° - 俯角)，法线就指向南边高处的镜头。 */
+const FACE_ANGLE = -(Math.PI / 2 - CAMERA_PITCH);
+const FACE_SIN = Math.sin(FACE_ANGLE / 2);
+const FACE_COS = Math.cos(FACE_ANGLE / 2);
+/** 冲刺沿路的烟团：第几秒放、多大（第一团在起点立刻放）。 */
+const DASH_TRAIL: readonly (readonly [number, number])[] = [[0.08, 0.6], [0.16, 0.48]];
+
+/** 武器品质（-1 没武器，0～7）→ 刀光 / 火花的大小倍数（没武器 1，烬冠约 1.9）。 */
 export function slashSize(weaponRarity: number): number {
-  return 1 + 0.22 * (Math.max(-1, Math.min(3, weaponRarity)) + 1);
-}
-
-function sparkKit(): MeshKit {
-  const kit = new MeshKit();
-  const c: Rgb = shade(hex('#fff2b0'), 6);
-  kit.octa(0, 0, 0, 0.5, 0.09, 0.09, c);
-  kit.octa(0, 0, 0, 0.09, 0.5, 0.09, c);
-  kit.octa(0, 0, 0, 0.09, 0.09, 0.5, c);
-  return kit;
-}
-
-/** 贴地的圆环（外亮内空），半径 1。color 是顶点色（白色 = 颜色交给材质）。 */
-function ringKit(color: Rgb): MeshKit {
-  const kit = new MeshKit();
-  const sides = 28;
-  for (let i = 0; i < sides; i += 1) {
-    const a0 = (i / sides) * Math.PI * 2, a1 = ((i + 1) / sides) * Math.PI * 2;
-    const p = (a: number, r: number, y: number): Vec3 => [Math.sin(a) * r, y, Math.cos(a) * r];
-    const base = kit.vertexCount;
-    // 内缘透明、外缘不透明的一圈带子，再加一圈矮矮的竖边。
-    for (const [pos, alpha] of [[p(a0, 0.72, 0.1), 0], [p(a1, 0.72, 0.1), 0], [p(a1, 1, 0.1), 0.85], [p(a0, 1, 0.1), 0.85], [p(a1, 1, 0.5), 0], [p(a0, 1, 0.5), 0]] as const) {
-      kit.positions.push(pos[0], pos[1], pos[2]);
-      kit.normals.push(0, 1, 0);
-      kit.colors.push(color[0], color[1], color[2], alpha);
-    }
-    kit.indices.push(base, base + 1, base + 2, base, base + 2, base + 3, base + 3, base + 2, base + 4, base + 3, base + 4, base + 5);
-  }
-  return kit;
-}
-
-function puffKit(): MeshKit {
-  const kit = new MeshKit();
-  kit.blob(0, 0, 0, 0.6, 0.5, 0.6, 6, 3, [0.5, 0.5, 0.55], [0.9, 0.9, 0.95]);
-  kit.blob(0.45, 0.2, 0.1, 0.35, 0.3, 0.35, 5, 3, [0.5, 0.5, 0.55], [0.85, 0.85, 0.9]);
-  kit.blob(-0.4, 0.1, -0.2, 0.3, 0.28, 0.3, 5, 3, [0.5, 0.5, 0.55], [0.85, 0.85, 0.9]);
-  // 半透明材质读顶点色里的透明度：烟团整体半透明。
-  for (let i = 3; i < kit.colors.length; i += 4) kit.colors[i] = 0.45;
-  return kit;
-}
-
-/** 刀光：朝 +Z 的一道月牙弧（张角约 150°），半径 1，离地一点；中间亮、两头和内缘淡出。 */
-function slashKit(): MeshKit {
-  const kit = new MeshKit();
-  const segments = 12;
-  const spread = (150 * Math.PI) / 180;
-  for (let i = 0; i < segments; i += 1) {
-    const t0 = i / segments, t1 = (i + 1) / segments;
-    const base = kit.vertexCount;
-    for (const t of [t0, t1]) {
-      const a = (t - 0.5) * spread;
-      const fade = Math.sin(t * Math.PI);
-      const inner = 1 - 0.42 * fade;
-      for (const [r, alpha] of [[inner, 0], [1, 0.95 * fade], [1.12, 0]] as const) {
-        kit.positions.push(Math.sin(a) * r, 0, Math.cos(a) * r);
-        kit.normals.push(0, 1, 0);
-        kit.colors.push(2, 2, 2, alpha);
-      }
-    }
-    kit.indices.push(base, base + 3, base + 4, base, base + 4, base + 1, base + 1, base + 4, base + 5, base + 1, base + 5, base + 2);
-  }
-  return kit;
-}
-
-/** 爆开：朝四周和斜上方飞出去的一圈碎片（放大 = 飞远）。 */
-function burstKit(): MeshKit {
-  const kit = new MeshKit();
-  const hot: Rgb = shade(hex('#fff6c8'), 5);
-  const warm: Rgb = shade(hex('#ffb04a'), 4);
-  for (let i = 0; i < 10; i += 1) {
-    const a = (i / 10) * Math.PI * 2;
-    const up = i % 2 === 0 ? 0.15 : 0.7;
-    const r = i % 2 === 0 ? 1 : 0.7;
-    kit.octa(Math.sin(a) * r, up, Math.cos(a) * r, 0.13, 0.13, 0.13, i % 2 === 0 ? hot : warm);
-  }
-  kit.octa(0, 0.3, 0, 0.22, 0.22, 0.22, hot);
-  return kit;
-}
-
-/** 光柱：一个六棱的光幕筒，半径 1、高 1（用缩放拉高），底部亮、往上淡出。 */
-function pillarKit(): MeshKit {
-  const kit = new MeshKit();
-  const sides = 6;
-  for (const [radius, strength] of [[1, 1], [0.55, 1.6]] as const) {
-    for (let i = 0; i < sides; i += 1) {
-      const a0 = (i / sides) * Math.PI * 2, a1 = ((i + 1) / sides) * Math.PI * 2;
-      const base = kit.vertexCount;
-      for (const [a, y, alpha] of [[a0, 0, 0.9], [a1, 0, 0.9], [a1, 1, 0], [a0, 1, 0]] as const) {
-        kit.positions.push(Math.sin(a) * radius, y, Math.cos(a) * radius);
-        kit.normals.push(Math.sin(a), 0, Math.cos(a));
-        kit.colors.push(strength, strength, strength, alpha);
-      }
-      kit.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    }
-  }
-  return kit;
+  return 1 + 0.22 * (lookLevel(Math.max(-1, weaponRarity)) + 1);
 }
 
 /** 特效可以跟着走的东西（角色这一帧的画面位置）。 */
@@ -158,8 +114,16 @@ interface FxSlot {
   yaw: number;
   /** 跟着谁走；null = 留在原地。 */
   follow: FxAnchor | null;
+  /** 延迟出现的那一刻，把位置定在谁身上（冲刺沿路的烟团）；定完就留在原地。 */
+  trail: FxAnchor | null;
+  /** 离地（或离跟随对象脚底）多高。 */
+  height: number;
   material: MaterialHandle;
+  /** 正用着第几种网格（同一种特效的不同配色）。 */
+  variant: number;
   active: boolean;
+  /** 实体现在是不是显示着（延迟出现的特效在等的时候是藏着的）。 */
+  visible: boolean;
 }
 
 export interface EmitOptions {
@@ -169,46 +133,56 @@ export interface EmitOptions {
   /** 换成这个材质（品质色）；不给就用这种特效的默认材质。 */
   readonly material?: MaterialHandle;
   readonly follow?: FxAnchor;
+  /** 晚这么多秒再出现。 */
+  readonly delay?: number;
+  /** 出现的那一刻落在谁的位置上（配合 delay）。 */
+  readonly trail?: FxAnchor;
+  /** 用第几种网格（只有怪物死亡的“噗”有多种：按档位配色）。 */
+  readonly variant?: number;
 }
 
 export class FxView {
-  private readonly pools: Record<FxKind, { slots: FxSlot[]; next: number; material: MaterialHandle }>;
+  private readonly pools: Record<FxKind, { slots: FxSlot[]; next: number; material: MaterialHandle; meshes: AssetHandle<'mesh'>[] }>;
   readonly meshEntityCount: number;
   /** 玩家角色的画面位置（由 royale.pack.ts 接上）：刀光的方向和跟随特效要用。 */
   private anchors: readonly FxAnchor[] = [];
   /** 每种特效累计放了多少次（给测试看）。 */
-  readonly emitted: Record<FxKind, number> = { spark: 0, slash: 0, burst: 0, ring: 0, puff: 0, pillar: 0, halo: 0 };
+  readonly emitted: Record<FxKind, number> = { spark: 0, slash: 0, burst: 0, ring: 0, puff: 0, pillar: 0, halo: 0, nova: 0, crit: 0, whiff: 0, heal: 0 };
 
-  constructor(private readonly world: World, assets: AssetRegistry, private readonly materials: RoyaleMaterials, private readonly field: HeightField) {
-    const build = (kind: FxKind, kit: MeshKit, material: MaterialHandle) => {
-      const mesh = assets.createOwned(kit.toMeshAsset()).unwrap();
+  constructor(private readonly world: World, private readonly assets: AssetRegistry, private readonly materials: RoyaleMaterials, private readonly field: HeightField) {
+    // kits[0] 是默认网格；多于一个时是同一种特效的不同配色（emit 的 variant 选）。网格一直留到 dispose。
+    const build = (kind: FxKind, kits: readonly MeshKit[], material: MaterialHandle) => {
+      const meshes = kits.map((kit) => assets.createOwned(kit.toMeshAsset()).unwrap());
       const slots: FxSlot[] = [];
       for (let i = 0; i < SPECS[kind].pool; i += 1) {
         slots.push({
           entity: world
             .spawn(
               { component: Transform, data: { pos: [0, -500, 0] } },
-              { component: MeshFilter, data: { assetHandle: mesh } },
+              { component: MeshFilter, data: { assetHandle: meshes[0]! } },
               { component: MeshRenderer, data: { materials: [material] } },
               { component: Visibility, data: { state: VisibilityStateValue.hidden } },
               { component: ShadowParticipation, data: { cast: false, receive: false } },
             )
             .unwrap(),
-          start: 0, x: 0, y: 0, z: 0, size: 1, yaw: 0, follow: null, material, active: false,
+          start: 0, x: 0, y: 0, z: 0, size: 1, yaw: 0, follow: null, trail: null, height: 0, material, variant: 0, active: false, visible: false,
         });
       }
-      assets.release(mesh).unwrap();
-      return { slots, next: 0, material };
+      return { slots, next: 0, material, meshes };
     };
-    const white: Rgb = [1, 1, 1];
     this.pools = {
-      spark: build('spark', sparkKit(), materials.glow),
-      slash: build('slash', slashKit(), materials.glowSoft),
-      burst: build('burst', burstKit(), materials.glow),
-      ring: build('ring', ringKit(shade(hex('#ffe08a'), 3)), materials.glowSoft),
-      puff: build('puff', puffKit(), materials.glowSoft),
-      pillar: build('pillar', pillarKit(), materials.lootBeam[0]!),
-      halo: build('halo', ringKit(shade(white, 1.6)), materials.lootBeam[0]!),
+      // 命中星、暴击星芒、吸血水滴：叠加发光（越叠越亮）。
+      spark: build('spark', [sparkKit()], materials.glowAdd),
+      slash: build('slash', [slashKit()], materials.glowSoft),
+      burst: build('burst', MONSTERS.map((_, tier) => burstKit(tier)), materials.glow),
+      ring: build('ring', [whirlKit()], materials.glowSoft),
+      puff: build('puff', [puffKit()], materials.glowSoft),
+      pillar: build('pillar', [pillarKit()], materials.lootBeam[0]!),
+      halo: build('halo', [haloKit(HALO_STRENGTH, 8, 0.13)], materials.lootBeam[0]!),
+      nova: build('nova', [haloKit(HALO_STRENGTH, 12, 0.07)], materials.lootBeam[0]!),
+      crit: build('crit', [critKit()], materials.glowAdd),
+      whiff: build('whiff', [whiffKit()], materials.glowSoft),
+      heal: build('heal', [healKit()], materials.glowAdd),
     };
     this.meshEntityCount = KINDS.reduce((sum, kind) => sum + SPECS[kind].pool, 0);
   }
@@ -224,22 +198,51 @@ export class FxView {
     const slot = pool.slots[pool.next]!;
     pool.next = (pool.next + 1) % pool.slots.length;
     this.emitted[kind] += 1;
-    slot.start = now;
     slot.x = x;
     slot.z = z;
+    slot.start = now + (options.delay ?? 0);
+    slot.height = height;
     slot.y = this.field.sample(x, z) + height;
     slot.size = options.size ?? 1;
     slot.yaw = options.yaw ?? 0;
     slot.follow = options.follow ?? null;
+    slot.trail = options.trail ?? null;
     const material = options.material ?? pool.material;
     if (material !== slot.material) {
       slot.material = material;
       this.world.set(slot.entity, MeshRenderer, { materials: [material] }).unwrap();
     }
-    if (!slot.active) {
-      slot.active = true;
-      this.world.set(slot.entity, Visibility, { state: VisibilityStateValue.inherited }).unwrap();
+    const variant = Math.min(pool.meshes.length - 1, Math.max(0, options.variant ?? 0));
+    if (variant !== slot.variant) {
+      slot.variant = variant;
+      this.world.set(slot.entity, MeshFilter, { assetHandle: pool.meshes[variant]! }).unwrap();
     }
+    slot.active = true;
+    // 延迟出现的先藏着，到点了再由 update 显示。
+    this.show(slot, slot.start <= now);
+  }
+
+  private show(slot: FxSlot, visible: boolean): void {
+    if (slot.visible === visible) return;
+    slot.visible = visible;
+    this.world.set(slot.entity, Visibility, { state: visible ? VisibilityStateValue.inherited : VisibilityStateValue.hidden }).unwrap();
+  }
+
+  /**
+   * “变强了”的一套：光柱 + 地面光环，跟着这个人走。grand = 跨大阶位：光柱更粗更高，多一圈光环，再加一圈大冲击环。
+   * rarity = 用哪一档的品质色材质。
+   */
+  private uplift(fighterId: number, rarity: number, size: number, grand: boolean, now: number, state?: MatchState): void {
+    const follow = this.anchors[fighterId];
+    const material = this.materials.lootBeam[rarity] ?? this.materials.lootBeam[0]!;
+    const x = follow?.x ?? state?.fighters[fighterId]?.x ?? 0;
+    const z = follow?.z ?? state?.fighters[fighterId]?.z ?? 0;
+    const options = follow === undefined ? { size, material } : { size, material, follow };
+    this.emit('pillar', x, z, 0.05, now, options);
+    this.emit('halo', x, z, 0.1, now, options);
+    if (!grand) return;
+    this.emit('halo', x, z, 0.1, now, { ...options, size: size * 1.3 });
+    this.emit('nova', x, z, 0.12, now, { material });
   }
 
   /** 把模拟事件翻译成特效。state 用来查出手的人拿着什么品质的武器。 */
@@ -247,47 +250,69 @@ export class FxView {
     switch (event.type) {
       case 'attack': {
         let size = 1;
+        // 命中星的水滴朝哪边甩：玩家出手时 = 从出手的人指向目标；怪物出手时每只怪错开一点。
+        let fling = event.attackerId * 2.4;
         if (event.attackerKind === 'fighter') {
-          // 玩家出手：刀光从出手的人指向目标，颜色和大小跟武器品质走。
-          const rarity = state?.fighters[event.attackerId]?.gear[0] ?? -1;
+          // 玩家出手：刀光从出手的人指向目标，颜色和大小跟武器品质走（烬冠档循环变色）。
+          const attacker = state?.fighters[event.attackerId];
+          const rarity = attacker === undefined ? -1 : gearRarity(attacker.gear, 0);
           size = slashSize(rarity);
           const from = this.anchors[event.attackerId];
+          if (from !== undefined) fling = Math.atan2(event.x - from.x, event.z - from.z);
           if (from !== undefined && !event.skill) {
-            const yaw = Math.atan2(event.x - from.x, event.z - from.z);
+            const aim = fling;
             const reach = Math.min(2.2, Math.hypot(event.x - from.x, event.z - from.z));
-            this.emit('slash', from.x + Math.sin(yaw) * reach * 0.35, from.z + Math.cos(yaw) * reach * 0.35, 1.15, now, {
-              size: size * 1.5,
+            // 连击多打的那一下斜着扫（和第一道交叉、高一点）；反击的那一下是红色的、大一圈；暴击的更大。
+            const yaw = aim + (event.combo ? 0.95 : 0);
+            const tint = event.counter ? COUNTER_SLASH_RARITY : rarity >= 0 ? colorRarity(rarity, now, event.attackerId) : -1;
+            this.emit('slash', from.x + Math.sin(aim) * reach * 0.35, from.z + Math.cos(aim) * reach * 0.35, event.combo ? 1.5 : 1.15, now, {
+              size: size * 1.15 * (event.crit ? 1.25 : 1) * (event.counter ? 1.15 : 1),
               yaw,
-              material: rarity >= 0 ? this.materials.lootBeam[rarity]! : this.materials.glowSoft,
+              material: tint >= 0 ? this.materials.lootBeam[tint]! : this.materials.glowSoft,
             });
           }
+          if (event.lifesteal > 0) {
+            const x = from?.x ?? attacker?.x ?? event.x, z = from?.z ?? attacker?.z ?? event.z;
+            this.emit('heal', x, z, 1.3, now, from === undefined ? {} : { follow: from });
+          }
         }
-        this.emit('spark', event.x, event.z, 1.1, now, { size: size * (event.skill ? 1.6 : 1) });
+        if (event.dodged) {
+          // 闪开了：没有命中星，被打的人身上闪两道月牙（每次歪的角度不一样）。
+          this.emit('whiff', event.x, event.z, 1.1, now, { yaw: Math.sin(now * 3) * 0.35 });
+          break;
+        }
+        // 命中星最大不超过 SPARK_MAX_SIZE 倍（技能 + 暴击 + 高品质武器叠起来也一样）：再大就把挨打的人整个盖住了。
+        this.emit('spark', event.x, event.z, 1.1, now, { size: Math.min(SPARK_MAX_SIZE, size * (event.skill ? 1.6 : 1) * (event.crit ? 1.35 : 1)), yaw: fling });
+        if (event.crit) this.emit('crit', event.x, event.z, 1.3, now, { size: Math.min(1.4, size), yaw: now * 5 });
+        if (event.stun) this.emit('spark', event.x, event.z, 2.3, now, { size: 1.5 });
         break;
       }
       case 'whirlwind':
-        this.emit('ring', event.x, event.z, 0, now);
+        this.emit('ring', event.x, event.z, 0, now, { yaw: event.fighterId * 0.9 });
         break;
-      case 'dash':
-        this.emit('puff', event.x, event.z, 0.4, now, { size: 0.7 });
+      case 'dash': {
+        // 起点一团大的，冲出去的路上再留两团小的（落在这个人当时所在的位置）。
+        this.emit('puff', event.x, event.z, 0.4, now, { size: 0.75 });
+        const runner = this.anchors[event.fighterId];
+        if (runner === undefined) break;
+        for (const [delay, size] of DASH_TRAIL) this.emit('puff', event.x, event.z, 0.4, now, { size, delay, trail: runner });
         break;
+      }
       case 'monster-death':
-        this.emit('burst', event.x, event.z, 0.5, now, { size: 0.75 + event.tier * 0.4, yaw: event.monsterId * 1.3 });
+        this.emit('burst', event.x, event.z, 0.5, now, { size: 0.75 + event.tier * 0.4, yaw: event.monsterId * 1.3, variant: event.tier - 1 });
         break;
       case 'fighter-death':
-        this.emit('puff', event.x, event.z, 0.9, now, { size: 1.6 });
+        this.emit('puff', event.x, event.z, 0.9, now, { size: 1.3 });
         break;
-      case 'loot-pickup': {
-        // 换上了更强的装备：光柱 + 地面光环，品质色，跟着这个人走。
-        if (!event.equipped || !(event.powerAfter > event.powerBefore)) break;
-        const follow = this.anchors[event.fighterId];
-        const material = this.materials.lootBeam[event.item.rarity] ?? this.materials.lootBeam[0]!;
-        const size = 1 + event.item.rarity * 0.22;
-        const x = follow?.x ?? state?.fighters[event.fighterId]?.x ?? 0;
-        const z = follow?.z ?? state?.fighters[event.fighterId]?.z ?? 0;
-        const options = follow === undefined ? { size, material } : { size, material, follow };
-        this.emit('pillar', x, z, 0.05, now, options);
-        this.emit('halo', x, z, 0.1, now, options);
+      case 'loot-replace':
+        // 替换上了更强的装备：光柱 + 带星的地面光环，品质色（烬冠档取这一刻轮到的颜色），跟着这个人走。战力没涨不放。
+        if (!(event.powerAfter > event.powerBefore)) break;
+        this.uplift(event.fighterId, colorRarity(event.item.rarity, now, event.fighterId), 1 + lookLevel(event.item.rarity) * 0.22, false, now, state);
+        break;
+      case 'realm-up': {
+        // 升阶位：小阶段是一根普通的光柱；跨大阶位（扈从 → 骑士 → 领主）是一整套大的。颜色 = 新阶位所属大阶位的代表色。
+        const major = REALMS[event.level]?.major ?? 0;
+        this.uplift(event.fighterId, REALM_FX_RARITY[major] ?? 0, event.major ? MAJOR_UPLIFT_SIZE : 1, event.major, now, state);
         break;
       }
       default:
@@ -298,45 +323,105 @@ export class FxView {
   update(now: number): void {
     for (const kind of KINDS) {
       const spec = SPECS[kind];
+      const facing = FACING[kind];
       for (const slot of this.pools[kind].slots) {
         if (!slot.active) continue;
         const t = (now - slot.start) / spec.life;
-        if (t >= 1 || t < 0) {
+        // 播完了；或者时间倒退了很多（换了一局）：收起来。
+        if (t >= 1 || now < slot.start - 2) {
           slot.active = false;
-          this.world.set(slot.entity, Visibility, { state: VisibilityStateValue.hidden }).unwrap();
+          this.show(slot, false);
           continue;
         }
+        // 延迟出现的还没到点。
+        if (t < 0) continue;
+        if (!slot.visible) {
+          const trail = slot.trail;
+          if (trail !== null) {
+            slot.x = trail.x;
+            slot.z = trail.z;
+            slot.y = trail.y + slot.height;
+            slot.trail = null;
+          }
+          this.show(slot, true);
+        }
         const ease = 1 - (1 - t) * (1 - t);
-        const s = (spec.scaleFrom + (spec.scaleTo - spec.scaleFrom) * ease) * slot.size;
-        let sx = s, sy = s, sz = s;
+        // 最后 30% 的时间缩没（不能改透明度，用“缩回去”代替淡出）。
+        const fade = t <= 0.7 ? 1 : 1 - ((t - 0.7) / 0.3) ** 2;
+        const spread = (spec.scaleFrom + (spec.scaleTo - spec.scaleFrom) * ease) * slot.size;
+        const pop = spec.scaleTo * popOut(t, 0.22) * slot.size;
+        let sx = pop, sy = pop, sz = pop;
         let yaw = slot.yaw;
-        if (kind === 'spark') {
-          // 火花最后缩回去，边放边转。
-          sx = sy = sz = s * (1 - t * t);
-          yaw = now * 9;
-        } else if (kind === 'ring' || kind === 'halo') {
-          sy = 1;
-        } else if (kind === 'slash') {
-          // 刀光：放大的同时往前扫，最后压扁消失。
-          sy = 1;
-          sx = s * (1 - t * t * 0.6);
-        } else if (kind === 'burst') {
-          sx = sy = sz = s * (1 - t * t * 0.7);
-        } else if (kind === 'pillar') {
-          // 光柱：先猛地升起，再变细消失。
-          const grow = Math.min(1, t / 0.25);
-          const thin = 1 - Math.max(0, (t - 0.45) / 0.55);
-          sx = sz = (0.9 + 0.5 * (1 - grow)) * thin * slot.size;
-          sy = (1.5 + 7.5 * (1 - (1 - grow) * (1 - grow))) * slot.size;
+        let lift = spec.rise * ease;
+        switch (kind) {
+          case 'spark':
+            // 命中星：弹出来，同时轻轻转一点。
+            yaw = slot.yaw + t * 0.5;
+            break;
+          case 'crit':
+            // 暴击星芒：弹得更过头，边放边转。
+            sx = sy = sz = spec.scaleTo * popOut(t, 0.35) * slot.size;
+            yaw = slot.yaw + t * 1.6;
+            break;
+          case 'burst':
+            // 噗：烟球弹开，同时压扁一点（落地感），最后缩没。
+            sy = pop * (1 - 0.18 * ease);
+            break;
+          case 'heal':
+            break;
+          case 'whiff':
+            // 月牙往两边拉开，最后缩没（mesh 的 X = 屏幕左右，Z = 屏幕上下）。
+            sx = spread * fade;
+            sz = slot.size * (0.6 + 0.4 * popIn(t, 0.2)) * fade;
+            sy = 1;
+            break;
+          case 'puff':
+            // 烟团：鼓起来往上飘，变宽的同时变矮一点，最后缩没。
+            sx = sz = spread * fade;
+            sy = spread * fade * (1 - 0.15 * ease);
+            break;
+          case 'ring':
+            // 钢刃回旋：边转边扩散到技能的实际半径。
+            sx = sz = spread;
+            sy = 1;
+            yaw = slot.yaw - t * 5;
+            break;
+          case 'halo':
+          case 'nova':
+            sx = sz = spread;
+            sy = 1;
+            yaw = slot.yaw + t * 0.8;
+            break;
+          case 'slash':
+            // 刀光：从一侧挥到另一侧（转过约 50°），同时放大；最后变薄缩没。
+            sx = spread * fade;
+            sz = spread * (1 - t * t * 0.45) * fade;
+            sy = 1;
+            yaw = slot.yaw + (ease - 0.55) * 0.9;
+            break;
+          case 'pillar': {
+            // 光柱：先猛地升起（冲过头再落回），再变细消失。
+            const grow = Math.min(1, t / 0.25);
+            const settle = Math.min(1, Math.max(0, (t - 0.25) / 0.15));
+            const height = grow < 1 ? 1.12 * (1 - (1 - grow) * (1 - grow)) : 1 + 0.12 * (1 - settle);
+            const thin = 1 - Math.max(0, (t - 0.45) / 0.55);
+            // 半径比人宽一点（光条围在人外面，不穿过身体）；高度到头顶上方一米左右，不再是顶到屏幕外的一根柱子。
+            sx = sz = (0.62 + 0.25 * (1 - grow)) * (0.6 + 0.4 * thin) * slot.size;
+            sy = (0.6 + 2.2 * height) * thin * slot.size;
+            lift = 0;
+            break;
+          }
         }
         const follow = slot.follow;
         const x = follow === null ? slot.x : follow.x;
         const z = follow === null ? slot.z : follow.z;
-        const y = follow === null ? slot.y : follow.y + 0.1;
+        const y = follow === null ? slot.y : follow.y + Math.max(0.1, slot.height);
+        const hs = Math.sin(yaw / 2), hc = Math.cos(yaw / 2);
         this.world
           .set(slot.entity, Transform, {
-            pos: [x, y + spec.rise * ease, z],
-            quat: [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)],
+            pos: [x, y + lift, z],
+            // 朝镜头立起来的：先在自己的平面里转 yaw，再整体仰起来；其余的只绕竖轴转。
+            quat: facing ? [FACE_SIN * hc, FACE_COS * hs, FACE_SIN * hs, FACE_COS * hc] : [0, hs, 0, hc],
             scale: [Math.max(0.001, sx), Math.max(0.001, sy), Math.max(0.001, sz)],
           })
           .unwrap();
@@ -349,16 +434,18 @@ export class FxView {
     for (const kind of KINDS) {
       for (const slot of this.pools[kind].slots) {
         slot.follow = null;
-        if (!slot.active) continue;
+        slot.trail = null;
         slot.active = false;
-        this.world.set(slot.entity, Visibility, { state: VisibilityStateValue.hidden }).unwrap();
+        this.show(slot, false);
       }
     }
   }
 
   dispose(): void {
     for (const kind of KINDS) {
-      for (const slot of this.pools[kind].slots.splice(0)) this.world.despawn(slot.entity).unwrap();
+      const pool = this.pools[kind];
+      for (const slot of pool.slots.splice(0)) this.world.despawn(slot.entity).unwrap();
+      for (const mesh of pool.meshes.splice(0)) this.assets.release(mesh).unwrap();
     }
   }
 }

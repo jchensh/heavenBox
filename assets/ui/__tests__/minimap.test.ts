@@ -55,7 +55,7 @@ describe('小地图坐标换算', () => {
 });
 
 describe('小地图绘制', () => {
-  it('画出安全区（白实线）、下一圈（虚线）、毒圈挖洞、红点、品质色掉落、首领菱形和自己的箭头', () => {
+  it('画出安全区（白实线）、下一圈（虚线）、凋零风暴挖洞、红点、品质色掉落、首领菱形和自己的箭头', () => {
     const { ctx, calls } = createFakeContext();
     const geo = createGeo(208, 300, 0, 4);
     const state = makeState({
@@ -72,7 +72,7 @@ describe('小地图绘制', () => {
     const fills = calls.filter((c) => c.name === 'set:fillStyle').map((c) => c.args[0]);
     expect(fills.filter((f) => f === '#ff3b3b')).toHaveLength(2);
     expect(fills).toContain('#b455ff');
-    expect(fills).toContain('#ff4fc8');
+    expect(fills).toContain('#ff8a2a');
     expect(fills.at(-1)).toBe('#4de1ff');
     // 安全区半径 240 米 → 80 像素
     expect(calls.some((c) => c.name === 'arc' && Math.abs((c.args[2] as number) - 80) < 1e-6)).toBe(true);

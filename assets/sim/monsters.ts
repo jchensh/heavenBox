@@ -15,7 +15,7 @@ import {
   MONSTER_TIERS,
   TICKS_PER_SECOND,
 } from './config.ts';
-import { hurtFighter, rollDamage } from './damage.ts';
+import { monsterHitsFighter } from './strike.ts';
 import { clampToMap, resolveObstacles } from './movement.ts';
 import { nextFloat, nextRange } from './rng.ts';
 import type { MatchState, Monster } from './types.ts';
@@ -151,6 +151,8 @@ export function spawnMonsters(state: MatchState): void {
           attackCdTicks: 0,
           lastAttackTick: -1,
           deathTick: -1,
+          stunTicks: 0,
+          stunImmuneTicks: 0,
         });
       }
     }
@@ -232,7 +234,7 @@ export function stepMonsterRespawn(state: MatchState): void {
     if (!wiped || tick - lastDeath < respawnSeconds * TICKS_PER_SECOND) continue;
     cx /= end - start;
     cz /= end - start;
-    // 窝已经在（或马上要在）毒圈外了：不再重生。
+    // 窝已经在（或马上要在）凋零风暴外了：不再重生。
     const dcx = cx - c.cx;
     const dcz = cz - c.cz;
     if (dcx * dcx + dcz * dcz > safeR * safeR) continue;
@@ -261,6 +263,8 @@ export function stepMonsterRespawn(state: MatchState): void {
       m.attackCdTicks = 0;
       m.lastAttackTick = -1;
       m.deathTick = -1;
+      m.stunTicks = 0;
+      m.stunImmuneTicks = 0;
     }
   }
 }
@@ -278,6 +282,8 @@ export function stepMonsters(state: MatchState): void {
     if (!m.alive) continue;
     if (m.attackCdTicks > 0) m.attackCdTicks--;
     m.moveSpeed = 0;
+    // 被打晕了：不移动、不攻击（冷却照常倒数；眩晕步数在 match.ts 的冷却倒数里减）。
+    if (m.stunTicks > 0) continue;
 
     if (m.returning) {
       // 回家：走直线、无视障碍（保证一定回得去），路上快速回血，到家回满。
@@ -356,12 +362,7 @@ export function stepMonsters(state: MatchState): void {
       const cfg = MONSTER_TIERS[m.tier - 1]!;
       m.attackCdTicks = Math.round(cfg.attackIntervalSeconds * TICKS_PER_SECOND);
       m.lastAttackTick = tick;
-      const dmg = rollDamage(state, m.atk, target.stats.def);
-      state.events.push({
-        type: 'attack', attackerKind: 'monster', attackerId: m.id,
-        targetKind: 'fighter', targetId: target.id, damage: dmg, x: target.x, z: target.z, skill: false,
-      });
-      hurtFighter(state, target, dmg, 'monster', m.id);
+      monsterHitsFighter(state, m, target);
       if (state.phase !== 'running') return;
     }
   }

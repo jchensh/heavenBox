@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { LOOT_KEYS } from '../../sim/config.ts';
 import {
-  createLatch, createMoveGoal, GOAL_STALL_TICKS, GOAL_STOP_RADIUS, goalMove, latchKeys, type MoveGoal, screenMove, setMoveGoal, takeFighterInput,
+  createLatch, createMoveGoal, GOAL_STALL_TICKS, GOAL_STOP_RADIUS, goalMove, KEYS, latchKeys, type MoveGoal, screenMove, setMoveGoal, takeFighterInput,
 } from '../player-input.ts';
 import { CAMERA_FOV, createCameraRig, stepCamera } from '../royale-camera.ts';
 import { createProjector } from '../screen-projection.ts';
@@ -61,7 +62,7 @@ describe('W/A/S/D：相对屏幕的固定方向', () => {
     // 之后又过了一个没有新按键的画面帧，技能键仍然留在 latch 里。
     latchKeys(keyboard, latch);
     const first = takeFighterInput(keyboard, latch);
-    expect(first).toEqual({ moveX: 0, moveZ: 1, dash: true, whirlwind: true });
+    expect(first).toEqual({ moveX: 0, moveZ: 1, dash: true, whirlwind: true, interact: false, lootChoice: 'none' });
     const second = takeFighterInput(keyboard, latch);
     expect(second.dash).toBe(false);
     expect(second.whirlwind).toBe(false);
@@ -69,7 +70,73 @@ describe('W/A/S/D：相对屏幕的固定方向', () => {
   });
 
   it('没有键盘（无界面）时输入为零', () => {
-    expect(takeFighterInput(undefined, createLatch())).toEqual({ moveX: 0, moveZ: 0, dash: false, whirlwind: false });
+    expect(takeFighterInput(undefined, createLatch())).toEqual({ moveX: 0, moveZ: 0, dash: false, whirlwind: false, interact: false, lootChoice: 'none' });
+  });
+});
+
+describe('搜刮按键：F 拾取，1 替换，2 分解', () => {
+  it('键位取自 config 的 LOOT_KEYS', () => {
+    expect(KEYS.interact).toBe(LOOT_KEYS.interact.code);
+    expect(KEYS.replace).toBe(LOOT_KEYS.replace.code);
+    expect(KEYS.dismantle).toBe(LOOT_KEYS.dismantle.code);
+    expect([KEYS.interact, KEYS.replace, KEYS.dismantle]).toEqual(['KeyF', 'Digit1', 'Digit2']);
+    // 不和别的键冲突（R 仍然是再来一局）。
+    expect(new Set(Object.values(KEYS)).size).toBe(Object.values(KEYS).length);
+  });
+
+  it('按一下只生效一个模拟步；隔了几个画面帧才到模拟步也不会丢', () => {
+    const keyboard = new FakeKeyboard();
+    const latch = createLatch();
+    keyboard.pressed.add('KeyF');
+    latchKeys(keyboard, latch);
+    keyboard.pressed.clear();
+    latchKeys(keyboard, latch);
+    latchKeys(keyboard, latch);
+    expect(takeFighterInput(keyboard, latch)).toMatchObject({ interact: true, lootChoice: 'none' });
+    expect(takeFighterInput(keyboard, latch)).toMatchObject({ interact: false, lootChoice: 'none' });
+    keyboard.pressed.add('Digit1');
+    latchKeys(keyboard, latch);
+    keyboard.pressed.clear();
+    expect(takeFighterInput(keyboard, latch)).toMatchObject({ interact: false, lootChoice: 'replace' });
+    expect(takeFighterInput(keyboard, latch).lootChoice).toBe('none');
+    keyboard.pressed.add('Digit2');
+    latchKeys(keyboard, latch);
+    keyboard.pressed.clear();
+    expect(takeFighterInput(keyboard, latch).lootChoice).toBe('dismantle');
+    // 按住不放不会连发（justPressed 只在按下那一帧为真）。
+    keyboard.down.add('Digit2');
+    latchKeys(keyboard, latch);
+    expect(takeFighterInput(keyboard, latch).lootChoice).toBe('none');
+  });
+
+  it('两个模拟步之间先按 1 再按 2：以后按的为准', () => {
+    const keyboard = new FakeKeyboard();
+    const latch = createLatch();
+    keyboard.pressed.add('Digit1');
+    latchKeys(keyboard, latch);
+    keyboard.pressed.clear();
+    keyboard.pressed.add('Digit2');
+    latchKeys(keyboard, latch);
+    expect(takeFighterInput(keyboard, latch).lootChoice).toBe('dismantle');
+  });
+
+  it('按 F 会取消“朝指针走”的目的地（不然人接着走，把刚开的窗口关掉）；移动键照常给出方向', () => {
+    const goal = goalAt(10, 0);
+    const latch = createLatch();
+    latch.interact = true;
+    const input = takeFighterInput(new FakeKeyboard(), latch, goal, 0, 0);
+    expect(input).toMatchObject({ moveX: 0, moveZ: 0, interact: true });
+    expect(goal.active).toBe(false);
+    // 按着 W 的同时按 F：方向照给（模拟层自己决定这一步不走、窗口先不“上膛”）。
+    const held = createLatch();
+    held.interact = true;
+    expect(takeFighterInput(keys('KeyW'), held)).toMatchObject({ moveX: 0, moveZ: 1, interact: true });
+    // 1 / 2 不影响目的地（走路时按到数字键不会停下）。
+    const walking = goalAt(10, 0);
+    const choice = createLatch();
+    choice.lootChoice = 'replace';
+    expect(takeFighterInput(new FakeKeyboard(), choice, walking, 0, 0).moveX).toBeCloseTo(1);
+    expect(walking.active).toBe(true);
   });
 });
 

@@ -1,113 +1,392 @@
 /**
- * 地图中心的地标（每局都一样，只建一次）：让玩家在很远的地方就看得见“Boss 在那儿”。
- * - 内圈石地上的发光裂缝（贴着地面的细带子，不受光）；
- * - Boss 石台边缘的两圈符文环；
- * - 石台上空缓缓转动的浮环、几块浮石，和一根冲天的光柱。
- * 这些都没有碰撞（规则层不知道它们），所以全部放在脚下或头顶，不挡路。
+ * 地图中心的地标「龙眠王座」（每局都一样，只建一次）。原创设计：一座被龙焰烧黑的露天王庭，烬冠古龙睡在正中。
+ * **占位模型**：正式的王座套件由美术团队提供（docs/asset-list.md），到时换掉 buildThrone / buildDais 这两个入口。
+ * 这里的东西都没有碰撞（规则层不知道它们），所以分两类摆：
+ *  - 首领场地以内（半径 30 米）只有贴地的东西，不挡路、不挡视线：
+ *    · 王庭的地面（buildDais）：一圈圈错缝的焦黑石板（缺了几块，露出底下的黑土），越靠中心烧得越黑；
+ *      一道断断续续的旧青铜嵌线、四条磨得发白的甬道、一圈风化石灰岩的矮台沿，正中是一枚发黑的青铜“烬冠”八角徽；
+ *    · 发光的贴地图案（buildGroundGlow）：从龙身下向外爬的橙色余烬裂纹，和两圈青蓝色的符文线、四个符文徽。
+ *  - 场地以外（buildThrone，受光、投影子）：
+ *    · 正北（画面上方）是破碎的石王座：三级台基、座、高靠背，靠背顶上是三根冠齿（断了一根）；两侧各一根方尖石柱，脚下两堆旧金宝藏；
+ *    · 围着场地一圈六座巨型断拱：靠近王座的两座还架着拱，越往南塌得越厉害（南边的只剩矮墩——镜头从南往北看，南边的东西高了会挡住场地）；
+ *    · 四个斜角上各一座玄武岩的符文方尖碑（南边两座是断的），碑身的符文带和王座靠背上的余烬宝石发光（buildThroneGlow）。
+ *  - 正中一道很淡的橙色热气柱（半透明，下亮上淡）。
+ * 已知的占位期缺点：场地外这些石头没有碰撞，人能穿过去；王座靠背后面约 5 米的一条地面会被它挡住。
+ * 颜色全部来自 palette.ts；受光的部分用 ground / scenery 材质 × 顶点色，发光的部分用 glow / glowSoft。
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import type { EntityHandle, World } from '@forgeax/engine/ecs';
 import { MeshFilter, MeshRenderer, ShadowParticipation } from '@forgeax/engine/render';
 import { Transform } from '@forgeax/engine/scene';
 import { MAP_RADIUS } from '../sim/config.ts';
-import { GLOW, type MaterialHandle, type RoyaleMaterials } from './materials.ts';
-import { hex, MeshKit, shade, type Rgb, type Vec3 } from './mesh-kit.ts';
+import type { MaterialHandle, RoyaleMaterials } from './materials.ts';
+import { hex, MeshKit, mix, shade, type Rgb, type Vec3 } from './mesh-kit.ts';
+import { GROUND, PROPS } from './palette.ts';
 import { hash2, RING_ARENA, RING_INNER, type HeightField } from './terrain-mesh.ts';
 
-const CRACK: Rgb = shade(hex('#35d6ff'), GLOW * 0.8);
-const RUNE: Rgb = shade(hex('#ffb040'), GLOW);
-const FLOAT_ROCK = hex('#6d6878');
-const HALO_HEIGHT = 34;
+/** 王庭的半径（米）= 规则层的首领场地半径。 */
+const ARENA = RING_ARENA * MAP_RADIUS;
+/** 发光体的亮度倍数（泛光阈值 1.1）：裂纹和符文只要“亮一点、带一圈淡淡的光晕”，不能亮到发白丢掉颜色。 */
+const EMBER: Rgb = shade(hex(GROUND[3].accent), 0.8);
+const RUNE: Rgb = shade(hex(PROPS.crystal[1]), 0.9);
+const HEAT: Rgb = shade(hex(GROUND[3].accent), 1.2);
+/** 裂纹里平时的颜色：深余烬红（不泛光）；裂纹两边烧焦的黑缝；刻进石板的符文槽（冷的深灰）和槽底那一线淡青光。 */
+const EMBER_DEEP: Rgb = mix(hex('#3a0f08'), hex(GROUND[3].accent), 0.3);
+const CRACK_CHAR: Rgb = shade(hex(GROUND[3].dark), 0.22);
+const GROOVE: Rgb = shade(hex(PROPS.rock[0]), 0.3);
+const RUNE_FAINT: Rgb = mix(GROOVE, hex(PROPS.crystal[1]), 0.5);
 
-/** 贴地的带子：沿折线每段一个四边形，抬高一点避免和地面抢深度。 */
-function ribbon(kit: MeshKit, field: HeightField, points: readonly (readonly [number, number])[], width: number, color: Rgb): void {
+const FLOOR = { base: hex(GROUND[3].base), light: hex(GROUND[3].light), dark: hex(GROUND[3].dark) };
+const GROUT = shade(hex(GROUND[3].dark), 0.6);
+/** 龙焰烧过的焦黑。 */
+const CHAR = shade(hex(GROUND[3].dark), 0.45);
+const BRONZE = PROPS.gold.map((c) => hex(c));
+const LIME = PROPS.marble.map((c) => hex(c));
+const BASALT = PROPS.rock.map((c) => shade(hex(c), 0.7));
+
+/**
+ * 贴地图案的三层高度（米）：石板缝的底色 < 石板 < 镶嵌（青铜线、甬道、圆徽，内部再按 0.006 一层叠三层）。
+ * 整块图案最高 0.06 米：必须低于脚下软阴影圆片的高度（blob-shadow.ts 的 BLOB_SHADOW_LIFT = 0.07），否则会把影子盖住。
+ */
+export const DAIS_GROUT_Y = 0.012;
+export const DAIS_TILE_Y = 0.024;
+export const DAIS_INLAY_Y = 0.036;
+/** 王庭地面图案（含台沿）的最高点（米）。 */
+export const DAIS_TOP = 0.06;
+/** 发光的贴地线条抬高这么多，避免和地面抢深度。 */
+const GLOW_LIFT = 0.14;
+/** 场地外的立体构件离圆心最近也有这么远（米）：都在首领的活动范围之外。 */
+export const THRONE_CLEARANCE = ARENA + 0.5;
+/** 王座（正北）最高点的上限（米）。它在场地北边，只会挡住更北的一小条地面。 */
+export const THRONE_MAX_HEIGHT = 10;
+
+/** 一段贴地的圆环（法线朝上）：半径 r0～r1、角度 a0～a1，切成 steps 段。 */
+function arcBand(kit: MeshKit, r0: number, r1: number, a0: number, a1: number, y: number, color: Rgb, steps: number): void {
+  for (let s = 0; s < steps; s += 1) {
+    const u0 = a0 + ((a1 - a0) * s) / steps, u1 = a0 + ((a1 - a0) * (s + 1)) / steps;
+    const p = (r: number, u: number): Vec3 => [Math.sin(u) * r, y, Math.cos(u) * r];
+    if (r0 <= 1e-6) kit.tri(p(0, u0), p(r1, u0), p(r1, u1), color, [0, 1, 0]);
+    else kit.quad(p(r0, u0), p(r1, u0), p(r1, u1), p(r0, u1), color, [0, 1, 0]);
+  }
+}
+
+/** 一圈错缝的石板：每块四周各缩进一点，露出下面的缝；越靠中心烧得越黑；偶尔缺一块。 */
+function tileRing(kit: MeshKit, index: number, r0: number, r1: number): void {
+  const mid = (r0 + r1) / 2, gap = 0.08;
+  const count = Math.max(8, Math.round((Math.PI * 2 * mid) / 3.2));
+  const span = (Math.PI * 2) / count;
+  // 离中心 6 米以内全黑，16 米以外不受影响。
+  const burn = Math.min(1, Math.max(0, (16 - mid) / 10));
+  for (let t = 0; t < count; t += 1) {
+    const a0 = (t + (index % 2) * 0.5) * span;
+    const k = hash2(index * 17 + 5, t * 3 + 1);
+    if (hash2(index * 29 + 3, t * 7 + 11) > 0.93) continue;
+    const stone = k < 0.22 ? FLOOR.light : k > 0.86 ? mix(FLOOR.base, FLOOR.dark, 0.6) : mix(FLOOR.base, FLOOR.light, (k - 0.22) * 0.4);
+    arcBand(kit, r0 + gap, r1 - gap, a0 + gap / mid, a0 + span - gap / mid, DAIS_TILE_Y, mix(stone, CHAR, burn * 0.8), 2);
+  }
+}
+
+/** 贴地的长方形（u 沿 angle 方向往外，v 横向）。 */
+function radialRect(kit: MeshKit, angle: number, u0: number, u1: number, v0: number, v1: number, y: number, color: Rgb): void {
+  const sin = Math.sin(angle), cos = Math.cos(angle);
+  const p = (u: number, v: number): Vec3 => [sin * u + cos * v, y, cos * u - sin * v];
+  kit.quad(p(u0, v0), p(u1, v0), p(u1, v1), p(u0, v1), color, [0, 1, 0]);
+}
+
+/** 贴地的星形：points 个尖，外半径 outer、内半径 inner，中心在 (cx, cz)。相邻的两瓣用两种颜色。 */
+function star(kit: MeshKit, cx: number, cz: number, y: number, points: number, outer: number, inner: number, a: Rgb, b: Rgb, turn = 0): void {
+  for (let i = 0; i < points; i += 1) {
+    const u = turn + (i / points) * Math.PI * 2, half = Math.PI / points;
+    const tip: Vec3 = [cx + Math.sin(u) * outer, y, cz + Math.cos(u) * outer];
+    const left: Vec3 = [cx + Math.sin(u - half) * inner, y, cz + Math.cos(u - half) * inner];
+    const right: Vec3 = [cx + Math.sin(u + half) * inner, y, cz + Math.cos(u + half) * inner];
+    kit.tri([cx, y, cz], left, tip, a, [0, 1, 0]);
+    kit.tri([cx, y, cz], tip, right, b, [0, 1, 0]);
+  }
+}
+
+/** 王庭的地面（受光，接收影子）。场地范围内地形是平的（高度 0），所以整块图案是一张平面。 */
+/** 王庭的地面（受光，接收影子）。场地范围内地形是平的（高度 0），所以整块图案是一张平面。 */
+export function buildDais(): MeshKit {
+  const kit = new MeshKit();
+  const full = Math.PI * 2;
+  // 最底下一整片石板缝的颜色。
+  arcBand(kit, 0, ARENA - 0.4, 0, full, DAIS_GROUT_Y, GROUT, 64);
+  // 石板：里面 4 圈、外面 6 圈，中间隔一道青铜嵌线。
+  const innerEdge = 4.5, inlay = 13.3, outerStart = 13.7, outerEdge = ARENA - 2.5;
+  for (let k = 0; k < 4; k += 1) tileRing(kit, k, innerEdge + ((inlay - innerEdge) * k) / 4, innerEdge + ((inlay - innerEdge) * (k + 1)) / 4);
+  for (let k = 0; k < 6; k += 1) tileRing(kit, k + 4, outerStart + ((outerEdge - outerStart) * k) / 6, outerStart + ((outerEdge - outerStart) * (k + 1)) / 6);
+  // 青铜嵌线：发黑、断断续续（十二段里缺三段）。
+  for (let i = 0; i < 12; i += 1) {
+    if (i % 4 === 2) continue;
+    arcBand(kit, inlay, outerStart, (i / 12) * full + 0.02, ((i + 1) / 12) * full - 0.02, DAIS_INLAY_Y, mix(BRONZE[0]!, CHAR, 0.35), 6);
+  }
+  // 外沿：一圈磨旧的石灰岩镶边，夹一道暗青铜线。
+  arcBand(kit, outerEdge, outerEdge + 0.3, 0, full, DAIS_INLAY_Y, BRONZE[0]!, 96);
+  arcBand(kit, outerEdge + 0.3, outerEdge + 1.9, 0, full, DAIS_INLAY_Y, mix(LIME[0]!, FLOOR.base, 0.45), 96);
+  // 台沿：一圈矮矮的圆边石（高 6 厘米，只是看着有一点厚度，不挡路，也不盖住脚下的软阴影）。
+  kit.lathe(0, 0, 0, [[ARENA - 0.62, 0], [ARENA - 0.5, DAIS_TOP * 0.85], [ARENA, DAIS_TOP], [ARENA + 0.5, DAIS_TOP * 0.7], [ARENA + 0.7, -0.12]], LIME[0]!, LIME[1]!, 72);
+  // 四个正方向的甬道：被走得发白的石板，一道道横缝。
+  const lane = mix(LIME[0]!, FLOOR.light, 0.5);
+  for (let d = 0; d < 4; d += 1) {
+    const angle = (d / 4) * full;
+    const u0 = outerStart + 0.5, u1 = outerEdge - 0.2, half = 2.2;
+    radialRect(kit, angle, u0, u1, -half, half, DAIS_INLAY_Y, GROUT);
+    for (let u = u0 + 0.12; u < u1 - 0.5; u += 1.5) {
+      const k = hash2(d * 13 + 1, Math.round(u * 10));
+      radialRect(kit, angle, u, Math.min(u1 - 0.12, u + 1.38), -half + 0.12, half - 0.12, DAIS_INLAY_Y + 0.006, mix(lane, FLOOR.base, k * 0.5));
+    }
+  }
+  // 正中：一片烧焦的圆，上面一枚发黑的青铜“烬冠”八角徽。
+  arcBand(kit, 0, innerEdge, 0, full, DAIS_INLAY_Y, mix(BRONZE[0]!, CHAR, 0.5), 40);
+  arcBand(kit, 0, innerEdge - 0.35, 0, full, DAIS_INLAY_Y + 0.006, CHAR, 40);
+  star(kit, 0, 0, DAIS_INLAY_Y + 0.012, 8, 3.7, 1.7, mix(BRONZE[1]!, CHAR, 0.45), mix(BRONZE[0]!, CHAR, 0.45));
+  arcBand(kit, 0, 0.9, 0, full, DAIS_INLAY_Y + 0.018, CHAR, 16);
+  return kit;
+}
+
+/**
+ * 贴地的一条带子：沿折线走，每个点有自己的半宽和颜色（顶点色在段内渐变），拐点处用两边走向的平均做斜接，没有缝也没有圆点。
+ * 第 5 轮返修：以前是“等宽的亮线 + 每个拐点一个圆点”，看着像一张网络拓扑图盖在石板上。
+ */
+function band(kit: MeshKit, field: HeightField, points: readonly (readonly [number, number])[], halfAt: (i: number) => number, colorAt: (i: number) => Rgb, lift: number): void {
+  const n = points.length;
+  if (n < 2) return;
+  const first = kit.vertexCount;
+  for (let i = 0; i < n; i += 1) {
+    const [x, z] = points[i]!;
+    const [px, pz] = points[Math.max(0, i - 1)]!, [qx, qz] = points[Math.min(n - 1, i + 1)]!;
+    const len = Math.hypot(qx - px, qz - pz) || 1;
+    const h = halfAt(i), nx = (-(qz - pz) / len) * h, nz = ((qx - px) / len) * h;
+    const c = colorAt(i);
+    kit.vert([x - nx, field.sample(x - nx, z - nz) + lift, z - nz], [0, 1, 0], c);
+    kit.vert([x + nx, field.sample(x + nx, z + nz) + lift, z + nz], [0, 1, 0], c);
+  }
+  for (let i = 0; i + 1 < n; i += 1) {
+    const k = first + i * 2;
+    // glow 材质是双面的，所以不用管折线往哪边拐（绕向不影响能不能看见）。
+    kit.indices.push(k, k + 2, k + 3, k, k + 3, k + 1);
+  }
+}
+
+/** 把折线每段再切成几小段，并横向抖一点：裂纹是毛糙的，不是尺子画的直线。两端不动。 */
+function jagged(points: readonly (readonly [number, number])[], seed: number, pieces: number, wobble: number): [number, number][] {
+  const out: [number, number][] = [];
   for (let i = 0; i + 1 < points.length; i += 1) {
     const [x0, z0] = points[i]!, [x1, z1] = points[i + 1]!;
     const len = Math.hypot(x1 - x0, z1 - z0) || 1;
-    const nx = (-(z1 - z0) / len) * width * 0.5, nz = ((x1 - x0) / len) * width * 0.5;
-    const p = (x: number, z: number): Vec3 => [x, field.sample(x, z) + 0.14, z];
-    kit.quad(p(x0 - nx, z0 - nz), p(x1 - nx, z1 - nz), p(x1 + nx, z1 + nz), p(x0 + nx, z0 + nz), color, [0, 1, 0]);
+    const nx = -(z1 - z0) / len, nz = (x1 - x0) / len;
+    for (let p = 0; p < pieces; p += 1) {
+      const t = p / pieces;
+      const j = p === 0 ? 0 : (hash2(seed * 31 + i * 7 + p, 3) - 0.5) * 2 * wobble;
+      out.push([x0 + (x1 - x0) * t + nx * j, z0 + (z1 - z0) * t + nz * j]);
+    }
   }
+  const last = points[points.length - 1]!;
+  out.push([last[0], last[1]]);
+  return out;
 }
 
-function buildGroundGlow(field: HeightField): MeshKit {
+/**
+ * 一道余烬裂纹：底下一条烧焦的黑缝（宽一点，两头收尖），缝里一线暗红的余烬，只有零星几小段是烧得发亮的“热点”。
+ * width = 最宽处的缝宽（米）；heat = 整条的冷热（0～1，越靠王庭中心越热）。
+ */
+function emberCrack(kit: MeshKit, field: HeightField, raw: readonly (readonly [number, number])[], seed: number, width: number, heat: number): void {
+  const points = jagged(raw, seed, 4, width * 1.6);
+  const n = points.length;
+  // 两头收尖、中间鼓，再叠一层逐点的粗细抖动。
+  const taper = (i: number): number => Math.pow(Math.sin(((i + 0.35) / (n - 0.3)) * Math.PI), 0.6) * (0.55 + hash2(seed * 13 + i, 71) * 0.9);
+  band(kit, field, points, (i) => width * 0.26 * taper(i), () => CRACK_CHAR, GLOW_LIFT);
+  // 热点：每隔一段出现一次，前后各一两个点渐亮渐暗。
+  const hot = (i: number): number => {
+    const k = hash2(seed * 17 + Math.floor(i / 3), 5);
+    return k > 0.72 ? Math.pow(Math.sin(((i % 3) + 0.5) / 3 * Math.PI), 2) * (k - 0.72) / 0.28 : 0;
+  };
+  // 余烬线比黑缝高 3 厘米：只差几毫米的话远处会和黑缝抢深度，余烬线时有时无。
+  band(kit, field, points, (i) => width * 0.1 * taper(i) * (1 + hot(i) * 0.8), (i) => mix(shade(EMBER_DEEP, 0.55 + heat * 0.6), HEAT, hot(i) * heat), GLOW_LIFT + 0.03);
+}
+
+/** 一段刻进石板的符文槽：一道深色的槽，槽底一线很淡的青光（不是霓虹灯管）。width = 槽宽（米）。 */
+function runeGroove(kit: MeshKit, field: HeightField, points: readonly (readonly [number, number])[], width: number): void {
+  band(kit, field, points, () => width * 0.5, () => GROOVE, GLOW_LIFT);
+  band(kit, field, points, (i) => width * (0.1 + 0.05 * Math.sin(i * 1.7)), (i) => shade(RUNE_FAINT, 0.75 + 0.25 * Math.sin(i * 0.9)), GLOW_LIFT + 0.03);
+}
+
+/** 贴地的图案：从王庭中心向外爬的余烬裂纹（焦黑的缝 + 暗红的余烬），和两圈刻出来的符文槽、四个符文徽（深槽 + 淡青光）。 */
+export function buildGroundGlow(field: HeightField): MeshKit {
   const kit = new MeshKit();
-  // 裂缝：从内圈随机点出发，大致朝外歪歪扭扭走几段。
-  const inner = RING_ARENA * MAP_RADIUS + 3, outer = RING_INNER * MAP_RADIUS;
-  for (let c = 0; c < 80; c += 1) {
-    const angle = hash2(c, 11) * Math.PI * 2;
-    let r = inner + hash2(c, 23) * (outer - inner) * 0.85;
-    let a = angle;
+  // 余烬裂纹：大部分从王庭里出发往外走，越往外越细、越暗；一小部分散在废堡环带靠里的地方。
+  const outer = RING_INNER * MAP_RADIUS;
+  for (let c = 0; c < 52; c += 1) {
+    const near = c < 36;
+    let r = near ? 5 + hash2(c, 23) * (ARENA - 8) : ARENA + 3 + hash2(c, 23) * (outer - ARENA) * 0.45;
+    let a = hash2(c, 11) * Math.PI * 2;
     const points: [number, number][] = [];
-    const steps = 4 + Math.floor(hash2(c, 37) * 5);
+    const steps = 3 + Math.floor(hash2(c, 37) * 4);
     for (let s = 0; s <= steps; s += 1) {
       points.push([Math.sin(a) * r, Math.cos(a) * r]);
-      r = Math.min(outer, r + 1.5 + hash2(c, 50 + s) * 2);
-      a += ((hash2(c, 90 + s) - 0.5) * 5) / r;
+      r = Math.min(outer, r + 1.6 + hash2(c, 50 + s) * 2.2);
+      a += ((hash2(c, 90 + s) - 0.5) * 6) / r;
     }
-    ribbon(kit, field, points, 0.22 + hash2(c, 5) * 0.2, shade(CRACK, 0.6 + hash2(c, 7) * 0.6));
+    const heat = near ? 0.6 + hash2(c, 7) * 0.4 : 0.25 + hash2(c, 7) * 0.2;
+    emberCrack(kit, field, points, c, (near ? 0.2 : 0.15) + hash2(c, 5) * 0.14, heat);
   }
-  // 符文环：石台边一圈，里面再一圈。
-  for (const [radius, width] of [[RING_ARENA * MAP_RADIUS, 0.7], [RING_ARENA * MAP_RADIUS * 0.45, 0.4]] as const) {
+  // 符文槽：外圈压在石灰岩镶边上，内圈在青铜嵌线里面一点；每隔几段留一个缺口，像刻出来的。
+  for (const [radius, width] of [[ARENA - 1.55, 0.2], [11.2, 0.16]] as const) {
     const points: [number, number][] = [];
-    for (let i = 0; i <= 72; i += 1) {
-      // 每隔几段留一个缺口，像刻出来的符文。
-      const a = (i / 72) * Math.PI * 2;
+    for (let i = 0; i <= 96; i += 1) {
+      const a = (i / 96) * Math.PI * 2;
       points.push([Math.sin(a) * radius, Math.cos(a) * radius]);
-      if (i % 9 === 7) {
-        ribbon(kit, field, points, width, RUNE);
+      if (i % 12 === 10) {
+        runeGroove(kit, field, points, width);
         points.length = 0;
       }
     }
-    ribbon(kit, field, points, width, RUNE);
+    runeGroove(kit, field, points, width);
+  }
+  // 四个斜角上的符文徽：一圈细槽套一颗四角星。
+  for (let d = 0; d < 4; d += 1) {
+    const a = (d / 4) * Math.PI * 2 + Math.PI / 4;
+    const cx = Math.sin(a) * 20.5, cz = Math.cos(a) * 20.5;
+    const points: [number, number][] = [];
+    for (let i = 0; i <= 20; i += 1) points.push([cx + Math.sin((i / 20) * Math.PI * 2) * 1.7, cz + Math.cos((i / 20) * Math.PI * 2) * 1.7]);
+    runeGroove(kit, field, points, 0.14);
+    star(kit, cx, cz, field.sample(cx, cz) + GLOW_LIFT, 4, 1.1, 0.36, GROOVE, shade(GROOVE, 0.8), a);
+    star(kit, cx, cz, field.sample(cx, cz) + GLOW_LIFT + 0.03, 4, 0.7, 0.16, shade(RUNE_FAINT, 0.9), shade(RUNE_FAINT, 0.7), a);
   }
   return kit;
 }
 
-function buildHalo(): MeshKit {
+/** 六座断拱离圆心的距离、两根拱墩的间距（米）。 */
+const ARCH_RADIUS = ARENA + 5;
+const ARCH_HALF = 3.4;
+/** 四座方尖碑离圆心的距离、碑身的高度和上下半径（米）。 */
+const OBELISK_RADIUS = ARENA + 2.5;
+const OBELISK = { height: 5.4, base: 0.9, top: 0.45 } as const;
+/** 王座台基正中离圆心的距离（米）；三级台基各自的（宽, 深）；靠背正中离圆心的距离。 */
+const THRONE_RADIUS = ARENA + 6.5;
+const THRONE_STEPS: readonly (readonly [number, number])[] = [[12, 5], [9.4, 3.8], [7, 2.6]];
+const THRONE_BACK = THRONE_RADIUS + THRONE_STEPS[0]![1] / 2 - 0.7;
+/** 三级台基垒完以后的高度（米）。 */
+const THRONE_FLOOR = 1.5;
+/** 构件往地下埋这么深（米）：场地外的地面开始有一点起伏，埋一截才不会悬空。 */
+const SINK = 0.6;
+
+/** 摆一块方料：a 是它所在的方位角（0 = 正北 +Z），radial / along 是沿半径 / 沿切线的位置，尺寸是（切向宽, 高, 径向深）。 */
+function slab(kit: MeshKit, a: number, radial: number, along: number, bottom: number, wide: number, tall: number, deep: number, color: Rgb, taper = 1): void {
+  const x = Math.sin(a) * radial + Math.cos(a) * along, z = Math.cos(a) * radial - Math.sin(a) * along;
+  kit.box(x, bottom + tall / 2, z, wide, tall, deep, color, taper, a);
+}
+
+/**
+ * 方位角 a 的构件是不是在南半圈（镜头这一侧）。镜头从南往北俯视，高 h 的东西会挡住它北边约 0.65 × h 米的地面，
+ * 所以南半圈的构件都做矮（断的），保证被挡住的那一条地面仍然在首领场地以外（world-look.test 守着）。
+ */
+const southern = (a: number) => Math.cos(a) < -0.1;
+/** 第 i 座方尖碑的方位角和碑身高度（南边两座是断的）。 */
+function obelisk(i: number): { height: number; x: number; z: number } {
+  const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+  return { height: southern(a) ? OBELISK.height * 0.5 : OBELISK.height, x: Math.sin(a) * OBELISK_RADIUS, z: Math.cos(a) * OBELISK_RADIUS };
+}
+
+/** 场地外的立体构件：破碎的石王座、宝藏堆、六座断拱、四座方尖碑。坐标相对王庭中心的地面。 */
+export function buildThrone(): MeshKit {
   const kit = new MeshKit();
-  const radius = 13, segments = 28;
-  for (let i = 0; i < segments; i += 1) {
-    if (i % 7 === 6) continue;
-    const a = ((i + 0.5) / segments) * Math.PI * 2;
-    kit.box(Math.sin(a) * radius, 0, Math.cos(a) * radius, (Math.PI * 2 * radius) / segments + 0.1, 0.7, 0.5, RUNE, 1, a);
+  const stone = (k: number, lift: number) => mix(mix(LIME[0]!, LIME[1]!, k), LIME[2]!, Math.min(1, lift) * 0.5);
+  // —— 王座（正北）：三级台基 → 座 → 高靠背 → 三根冠齿。
+  const steps = THRONE_STEPS;
+  let top = -SINK;
+  steps.forEach(([wide, deep], i) => {
+    const tall = i === 0 ? SINK + 0.5 : 0.5;
+    // 每一级都靠北对齐，南边露出台阶。
+    slab(kit, 0, THRONE_RADIUS + (steps[0]![1] - deep) / 2, 0, top, wide, tall, deep, stone(0.2 + i * 0.25, 0.1 + i * 0.1));
+    top += tall;
+  });
+  const back = THRONE_BACK;
+  slab(kit, 0, back - 1.1, 0, top, 3.2, 1.1, 1.6, stone(0.6, 0.3));
+  for (const side of [-1, 1]) slab(kit, 0, back - 1.1, side * 2, top, 0.8, 1.9, 1.6, stone(0.4, 0.35));
+  // 靠背：下宽上窄的一整块，左上角崩掉了一块（右半边比左半边高）。
+  slab(kit, 0, back, 0, top, 3.8, 4.6, 1, stone(0.5, 0.6), 0.86);
+  slab(kit, 0, back, 0.75, top + 4.6, 1.75, 1.3, 0.8, stone(0.7, 0.9), 0.9);
+  slab(kit, 0, back, -0.95, top + 4.6, 1.2, 0.5, 0.8, stone(0.3, 0.8));
+  // 冠齿：中间和右边的还在，左边的断了，只剩一个桩。
+  const crown = top + 5.9;
+  kit.prism(0.3, crown, back, 0.32, 0, 1.9, 4, stone(0.8, 1), LIME[2]!);
+  kit.prism(1.2, crown, back, 0.28, 0, 1.3, 4, stone(0.7, 1), LIME[2]!);
+  kit.prism(-0.95, top + 5.1, back, 0.3, 0.2, 0.4, 4, stone(0.4, 0.9));
+  // 两侧的方尖石柱（一高一矮）。
+  kit.prism(5.2, -SINK, back - 0.6, 0.75, 0.3, SINK + 6.2, 4, LIME[0]!, LIME[2]!);
+  kit.prism(-5.2, -SINK, back - 0.6, 0.75, 0.42, SINK + 3.6, 4, LIME[0]!, LIME[1]!);
+  // 宝藏堆：台基脚下左右各一堆旧金（不发光），旁边一口倒扣的箱子。
+  for (const side of [-1, 1]) {
+    const cx = side * 4.4, cz = THRONE_RADIUS - steps[0]![1] / 2 - 1.5;
+    kit.blob(cx, 0.05, cz, 1.3, 0.55, 1.1, 8, 4, BRONZE[0]!, BRONZE[2]!);
+    kit.blob(cx + side * 1.1, 0.02, cz + 0.5, 0.6, 0.3, 0.55, 6, 3, BRONZE[0]!, BRONZE[1]!);
+    kit.box(cx - side * 1.2, 0.3, cz + 0.6, 0.9, 0.6, 0.6, hex(PROPS.trunk[1]), 0.9, side * 0.5);
   }
+  // —— 六座断拱：靠北的两座还架着半边 / 整个拱，东西两座只剩高墩，南边两座只剩矮墩。
+  for (let i = 0; i < 6; i += 1) {
+    const a = ((i + 0.5) / 6) * Math.PI * 2;
+    const south = southern(a), north = Math.cos(a) > 0.5;
+    for (const side of [-1, 1]) {
+      const k = hash2(i * 7 + side, 41);
+      const shaft = south ? 2.2 + k * 1.2 : north ? 6 : 3.6 + k * 2;
+      slab(kit, a, ARCH_RADIUS, side * ARCH_HALF, -SINK, 2.3, SINK + 0.9, 2.3, stone(0.15, 0.1));
+      slab(kit, a, ARCH_RADIUS, side * ARCH_HALF, 0.9, 1.7, shaft, 1.7, stone(0.3 + k * 0.3, 0.5), 0.92);
+      if (!north) continue;
+      slab(kit, a, ARCH_RADIUS, side * ARCH_HALF, 0.9 + shaft, 2.1, 0.5, 2.1, stone(0.6, 0.9));
+      // 叠涩的拱券：i 为偶数的那座只剩一边。
+      if (i % 2 === 0 && side < 0) continue;
+      for (let n = 0; n < 3; n += 1) {
+        const u = ((n + 0.5) / 3.5) * (Math.PI / 2);
+        slab(kit, a, ARCH_RADIUS, side * ARCH_HALF * Math.cos(u), 1.4 + shaft + Math.sin(u) * 1.5, 1.5, 0.6, 1.5, stone(0.5 + n * 0.12, 1));
+      }
+      // 整拱再压一块拱心石。
+      if (i % 2 === 1 && side > 0) slab(kit, a, ARCH_RADIUS, 0, 1.4 + shaft + 1.75, 1.8, 0.6, 1.6, stone(0.85, 1));
+    }
+  }
+  // —— 四座方尖碑：玄武岩的方锥，碑顶一个小尖（断的那两座没有）。
   for (let i = 0; i < 4; i += 1) {
-    const a = (i / 4) * Math.PI * 2;
-    kit.octa(Math.sin(a) * (radius - 3.5), 0, Math.cos(a) * (radius - 3.5), 0.7, 1.6, 0.7, RUNE);
+    const o = obelisk(i);
+    const whole = o.height === OBELISK.height;
+    const topR = OBELISK.base + (OBELISK.top - OBELISK.base) * (o.height / OBELISK.height);
+    kit.prism(o.x, -SINK, o.z, OBELISK.base, OBELISK.base, SINK, 4, BASALT[0]!, BASALT[0]!);
+    kit.prism(o.x, 0, o.z, OBELISK.base, topR, o.height, 4, BASALT[0]!, BASALT[2]!);
+    if (whole) kit.prism(o.x, o.height, o.z, topR, 0, 0.9, 4, BASALT[1]!, BASALT[2]!);
   }
   return kit;
 }
 
-function buildFloatingRocks(): MeshKit {
+/** 场地外的发光件：方尖碑身上的符文带（青蓝）和王座靠背上的余烬宝石（橙）。 */
+export function buildThroneGlow(): MeshKit {
   const kit = new MeshKit();
-  for (let i = 0; i < 11; i += 1) {
-    const a = (i / 11) * Math.PI * 2 + hash2(i, 3);
-    const r = 17 + hash2(i, 5) * 12;
-    const size = 1.2 + hash2(i, 7) * 2.2;
-    const y = 13 + hash2(i, 9) * 20;
-    // 上平下尖的浮石。
-    kit.prism(Math.sin(a) * r, y, Math.cos(a) * r, size * 0.35, size, size * 0.5, 6, shade(FLOAT_ROCK, 0.6), FLOAT_ROCK);
-    kit.prism(Math.sin(a) * r, y - size * 1.4, Math.cos(a) * r, 0.01, size * 0.35, size * 1.4, 6, shade(FLOAT_ROCK, 0.45), shade(FLOAT_ROCK, 0.6));
+  for (let i = 0; i < 4; i += 1) {
+    const o = obelisk(i);
+    for (const h of [1.2, 2.0, 3.6, 4.4]) {
+      if (h + 0.2 > o.height) continue;
+      const at = (y: number) => OBELISK.base + (OBELISK.top - OBELISK.base) * (y / OBELISK.height) + 0.03;
+      kit.prism(o.x, h, o.z, at(h), at(h + 0.14), 0.14, 4, RUNE, RUNE);
+    }
   }
+  // 余烬宝石：嵌在靠背朝南的一面、离座面约 2.8 米。
+  kit.octa(0, THRONE_FLOOR + 2.8, THRONE_BACK - 0.55, 0.34, 0.5, 0.12, EMBER, shade(EMBER, 1.2));
   return kit;
 }
 
-/** 冲天光柱：下亮上淡（顶点色里的透明度从下往上降到 0）。 */
+/** 正中的热气柱：下亮上淡（顶点色里的透明度从下往上降到 0），很淡，只是让人远远知道“龙在那儿”。 */
 function buildBeacon(): MeshKit {
   const kit = new MeshKit();
-  const sides = 10, radius = 2.2, height = 260;
-  const color: Rgb = shade(hex('#ffcf7a'), 2.2);
+  const sides = 12, radius = 1.8, height = 140;
   for (let i = 0; i < sides; i += 1) {
     const a0 = (i / sides) * Math.PI * 2, a1 = ((i + 1) / sides) * Math.PI * 2;
     const b0: Vec3 = [Math.sin(a0) * radius, 0, Math.cos(a0) * radius], b1: Vec3 = [Math.sin(a1) * radius, 0, Math.cos(a1) * radius];
     const t0: Vec3 = [b0[0] * 0.5, height, b0[2] * 0.5], t1: Vec3 = [b1[0] * 0.5, height, b1[2] * 0.5];
     // 手写两个三角形，才能让上下两端的透明度不同。
     const base = kit.vertexCount;
-    for (const [p, alpha] of [[b0, 0.3], [b1, 0.3], [t1, 0], [t0, 0]] as const) {
+    for (const [p, alpha] of [[b0, 0.16], [b1, 0.16], [t1, 0], [t0, 0]] as const) {
       kit.positions.push(p[0], p[1], p[2]);
       kit.normals.push(Math.sin((a0 + a1) / 2), 0, Math.cos((a0 + a1) / 2));
-      kit.colors.push(color[0], color[1], color[2], alpha);
+      kit.colors.push(HEAT[0], HEAT[1], HEAT[2], alpha);
     }
     kit.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
@@ -116,7 +395,7 @@ function buildBeacon(): MeshKit {
 
 export interface LandmarkView {
   readonly entities: readonly EntityHandle[];
-  /** 每帧调用：让浮环慢慢转。 */
+  /** 每帧调用。占位期的王座是静止的，这里什么都不做（留着接口：正式模型到位后放火盆 / 旗帜的动画）。 */
   update(elapsed: number): void;
   dispose(): void;
 }
@@ -124,30 +403,28 @@ export interface LandmarkView {
 export function createLandmark(world: World, assets: AssetRegistry, materials: RoyaleMaterials, field: HeightField): LandmarkView {
   const entities: EntityHandle[] = [];
   const y0 = field.sample(0, 0);
-  const spawn = (kit: MeshKit, material: MaterialHandle, pos: Vec3, cast: boolean): EntityHandle => {
+  const spawn = (kit: MeshKit, material: MaterialHandle, pos: Vec3, cast: boolean, receive = false): EntityHandle => {
     const mesh = assets.createOwned(kit.toMeshAsset()).unwrap();
     const e = world
       .spawn(
         { component: Transform, data: { pos: [pos[0], pos[1], pos[2]] } },
         { component: MeshFilter, data: { assetHandle: mesh } },
         { component: MeshRenderer, data: { materials: [material] } },
-        { component: ShadowParticipation, data: { cast, receive: false } },
+        { component: ShadowParticipation, data: { cast, receive } },
       )
       .unwrap();
     assets.release(mesh).unwrap();
     entities.push(e);
     return e;
   };
+  spawn(buildDais(), materials.ground, [0, y0, 0], false, true);
   spawn(buildGroundGlow(field), materials.glow, [0, 0, 0], false);
-  const halo = spawn(buildHalo(), materials.glow, [0, y0 + HALO_HEIGHT, 0], false);
-  spawn(buildFloatingRocks(), materials.scenery, [0, y0, 0], true);
+  spawn(buildThrone(), materials.scenery, [0, y0, 0], true, true);
+  spawn(buildThroneGlow(), materials.glow, [0, y0, 0], false);
   spawn(buildBeacon(), materials.glowSoft, [0, y0, 0], false);
   return {
     entities,
-    update(elapsed) {
-      const half = elapsed * 0.06;
-      world.set(halo, Transform, { pos: [0, y0 + HALO_HEIGHT + Math.sin(elapsed * 0.5) * 0.8, 0], quat: [0, Math.sin(half), 0, Math.cos(half)] }).unwrap();
-    },
+    update() {},
     dispose() {
       for (const e of entities.splice(0)) world.despawn(e).unwrap();
     },

@@ -138,7 +138,8 @@ export function moveFighters(state: MatchState, inputs: readonly (FighterInput |
   for (let i = 0; i < fighters.length; i++) {
     const f = fighters[i]!;
     if (!f.alive) continue;
-    const input = inputs[i];
+    // 搜刮中（窗口开着）和眩晕中的人不动，冲刺输入也无效。
+    const input = f.looting !== null || f.stunTicks > 0 ? undefined : inputs[i];
     let mx = 0;
     let mz = 0;
     if (input !== undefined) {

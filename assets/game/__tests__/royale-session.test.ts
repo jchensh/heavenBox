@@ -212,14 +212,26 @@ describe('根插件（无渲染器）', () => {
     // 一整局里应该有击杀播报，圈也缩过。
     const events = hudEvents(h);
     expect(events.some((e) => e.kind === 'kill')).toBe(true);
-    // 0 号玩家（AI 代打）捡到的装备：播报带战力和属性变化，数字都是有效的；换上的那些战力确实涨了。
-    const loots = events.filter((e) => e.kind === 'loot');
-    for (const e of loots) {
-      if (e.kind !== 'loot') continue;
-      for (const v of [e.powerBefore, e.powerAfter, e.atkDelta, e.defDelta, e.maxHpDelta, e.speedDelta]) expect(Number.isFinite(v)).toBe(true);
-      if (e.equipped) expect(e.powerAfter).toBeGreaterThan(e.powerBefore);
-      else expect(e.powerAfter).toBe(e.powerBefore);
+    // 0 号玩家（AI 代打）和真人走同一套搜刮规则：替换的播报带战力和属性变化，数字都是有效的；
+    // AI 只在战力会涨的时候替换，所以每一条都是涨的；分解的余烬加起来 = 它的累计余烬。
+    const replaces = events.filter((e) => e.kind === 'loot-replace');
+    let exp = 0;
+    for (const e of replaces) {
+      if (e.kind !== 'loot-replace') continue;
+      for (const v of [e.powerBefore, e.powerAfter, e.expGained, ...Object.values(e.delta)]) expect(Number.isFinite(v)).toBe(true);
+      expect(e.powerAfter).toBeGreaterThan(e.powerBefore);
+      expect(e.item.slot).toBe(e.slot);
+      exp += e.expGained;
     }
+    for (const e of events) if (e.kind === 'loot-dismantle') exp += e.exp;
+    expect(replaces.length).toBeGreaterThan(0);
+    expect(exp).toBe(read.self.exp);
+    expect(last.self.exp).toBe(read.self.exp);
+    expect(last.result!.realmLevel).toBe(read.self.realmLevel);
+    // 升了几层阶位就播了几条。
+    expect(events.filter((e) => e.kind === 'realm-up').length).toBe(read.self.realmLevel);
+    // 旧的自动拾取播报已经没有了。
+    expect(events.some((e) => (e.kind as string) === 'loot')).toBe(false);
     // 它杀的怪：每只一条播报，hits ≥ 1，屏幕位置是有效数字。
     const monsterKills = events.filter((e) => e.kind === 'monster-kill');
     expect(monsterKills.length).toBe(last.self.monsterKills);
@@ -229,9 +241,15 @@ describe('根插件（无渲染器）', () => {
       expect(e.tier).toBeGreaterThanOrEqual(1);
       expect(Number.isFinite(e.sx) && Number.isFinite(e.sy)).toBe(true);
     }
-    // 画面反馈确实放了：怪物爆开次数 = 全场死掉的怪；有人换上更强的装备就有光柱。
+    // 画面反馈确实放了：怪物爆开次数 = 全场死掉的怪；有人替换上更强的装备 / 升阶位就有光柱。
     expect(h.read().fxEmitted.burst).toBeGreaterThan(0);
     expect(h.read().fxEmitted.pillar).toBeGreaterThan(0);
+    // 一整局下来预算没破：掉落物 / 遗物都在池子里，实体和材质数量和开局一样。
+    expect(h.read().meshEntities).toBeLessThanOrEqual(900);
+    expect(h.read().materials).toBeLessThanOrEqual(60);
+    expect(h.read().loot.shown).toBeLessThanOrEqual(48);
+    expect(h.read().bags.total).toBeLessThanOrEqual(7);
+    expect(h.read().bags.shown).toBeLessThanOrEqual(h.read().bags.alive);
     // 结束后镜头跟着冠军。
     expect(read.cameraTarget).toBe(read.winnerId);
     // 指针从头到尾都是自由的（玩家随时能点“再来一局”）；画面时钟接着走（动作能播完）。

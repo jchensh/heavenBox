@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-天宫大逃杀（Tiangong Royale）：用天工引擎（ForgeaX Engine 0.7.0）做的 3D 第三人称 RPG 大逃杀，由 `game-3d` 模板改造。v1 是单机（1 个玩家 + 7 个 AI），以后做联机。玩法规则见 `README.md`。
+烬冠之争（Embercrown Royale，项目 ID 仍是 `tiangong-royale`）：用天工引擎（ForgeaX Engine 0.7.0）做的 3D 第三人称 RPG 大逃杀，由 `game-3d` 模板改造。v1 是单机（1 个玩家 + 7 个 AI），以后做联机。玩法规则见 `README.md`。
 引擎官方的工作指南在 `AGENTS.md`，下面导入它；本文件只补充它没写、但这台机器和这个项目需要知道的内容。两者冲突时以本文件为准（例如 `pnpm exec`、`dev start`）。
 
 @AGENTS.md
@@ -15,6 +15,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **绝不打开可见窗口**：不运行 `forgeax dev start`、`project play`、`project capture`、`project view`（有显示器时会弹出浏览器），不移动或聚焦窗口，不往桌面发按键。看画面只用 `tools/headless-shot.mjs`（无界面 Chrome）。
 - **Claude 桌面应用的内置浏览器跑不了这个游戏**（不能从 blob Worker 里再创建 Worker，会报 `render-worker-failed`）。验证画面用无界面 Chrome，真人试玩用前台 Chrome。
 - **测试只认 `assets/**/*.test.ts`**（`vitest.config.ts` 的 `include`）。去掉这个限制会扫到 `skills/` 里引擎自带的测试而大面积失败；新测试必须放在 `assets/` 下。
+- **git 远程是 GitHub `jchensh/heavenBox`（分支 `main`），走代理 `127.0.0.1:7888`**（已写进本仓库的 `http.proxy` / `https.proxy`，只对本仓库生效）。
+- **已知未解决：在本目录直接 `git push` 会报 `fatal: not a git repository (or any of the parent directories): .git`**，而同目录下提交、`fetch`、`status`、`ls-remote` 都正常（2026-12-11，git 2.56.0.windows.2；Git Bash 和 PowerShell、带 `-C` 或 `--git-dir` 都一样，跟踪日志显示在定位仓库这一步就失败）。原因没查明白。
+  绕过办法：在临时目录 `git clone --bare <本项目路径> pushclone`，进去后 `git push https://github.com/jchensh/heavenBox.git main`，再回本目录 `git fetch origin` 核对 `main` 和 `origin/main` 是同一个提交，最后删掉临时副本。第一次推送就是这样完成的。
 - 隔壁的 `D:\天宫引擎\tiangong-demo` 是另一个不相关的游戏：可以读它找写法，**不要改它**。
 - 项目目录名就是项目 ID，只能用小写英文、数字和连字符。
 - 本文件和 `README.md`、`docs/feedback.md` 会随发布包一起发出去，不要写用户名、个人目录路径或密钥。
@@ -45,6 +48,7 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
 - 等到"Preparing scene"消失且 HUD 挂上（最多 `--ready-timeout` 秒，默认 90；等不到就直接按时间截），然后在加载完成后的第 N 秒截图。
 - 输出：`<label>-t<秒>.png`、`<label>-console.txt`（控制台 + 页面报错）、`<label>-run.txt`（时间线和每张截图时的 HUD 文字）。
 - `--query` 原样拼到地址后面。`auto=1`（AI 接管 0 号玩家）和 `speed=8`（时间加速）是约定给 HUD 解析的调试参数，对应 `royale-protocol.ts` 的 `autopilot` / `timescale` 命令；是否已实现要看 `assets/ui`。
+- 看全套美术用 `--query "showcase=N"`（1 古林 / 2 原野 / 3 废堡 / 4 王座 / 5 特效台 / 6 凋零风暴边 / 7 地图边 / 8 废墟旁 / 9 树林里）：1～4 把 8 档散件、遗物、四档怪和穿着不同品质的角色摆到主角身边，5～9 只站角色。只是调试入口，默认关，见 `assets/game/showcase.ts`。
 - 截完一定要打开 PNG 看（确认是游戏画面，不是黑屏或报错页）；一次只跑一个。声音和手感仍要真人确认。
 
 ## 架构

@@ -1,0 +1,252 @@
+/**
+ * “展台”调试模式（只为看画面；默认关，网址带 ?showcase=N 才开，正式玩法没有入口）。
+ * 把整套美术摆到主角身边，一张截图就能看全：8 档品质的散件各一件、一个遗物、四档怪各一只（含首领）、
+ * 几个穿着不同品质装备的角色，再轮流放几种特效。
+ *
+ * 做法：直接改“当前这一局”的模拟状态（只在画面层、只在这个模式下），不碰 assets/sim 里的任何规则；
+ * 之后每个固定步把展品“钉”回原位并回满血，所以它们会原地做待机 / 出手动作，但不会走散、不会死。
+ * 开了展台的这一局不能当正常对局看。
+ */
+import { CIRCLE_PHASES, MAP_RADIUS, MONSTER_TIERS, SLOTS } from '../sim/config.ts';
+import { refreshFighterStats } from '../sim/gear.ts';
+import { baseItem } from '../sim/items.ts';
+import type { Fighter, Gear, Item, MatchState, Monster, Rarity, SimEvent } from '../sim/types.ts';
+
+/** 展台放在哪一环：离地图中心多远（占地图半径的比例）。0 = 留在出生点（外圈草地）。 */
+const STAGE_RING: readonly number[] = [0, 0, (MONSTER_TIERS[1]!.ringInner + MONSTER_TIERS[1]!.ringOuter) / 2, (MONSTER_TIERS[2]!.ringInner + MONSTER_TIERS[2]!.ringOuter) / 2, 0.045];
+
+/** 展台上四个角色穿的品质（-1 = 什么都不穿）；0 号是主角。 */
+const FIGHTER_RARITY: readonly number[] = [6, 7, 4, 1, -1];
+/** 角色站位：屏幕坐标（右为正、上为正，米）。 */
+const FIGHTER_SPOT: readonly (readonly [number, number])[] = [[0, 0], [-4.6, -1.4], [-2.3, -1.6], [2.3, -1.6], [4.6, -1.4]];
+/** 四档怪的站位（同一档可以放几只）。 */
+const MONSTER_SPOT: readonly (readonly (readonly [number, number])[])[] = [
+  [[6.4, 1.6], [7.9, 2.6], [8.6, 0.9]],
+  [[3.6, 2.6]],
+  [[-4.2, 2.2]],
+  [[-8.8, 1.6]],
+];
+/** 散件那一排：最左边那件的屏幕位置和间距。 */
+const LOOT_ROW = { x0: -4.2, z: 5.1, step: 1.9 } as const;
+const BAG_SPOT: readonly [number, number] = [7.2, -1.6];
+/** 放特效的空地。 */
+const FX_SPOT: readonly [number, number] = [0.4, 3.2];
+/** 每隔多少步换一种特效。 */
+const FX_PERIOD = 75;
+/** 特效台是第几档，以及它多少步把全部特效放一遍。 */
+const FX_STAGE = 5;
+const FX_STAGE_PERIOD = 90;
+/** 只站角色的几档：凋零风暴边、地图边、废墟旁、树林里。 */
+const EDGE_STAGE = 6;
+const CLIFF_STAGE = 7;
+const RUIN_STAGE = 8;
+const GROVE_STAGE = 9;
+/** 凋零风暴边那一档把圈临时收到多大（米）：圈的边落在外圈草甸上（正常对局里圈边大多在草地 / 沙地上，不在悬崖边），离下一圈 6 米。 */
+const EDGE_STAGE_RADIUS = CIRCLE_PHASES[0]!.radiusFraction * MAP_RADIUS + 6;
+
+interface Pin {
+  readonly body: Fighter | Monster;
+  readonly x: number;
+  readonly z: number;
+  readonly yaw: number;
+}
+
+export class Showcase {
+  /** 0 = 没开。 */
+  stage = 0;
+  private pins: Pin[] = [];
+  private cx = 0;
+  private cz = 0;
+  private fxStep = 0;
+
+  get active(): boolean {
+    return this.stage > 0;
+  }
+
+  /** 新开一局：展台作废（要再发一次命令才会重新摆）。 */
+  reset(): void {
+    this.stage = 0;
+    this.pins = [];
+  }
+
+  /** 屏幕坐标 → 世界坐标（镜头看向 +Z：屏幕右 = 世界 -X）。 */
+  private wx(sx: number): number {
+    return this.cx - sx;
+  }
+  private wz(sz: number): number {
+    return this.cz + sz;
+  }
+
+  /** 把展台摆出来。 */
+  arrange(state: MatchState, stage: number): void {
+    const hero = state.fighters[0];
+    if (hero === undefined) return;
+    this.stage = stage;
+    this.pins = [];
+    const ring = STAGE_RING[stage] ?? 0;
+    if (stage === EDGE_STAGE) {
+      // 凋零风暴边：还没开始缩圈时把圈临时收小（只在展台里；开始缩以后规则层会接管半径），站在圈的最北边、圈里 4 米，亮边就在画面上半部。
+      if (state.circle.phase === 0) state.circle.radius = state.circle.fromRadius = EDGE_STAGE_RADIUS;
+      this.cx = state.circle.cx;
+      this.cz = state.circle.cz + state.circle.radius - 4;
+    } else if (stage === RUIN_STAGE || stage === GROVE_STAGE) {
+      // 废墟旁 / 树林里：在这局地图的障碍里挑一处，站到它南边（镜头朝北看，它就在画面上半部）。
+      const obstacles = state.map.obstacles;
+      const trees = obstacles.filter((o) => o.kind === 'tree');
+      let best: { x: number; z: number; r: number } | null = null;
+      let bestScore = -Infinity;
+      for (const o of obstacles) {
+        if (o.kind !== (stage === RUIN_STAGE ? 'ruin' : 'tree')) continue;
+        // 废墟：离主角越近越好；树：周围 12 米里的树越多越好。
+        let score = -Math.hypot(o.x - hero.x, o.z - hero.z);
+        if (stage === GROVE_STAGE) {
+          score = 0;
+          for (const t of trees) if (Math.hypot(t.x - o.x, t.z - o.z) < 12) score += 1;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          best = o;
+        }
+      }
+      this.cx = best?.x ?? hero.x;
+      this.cz = (best?.z ?? hero.z) - (best === null ? 0 : best.r + (stage === RUIN_STAGE ? 5.5 : 3));
+    } else if (stage === CLIFF_STAGE) {
+      // 地图边：站在地图最北边，悬崖和雾海在画面上半部。
+      this.cx = 0;
+      this.cz = MAP_RADIUS - 5;
+    } else if (ring > 0) {
+      const angle = Math.atan2(hero.x, hero.z);
+      // 龙眠王座那一档放在首领的南边，其余放在主角出生方向的那条半径上。
+      this.cx = stage === 4 ? 0 : Math.sin(angle) * ring * MAP_RADIUS;
+      this.cz = stage === 4 ? -ring * MAP_RADIUS : Math.cos(angle) * ring * MAP_RADIUS;
+    } else {
+      this.cx = hero.x;
+      this.cz = hero.z;
+    }
+
+    // 角色：全部面向镜头站好（不再由 AI 控制），各穿一档装备。
+    for (let i = 0; i < FIGHTER_SPOT.length; i += 1) {
+      const f = state.fighters[i];
+      if (f === undefined) continue;
+      const rarity = FIGHTER_RARITY[i]!;
+      f.isBot = false;
+      f.goal = 'human';
+      f.gear = SLOTS.map((slot) => (rarity < 0 ? null : baseItem(slot, rarity as Rarity, state.nextItemUid++))) as Gear;
+      refreshFighterStats(f, 'ratio');
+      f.hp = f.stats.maxHp;
+      const spot = FIGHTER_SPOT[i]!;
+      this.pins.push({ body: f, x: this.wx(spot[0]), z: this.wz(spot[1]), yaw: Math.PI + (i === 0 ? 0 : spot[0] * 0.06) });
+    }
+
+    // 特效台：只站角色。
+    if (stage >= FX_STAGE) {
+      this.pin();
+      return;
+    }
+    // 怪物：每档挑还活着的前几只搬过来。
+    for (let tier = 1; tier <= MONSTER_SPOT.length; tier += 1) {
+      const spots = MONSTER_SPOT[tier - 1]!;
+      let used = 0;
+      for (const m of state.monsters) {
+        if (used >= spots.length) break;
+        if (m.tier !== tier || !m.alive) continue;
+        const spot = spots[used]!;
+        used += 1;
+        m.homeX = this.wx(spot[0]);
+        m.homeZ = this.wz(spot[1]);
+        this.pins.push({ body: m, x: m.homeX, z: m.homeZ, yaw: Math.PI - spot[0] * 0.05 });
+      }
+    }
+
+    // 散件：8 档品质各一件，四个部位轮着来。
+    for (let rarity = 0; rarity < 8; rarity += 1) {
+      const item: Item = baseItem(SLOTS[rarity % SLOTS.length]!, rarity as Rarity, state.nextItemUid++);
+      state.loot.push({ id: state.loot.length, alive: true, x: this.wx(LOOT_ROW.x0 + rarity * LOOT_ROW.step), z: this.wz(LOOT_ROW.z), item });
+    }
+    // 主角手边再放一件（龙血剑）：看“够得着”的提示圈和 HUD 的拾取提示。
+    state.loot.push({ id: state.loot.length, alive: true, x: this.wx(1.7), z: this.wz(0.5), item: baseItem(SLOTS[0], 5, state.nextItemUid++) });
+    // 遗物：里面三件（紫、金、彩）。
+    const bagItems: Item[] = [3, 4, 7].map((rarity, i) => baseItem(SLOTS[i]!, rarity as Rarity, state.nextItemUid++));
+    state.bags.push({ id: state.bags.length, alive: true, x: this.wx(BAG_SPOT[0]), z: this.wz(BAG_SPOT[1]), ownerId: 7, ownerName: '展台', items: bagItems });
+    this.pin();
+  }
+
+  /** 每个固定步（模拟走完之后）调一次：把展品钉回原位、回满血。 */
+  pin(): void {
+    for (const p of this.pins) {
+      const b = p.body;
+      b.x = p.x;
+      b.z = p.z;
+      b.yaw = p.yaw;
+      b.moveSpeed = 0;
+      // 展品不出手（不然几下就把旁边的展品打死了）；出手的样子靠 fxEvents 里的假事件看。
+      b.attackCdTicks = 30;
+      if (!b.alive) continue;
+      b.hp = 'maxHp' in b ? b.maxHp : b.stats.maxHp;
+      b.stunTicks = 0;
+    }
+  }
+
+  /**
+   * 轮流放几种特效（只交给特效层，不进 HUD）。返回这一步要放的事件；大多数步是空的。
+   * 这些事件是“假的”：只借用事件的形状让特效层画出来，模拟状态不变。
+   */
+  fxEvents(state: MatchState): SimEvent[] {
+    if (this.stage === 0) return [];
+    if (this.stage === FX_STAGE) return state.tick % FX_STAGE_PERIOD === 0 ? this.allFx(state) : [];
+    if (state.tick % FX_PERIOD !== 0) return [];
+    const hero = state.fighters[0];
+    if (hero === undefined) return [];
+    const x = this.wx(FX_SPOT[0]);
+    const z = this.wz(FX_SPOT[1]);
+    const stats = { ...hero.stats };
+    const plain = { crit: false, dodged: false, combo: false, counter: false, stun: false, lifesteal: 0 };
+    const hit = (attackerId: number, flags: Partial<typeof plain>): SimEvent => ({
+      type: 'attack', attackerKind: 'fighter', attackerId, targetKind: 'monster', targetId: 0, damage: 50, x, z, skill: false, ...plain, ...flags,
+    });
+    const step = this.fxStep;
+    this.fxStep += 1;
+    switch (step % 8) {
+      case 0: return [hit(0, {})];
+      case 1: return [hit(1, { crit: true })];
+      case 2: return [{ type: 'realm-up', fighterId: 0, level: 3, major: true, powerBefore: hero.power, powerAfter: hero.power, statsBefore: stats, statsAfter: stats, x: hero.x, z: hero.z }];
+      case 3: return [{ type: 'monster-death', monsterId: step, tier: 1 + ((step >> 3) % 4), killerFighterId: 0, x, z }];
+      case 4: return [{ type: 'whirlwind', fighterId: 0, x: hero.x, z: hero.z }];
+      case 5: return [hit(2, { lifesteal: 20, stun: true }), hit(0, { dodged: true })];
+      case 6: return [{ type: 'realm-up', fighterId: 2, level: 1, major: false, powerBefore: 0, powerAfter: 0, statsBefore: stats, statsAfter: stats, x: 0, z: 0 }];
+      default: return [{ type: 'dash', fighterId: 3, x: this.wx(FIGHTER_SPOT[3]![0]), z: this.wz(FIGHTER_SPOT[3]![1]) }, hit(0, { counter: true, combo: true })];
+    }
+  }
+
+  /** 特效台：所有特效同一步一起放（各放在不同的位置），截一张图就能看全。 */
+  private allFx(state: MatchState): SimEvent[] {
+    const hero = state.fighters[0]!;
+    const stats = { ...hero.stats };
+    const plain = { crit: false, dodged: false, combo: false, counter: false, stun: false, lifesteal: 0 };
+    const at = (sx: number, sz: number) => ({ x: this.wx(sx), z: this.wz(sz) });
+    const hit = (attackerId: number, sx: number, sz: number, flags: Partial<typeof plain>, skill = false): SimEvent => ({
+      type: 'attack', attackerKind: 'fighter', attackerId, targetKind: 'monster', targetId: 0, damage: 50, ...at(sx, sz), skill, ...plain, ...flags,
+    });
+    const spot = (i: number) => at(FIGHTER_SPOT[i]![0], FIGHTER_SPOT[i]![1]);
+    const item = state.fighters[3]?.gear[0] ?? hero.gear[0]!;
+    this.fxStep += 1;
+    return [
+      hit(1, -6.2, 0.6, {}),
+      hit(2, -2.8, 1.2, { crit: true }),
+      hit(0, 0, 2.6, { combo: true }),
+      hit(3, 3.4, 1.0, { counter: true, lifesteal: 20 }),
+      hit(4, 6.2, 0.6, { dodged: true }),
+      hit(0, 8.6, 3.4, { stun: true }, true),
+      { type: 'monster-death', monsterId: 1, tier: 1, killerFighterId: 0, ...at(-8.5, 4.2) },
+      { type: 'monster-death', monsterId: 2, tier: 2, killerFighterId: 0, ...at(-5, 4.6) },
+      { type: 'monster-death', monsterId: 3, tier: 3, killerFighterId: 0, ...at(4.5, 4.6) },
+      { type: 'monster-death', monsterId: 4, tier: 4, killerFighterId: 0, ...at(0, 6.4) },
+      { type: 'whirlwind', fighterId: 0, x: hero.x, z: hero.z },
+      { type: 'realm-up', fighterId: 1, level: 3, major: true, powerBefore: 0, powerAfter: 0, statsBefore: stats, statsAfter: stats, ...spot(1) },
+      { type: 'realm-up', fighterId: 2, level: 1, major: false, powerBefore: 0, powerAfter: 0, statsBefore: stats, statsAfter: stats, ...spot(2) },
+      { type: 'loot-replace', fighterId: 3, sourceKind: 'loot', sourceId: 0, item, replaced: null, expGained: 0, powerBefore: 0, powerAfter: 1, statsBefore: stats, statsAfter: stats },
+      { type: 'dash', fighterId: 4, ...spot(4) },
+      { type: 'fighter-death', fighterId: 7, killerKind: 'circle', killerId: -1, killerName: '', rank: 8, ...at(8.2, -1.2), bagId: -1 },
+    ];
+  }
+}

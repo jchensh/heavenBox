@@ -1,10 +1,12 @@
 /**
- * 右侧的击杀播报（最新 5 条）和拾取提示。
+ * 右侧的击杀播报（最新 5 条）和装备提示（换上 / 自动分解 / 拾取中断 / 稀有掉落）。
  * 数据在 hud-store.ts（纯逻辑）里；这里只负责把列表同步成 DOM：
- * 每条播报一个节点（按 id 对应），新来的追加在下面，过期的移除，快过期的加 fade 类淡出。
+ * 每条播报一个节点（按 id 对应），新来的追加在下面，过期的移除，快过期的加 fade 类淡出；
+ * 文字每次都对一遍（没变不写）：自动分解的提示会原地累加。
  * 播报一局也就十几条，所以不用池。
  */
 import { setStyle, setText } from './dom-util.ts';
+import { RAINBOW_CLASS } from './rarity-style.ts';
 import { FEED_TTL_MS, isFading, TOAST_TTL_MS, type FeedEntry, type HudStore, type ToastEntry } from './hud-store.ts';
 
 interface Row {
@@ -17,7 +19,7 @@ function syncRows<E extends { id: number }>(
   container: HTMLElement,
   rows: Map<number, Row>,
   entries: readonly E[],
-  build: (el: HTMLElement, entry: E) => void,
+  fill: (el: HTMLElement, entry: E) => void,
   className: (entry: E) => string,
 ): number {
   const doc = container.ownerDocument!;
@@ -28,11 +30,11 @@ function syncRows<E extends { id: number }>(
     let row = rows.get(entry.id);
     if (!row) {
       row = { el: doc.createElement('div'), cls: '' };
-      build(row.el, entry);
       rows.set(entry.id, row);
       container.append(row.el);
       added++;
     }
+    fill(row.el, entry);
     const cls = className(entry);
     if (row.cls !== cls) {
       row.cls = cls;
@@ -52,7 +54,7 @@ export function feedRowClass(entry: FeedEntry, nowMs: number): string {
 }
 
 export function toastClass(entry: ToastEntry, nowMs: number): string {
-  return `toast${entry.equipped ? '' : ' plain'}${isFading(entry.bornMs, TOAST_TTL_MS, nowMs) ? ' fade' : ''}`;
+  return `toast${entry.equipped ? '' : ' plain'}${entry.rainbow ? ` ${RAINBOW_CLASS}` : ''}${isFading(entry.bornMs, TOAST_TTL_MS, nowMs) ? ' fade' : ''}`;
 }
 
 export interface KillfeedView {

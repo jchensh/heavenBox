@@ -106,7 +106,7 @@ describe('怪物重生', () => {
     expect(camp.every((m) => m.alive)).toBe(true);
   });
 
-  it('窝已经在毒圈外（或紧贴圈边）：不再重生', () => {
+  it('窝已经在凋零风暴外（或紧贴圈边）：不再重生', () => {
     const { state, camp } = setup(1);
     run(state, 1);
     wipe(state, camp);
@@ -154,7 +154,7 @@ describe('整局都有怪可打', () => {
       }
       lines.push(`seed ${seed}: ` + cells.join(' | '));
     }
-    console.log('\n活着的怪（史莱姆/狼/石像魔/首领）：\n' + lines.join('\n') + '\n');
+    console.log('\n活着的怪（棘妖/狼/灰疤兽人/首领）：\n' + lines.join('\n') + '\n');
   });
 
   it('只在外圈转悠的真人：前两分钟每分钟都有怪打，不会打完第一波就没了', () => {

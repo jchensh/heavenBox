@@ -73,3 +73,58 @@
 - Actual: 文档说没有逐实例颜色，包围盒是整个集合的并集，逐实例剔除没有验证
 - Evidence: `assets/game/monster-view.ts` 改用“每只怪 1 个普通实体”（共享网格和材质，闪白 = 换材质句柄，靠引擎自带的视锥剔除）
 - Status: workaround
+
+### 2026-12-14 — 第 3 轮（8 档品质 / 舔包 / 境界）的画面同样没有截图验证
+
+- Scope: runtime
+- Reproduction: 第 3 轮的引擎侧改动仍是在“不许开窗口、不许起预览服务”的并行开发步骤里写的
+- Expected: 用 `forgeax_run_current_game` + `tools/headless-shot.mjs` 截图，再由真人试玩确认
+- Actual: 只跑了类型检查、无渲染器测试、环境检查和正式构建。下面这些是按计算和文档估的：8 档光柱的高度 / 粗细从固定俯视镜头里是否一眼分得开（最高的约 27 米，镜头高约 18 米，光柱上半截会出画）；天宫档七彩光柱的转速和亮度；行囊的大小和光幕；按 F 提示圈、舔包光圈、眩晕星星在泛光下是否过曝或太淡；蹲下 / 摇晃的姿势幅度；跨大境界的冲击环大小；暴击星芒、闪避残影、吸血十字是否看得清
+- Evidence: `docs/engine-plan.md` 第 3 轮新增的几行
+- Status: open — 第一次截图 / 试玩时专门看：别的玩家舔包时一眼认得出（这是下手时机的核心信息）；点对比窗口的按钮时角色不会走开；F / 1 / 2 在真实浏览器里收得到（数字键没有被浏览器或输入法截走）
+
+### 2026-12-14 — 不受光材质的颜色不能在运行时改，“循环变色”只能换网格或换材质句柄
+
+- Scope: Engine
+- Reproduction: 最高档品质想让光柱 / 光环的颜色随时间连续变化（彩虹）
+- Expected: 逐实体的颜色参数（材质实例参数 / 实体 tint），不用为每种颜色建一个材质
+- Actual: 没找到逐实体的颜色入口；每多一种颜色就要多一个材质资产，而材质有预算
+- Evidence: `assets/game/loot-meshes.ts` 的 `rainbowBeamKit`（七个面七种顶点色，靠旋转“变色”）、`assets/game/rarity-look.ts` 的 `colorRarity`（在已有的品质色材质之间每秒换 4 次句柄）
+- Status: workaround
+
+### 2026-12-14 — 没有“贴花”，材质也不能加深度偏移：贴地的色块只能自己沿地形三角面切
+
+- Scope: Engine
+- Reproduction: 想在地面上铺一层贴地的色斑 / 小路（比 3 米一格的地形顶点色更清楚的形状）
+- Expected: 贴花组件，或者材质上能设深度偏移（polygon offset），让一张平面贴在起伏的地面上不抢深度
+- Actual: API 索引和 material / render-pipeline 两个 skill 里都没找到；把色斑做成“每个顶点取地面高度再抬一点”的扇面，三角形跨过地形折线的地方会和地面抢深度，边上出现一串虚线；整片再抬高又会把脚下的软阴影盖住
+- Evidence: `assets/game/ground-patch.ts`（用凸多边形去裁地形的每个三角面，裁出来的小片正好落在地形面上，再抬 2～5 厘米）
+- Status: workaround
+
+### 2026-12-14 — “鼓出一圈翻面”的描边壳配双面材质会把整个物体盖黑
+
+- Scope: runtime（自己踩的坑，记一笔）
+- Reproduction: 七彩的掉落图标想用现成的“白色不受光 × 顶点色”材质 `glow`（`cullMode: 'none'`）；图标网格里带着鼓出去翻了面的墨色描边壳
+- Expected: 只看到壳的背面露出来的那一圈边
+- Actual: 双面材质不剔除，壳的正面把里面的图标整个盖成黑的（截图里是一个黑色的剪影）
+- Evidence: `assets/game/materials.ts` 的 `lootRainbow`（单独建了一个单面的）
+- Status: workaround — 如果材质能在实例上覆盖 `cullMode`，就不用为这一点多建一个材质
+
+### 2026-12-14 — 每次重新构建后 `forgeax_run_current_game` 都报 `preview_static_digest_mismatch`
+
+- Scope: tooling
+- Reproduction: 预览开着的时候改代码、`forgeax project build`，再调 `forgeax_run_current_game`
+- Expected: 工具发现构建变了，自己重启它拥有的那个预览进程（或者返回里直接给出旧进程的 pid 和重启的办法）
+- Actual: 每次都报 `preview_ownership_unverified: preview_static_digest_mismatch`，要人工按命令行找到这个项目的 `forgeax project preview` 进程、停掉、再调一次（这一轮重复了 5 次）
+- Evidence: 本轮的操作记录
+- Status: workaround
+
+### 2026-12-14 — 无界面截图左下角的 “Render FPS” 读数不能当性能对比用
+
+- Scope: tooling
+- Reproduction: 同一个构建、同一个位置，`?showcase=1` 在加载后第 6 秒读数约 104，第 12 秒约 70；`?showcase=5`（同一个位置，东西更少）一直是 58～62；把地面装饰整个关掉再测，这几个数都不变
+- Expected: 一个稳定的、能比较两次构建的帧时间指标
+- Actual: 读数随加载后的时间和页面状态漂移，60 上下像是被刷新率卡住，110 上下像是加载后的平均值；看不出和画面负载的关系
+- Evidence: `.shots/r4-final-*-run.txt`
+- Status: open — 这一轮只能报告“把装饰关掉做对照，读数没有差别”
+

@@ -3,10 +3,16 @@
  * 怪物不在这里（数量多，用更省的一体式画法，见 monster-view.ts）。
  * 每帧读模拟状态：
  *  - 位置在上一步和这一步之间插值（模拟每秒 60 步，画面帧率可能不同），脚踩在地形上；
- *  - 按移动速度、出手时间、冲刺、旋风斩、死亡时间摆出手脚动作（全是程序动画，没有动画资源）；
- *  - 装备变了就换外观，而且要“从高处一眼看得出”：材质按品质变色发光，武器随品质变大，
- *    绿装以上的铠甲长出肩甲、蓝装以上的头盔长出盔缨（见 actor-models.ts 的 showFrom / grow）；
- *  - 换上更强的装备时整个人“鼓”一下（配合 fx.ts 的光柱和 power-aura.ts 的光环）；
+ *  - 按移动速度、出手时间、冲刺、钢刃回旋、死亡时间摆出手脚动作（全是程序动画，没有动画资源）。
+ *    第 5 轮（写实比例）：站着轻轻呼吸、跑起来略有起伏、挥砍有预备和收招、挨打上身向后一顿、死的时候倒下缩没。
+ *    第 4 轮的挤压拉伸只保留四分之一（STRETCH_KEEP），仍然加在躯干上、保持体积（见 toon-motion.ts）；
+ *    根实体的缩放只留给“变强了鼓一下”和死亡；
+ *  - 每个角色脚下垫一个软阴影圆片（单独 1 个实体，贴着坡面躺，不跟着身体倾斜）；
+ *  - 装备变了就换外观，而且要“从高处一眼看得出”：材质按 8 档品质变色发光（烬冠档是一身彩虹：每个部件一个颜色，一起轮换），武器随品质变大，
+ *    霜银以上的铠甲长出肩甲、辉金以上的头盔长出盔缨、星陨以上的铠甲背后多一个光轮（见 actor-models.ts 的 showFrom / grow）；
+ *  - 替换上更强的装备、升阶位时整个人“鼓”一下（配合 fx.ts 的光柱和 power-aura.ts 的光环）；跨大阶位鼓得更大更久；
+ *  - 搜刮中（开着对比窗口）：蹲下、低头、双手往前伸——一眼看得出“这个人现在不能动也不还手”；
+ *  - 眩晕中：站不稳地左右摇晃、垂着手（头顶的星星在 status-view.ts）；
  *  - 挨打时身体闪白一下。
  * 这里只读模拟，绝不改它。
  */
@@ -18,8 +24,14 @@ import type { AssetHandle } from '@forgeax/engine/types';
 import { SKILL_DASH, TICKS_PER_SECOND } from '../sim/config.ts';
 import type { Fighter, MatchState, SimEvent } from '../sim/types.ts';
 import { buildHumanoid, type ActorModel, type PartDef } from './actor-models.ts';
+import { BLOB_SHADOW_LIFT, blobShadowKit, groundTilt } from './blob-shadow.ts';
 import type { MaterialHandle, RoyaleMaterials } from './materials.ts';
+import { HeroModelLayer } from './model-hero-layer.ts';
+import { gearRarity, lookLevel, WORN_RAINBOW_OFFSET, wornRarity } from './rarity-look.ts';
 import type { HeightField } from './terrain-mesh.ts';
+import {
+  ARM_REST, flinchStretch, GEAR_BUMP_SECONDS, gearBump, smoothstep as smooth, squash, strikeAngle, strikeLean, strikeStretch, STRIKE_SECONDS,
+} from './toon-motion.ts';
 
 type Quat = [number, number, number, number];
 
@@ -41,16 +53,13 @@ export function angleDelta(from: number, to: number): number {
   return d;
 }
 
-const smooth = (t: number) => {
-  const k = Math.min(1, Math.max(0, t));
-  return k * k * (3 - 2 * k);
-};
-
 interface Puppet {
   readonly model: ActorModel;
   readonly root: EntityHandle;
   readonly parts: EntityHandle[];
   readonly index: Record<string, number>;
+  /** 脚下的软阴影圆片（不挂在根下面）。 */
+  readonly shadow: EntityHandle;
   shown: boolean;
   /** 插值用：上一步的位置。 */
   prevX: number;
@@ -62,37 +71,71 @@ interface Puppet {
   /** 闪白结束的时间（秒）；当前是否处于闪白。 */
   flashUntil: number;
   flashing: boolean;
-  /** 已经显示出来的装备品质（和模拟不一样时才换材质）。 */
+  /** 已经显示出来的装备品质（和模拟不一样时才换材质）：0 = 还没摆过，否则 = 品质 + 2。 */
   gear: number[];
+  /** 每个装备部件正用着哪一档的品质色材质（烬冠档会轮换；-9 = 还没设过）。 */
+  tint: number[];
+  /** 每个部件按品质该有的大小，和它最近一次换装的画面时间（之后的一小段时间里这个部件单独“鼓一下”；-9 = 没在鼓）。 */
+  partScale: number[];
+  bumpAt: number[];
+  /** 最近一次挨打的画面时间（秒）：之后的 0.12 秒里身体压扁再拉长。 */
+  hitAt: number;
   /** 这一帧画面上的位置（给镜头和头顶标签用）。 */
   x: number;
   y: number;
   z: number;
   /** 最近一次“变强了”的画面时间（秒）：之后的一小段时间里整个人放大再弹回。 */
   popAt: number;
+  /** 这一次“鼓一下”的强度（1 = 普通；跨大阶位更大）。 */
+  popPower: number;
+  /** 蹲下（搜刮）和摇晃（眩晕）的程度 0～1，平滑过渡。 */
+  crouch: number;
+  daze: number;
   fresh: boolean;
 }
 
 const DEATH_SECONDS = 0.7;
+/** 挨打后“压扁 → 拉长 → 回正”的时长（秒）。 */
+const FLINCH_SECONDS = 0.12;
+/** 站着呼吸的频率（次 / 秒）。 */
+const IDLE_HZ = 1.6;
+/** 脚下软阴影圆片的半径（米）。 */
+const SHADOW_RADIUS = 0.5;
+/** 写实比例下躯干的挤压拉伸只保留这么一点（第 4 轮是 1 = 卡通的弹性；现在只剩呼吸和发力时很轻的起伏）。 */
+const STRETCH_KEEP = 0.25;
+
+/** 死亡时整个人的大小：先鼓一下（1.12 倍），倒地后缩没。deadFor = 死了多少秒。 */
+export function deathScale(deadFor: number): number {
+  if (deadFor < 0) return 1;
+  if (deadFor < 0.14) return 1 + 0.03 * Math.sin((deadFor / 0.14) * Math.PI);
+  return 1 - 0.95 * smooth((deadFor - 0.42) / (DEATH_SECONDS - 0.42));
+}
 /** 换上更强装备时“鼓一下”的时长（秒）和幅度。 */
 export const POWER_POP_SECONDS = 0.45;
-const POWER_POP_SCALE = 0.3;
+const POWER_POP_SCALE = 0.12;
 
-/** “鼓一下”的缩放：0 → 峰值 → 0 的一个包，age = 距离触发过了多少秒。 */
-export function powerPopScale(age: number): number {
-  if (age < 0 || age >= POWER_POP_SECONDS) return 1;
-  return 1 + POWER_POP_SCALE * Math.sin((age / POWER_POP_SECONDS) * Math.PI);
+/** 跨大阶位时“鼓一下”的强度倍数（幅度和时长都乘它）。 */
+export const MAJOR_REALM_POP = 1.8;
+
+/** “鼓一下”的缩放：0 → 峰值 → 0 的一个包，age = 距离触发过了多少秒；power = 强度（幅度和时长都按它放大）。 */
+export function powerPopScale(age: number, power = 1): number {
+  const seconds = POWER_POP_SECONDS * power;
+  if (age < 0 || age >= seconds) return 1;
+  return 1 + POWER_POP_SCALE * power * Math.sin((age / seconds) * Math.PI);
 }
 
 export class ActorView {
   readonly fighters: Puppet[] = [];
   private readonly meshes: AssetHandle<'mesh'>[] = [];
   private readonly humanoid: { model: ActorModel; meshes: AssetHandle<'mesh'>[] };
+  private readonly shadowMesh: AssetHandle<'mesh'>;
   /** 根实体 + 部件实体的总数、其中带网格的数量（给预算检查用）。 */
   entityCount = 0;
   meshEntityCount = 0;
   /** 比赛已经结束：模拟不再走，移动速度一律当 0（否则冠军会原地小跑）。 */
   private frozen = false;
+  /** 美术模型层：assets/models 里有战士模型时接管显示（占位木偶藏起来），没有时什么也不做。见 model-hero-layer.ts。 */
+  readonly heroModels: HeroModelLayer;
 
   constructor(
     private readonly world: World,
@@ -106,6 +149,9 @@ export class ActorView {
       return { model, meshes };
     };
     this.humanoid = upload(buildHumanoid());
+    this.shadowMesh = assets.createOwned(blobShadowKit().toMeshAsset()).unwrap();
+    this.meshes.push(this.shadowMesh);
+    this.heroModels = new HeroModelLayer(world, assets);
   }
 
   /** 新的一局：按这局的人数补齐木偶，全部回到初始姿势。 */
@@ -120,11 +166,19 @@ export class ActorView {
       p.yaw = a.yaw;
       p.stride = 0;
       p.flashUntil = 0;
+      p.hitAt = -9;
+      // 装备外观从头摆一遍（开局那一下不算“换装”，不鼓）。
+      p.gear.fill(0);
+      p.tint.fill(-9);
+      p.bumpAt.fill(-9);
       p.popAt = -9;
+      p.popPower = 1;
+      p.crouch = 0;
+      p.daze = 0;
       p.fresh = true;
       // 上一局可能停在出手 / 半步的姿势上（world.set 只改写到的部件），所以每个部件都摆回原位。
       p.model.parts.forEach((def, i) => {
-        this.world.set(p.parts[i]!, Transform, { pos: [def.pivot[0], def.pivot[1], def.pivot[2]], quat: [0, 0, 0, 1] }).unwrap();
+        this.world.set(p.parts[i]!, Transform, { pos: [def.pivot[0], def.pivot[1], def.pivot[2]], quat: [0, 0, 0, 1], scale: [1, 1, 1] }).unwrap();
       });
     };
     state.fighters.forEach((f, i) => reset(this.fighters[i]!, f));
@@ -139,15 +193,25 @@ export class ActorView {
     }
   }
 
-  /** 模拟事件：谁挨打了就闪白；谁换上了更强的装备就“鼓一下”。 */
+  /** 模拟事件：谁挨打了就闪白（被闪避掉的不闪）；谁替换上了更强的装备、升了阶位就“鼓一下”。 */
   onEvent(event: SimEvent, now: number): void {
     if (event.type === 'attack') {
-      if (event.targetKind !== 'fighter') return;
+      if (event.targetKind !== 'fighter' || event.dodged) return;
       const p = this.fighters[event.targetId];
-      if (p !== undefined) p.flashUntil = now + 0.1;
-    } else if (event.type === 'loot-pickup' && event.equipped && event.powerAfter > event.powerBefore) {
+      if (p === undefined) return;
+      p.flashUntil = now + (event.crit ? 0.16 : 0.1);
+      p.hitAt = now;
+    } else if (event.type === 'loot-replace') {
+      if (!(event.powerAfter > event.powerBefore)) return;
       const p = this.fighters[event.fighterId];
-      if (p !== undefined) p.popAt = now;
+      if (p === undefined) return;
+      p.popAt = now;
+      p.popPower = 1;
+    } else if (event.type === 'realm-up') {
+      const p = this.fighters[event.fighterId];
+      if (p === undefined) return;
+      p.popAt = now;
+      p.popPower = event.major ? MAJOR_REALM_POP : 1;
     }
   }
 
@@ -163,6 +227,7 @@ export class ActorView {
   }
 
   dispose(): void {
+    this.heroModels.dispose();
     for (const p of this.fighters.splice(0)) this.despawnPuppet(p);
     for (const mesh of this.meshes.splice(0)) this.assets.release(mesh).unwrap();
   }
@@ -171,6 +236,7 @@ export class ActorView {
     if (def.material === 'gear') return this.gearMaterial(def, -1);
     if (def.material === 'identity') return this.materials.identity[Math.max(0, fighterId) % this.materials.identity.length]!;
     if (def.material === 'glow') return this.materials.glow;
+    if (def.material === 'toy') return this.materials.toy;
     return this.materials.actor;
   }
 
@@ -204,25 +270,38 @@ export class ActorView {
       );
       index[def.name] = i;
     });
-    this.entityCount += 1 + parts.length;
-    this.meshEntityCount += parts.length;
+    const shadow = world
+      .spawn(
+        { component: Transform, data: { pos: [0, -500, 0], scale: [SHADOW_RADIUS, 1, SHADOW_RADIUS] } },
+        { component: MeshFilter, data: { assetHandle: this.shadowMesh } },
+        { component: MeshRenderer, data: { materials: [this.materials.blobShadow] } },
+        { component: Visibility, data: { state: VisibilityStateValue.hidden } },
+        { component: ShadowParticipation, data: { cast: false, receive: false } },
+      )
+      .unwrap();
+    this.entityCount += 2 + parts.length;
+    this.meshEntityCount += 1 + parts.length;
     return {
-      model: source.model, root, parts, index, shown: false, prevX: 0, prevZ: 0, yaw: 0, stride: 0,
-      flashUntil: 0, flashing: false, gear: source.model.parts.map(() => 0), x: 0, y: 0, z: 0, popAt: -9, fresh: true,
+      model: source.model, root, parts, index, shadow, shown: false, prevX: 0, prevZ: 0, yaw: 0, stride: 0,
+      flashUntil: 0, flashing: false, gear: source.model.parts.map(() => 0), tint: source.model.parts.map(() => -9), partScale: source.model.parts.map(() => 1), bumpAt: source.model.parts.map(() => -9),
+      hitAt: -9, x: 0, y: 0, z: 0, popAt: -9, popPower: 1, crouch: 0, daze: 0, fresh: true,
     };
   }
 
   private despawnPuppet(p: Puppet): void {
-    // 删根实体会连带删掉挂在它下面的部件。
+    // 删根实体会连带删掉挂在它下面的部件；软阴影不挂在根下面，要单独删。
     this.world.despawn(p.root).unwrap();
-    this.entityCount -= 1 + p.parts.length;
-    this.meshEntityCount -= p.parts.length;
+    this.world.despawn(p.shadow).unwrap();
+    this.entityCount -= 2 + p.parts.length;
+    this.meshEntityCount -= 1 + p.parts.length;
   }
 
   private show(p: Puppet, shown: boolean): void {
     if (p.shown === shown) return;
     p.shown = shown;
-    this.world.set(p.root, Visibility, { state: shown ? VisibilityStateValue.inherited : VisibilityStateValue.hidden }).unwrap();
+    const state = shown ? VisibilityStateValue.inherited : VisibilityStateValue.hidden;
+    this.world.set(p.root, Visibility, { state }).unwrap();
+    this.world.set(p.shadow, Visibility, { state }).unwrap();
   }
 
   private pose(p: Puppet, name: string, rx: number, ry = 0, rz = 0, lift = 0): void {
@@ -265,63 +344,140 @@ export class ActorView {
 
   private updateFighter(f: Fighter, p: Puppet, alpha: number, dt: number, now: number, simTime: number): void {
     const deadFor = this.place(p, f, alpha, dt, simTime);
+    // 有美术模型时由它来画这个战士（占位木偶被藏起来，下面照常算，只是看不见）；没有时这一行什么也不做。
+    this.heroModels.drive(f, p, dt, now, simTime, this.frozen);
     if (deadFor === -2) return;
     const world = this.world;
     // 装备：和上次显示的不一样才换（材质 + 是否显示 + 大小）。
+    // 死了以后装备进了遗物（gear 全空）：倒地动作期间保持死前的外观，不要一死就变回布衣。
     p.model.parts.forEach((def, i) => {
-      if (def.slot === undefined) return;
-      const rarity = f.gear[def.slot] ?? -1;
-      if (p.gear[i] === rarity + 2) return;
-      p.gear[i] = rarity + 2;
-      world.set(p.parts[i]!, MeshRenderer, { materials: [this.gearMaterial(def, rarity)] }).unwrap();
-      if (def.showFrom !== undefined) {
-        world.set(p.parts[i]!, Visibility, { state: rarity < def.showFrom ? VisibilityStateValue.hidden : VisibilityStateValue.inherited }).unwrap();
+      if (def.slot === undefined || deadFor >= 0) return;
+      const rarity = gearRarity(f.gear, def.slot);
+      // 烬冠档：每个部件各取一个品质色、整体慢慢轮换（一身同时好几种颜色）；其他档就是它自己的品质色。
+      const tint = wornRarity(rarity, now, WORN_RAINBOW_OFFSET[def.name] ?? 0);
+      if (rarity >= 0 && p.gear[i] === rarity + 2 && p.tint[i] !== tint) {
+        p.tint[i] = tint;
+        world.set(p.parts[i]!, MeshRenderer, { materials: [this.gearMaterial(def, tint)] }).unwrap();
       }
-      if (def.grow !== undefined) {
-        const k = 1 + def.grow * rarity;
+      if (p.gear[i] !== rarity + 2) {
+        // 开局第一次摆（0）不算换装；之后每次换都让这个部件单独“鼓一下”。躯干的缩放归挤压拉伸管，不在这里鼓。
+        const swapped = p.gear[i] !== 0 && def.name !== 'torso';
+        p.gear[i] = rarity + 2;
+        p.tint[i] = rarity < 0 ? -1 : tint;
+        world.set(p.parts[i]!, MeshRenderer, { materials: [this.gearMaterial(def, rarity < 0 ? -1 : tint)] }).unwrap();
+        if (def.showFrom !== undefined) {
+          world.set(p.parts[i]!, Visibility, { state: rarity < def.showFrom ? VisibilityStateValue.hidden : VisibilityStateValue.inherited }).unwrap();
+        }
+        p.partScale[i] = def.grow === undefined ? 1 : 1 + def.grow * lookLevel(rarity);
+        p.bumpAt[i] = swapped ? now : -9;
+        if (def.grow !== undefined || swapped) {
+          const k = p.partScale[i]!;
+          world.set(p.parts[i]!, Transform, { scale: [k, k, k] }).unwrap();
+        }
+      } else if (p.bumpAt[i]! > -9) {
+        const age = now - p.bumpAt[i]!;
+        if (age >= GEAR_BUMP_SECONDS) p.bumpAt[i] = -9;
+        const k = p.partScale[i]! * gearBump(age);
         world.set(p.parts[i]!, Transform, { scale: [k, k, k] }).unwrap();
       }
     });
     this.flash(p, now);
 
     const run = this.frozen ? 0 : Math.min(1, f.moveSpeed / 6);
-    const swing = Math.sin(p.stride) * run * 0.75;
+    const step = Math.sin(p.stride);
+    const swing = step * run * 0.75;
     const attackAge = f.lastAttackTick < 0 ? 9 : simTime - f.lastAttackTick / TICKS_PER_SECOND;
     const whirlAge = f.lastWhirlwindTick < 0 ? 9 : simTime - f.lastWhirlwindTick / TICKS_PER_SECOND;
     const dashing = f.dashTicks > 0 && !this.frozen ? 1 : 0;
     const whirl = whirlAge >= 0 && whirlAge < 0.5 ? 1 : 0;
+    const striking = attackAge >= 0 && attackAge < STRIKE_SECONDS;
 
-    // 根：位置 + 朝向；旋风斩时整个人转两圈；死亡时向后倒下并下沉。
+    // 根：位置 + 朝向；钢刃回旋时整个人转两圈；死亡时先鼓一下，再向后倒下、缩没。
     let yaw = p.yaw;
     let tilt = 0;
     let sink = 0;
     if (whirl) yaw += smooth(whirlAge / 0.5) * Math.PI * 4;
     if (deadFor >= 0) {
       tilt = -smooth(deadFor / 0.4) * 1.5;
-      sink = smooth((deadFor - 0.35) / 0.35) * 0.6;
+      sink = smooth((deadFor - 0.35) / 0.35) * 0.25;
     }
-    const pop = deadFor >= 0 ? 1 : powerPopScale(now - p.popAt);
-    world.set(p.root, Transform, { pos: [p.x, p.y - sink, p.z], quat: eulerQuat(tilt, yaw, 0), scale: [pop, pop, pop] }).unwrap();
+    // 搜刮 / 眩晕的姿势平滑进出（比赛结束后保持当时的姿势）。
+    const ease = 1 - Math.exp(-14 * dt);
+    const live = deadFor < 0 && !this.frozen;
+    p.crouch += ((live && f.looting !== null ? 1 : 0) - p.crouch) * (this.frozen ? 0 : ease);
+    p.daze += ((live && f.stunTicks > 0 ? 1 : 0) - p.daze) * (this.frozen ? 0 : ease);
+    const crouch = deadFor >= 0 ? 0 : p.crouch;
+    const daze = deadFor >= 0 ? 0 : p.daze;
+    const sway = Math.sin(now * 9 + f.id) * 0.22 * daze;
+    const pop = deadFor >= 0 ? deathScale(deadFor) : powerPopScale(now - p.popAt, p.popPower);
+    world
+      .set(p.root, Transform, { pos: [p.x, p.y - sink - crouch * 0.27, p.z], quat: eulerQuat(tilt + daze * 0.08, yaw, sway), scale: [pop, pop, pop] })
+      .unwrap();
+    // 软阴影：贴着坡面，跟着“鼓一下”和死亡缩放。
+    const shadow = SHADOW_RADIUS * pop;
+    world.set(p.shadow, Transform, { pos: [p.x, p.y + BLOB_SHADOW_LIFT, p.z], quat: groundTilt(this.field, p.x, p.z), scale: [shadow, 1, shadow] }).unwrap();
     if (deadFor >= 0) return;
 
-    const bob = Math.abs(Math.sin(p.stride)) * 0.06 * run;
-    this.pose(p, 'torso', 0.1 * run + dashing * 0.55, 0, 0, bob - dashing * 0.15);
-    this.pose(p, 'legL', dashing ? -0.9 : swing);
-    this.pose(p, 'legR', dashing ? 0.7 : -swing);
-    this.pose(p, 'cape', 0.12 + run * 0.6 + dashing * 0.6 + Math.sin(now * 5 + f.id) * 0.05);
-    this.pose(p, 'head', -0.08 * run);
-    if (whirl) {
+    // 躯干的竖向拉伸（保持体积）：呼吸、跑步的一弹一弹、挥砍的预备和伸展、挨打、眩晕、蹲下都乘在一起。
+    const calm = (1 - run) * (1 - crouch) * (1 - dashing);
+    const breath = Math.sin(now * Math.PI * 2 * IDLE_HZ + f.id * 1.3);
+    const hitAge = now - p.hitAt;
+    const flinch = hitAge >= 0 && hitAge < FLINCH_SECONDS ? hitAge / FLINCH_SECONDS : 1;
+    let stretch = 1 + 0.03 * breath * calm;
+    stretch *= 1 - 0.06 * run * Math.cos(p.stride * 2);
+    if (striking && !whirl) stretch *= strikeStretch(attackAge);
+    stretch *= flinchStretch(flinch);
+    stretch *= 1 + 0.05 * Math.sin(now * 9 + f.id) * daze;
+    stretch *= 1 - 0.1 * crouch + 0.06 * dashing - 0.07 * whirl;
+    stretch = 1 + (stretch - 1) * STRETCH_KEEP;
+    const lean = striking && !whirl ? strikeLean(attackAge) : 0;
+    const knock = flinch < 1 ? -0.22 * (1 - flinch) : 0;
+    const bob = Math.abs(step) * 0.035 * run + 0.008 * breath * calm;
+    const torso = p.index['torso'];
+    if (torso !== undefined) {
+      const pivot = p.model.parts[torso]!.pivot;
+      world
+        .set(p.parts[torso]!, Transform, {
+          pos: [pivot[0], pivot[1] + bob - dashing * 0.08, pivot[2]],
+          quat: eulerQuat(0.21 * run + dashing * 0.55 + crouch * 0.6 + lean + knock, 0, 0),
+          scale: squash(stretch),
+        })
+        .unwrap();
+    }
+    // 蹲下时腿的关节相对身体往上提（身体整个沉下去了，腿往前折），所以是“蛙蹲”而不是把脚插进地里。
+    const hip = crouch * 0.11;
+    this.pose(p, 'legL', dashing ? -0.9 : swing - crouch * 1.0, 0, 0, hip);
+    this.pose(p, 'legR', dashing ? 0.7 : -swing - crouch * 0.75, 0, 0, hip);
+    this.pose(p, 'cape', 0.04 + run * 0.26 + dashing * 0.4 + Math.sin(now * 3 + f.id) * 0.02 * (0.4 + run) - crouch * 0.1 + lean * 0.3);
+    // 头：比身体慢半拍地起伏；跑的时候和身体反着点头；挥砍时跟着甩一下。
+    const nod = Math.sin(now * Math.PI * 2 * IDLE_HZ + f.id * 1.3 - Math.PI / 2) * 0.012 * calm;
+    this.pose(
+      p, 'head',
+      -0.1 * run + 0.06 * run * Math.sin(p.stride * 2 + 0.6) + crouch * 0.35 + daze * 0.3 - lean * 0.45 - knock * 0.5,
+      0, Math.sin(now * 11 + f.id) * 0.25 * daze, nod,
+    );
+    if (crouch > 0.5) {
+      // 搜刮：双手往前下方伸，轮流翻找。
+      const rummage = Math.sin(now * 8 + f.id) * 0.25;
+      this.pose(p, 'armL', -1.05 + rummage);
+      this.pose(p, 'armR', -1.05 - rummage);
+    } else if (daze > 0.5) {
+      // 眩晕：垂着手跟着身体晃。
+      this.pose(p, 'armL', 0.15, 0, -0.25 - sway);
+      this.pose(p, 'armR', 0.15, 0, 0.25 - sway);
+    } else if (whirl) {
       // 双臂平举，剑随身体扫一圈。
       this.pose(p, 'armL', 0, 0, -1.45);
       this.pose(p, 'armR', 0, 0, 1.45);
-    } else if (attackAge >= 0 && attackAge < 0.42) {
-      // 举剑过头 → 劈下 → 收回。
-      const strike = attackAge < 0.28 ? -2.6 + smooth(attackAge / 0.28) * 2.2 : -0.4 * (1 - smooth((attackAge - 0.28) / 0.14));
-      this.pose(p, 'armR', strike);
-      this.pose(p, 'armL', -swing * 0.6 + 0.2);
+    } else if (striking) {
+      // 预备（举着的手再往后拉）→ 劈下 → 甩过头再弹回；左手反方向摆出去保持平衡。
+      this.pose(p, 'armR', strikeAngle(attackAge), 0, 0.1);
+      this.pose(p, 'armL', 0.5 * Math.sin((attackAge / STRIKE_SECONDS) * Math.PI) - swing * 0.6, 0, -0.3);
     } else {
-      this.pose(p, 'armL', dashing ? 0.9 : -swing * 0.8);
-      this.pose(p, 'armR', dashing ? 0.9 : swing * 0.8 - 0.15);
+      // 平时双臂微微外张；跑起来前后摆（左手 ±50°；右手拿着大剑，摆得小一些）。
+      const sigh = 0.03 * breath * calm;
+      this.pose(p, 'armL', dashing ? 0.9 : -swing * 1.15, 0, -0.16 - sigh);
+      this.pose(p, 'armR', dashing ? 0.9 : swing * 0.5 + ARM_REST, 0, 0.16 + sigh);
     }
   }
 }

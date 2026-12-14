@@ -13,6 +13,7 @@ import type { World } from '@forgeax/engine/ecs';
 import { INPUT_SNAPSHOT_RESOURCE_KEY, type InputSnapshot } from '@forgeax/engine/input';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { isHudMessage, type HudCommand, type HudEvent, type HudState } from '../../shared/royale-protocol.ts';
+import type { MatchDriver } from '../match-driver.ts';
 import { royale, type RoyaleConfig } from '../royale.pack.ts';
 import { assetWorld } from './asset-world.ts';
 
@@ -27,7 +28,23 @@ export interface RoyaleRead {
   winnerId: number;
   autopilot: boolean;
   timescale: number;
-  self: { alive: boolean; hp: number; maxHp: number; power: number; x: number; z: number; rank: number };
+  self: {
+    alive: boolean; hp: number; maxHp: number; power: number; x: number; z: number; rank: number;
+    exp: number; realmLevel: number;
+    /** 身上四件的品质（-1 = 没穿）。 */
+    gear: number[];
+    stunned: boolean;
+    autoDismantleBelow: number;
+    looting: { sourceKind: 'loot' | 'bag'; sourceId: number; itemUid: number; handled: number } | null;
+  };
+  /** 玩家设置的自动分解门槛（驱动里记着的，跨局保留）。 */
+  autoDismantleSetting: number;
+  uiPointerOver: boolean;
+  loot: { total: number; alive: number; shown: number };
+  bags: { total: number; alive: number; items: number; shown: number; gemsShown: number };
+  lootFocus: { kind: 'none' | 'loot' | 'bag'; id: number };
+  reachMarkShown: boolean;
+  status: { stunnedFighters: number; stunnedMonsters: number; lootingFighters: number };
   circleRadius: number;
   cameraTarget: number;
   /** 镜头水平朝向（模拟层约定，固定为 0 = 看向 +Z）。 */
@@ -38,12 +55,15 @@ export interface RoyaleRead {
   pointerLockAllowed: boolean;
   /** “朝指针走”的目的地；没有为 null。 */
   moveGoal: { x: number; z: number } | null;
+  /** 开窗时就按着的左键：这一次按住暂不算移动（松开后复位）。 */
+  mouseHoldBlocked: boolean;
   selfAuraTier: number;
   monsters: number;
   monsterWrites: number;
   fxEmitted: Record<string, number>;
   secondsSinceFinish: number;
   meshEntities: number;
+  modelInstances: number;
   materials: number;
 }
 
@@ -83,6 +103,8 @@ export interface Harness {
   /** 插件每次调用 gameHost.setPointerLockAllowed 传的值，按先后顺序。 */
   lockCalls: boolean[];
   read: () => RoyaleRead;
+  /** 根插件里的对局驱动（经只给测试用的 debugDriver 配置拿到）：测试用它往这一局里摆掉落物。 */
+  driver: MatchDriver;
   messages: unknown[];
   send: (command: HudCommand) => void;
   frame: (n?: number) => Promise<void>;
@@ -140,7 +162,14 @@ export function install(options: { port?: boolean; config?: RoyaleConfig } = {})
       for (let r = it.next(); !r.done; r = it.next()) if (typeof r.value === 'function') cleanups.push(r.value);
     },
   };
-  (royale.apply as unknown as (c: typeof ctx, config: RoyaleConfig) => void)(ctx, options.config ?? { seed: 20261211 });
+  let driver: MatchDriver | null = null;
+  (royale.apply as unknown as (c: typeof ctx, config: RoyaleConfig) => void)(ctx, {
+    ...(options.config ?? { seed: 20261211 }),
+    debugDriver: (d) => {
+      driver = d;
+    },
+  });
+  if (driver === null) throw new Error('根插件没有交出对局驱动');
   const harness: Harness = {
     world,
     assets,
@@ -150,6 +179,7 @@ export function install(options: { port?: boolean; config?: RoyaleConfig } = {})
     lockCalls,
     messages,
     read: () => reader!() as RoyaleRead,
+    driver,
     send: (command) => front?.postMessage(command),
     async frame(n = 1) {
       // 先让前端刚发的命令送达（引擎在下一个固定步执行）。

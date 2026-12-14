@@ -3,6 +3,9 @@
  */
 export * from './config.ts';
 export type {
+  Affix,
+  AffixKind,
+  AttackFlags,
   BotBrain,
   BotGoal,
   CircleState,
@@ -11,13 +14,23 @@ export type {
   Fighter,
   FighterInput,
   GameMap,
+  Gear,
   Item,
   Loot,
+  LootBag,
+  LootChoice,
+  LootingState,
+  LootReach,
+  LootSourceKind,
+  LootTarget,
+  MainStats,
   MatchState,
   Monster,
   Obstacle,
   ObstacleKind,
   Rarity,
+  RealmProgress,
+  ReplacePreview,
   SimEvent,
   Slot,
   SpawnPoint,
@@ -26,7 +39,11 @@ export type {
 } from './types.ts';
 export { createMatch, stepMatch, NO_INPUT } from './match.ts';
 export { terrainHeight, generateMap, BOSS_ARENA_RADIUS, SPAWN_CLEAR_RADIUS } from './map.ts';
-export { computeStats, computePower, isUpgrade, slotIndex } from './gear.ts';
+export { rollItem, baseItem, itemScore } from './items.ts';
+export { computeStats, computePower, previewReplace, isUpgrade, slotIndex, refreshFighterStats, powerAfterReplace, copyStats } from './gear.ts';
+export { realmLevelForExp, realmProgress, grantExp } from './realm.ts';
+export { dropItem, dropMonsterLoot, dropFighterBag } from './loot.ts';
+export { stepLooting, lootReach, currentLootItem, closeLooting } from './looting.ts';
 export { createCircle, stepCircle } from './circle.ts';
 export { expectedDamage, countAlive, CIRCLE_KILLER_NAME } from './damage.ts';
 export { CAMP_SIZES, campMemberCounts, campRange } from './monsters.ts';

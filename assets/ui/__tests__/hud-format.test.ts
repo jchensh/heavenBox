@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  circleDamageText, circleLine, comparePower, cooldownFraction, cooldownText, formatAlive, formatClock, formatCountdown,
-  formatHp, hpFraction, hpLevel, killFeedText, labelAlpha, labelScale, lootToastText, monsterTierName, outsideWarningText,
-  powerColor, rarityColor, rarityName, resultSubtitle, resultTitle, truncateName, WIN_TITLE,
+  autoDismantleToastText, circleDamageText, circleLine, comparePower, cooldownFraction, cooldownText, formatAlive, formatClock, formatCountdown,
+  formatHp, hpFraction, hpLevel, killFeedText, labelAlpha, labelScale, lootCloseText, monsterTierName, outsideWarningText,
+  powerColor, rareDropText, rarityColor, rarityName, replaceToastText, resultSubtitle, resultTitle, truncateName, WIN_TITLE,
 } from '../hud-format.ts';
 
 describe('时间格式', () => {
@@ -28,24 +28,24 @@ describe('时间格式', () => {
 describe('缩圈状态行', () => {
   const base = { totalPhases: 7 };
   it('还没开始缩：显示下一圈和倒计时', () => {
-    expect(circleLine({ ...base, phase: 0, shrinking: false, secondsToNextChange: 120 })).toEqual({ text: '第 1/7 圈  02:00 后缩圈', mode: 'waiting' });
-    expect(circleLine({ ...base, phase: 3, shrinking: false, secondsToNextChange: 75 }).text).toBe('第 4/7 圈  01:15 后缩圈');
+    expect(circleLine({ ...base, phase: 0, shrinking: false, secondsToNextChange: 120 })).toEqual({ text: '第 1/7 轮  02:00 后风暴收拢', mode: 'waiting' });
+    expect(circleLine({ ...base, phase: 3, shrinking: false, secondsToNextChange: 75 }).text).toBe('第 4/7 轮  01:15 后风暴收拢');
   });
   it('快缩了（≤15 秒）变提醒色', () => {
     expect(circleLine({ ...base, phase: 0, shrinking: false, secondsToNextChange: 15 }).mode).toBe('soon');
     expect(circleLine({ ...base, phase: 0, shrinking: false, secondsToNextChange: 15.5 }).mode).toBe('waiting');
   });
-  it('正在缩：显示“正在缩圈”和当前圈', () => {
-    expect(circleLine({ ...base, phase: 2, shrinking: true, secondsToNextChange: 12.3 })).toEqual({ text: '第 2/7 圈  正在缩圈 00:13', mode: 'shrinking' });
-    expect(circleLine({ ...base, phase: 7, shrinking: true, secondsToNextChange: 30 }).text).toContain('第 7/7 圈  正在缩圈');
+  it('正在缩：显示“风暴收拢中”和当前圈', () => {
+    expect(circleLine({ ...base, phase: 2, shrinking: true, secondsToNextChange: 12.3 })).toEqual({ text: '第 2/7 轮  风暴收拢中 00:13', mode: 'shrinking' });
+    expect(circleLine({ ...base, phase: 7, shrinking: true, secondsToNextChange: 30 }).text).toContain('第 7/7 轮  风暴收拢中');
   });
   it('全部缩完', () => {
-    expect(circleLine({ ...base, phase: 7, shrinking: false, secondsToNextChange: 0 })).toEqual({ text: '决战！安全区已消失', mode: 'closed' });
+    expect(circleLine({ ...base, phase: 7, shrinking: false, secondsToNextChange: 0 })).toEqual({ text: '决战！风暴已合拢', mode: 'closed' });
   });
-  it('圈外伤害文字', () => {
+  it('风暴伤害文字', () => {
     expect(circleDamageText(1)).toBe('1%/秒');
     expect(circleDamageText(2.5)).toBe('2.5%/秒');
-    expect(outsideWarningText(15)).toBe('你在毒圈外！每秒 -15% 生命');
+    expect(outsideWarningText(15)).toBe('你在风暴里！每秒 -15% 生命');
   });
 });
 
@@ -88,32 +88,42 @@ describe('自己的状态', () => {
   });
   it('品质名字和颜色（颜色来自 config 的 RARITY_COLORS）', () => {
     expect(rarityName(-1)).toBe('空');
-    expect(rarityName(2)).toBe('蓝');
+    expect(rarityName(2)).toBe('霜银');
+    expect(rarityName(7)).toBe('烬冠');
     expect(rarityColor(-1)).toBeNull();
     expect(rarityColor(3)).toBe('#b455ff');
   });
 });
 
 describe('播报文字', () => {
-  it('拾取', () => {
-    expect(lootToastText('weapon', 2, true)).toBe('获得 蓝 · 武器，已装备');
-    expect(lootToastText('boots', 0, false)).toBe('发现 白 · 靴子，不如身上的');
+  it('换上装备：战力涨了只写换上了什么，没涨的把战力变化写出来', () => {
+    expect(replaceToastText('weapon', 2, 300, 460)).toBe('换上 霜银 · 武器');
+    expect(replaceToastText('boots', 0, 500, 460)).toBe('换上 粗铁 · 靴子（战力 -40）');
+    expect(replaceToastText('boots', 0, 500, 500)).toBe('换上 粗铁 · 靴子（战力不变）');
+  });
+  it('自动分解（合并）、拾取中断、稀有掉落', () => {
+    expect(autoDismantleToastText(3, 42)).toBe('自动分解 ×3，余烬 +42');
+    expect(lootCloseText('moved')).toBe('移动了，拾取已中断');
+    expect(lootCloseText('out-of-reach')).toBe('离得太远，拾取已中断');
+    expect(lootCloseText('done')).toBe('');
+    expect(lootCloseText('dead')).toBe('');
+    expect(rareDropText('helmet', 6)).toBe('稀有掉落！星陨 · 头盔');
   });
   it('击杀', () => {
-    expect(killFeedText({ killer: '青龙', victim: '白虎', byCircle: false, byMonster: false })).toBe('青龙 击败了 白虎');
-    expect(killFeedText({ killer: '毒圈', victim: '白虎', byCircle: true, byMonster: false })).toBe('白虎 被毒圈吞没');
-    expect(killFeedText({ killer: '荒原狼', victim: '白虎', byCircle: false, byMonster: true })).toBe('白虎 被怪物「荒原狼」击杀');
+    expect(killFeedText({ killer: '布兰德', victim: '赛琳', byCircle: false, byMonster: false })).toBe('布兰德 击败了 赛琳');
+    expect(killFeedText({ killer: '凋零风暴', victim: '赛琳', byCircle: true, byMonster: false })).toBe('赛琳 被凋零风暴吞没');
+    expect(killFeedText({ killer: '荒牙狼', victim: '赛琳', byCircle: false, byMonster: true })).toBe('赛琳 被怪物「荒牙狼」击杀');
   });
 });
 
 describe('头顶标签', () => {
   it('怪物档位名字', () => {
-    expect(monsterTierName(1)).toBe('史莱姆');
-    expect(monsterTierName(4)).toBe('天宫守卫');
+    expect(monsterTierName(1)).toBe('棘妖');
+    expect(monsterTierName(4)).toBe('烬冠古龙');
     expect(monsterTierName(9)).toBe('怪物');
   });
   it('名字截断', () => {
-    expect(truncateName('青龙')).toBe('青龙');
+    expect(truncateName('布兰德')).toBe('布兰德');
     expect(truncateName('一二三四五六七八九十', 8)).toBe('一二三四五六七…');
   });
   it('固定俯视镜头能看到的范围内（离镜头 17～40 米）标签满尺寸、不透明', () => {
@@ -133,14 +143,14 @@ describe('头顶标签', () => {
 describe('结算文字', () => {
   it('第 1 名吃鸡，其余显示名次', () => {
     expect(resultTitle(1)).toBe(WIN_TITLE);
-    expect(WIN_TITLE).toBe('大吉大利，天宫称王！');
+    expect(WIN_TITLE).toBe('烬冠加冕，王座归你！');
     expect(resultTitle(2)).toBe('第 2 名');
     expect(resultTitle(8)).toBe('第 8 名');
     expect(resultTitle(3, true)).toBe(WIN_TITLE);
   });
   it('副标题：被谁击败 / 冠军是谁', () => {
     expect(resultSubtitle({ won: true, killedBy: '', winnerName: '玩家1', finished: true })).toBe('你是最后的幸存者');
-    expect(resultSubtitle({ won: false, killedBy: '青龙', winnerName: '', finished: false })).toBe('你被 青龙 击败 · 比赛还在继续');
-    expect(resultSubtitle({ won: false, killedBy: '毒圈', winnerName: '朱雀', finished: true })).toBe('你被毒圈吞没 · 本局冠军：朱雀');
+    expect(resultSubtitle({ won: false, killedBy: '布兰德', winnerName: '', finished: false })).toBe('你被 布兰德 击败 · 比赛还在继续');
+    expect(resultSubtitle({ won: false, killedBy: '凋零风暴', winnerName: '托尔格', finished: true })).toBe('你被凋零风暴吞没 · 本局冠军：托尔格');
   });
 });

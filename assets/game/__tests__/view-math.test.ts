@@ -6,7 +6,8 @@ import { MAP_RADIUS } from '../../sim/config.ts';
 import { angleDelta, eulerQuat } from '../actor-view.ts';
 import { circlePresentation } from '../circle-view.ts';
 import { buildHudState, buildLabels, toHudEvent } from '../hud-bridge.ts';
-import { clampTimescale, MatchDriver } from '../match-driver.ts';
+import { clampTimescale, MatchDriver, NO_INPUT } from '../match-driver.ts';
+import { attackEvent } from './loot-fixtures.ts';
 import { HitCounter } from '../hit-counter.ts';
 import {
   CAMERA_FOV, CAMERA_PITCH, CAMERA_YAW_SIM, chooseCameraTarget, createCameraRig, DEFAULT_DISTANCE, MAX_DISTANCE, MIN_DISTANCE,
@@ -36,7 +37,7 @@ describe('地形高度场', () => {
   });
 });
 
-describe('毒圈的画法', () => {
+describe('凋零风暴的画法', () => {
   it('开局：墙在地图边上，没有“下一圈”提示以外的异常', () => {
     const view = circlePresentation(createCircle());
     expect(view.wallVisible).toBe(true);
@@ -211,8 +212,8 @@ describe('镜头：观战换人和角度约定', () => {
     expect(chooseCameraTarget(state, 3)).toBe(3);
     state.tick = 2000 + SPECTATE_DELAY_TICKS;
     expect(chooseCameraTarget(state, 3)).toBe(5);
-    // 被怪物 / 毒圈杀死（凶手不是玩家）：看离“刚才看的人”最近的，而不是离自己尸体最近的。
-    a.killedBy = '毒圈';
+    // 被怪物 / 凋零风暴杀死（凶手不是玩家）：看离“刚才看的人”最近的，而不是离自己尸体最近的。
+    a.killedBy = '凋零风暴';
     for (const f of state.fighters) if (f !== c && f !== b) f.alive = false;
     self.x = 0; self.z = 0;
     a.x = 200; a.z = 0;
@@ -261,7 +262,7 @@ describe('对局驱动', () => {
     const driver = new MatchDriver(() => 5);
     driver.applyCommand({ type: 'br-command', kind: 'timescale', value: 4 });
     let before = 0;
-    driver.step({ moveX: 0, moveZ: 0, dash: false, whirlwind: false }, { beforeStep: () => (before += 1) });
+    driver.step(NO_INPUT, { beforeStep: () => (before += 1) });
     expect(driver.state.tick).toBe(4);
     expect(before).toBe(4);
     expect(driver.canRestart()).toBe(false);
@@ -285,7 +286,14 @@ describe('HUD 消息组装', () => {
     expect(hud.result).toBeNull();
     expect(hud.minimap.fighters.length).toBe(7 * 3);
     expect(hud.minimap.monsters.length % 3).toBe(0);
-    expect(hud.self.gear).toEqual([-1, -1, -1, -1]);
+    expect(hud.self.gear).toEqual([null, null, null, null]);
+    // 第 3 轮的新字段：开局都是“空”的初值。
+    expect(hud.self.attrs).toEqual({ crit: 0, combo: 0, dodge: 0, stun: 0, lifesteal: 0, counter: 0 });
+    expect(hud.self).toMatchObject({ exp: 0, realmLevel: 0, realmExpInto: 0, realmProgress: 0, stunned: false, autoDismantleBelow: 0, looting: null, lootPrompt: null });
+    expect(hud.self.realmExpSpan).toBeGreaterThan(0);
+    expect(hud.lootLabels).toEqual([]);
+    expect(hud.minimap.loot).toEqual([]);
+    expect(hud.minimap.bags).toEqual([]);
   });
 
   it('标签：只发画面里的，最多 24 个；玩家排最前，然后是正在打的怪、受伤的怪、其余由近到远', () => {
@@ -323,27 +331,26 @@ describe('HUD 消息组装', () => {
     }
   });
 
-  it('事件翻译：击杀、拾取（带战力和属性变化）、杀怪（带几刀）、飘字、缩圈、技能', () => {
+  it('事件翻译：击杀、杀怪（带几刀）、飘字（带战斗标记）、缩圈、技能', () => {
     const at = () => 0;
-    const kill = toHudEvent({ type: 'fighter-death', fighterId: 2, killerKind: 'fighter', killerId: 0, killerName: '玩家', rank: 8, x: 0, z: 0 }, state, 1, project, at);
+    const kill = toHudEvent({ type: 'fighter-death', fighterId: 2, killerKind: 'fighter', killerId: 0, killerName: '玩家', rank: 8, x: 0, z: 0, bagId: -1 }, state, 1, project, at);
     expect(kill).toMatchObject({ type: 'br-event', kind: 'kill', selfInvolved: true, byCircle: false, byMonster: false, victim: state.fighters[2]!.name });
-    const circleKill = toHudEvent({ type: 'fighter-death', fighterId: 4, killerKind: 'circle', killerId: -1, killerName: '毒圈', rank: 7, x: 0, z: 0 }, state, 1, project, at);
+    const circleKill = toHudEvent({ type: 'fighter-death', fighterId: 4, killerKind: 'circle', killerId: -1, killerName: '凋零风暴', rank: 7, x: 0, z: 0, bagId: 0 }, state, 1, project, at);
     expect(circleKill).toMatchObject({ kind: 'kill', byCircle: true, selfInvolved: false });
-    const before = { maxHp: 1000, atk: 50, def: 0, speed: 7 };
-    const after = { maxHp: 1350, atk: 50, def: 45, speed: 7.3 };
-    const pickup = { type: 'loot-pickup', lootId: 0, fighterId: 0, item: { slot: 'armor', rarity: 2 }, replaced: -1, equipped: true, powerBefore: 300, powerAfter: 475, statsBefore: before, statsAfter: after } as const;
-    expect(toHudEvent(pickup, state, 1, project, at)).toEqual({
-      type: 'br-event', matchId: 1, kind: 'loot', slot: 'armor', rarity: 2, equipped: true, replaced: -1,
-      powerBefore: 300, powerAfter: 475, atkDelta: 0, defDelta: 45, maxHpDelta: 350, speedDelta: 0.3,
+    const dmg = toHudEvent(attackEvent({ damage: 51.6, x: 0, z: -10 }), state, 1, project, at);
+    expect(dmg).toMatchObject({ kind: 'damage', amount: 52, dealtBySelf: true, crit: false, dodged: false, combo: false, counter: false, stun: false, heal: 0 });
+    // 暴击 + 打晕 + 吸血：标记原样带过去，吸血量取整。
+    expect(toHudEvent(attackEvent({ damage: 90, x: 0, z: -10, crit: true, stun: true, lifesteal: 4.4 }), state, 1, project, at)).toMatchObject({
+      kind: 'damage', amount: 90, crit: true, stun: true, heal: 4,
     });
-    // 没换上（身上的更好）：前后相同，差值全是 0。
-    expect(toHudEvent({ ...pickup, item: { slot: 'armor', rarity: 0 }, replaced: 2, equipped: false, powerAfter: 300, statsAfter: before }, state, 1, project, at)).toMatchObject({
-      kind: 'loot', equipped: false, replaced: 2, powerBefore: 300, powerAfter: 300, atkDelta: 0, defDelta: 0, maxHpDelta: 0, speedDelta: 0,
+    // 自己被闪避掉的一下：数字为 0、带 dodged；连击 / 反击的那一下各带各的标记。
+    expect(toHudEvent(attackEvent({ damage: 0, x: 0, z: -10, dodged: true, targetKind: 'fighter', targetId: 3 }), state, 1, project, at)).toMatchObject({ amount: 0, dodged: true, dealtBySelf: true });
+    expect(toHudEvent(attackEvent({ x: 0, z: -10, combo: true }), state, 1, project, at)).toMatchObject({ combo: true, counter: false });
+    // 别人反击打到自己：是“自己挨的”，吸血是对方的，不算自己的。
+    expect(toHudEvent(attackEvent({ attackerId: 3, targetKind: 'fighter', targetId: 0, x: 0, z: -10, counter: true, lifesteal: 12 }), state, 1, project, at)).toMatchObject({
+      dealtBySelf: false, counter: true, heal: 0,
     });
-    expect(toHudEvent({ ...pickup, fighterId: 3 }, state, 1, project, at)).toBeNull();
-    const dmg = toHudEvent({ type: 'attack', attackerKind: 'fighter', attackerId: 0, targetKind: 'monster', targetId: 1, damage: 51.6, x: 0, z: -10, skill: false }, state, 1, project, at);
-    expect(dmg).toMatchObject({ kind: 'damage', amount: 52, dealtBySelf: true });
-    expect(toHudEvent({ type: 'attack', attackerKind: 'monster', attackerId: 1, targetKind: 'fighter', targetId: 5, damage: 9, x: 0, z: -10, skill: false }, state, 1, project, at)).toBeNull();
+    expect(toHudEvent(attackEvent({ attackerKind: 'monster', attackerId: 1, targetKind: 'fighter', targetId: 5, damage: 9, x: 0, z: -10 }), state, 1, project, at)).toBeNull();
     expect(toHudEvent({ type: 'circle-shrink-start', phase: 1, toRadius: 240 }, state, 1, project, at)).toMatchObject({ kind: 'circle', phase: 1, started: true });
     expect(toHudEvent({ type: 'whirlwind', fighterId: 0, x: 0, z: 0 }, state, 1, project, at)).toMatchObject({ kind: 'skill', skill: 1 });
     expect(toHudEvent({ type: 'dash', fighterId: 6, x: 0, z: 0 }, state, 1, project, at)).toBeNull();
@@ -353,13 +360,13 @@ describe('HUD 消息组装', () => {
     const at = () => 0;
     const hits = new HitCounter();
     const hit = (attackerId: number, targetId: number, skill = false) =>
-      hits.record({ type: 'attack', attackerKind: 'fighter', attackerId, targetKind: 'monster', targetId, damage: 100, x: 0, z: -10, skill });
+      hits.record(attackEvent({ attackerId, targetId, damage: 100, x: 0, z: -10, skill }));
     hit(0, 7);
     hit(0, 7, true);
     hit(3, 7);
     hit(0, 9);
     // 怪物打人、别人打怪都不算。
-    hits.record({ type: 'attack', attackerKind: 'monster', attackerId: 7, targetKind: 'fighter', targetId: 0, damage: 5, x: 0, z: 0, skill: false });
+    hits.record(attackEvent({ attackerKind: 'monster', attackerId: 7, targetKind: 'fighter', targetId: 0, damage: 5 }));
     expect(hits.count(7)).toBe(2);
     const take = (id: number) => hits.take(id);
     const death = { type: 'monster-death', monsterId: 7, tier: 2, killerFighterId: 0, x: 0, z: -10 } as const;
@@ -367,7 +374,7 @@ describe('HUD 消息组装', () => {
     expect(event).toMatchObject({ type: 'br-event', matchId: 4, kind: 'monster-kill', tier: 2, hits: 2 });
     const point = project(0, 1.2, -10);
     expect(event).toMatchObject({ sx: Math.round(point.sx * 1000) / 1000, sy: Math.round(point.sy * 1000) / 1000 });
-    // 取走后计数清掉；一刀秒 = 1；别人杀的不播；没数到（比如被毒圈以外的方式杀死）至少算 1。
+    // 取走后计数清掉；一刀秒 = 1；别人杀的不播；没数到（比如被凋零风暴以外的方式杀死）至少算 1。
     expect(hits.count(7)).toBe(0);
     expect(toHudEvent({ ...death, monsterId: 9, tier: 1 }, state, 4, project, at, take)).toMatchObject({ kind: 'monster-kill', tier: 1, hits: 1 });
     expect(toHudEvent({ ...death, killerFighterId: 3 }, state, 4, project, at, take)).toBeNull();

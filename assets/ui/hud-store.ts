@@ -7,11 +7,13 @@
  *      a) 小局号的状态包，比赛时间还在开头（≤ RESYNC_EARLY_SECONDS）；
  *      b) 同一个小局号的状态包连续来了 RESYNC_STALE_STATES 条，中间没有任何当前局的消息；
  *      c) 局号没变，但比赛时间明显倒退了（同一局里比赛时间只会往前走）。
- *  - 击杀播报最多留 5 条、拾取提示最多 3 条，过一段时间自动过期。
+ *  - 击杀播报最多留 5 条、装备提示（换上 / 自动分解 / 拾取中断 / 稀有掉落）最多 3 条，过一段时间自动过期。
+ *    自动分解的提示很低调，而且连着来的会并进同一条（“自动分解 ×3，余烬 +42”），不刷屏。
  *  - 记录“战力涨了多少”，界面用它闪一下战力数字。
  */
 import type { HudEvent, HudMessage, HudState } from '../shared/royale-protocol.ts';
-import { killFeedText, lootToastText, rarityColor } from './hud-format.ts';
+import { autoDismantleToastText, killFeedText, lootCloseText, rareDropText, rarityColor, replaceToastText } from './hud-format.ts';
+import { rarityStyle } from './rarity-style.ts';
 
 export const FEED_MAX = 5;
 export const FEED_TTL_MS = 7000;
@@ -31,7 +33,7 @@ export interface FeedEntry {
   text: string;
   /** 和自己有关（高亮）。 */
   self: boolean;
-  /** 死于毒圈。 */
+  /** 死于凋零风暴。 */
   circle: boolean;
   bornMs: number;
 }
@@ -41,7 +43,12 @@ export interface ToastEntry {
   text: string;
   /** 品质颜色；null = 普通提示。 */
   color: string | null;
+  /** 醒目的提示（换上了更强的装备、稀有掉落）；false = 普通的灰色小提示。 */
   equipped: boolean;
+  /** 彩色档（烬冠）：提示用循环变色。 */
+  rainbow: boolean;
+  /** 自动分解的合并提示：已经并了几件、一共多少余烬；其他提示为 null。 */
+  auto: { count: number; exp: number } | null;
   bornMs: number;
 }
 
@@ -94,6 +101,11 @@ function isNewSession(store: HudStore, message: HudMessage): boolean {
   return store.staleStates >= RESYNC_STALE_STATES;
 }
 
+function pushToast(store: HudStore, toast: Omit<ToastEntry, 'id' | 'bornMs'>, nowMs: number): void {
+  store.toasts.push({ id: store.nextId++, bornMs: nowMs, ...toast });
+  if (store.toasts.length > TOAST_MAX) store.toasts.splice(0, store.toasts.length - TOAST_MAX);
+}
+
 /** 处理一条消息（原地修改 store）。nowMs 由调用方给（测试里可控）。 */
 export function applyMessage(store: HudStore, message: HudMessage, nowMs: number): StoreResult {
   let newMatch = message.matchId > store.matchId;
@@ -133,15 +145,32 @@ export function applyMessage(store: HudStore, message: HudMessage, nowMs: number
       bornMs: nowMs,
     });
     if (store.feed.length > FEED_MAX) store.feed.splice(0, store.feed.length - FEED_MAX);
-  } else if (message.kind === 'loot') {
-    store.toasts.push({
-      id: store.nextId++,
-      text: lootToastText(message.slot, message.rarity, message.equipped),
-      color: rarityColor(message.rarity),
-      equipped: message.equipped,
-      bornMs: nowMs,
-    });
-    if (store.toasts.length > TOAST_MAX) store.toasts.splice(0, store.toasts.length - TOAST_MAX);
+  } else if (message.kind === 'loot-replace') {
+    const up = message.powerAfter > message.powerBefore;
+    pushToast(store, {
+      text: replaceToastText(message.slot, message.rarity, message.powerBefore, message.powerAfter),
+      color: rarityColor(message.rarity), equipped: up, rainbow: up && rarityStyle(message.rarity).rainbow, auto: null,
+    }, nowMs);
+  } else if (message.kind === 'loot-dismantle') {
+    // 手动分解不出提示（余烬条那边会冒“余烬 +N”）；自动分解出一条低调的，连着来的并在一起。
+    if (message.auto) {
+      const last = store.toasts[store.toasts.length - 1];
+      if (last?.auto && nowMs - last.bornMs < TOAST_TTL_MS - FADE_MS) {
+        last.auto = { count: last.auto.count + 1, exp: last.auto.exp + message.exp };
+        last.text = autoDismantleToastText(last.auto.count, last.auto.exp);
+        last.bornMs = nowMs;
+      } else {
+        pushToast(store, { text: autoDismantleToastText(1, message.exp), color: null, equipped: false, rainbow: false, auto: { count: 1, exp: message.exp } }, nowMs);
+      }
+    }
+  } else if (message.kind === 'loot-close') {
+    const text = lootCloseText(message.reason);
+    if (text !== '') pushToast(store, { text, color: null, equipped: false, rainbow: false, auto: null }, nowMs);
+  } else if (message.kind === 'rare-drop') {
+    pushToast(store, {
+      text: rareDropText(message.slot, message.rarity), color: rarityColor(message.rarity), equipped: true,
+      rainbow: rarityStyle(message.rarity).rainbow, auto: null,
+    }, nowMs);
   }
   return { kind: 'event', newMatch, event: message };
 }

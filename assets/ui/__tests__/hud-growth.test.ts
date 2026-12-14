@@ -1,6 +1,6 @@
 /**
  * “变强了看得见”和“割草爽快感”这两块在整个 HUD 里串起来的表现（假 DOM）：
- * 升级横幅、属性 +x、段位徽章、战力排名、连杀、一击必杀、伤害数字大小、逐帧动画的调度。
+ * 升级横幅、属性 +x、威名徽章、战力排名、连杀、一击必杀、伤害数字大小、逐帧动画的调度。
  */
 import { describe, expect, it } from 'vitest';
 import type { HudEvent } from '../../shared/royale-protocol.ts';
@@ -11,9 +11,10 @@ import { STREAK_WINDOW_MS } from '../kill-streak.ts';
 import { POWER_TIER_THRESHOLDS } from '../power-tier.ts';
 import type { SfxName } from '../sfx.ts';
 import { SFX_TONES } from '../sfx.ts';
-import { BANNER_SHOW_MS } from '../upgrade-banner.ts';
+import { BANNER_MAJOR_SHOW_MS, BANNER_SHOW_MS } from '../upgrade-banner.ts';
+import { REALM_MAJOR_COLORS } from '../../sim/config.ts';
 import { createFakeHudRoot, FakePort, FakeWindow } from './fake-dom.ts';
-import { makeState } from './fixtures.ts';
+import { makeItem, makeState, zeroDelta } from './fixtures.ts';
 
 function setup(withFrames = false) {
   const dom = createFakeHudRoot();
@@ -37,9 +38,16 @@ function setup(withFrames = false) {
 }
 
 const ev = (e: Record<string, unknown>) => ({ type: 'br-event', matchId: 1, ...e }) as HudEvent;
-const loot = (over: Record<string, unknown> = {}) => ev({
-  kind: 'loot', slot: 'weapon', rarity: 2, equipped: true,
-  replaced: 0, powerBefore: 340, powerAfter: 460, atkDelta: 60, defDelta: 0, maxHpDelta: 0, speedDelta: 0, ...over,
+/** 一条“选了替换”的事件；atkDelta 等简写会折进 delta 里。 */
+const loot = (over: Record<string, unknown> = {}) => {
+  const { atkDelta = 60, defDelta = 0, maxHpDelta = 0, speedDelta = 0, ...rest } = over as Record<string, number>;
+  return ev({
+    kind: 'loot-replace', slot: 'weapon', rarity: 2, replaced: 0, item: makeItem('weapon', 2), old: null,
+    powerBefore: 340, powerAfter: 460, delta: zeroDelta({ atk: atkDelta, def: defDelta, maxHp: maxHpDelta, speed: speedDelta }), expGained: 0, ...rest,
+  });
+};
+const realmUp = (over: Record<string, unknown> = {}) => ev({
+  kind: 'realm-up', level: 1, name: '扈从·中阶', major: false, powerBefore: 460, powerAfter: 480, delta: zeroDelta({ atk: 4, maxHp: 40 }), ...over,
 });
 const kill = (over: Record<string, unknown> = {}) => ev({ kind: 'monster-kill', tier: 1, hits: 2, sx: 0.4, sy: 0.6, ...over });
 
@@ -53,7 +61,7 @@ describe('HUD：换上好装备的表现', () => {
     expect(parts['upgrade-title']!.textContent).toBe('战力 +120 ↑');
     expect(parts['upgrade-total']!.textContent).toBe('当前战力 460');
     expect(parts['upgrade-stats']!.textContent).toBe('攻击 +60');
-    expect(parts['upgrade-items']!.textContent).toBe('武器 白 → 蓝');
+    expect(parts['upgrade-items']!.textContent).toBe('武器 粗铁 → 霜银');
     expect(parts['upgrade-card']!.style.getPropertyValue('--fx-q')).toBe('#3d8bff');
     expect(parts['upgrade-card']!.classList.contains('ua')).toBe(true);
     expect(played).toEqual(['upgrade']);
@@ -66,7 +74,7 @@ describe('HUD：换上好装备的表现', () => {
     port.deliver(loot({ slot: 'helmet', rarity: 3, replaced: -1, powerBefore: 460, powerAfter: 720, atkDelta: 0, maxHpDelta: 1300 }));
     expect(parts['upgrade-title']!.textContent).toBe('战力 +380 ↑');
     expect(parts['upgrade-stats']!.textContent).toBe('攻击 +60   生命 +1300');
-    expect(parts['upgrade-items']!.textContent).toBe('武器 白 → 蓝   头盔 空 → 紫');
+    expect(parts['upgrade-items']!.textContent).toBe('武器 粗铁 → 霜银   头盔 空 → 紫晶');
     expect(parts['upgrade-card']!.style.getPropertyValue('--fx-q')).toBe('#b455ff');
     expect(parts['upgrade-card']!.classList.contains('ub')).toBe(true);
     expect(parts['upgrade-card']!.classList.contains('ua')).toBe(false);
@@ -85,10 +93,10 @@ describe('HUD：换上好装备的表现', () => {
     expect(parts['upgrade-title']!.textContent).toBe('战力 +40 ↑');
     expect(parts['upgrade-stats']!.textContent).toBe('生命 +100   移速 +0.3');
   });
-  it('没换上的装备（不如身上的）不弹横幅、不响', () => {
+  it('换上的装备战力没涨（玩家自己愿意换）：不弹横幅、不响，只有一条普通提示', () => {
     const { port, parts, played } = setup();
     port.deliver(makeState());
-    port.deliver(loot({ equipped: false, powerAfter: 340, atkDelta: 0 }));
+    port.deliver(loot({ powerAfter: 320, atkDelta: -10 }));
     expect(parts.upgrade!.classList.contains('on')).toBe(false);
     expect(played).toEqual([]);
     expect(parts.toasts!.children).toHaveLength(1);
@@ -115,42 +123,133 @@ describe('HUD：换上好装备的表现', () => {
   });
 });
 
-describe('HUD：段位徽章和战力排名', () => {
+describe('HUD：阶位和余烬', () => {
+  it('徽章显示阶位名（颜色跟大阶走）、余烬条和“余烬 30/130”', () => {
+    const { port, parts } = setup();
+    port.deliver(makeState({ self: { realmLevel: 4, exp: 340, realmExpInto: 30, realmExpSpan: 130, realmProgress: 30 / 130 } }));
+    expect(parts.realm!.textContent).toBe('骑士·中阶');
+    expect(parts.realm!.style.getPropertyValue('--fx-q')).toBe(REALM_MAJOR_COLORS[1]);
+    expect(parts.realm!.classList.contains('major-1')).toBe(true);
+    expect(parts['realm-fill']!.style.getPropertyValue('transform')).toBe('scaleX(0.231)');
+    expect(parts['realm-exp']!.textContent).toBe('余烬 30/130');
+    port.deliver(makeState({ self: { realmLevel: 8, exp: 1600, realmExpInto: 100, realmExpSpan: 0, realmProgress: 1 } }));
+    expect(parts.realm!.textContent).toBe('领主·高阶');
+    expect(parts['realm-fill']!.style.getPropertyValue('transform')).toBe('scaleX(1)');
+    expect(parts['realm-exp']!.textContent).toBe('余烬已满');
+  });
+  it('升一个小阶段：小庆祝——徽章闪、横幅合进“战力 +N”、属性冒 +x', () => {
+    const { port, parts, played } = setup();
+    port.deliver(makeState());
+    port.deliver(realmUp());
+    expect(parts.realm!.classList.contains('ra')).toBe(true);
+    expect(parts.upgrade!.classList.contains('on')).toBe(true);
+    expect(parts.upgrade!.classList.contains('major')).toBe(false);
+    expect(parts['upgrade-title']!.textContent).toBe('战力 +20 ↑');
+    expect(parts['upgrade-items']!.textContent).toBe('扈从·初阶 → 扈从·中阶');
+    expect(parts['upgrade-card']!.style.getPropertyValue('--fx-q')).toBe(REALM_MAJOR_COLORS[0]);
+    expect(parts['stat-atk-d']!.textContent).toBe('+4');
+    expect(parts['stat-hp-d']!.textContent).toBe('+40');
+    expect(played).toEqual(['upgrade']);
+  });
+  it('跨大阶：隆重的“晋封！骑士”横幅，列出属性涨幅，停留更久，号角', () => {
+    const { port, parts, played, clock } = setup();
+    port.deliver(makeState());
+    port.deliver(realmUp({ level: 3, name: '骑士·初阶', major: true, powerBefore: 500, powerAfter: 580, delta: zeroDelta({ atk: 12, def: 3, maxHp: 150 }) }));
+    expect(parts.upgrade!.classList.contains('major')).toBe(true);
+    expect(parts['upgrade-title']!.textContent).toBe('晋封！骑士');
+    expect(parts['upgrade-total']!.textContent).toBe('战力 +80 ↑   当前战力 580');
+    expect(parts['upgrade-stats']!.textContent).toBe('攻击 +12   防御 +3   生命 +150');
+    expect(parts['upgrade-items']!.textContent).toBe('扈从·高阶 → 骑士·初阶');
+    expect(parts['upgrade-card']!.classList.contains('ma')).toBe(true);
+    expect(parts['upgrade-card']!.classList.contains('ua')).toBe(false);
+    expect(parts['upgrade-card']!.style.getPropertyValue('--fx-q')).toBe(REALM_MAJOR_COLORS[1]);
+    expect(played).toEqual(['tierup']);
+    clock.t = BANNER_SHOW_MS + 1;
+    port.deliver(makeState());
+    expect(parts.upgrade!.classList.contains('on')).toBe(true);
+    clock.t = BANNER_MAJOR_SHOW_MS;
+    port.deliver(makeState());
+    expect(parts.upgrade!.classList.contains('on')).toBe(false);
+    // 之后的普通升级换回普通样式
+    port.deliver(loot());
+    expect(parts.upgrade!.classList.contains('major')).toBe(false);
+    expect(parts['upgrade-card']!.classList.contains('ma')).toBe(false);
+    expect(parts['upgrade-card']!.classList.contains('ua')).toBe(true);
+  });
+  it('替换紧跟着升阶位（同一步的两条事件）：合进同一条横幅', () => {
+    const { port, parts } = setup();
+    port.deliver(makeState());
+    port.deliver(loot());
+    port.deliver(realmUp());
+    expect(parts['upgrade-title']!.textContent).toBe('战力 +140 ↑');
+    expect(parts['upgrade-stats']!.textContent).toBe('攻击 +64   生命 +40');
+    expect(parts['upgrade-items']!.textContent).toBe('武器 粗铁 → 霜银   扈从·初阶 → 扈从·中阶');
+  });
+  it('替换紧跟着升阶位：属性旁边的 +x 是两条加起来的（和横幅一致），不是只剩后一条', () => {
+    const { port, parts } = setup();
+    port.deliver(makeState());
+    port.deliver(loot({ atkDelta: 60, defDelta: 5 }));
+    port.deliver(realmUp());
+    expect(parts['stat-atk-d']!.textContent).toBe('+64');
+    expect(parts['stat-hp-d']!.textContent).toBe('+40');
+    expect(parts['stat-def-d']!.textContent).toBe('+5');
+    // 一次分解连升两级：两条 realm-up 也加起来
+    port.deliver(realmUp({ level: 2, name: '扈从·高阶', powerBefore: 480, powerAfter: 500 }));
+    expect(parts['stat-atk-d']!.textContent).toBe('+68');
+    expect(parts['stat-hp-d']!.textContent).toBe('+80');
+  });
+  it('分解得到余烬：余烬条上方冒“余烬 +N”，连着得到的合并；替换时旧装备的余烬也算', () => {
+    const { port, parts, clock } = setup();
+    port.deliver(makeState());
+    port.deliver(ev({ kind: 'loot-dismantle', slot: 'helmet', rarity: 2, exp: 26, auto: false }));
+    expect(parts['exp-gain']!.textContent).toBe('余烬 +26');
+    expect(parts['exp-gain']!.classList.contains('ea')).toBe(true);
+    clock.t = 300;
+    port.deliver(ev({ kind: 'loot-dismantle', slot: 'boots', rarity: 0, exp: 10, auto: true }));
+    expect(parts['exp-gain']!.textContent).toBe('余烬 +36');
+    expect(parts['exp-gain']!.classList.contains('eb')).toBe(true);
+    clock.t = 5000;
+    port.deliver(loot({ expGained: 16 }));
+    expect(parts['exp-gain']!.textContent).toBe('余烬 +16');
+  });
+});
+
+describe('HUD：威名徽章和战力排名', () => {
   const [base, warrior, elite] = POWER_TIER_THRESHOLDS as [number, number, number];
-  it('一直显示段位、到下一段的进度条和还差多少；最大生命也显示在属性行里', () => {
+  it('一直显示威名、到下一段的进度条和还差多少；最大生命也显示在属性行里', () => {
     const { port, parts } = setup();
     port.deliver(makeState({ self: { power: base, maxHp: 1000 } }));
-    expect(parts.tier!.textContent).toBe('凡人');
+    expect(parts.tier!.textContent).toBe('新兵');
     expect(parts.tier!.classList.contains('tier-0')).toBe(true);
     expect(parts['tier-fill']!.style.getPropertyValue('transform')).toBe('scaleX(0)');
-    expect(parts['tier-next']!.textContent).toBe(`距「勇士」还差 ${warrior - base}`);
+    expect(parts['tier-next']!.textContent).toBe(`距「老兵」还差 ${warrior - base}`);
     expect(parts['stat-hp']!.textContent).toBe('1000');
   });
   it('升段：徽章换色并闪光，顶部出横幅，响号角；开局第一帧不算升段', () => {
     const { port, parts, played } = setup();
     port.deliver(makeState({ self: { power: elite + 5 } }));
-    expect(parts.tier!.textContent).toBe('精英');
+    expect(parts.tier!.textContent).toBe('勇将');
     expect(parts.tier!.classList.contains('ta')).toBe(false);
     expect(played).toEqual([]);
 
     const b = setup();
     b.port.deliver(makeState({ self: { power: base } }));
     b.port.deliver(makeState({ self: { power: warrior } }));
-    expect(b.parts.tier!.textContent).toBe('勇士');
+    expect(b.parts.tier!.textContent).toBe('老兵');
     expect(b.parts.tier!.classList.contains('tier-1')).toBe(true);
     expect(b.parts.tier!.classList.contains('tier-0')).toBe(false);
     expect(b.parts.tier!.classList.contains('ta')).toBe(true);
-    expect(b.parts.banner!.textContent).toBe('战力晋升「勇士」！');
+    expect(b.parts.banner!.textContent).toBe('威名晋升「老兵」！');
     expect(b.played).toEqual(['tierup']);
     // 同一段里再涨不重复庆祝
     b.port.deliver(makeState({ self: { power: warrior + 10 } }));
     expect(b.played).toEqual(['tierup']);
   });
-  it('新的一局从头算：不会因为上一局段位高而漏掉这一局的升段', () => {
+  it('新的一局从头算：不会因为上一局威名高而漏掉这一局的升段', () => {
     const { port, parts, played } = setup();
     port.deliver(makeState({ matchId: 1, self: { power: elite } }));
     port.deliver(makeState({ matchId: 2, timeSec: 0, self: { power: base } }));
-    expect(parts.tier!.textContent).toBe('凡人');
+    expect(parts.tier!.textContent).toBe('新兵');
     expect(parts.power!.textContent).toBe(String(base));
     port.deliver(makeState({ matchId: 2, timeSec: 1, self: { power: warrior } }));
     expect(played).toEqual(['tierup']);

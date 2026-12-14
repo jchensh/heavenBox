@@ -14,6 +14,7 @@ import { buildMergedMonsterModels } from '../monster-models.ts';
 import { MONSTER_POP_SECONDS, MONSTER_VIEW_RANGE, MonsterView } from '../monster-view.ts';
 import { createHeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
+import { attackEvent } from './loot-fixtures.ts';
 
 const DT = 1 / 60;
 const cleanups: (() => void)[] = [];
@@ -57,11 +58,12 @@ describe('一体式怪物模型', () => {
 });
 
 describe('怪物画面：数量和预算', () => {
-  it('木偶数量 = 这一局的怪物数；每只 1 个网格实体（有光环的首领 2 个）', () => {
+  it('木偶数量 = 这一局的怪物数；每只 1 个网格实体（首领 3 个：身体 + 光环 + 脚下的软阴影圆片）', () => {
     const { view, state } = setup();
     expect(view.monsters.length).toBe(state.monsters.length);
     const bosses = view.monsters.filter((p) => p.glow !== null).length;
-    expect(view.meshEntityCount).toBe(state.monsters.length + bosses);
+    expect(view.monsters.filter((p) => p.shadow !== null).length).toBe(bosses);
+    expect(view.meshEntityCount).toBe(state.monsters.length + bosses * 2);
     expect(bosses).toBe(state.monsters.filter((m) => m.tier === 4).length);
   });
 
@@ -81,7 +83,7 @@ describe('怪物画面：重开一局', () => {
     const { view, state, hidden, transform } = setup(7);
     // 上一局：镜头在某只狼身边，附近的怪都显示出来了，其中一只还在闪白。
     const wolf = state.monsters.find((m) => m.tier === 2)!;
-    view.onEvent({ type: 'attack', attackerKind: 'fighter', attackerId: 0, targetKind: 'monster', targetId: wolf.id, damage: 5, x: wolf.x, z: wolf.z, skill: false }, 1);
+    view.onEvent(attackEvent({ attackerKind: 'fighter', attackerId: 0, targetKind: 'monster', targetId: wolf.id, damage: 5, x: wolf.x, z: wolf.z }), 1);
     view.update(state, 1, DT, 1, wolf.x, wolf.z);
     const shownBefore = view.monsters.filter((p) => !hidden(p)).length;
     expect(shownBefore).toBeGreaterThan(0);
@@ -117,7 +119,7 @@ describe('怪物画面：重开一局', () => {
 });
 
 describe('怪物画面：省写', () => {
-  it('画面外的怪完全不写；站着不动的怪（狼 / 石像魔）摆好一次就不再写', () => {
+  it('画面外的怪完全不写；站着不动的怪（狼 / 灰疤兽人）摆好一次就不再写', () => {
     const { view, state, world } = setup();
     for (const m of state.monsters) m.moveSpeed = 0;
     const wolf = state.monsters.find((m) => m.tier === 2)!;
@@ -130,7 +132,7 @@ describe('怪物画面：省写', () => {
     expect(first).toBe(near);
     expect(first).toBeLessThan(state.monsters.length);
     view.update(state, 1, DT, 1 + DT, wolf.x, wolf.z);
-    // 第二帧：只剩“站着也要动”的（史莱姆 / 首领）。
+    // 第二帧：只剩“站着也要动”的（棘妖 / 首领）。
     const always = state.monsters.filter((m) => (m.tier === 1 || m.tier === 4) && Math.hypot(m.x - wolf.x, m.z - wolf.z) < MONSTER_VIEW_RANGE).length;
     expect(view.lastWrites).toBe(always);
     // 手动把这只狼挪走：如果还在写，位置会被写回来。
@@ -178,15 +180,15 @@ describe('怪物画面：打击感', () => {
     view.update(state, 1, DT, 1, wolf.x, wolf.z);
     expect(transform(puppet).scale[0]).toBeCloseTo(1, 6);
     expect(material(puppet)).toBe(materials.actor);
-    view.onEvent({ type: 'attack', attackerKind: 'fighter', attackerId: 0, targetKind: 'monster', targetId: wolf.id, damage: 80, x: wolf.x, z: wolf.z, skill: false }, 1);
+    view.onEvent(attackEvent({ attackerKind: 'fighter', attackerId: 0, targetKind: 'monster', targetId: wolf.id, damage: 80, x: wolf.x, z: wolf.z }), 1);
     view.update(state, 1, DT, 1 + DT, wolf.x, wolf.z);
-    expect(transform(puppet).scale[0]).toBeGreaterThan(1.15);
+    expect(transform(puppet).scale[0]).toBeGreaterThan(1.04);
     expect(material(puppet)).toBe(materials.flash);
     view.update(state, 1, DT, 1.5, wolf.x, wolf.z);
     expect(transform(puppet).scale[0]).toBeCloseTo(1, 6);
     expect(material(puppet)).toBe(materials.actor);
     // 打玩家的事件不影响怪物。
-    view.onEvent({ type: 'attack', attackerKind: 'monster', attackerId: wolf.id, targetKind: 'fighter', targetId: wolf.id, damage: 80, x: 0, z: 0, skill: false }, 2);
+    view.onEvent(attackEvent({ attackerKind: 'monster', attackerId: wolf.id, targetKind: 'fighter', targetId: wolf.id, damage: 80, x: 0, z: 0 }), 2);
     expect(puppet.hitAt).toBe(1);
   });
 

@@ -1,11 +1,15 @@
 /**
- * 天宫大逃杀的引擎侧根插件（forge.json#roots.engine 指向它的 plugin/engine 输出）。
+ * 烬冠之争的引擎侧根插件（forge.json#roots.engine 指向它的 plugin/engine 输出）。
  * 它只做“接线”：建场景和各个画面模块，注册 4 个系统，把模拟（assets/sim）和画面、输入、HUD 连起来。
  *
- *   画面帧 Update ：读键盘鼠标（技能键先记下来；按住左键 = 朝指针指的地面走；滚轮缩放）
+ *   画面帧 Update ：读键盘鼠标（技能键、F / 1 / 2 先记下来；按住左键 = 朝指针指的地面走；滚轮缩放）
  *   固定步 FixedUpdate（每秒 60 次）：处理 HUD 命令 → 把输入交给模拟走一步（加速时走多步）→ 事件分发给特效和 HUD
- *   画面帧 Update ：按模拟状态摆角色 / 掉落 / 毒圈 / 特效，更新镜头
+ *                                    → 自己的对比窗口 / 阶位这一步变了，就立刻补发一包 HUD 状态（窗口要跟手）
+ *   画面帧 Update ：按模拟状态摆角色 / 散件 / 遗物 / 状态标记 / 凋零风暴 / 特效，更新镜头
  *   画面帧 Update ：约每秒 15 次把 HUD 状态发给前端
+ *
+ * 第 3 轮（手动搜刮）：没有自动拾取。F / 1 / 2 和 HUD 上的点击都变成 0 号玩家的输入交给模拟（见 match-driver.ts），
+ * 这里不判断“能不能捡、换不换”——只负责把输入送进去、把结果画出来。
  *
  * 镜头是暗黑式的固定俯视（royale-camera.ts）：不锁鼠标、不转镜头，指针永远自由，HUD 按钮随时能点。
  * 规则一条都不在这里：全部在 assets/sim，数值在 assets/sim/config.ts。
@@ -18,31 +22,45 @@ import type { Plugin } from '@forgeax/engine/plugin';
 import { PropagateTransforms, setTransformLookAt } from '@forgeax/engine/scene';
 import { ok } from '@forgeax/engine/types';
 import { isHudCommand, type HudCommand } from '../shared/royale-protocol.ts';
+import { isShowcaseMessage } from '../shared/showcase-message.ts';
+import { lootReach } from '../sim/index.ts';
 import type { SimEvent } from '../sim/types.ts';
 import { ActorView } from './actor-view.ts';
+import { BagView } from './bag-view.ts';
 import { CircleView } from './circle-view.ts';
+import { createCloudSea } from './cloud-sea.ts';
 import { createEnvironment } from './environment.ts';
 import { FxView } from './fx.ts';
 import { HitCounter } from './hit-counter.ts';
-import { buildHudState, buildLabels, toHudEvent } from './hud-bridge.ts';
+import { buildHudState, buildLabels, selfLootEvent, toHudEvent } from './hud-bridge.ts';
+import { buildLootLabels } from './hud-loot.ts';
 import { createLandmark } from './landmark.ts';
-import { LootView } from './loot-view.ts';
+import { LootHighlight, type ReachMark } from './loot-highlight.ts';
+import { LootView, NO_LOOT_FOCUS, type LootFocus } from './loot-view.ts';
 import { createMaterials } from './materials.ts';
+import { acquireModelRegistry } from './model-registry.ts';
 import { MatchDriver } from './match-driver.ts';
 import { MonsterView } from './monster-view.ts';
 import { clearMoveGoal, createLatch, createMoveGoal, latchKeys, setMoveGoal, takeFighterInput, type KeyReader } from './player-input.ts';
 import { PowerAuraView } from './power-aura.ts';
-import { CAMERA_FOV, CAMERA_YAW_SIM, chooseCameraTarget, createCameraRig, resetCamera, stepCamera, visibleGroundRadius } from './royale-camera.ts';
+import { CAMERA_FOV, CAMERA_YAW_SIM, MAX_DISTANCE, chooseCameraTarget, createCameraRig, resetCamera, stepCamera, visibleGroundRadius } from './royale-camera.ts';
 import { createScenery, type SceneryView } from './scenery.ts';
+import { Showcase } from './showcase.ts';
 import { createProjector, screenToGround, type CameraPose, type Projector } from './screen-projection.ts';
+import { StatusView } from './status-view.ts';
 import { createHeightField, createTerrain } from './terrain-mesh.ts';
 
 /** HUD 状态的发送间隔（秒）：约每秒 15 次。 */
 const HUD_INTERVAL = 1 / 15;
+/** 两条硬预算：全场带网格的实体、材质（含美术模型占的）。 */
+export const MESH_ENTITY_BUDGET = 900;
+export const MATERIAL_BUDGET = 60;
 
 export interface RoyaleConfig {
   /** 固定第一局的种子（测试用）；不给就用当前时间。 */
   readonly seed?: number;
+  /** 只给测试用：把对局驱动交出去，测试可以直接往这一局的模拟状态里摆掉落物（正式运行不传）。 */
+  readonly debugDriver?: (driver: MatchDriver) => void;
 }
 
 export const royale: Plugin.Object<RoyaleConfig | undefined> = {
@@ -50,9 +68,9 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
   inject: ['world', 'gameHost', 'assets'],
   apply(ctx, config) {
     const host = ctx.gameHost;
-    if (host === undefined) throw new Error('天宫大逃杀需要 GameHost');
+    if (host === undefined) throw new Error('烬冠之争需要 GameHost');
     const assets = ctx.assets;
-    if (assets === undefined) throw new Error('天宫大逃杀需要资产注册表');
+    if (assets === undefined) throw new Error('烬冠之争需要资产注册表');
     const world = ctx.world;
     world.bindAssets(assets).unwrap();
     // 没有前端（无界面测试）时 port 为空：照常开局，只是不发 HUD 消息。
@@ -68,6 +86,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       let seedCounter = 0;
       const baseSeed = config?.seed ?? Date.now();
       const driver = new MatchDriver(() => (baseSeed + seedCounter++ * 7919) >>> 0);
+      config?.debugDriver?.(driver);
 
       // ── 场景和画面模块（建的顺序 = 拆的逆序）。
       const environment = createEnvironment(world);
@@ -79,6 +98,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       yield () => terrain.dispose();
       const landmark = createLandmark(world, assets, materials, field);
       yield () => landmark.dispose();
+      const clouds = createCloudSea(world, assets, materials.scenery);
+      yield () => clouds.dispose();
       let scenery: SceneryView = createScenery(world, assets, materials.scenery, field, driver.state.map.obstacles);
       yield () => scenery.dispose();
       const actors = new ActorView(world, assets, materials, field);
@@ -89,21 +110,55 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       yield () => auras.dispose();
       const loot = new LootView(world, assets, materials, field);
       yield () => loot.dispose();
-      const circle = new CircleView(world, assets, materials);
+      const bags = new BagView(world, assets, materials, field);
+      yield () => bags.dispose();
+      const highlight = new LootHighlight(world, assets, materials, field);
+      yield () => highlight.dispose();
+      const status = new StatusView(world, assets, materials);
+      yield () => status.dispose();
+      const circle = new CircleView(world, assets, materials, field);
       yield () => circle.dispose();
       const fx = new FxView(world, assets, materials, field);
       yield () => fx.dispose();
+      // 模型登记处（和各画面模块共用同一个）：只为了把美术模型占的实体和材质算进预算。
+      const models = acquireModelRegistry(world, assets);
+      yield () => models.release();
+      const budget = () => ({
+        meshEntities:
+          terrain.entities.length + scenery.entities.length + landmark.entities.length + clouds.entities.length + actors.meshEntityCount +
+          monsters.meshEntityCount + auras.meshEntityCount + loot.meshEntityCount + bags.meshEntityCount + highlight.meshEntityCount +
+          status.meshEntityCount + circle.meshEntityCount + fx.meshEntityCount + models.registry.meshEntityCount,
+        materials: materials.count + models.registry.materialCount,
+      });
+      let budgetWarned = false;
+      let budgetFrames = 0;
       // 刀光的方向和“跟着人走”的特效要知道角色在画面上的位置。
       fx.setAnchors(actors.fighters);
 
       const rig = createCameraRig();
+      /** 展台调试模式（?showcase=N，默认关）：见 showcase.ts。 */
+      const showcase = new Showcase();
+      let showcaseWanted = 0;
       const latch = createLatch();
       /** “朝指针走”的目的地（按住 / 点一下左键设定）。 */
       const goal = createMoveGoal();
+      /** 这一帧鼠标左键是不是按着（不管指针在哪）。 */
+      let mouseDown = false;
+      /**
+       * 按着左键走过去、不松手就按了 F 开窗：这一次“按住”不再算移动，直到松开左键（或窗口没了）。
+       * 不这样的话，下一帧还按着的左键会重新设目的地，模拟层把它当成新的移动输入，窗口一闪就关。
+       */
+      let holdBlocked = false;
       /** 数自己打了每只怪几下（HUD 的“一刀秒”）。 */
       const hits = new HitCounter();
       let wheel = 0;
       let lastHud = -Infinity;
+      /** 这个固定步里 0 号玩家的对比窗口 / 阶位变了：步子走完立刻补发一包 HUD 状态。 */
+      let hudDirty = false;
+      /** 上一个固定步结束时，对比窗口是不是已经过了防误触时间（按钮可点）。 */
+      let lootReady = false;
+      /** 这一帧“按 F 会先处理的那一件”（或窗口里正在看的那一件）：散件 / 遗物的高亮和地面提示圈用。 */
+      let lootFocus: LootFocus = NO_LOOT_FOCUS;
       /** 比赛结束那一刻的画面时间（秒）；没结束为 -1。结束后动作靠它接着播。 */
       let finishedAt = -1;
       /** 这一帧镜头的位置和视角：投影头顶标签、把指针换算成地面上的点都用它。 */
@@ -123,12 +178,20 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           scenery.dispose();
           scenery = createScenery(world, assets, materials.scenery, field, state.map.obstacles);
         }
+        showcase.reset();
         actors.beginMatch(state);
         monsters.beginMatch(state);
         loot.reset();
+        bags.reset();
+        highlight.reset();
+        status.reset();
+        lootFocus = NO_LOOT_FOCUS;
+        hudDirty = false;
+        lootReady = false;
         fx.reset();
         hits.reset();
         clearMoveGoal(goal);
+        holdBlocked = false;
         rig.targetId = 0;
         resetCamera(rig);
         lastHud = -Infinity;
@@ -141,6 +204,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       if (port !== undefined) {
         const onMessage = (event: MessageEvent) => {
           if (isHudCommand(event.data)) pending.push(event.data);
+          else if (isShowcaseMessage(event.data)) showcaseWanted = event.data.stage;
         };
         port.addEventListener('message', onMessage);
         port.start();
@@ -169,9 +233,18 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           wheel += mouse.wheelDelta;
           // 按住左键：把指针位置（画布像素）换成屏幕比例，再沿视线打到主角脚下那个高度的平面上。
           const position = mouse.position;
-          if (typeof mouse.button !== 'function' || !mouse.button(0) || position === undefined) return;
+          mouseDown = typeof mouse.button === 'function' && mouse.button(0);
+          if (!mouseDown) holdBlocked = false;
+          if (!mouseDown || position === undefined) return;
           const self = driver.state.fighters[0];
           if (self === undefined || !self.alive || driver.autopilot || driver.state.phase !== 'running') return;
+          // 开窗时就按着的这一次“按住”不算移动：松开再点才是走开（关窗）。窗口已经没了（处理完 / 没开成）就照常走。
+          if (holdBlocked) {
+            if (self.looting !== null) return;
+            holdBlocked = false;
+          }
+          // 指针停在 HUD 能点的区域上（对比窗口的按钮等）：这一下是点界面，不是“朝指针走”。
+          if (driver.uiPointerOver) return;
           const size = host.drawingBufferSize?.();
           if (size === undefined || size.width <= 0 || size.height <= 0) return;
           const hit = screenToGround(pose, position.x / size.width, position.y / size.height, actors.fighters[0]?.y ?? 0);
@@ -182,6 +255,20 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       world.addSystem(Update, inputSystem).unwrap();
       yield () => world.removeSystem(Update, inputSystem).unwrap();
 
+      /** 发一整包 HUD 状态（投影用上一帧镜头的；标签位置差一帧看不出来）。 */
+      const postHud = () => {
+        if (port === undefined) return;
+        lastHud = world.getResource(Time).elapsed;
+        const state = driver.state;
+        post(
+          buildHudState(
+            state, driver.matchId, CAMERA_YAW_SIM,
+            buildLabels(state, { fighters: actors.fighters, monsters: monsters.monsters }, project, rig.targetId, viewRange),
+            (reach) => buildLootLabels(state, reach, project, field.sample),
+          ),
+        );
+      };
+
       // 2) 每个固定步：命令 → 模拟 → 事件。
       const onSimEvent = (event: SimEvent) => {
         const now = world.getResource(Time).elapsed;
@@ -189,6 +276,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         monsters.onEvent(event, now);
         fx.onEvent(event, now, driver.state);
         hits.record(event);
+        if (selfLootEvent(event)) hudDirty = true;
         if (port === undefined) return;
         const message = toHudEvent(event, driver.state, driver.matchId, project, field.sample, (id) => hits.take(id));
         if (message !== null) post(message);
@@ -209,7 +297,20 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             }
           }
           if (restarted) enterMatch(true);
+          if (showcaseWanted > 0) {
+            // 展台：把展品摆到主角身边，镜头拉到滚轮允许的最远，直接跳过去。
+            showcase.arrange(driver.state, showcaseWanted);
+            showcaseWanted = 0;
+            actors.beginMatch(driver.state);
+            rig.distanceGoal = MAX_DISTANCE;
+            rig.distance = MAX_DISTANCE;
+            rig.snap = true;
+          }
           const self = driver.state.fighters[0];
+          // HUD 上点了“按 F 拾取”：和按 F 一样，先取消“朝指针走”的目的地。
+          if (driver.interactPending) clearMoveGoal(goal);
+          // 这一步要送出“拾取”而左键还按着：这一次按住从现在起不再设目的地（见 holdBlocked）。
+          if ((latch.interact || driver.interactPending) && mouseDown) holdBlocked = true;
           driver.step(takeFighterInput(keyboard(), latch, goal, self?.x ?? 0, self?.z ?? 0), {
             beforeStep: (state) => {
               actors.captureBeforeStep(state);
@@ -217,6 +318,21 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             },
             onEvent: onSimEvent,
           });
+          if (showcase.active) {
+            showcase.pin();
+            const now = world.getResource(Time).elapsed;
+            for (const event of showcase.fxEvents(driver.state)) fx.onEvent(event, now, driver.state);
+          }
+          // 窗口要跟手：这一步开窗 / 换了一件 / 关窗 / 升了阶位，不等每秒 15 次的节拍，马上发。
+          // 防误触时间刚过（按钮从灰变亮）的那一步也补发一包，不然按钮会晚几帧才亮。
+          const looting = driver.state.fighters[0]?.looting ?? null;
+          const ready = looting !== null && driver.state.tick >= looting.decideTick;
+          if (ready && !lootReady) hudDirty = true;
+          lootReady = ready;
+          if (hudDirty) {
+            hudDirty = false;
+            postHud();
+          }
         },
       });
       world.addSystem(FixedUpdate, simSystem).unwrap();
@@ -232,6 +348,15 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           const time = world.getResource(Time);
           const fixed = world.getResource(FixedTime);
           const state = driver.state;
+          // 用上美术模型以后，每隔几秒核一次预算；超了在控制台留一行警告（无界面截图的记录里看得到），只报一次。
+          budgetFrames += 1;
+          if (!budgetWarned && budgetFrames % 300 === 0 && models.registry.instanceCount > 0) {
+            const now = budget();
+            if (now.meshEntities > MESH_ENTITY_BUDGET || now.materials > MATERIAL_BUDGET) {
+              budgetWarned = true;
+              console.warn(`[budget] 超出预算：带网格的实体 ${now.meshEntities} / ${MESH_ENTITY_BUDGET}，材质 ${now.materials} / ${MATERIAL_BUDGET}（其中美术模型占实体 ${models.registry.meshEntityCount}、材质 ${models.registry.materialCount}）。处理办法见 docs/asset-list.md 第 7 节。`);
+            }
+          }
           // 比赛结束后模拟不再走：位置用最后一步的，动作时间改由画面时钟接着往前走。
           const running = state.phase === 'running';
           const alpha = running ? Math.min(1, Math.max(0, fixed.overstep / fixed.delta)) : 1;
@@ -247,10 +372,27 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           actors.update(state, alpha, time.delta, time.elapsed, afterEnd);
           monsters.update(state, alpha, time.delta, time.elapsed, focus.x, focus.z, afterEnd, viewRange);
           auras.update(state, actors.fighters, time.elapsed);
-          loot.update(state.loot, focus.x, focus.z, time.elapsed);
-          circle.update(state.circle, time.elapsed);
+          // 高亮“现在按 F 会先处理的那一件”；窗口开着时高亮窗口里正在看的那一件。AI 代打 / 死了 / 结束了不画。
+          const self = state.fighters[0];
+          let mark: ReachMark | null = null;
+          lootFocus = NO_LOOT_FOCUS;
+          if (self !== undefined && self.alive && running && !driver.autopilot) {
+            if (self.looting !== null) lootFocus = { kind: self.looting.sourceKind, id: self.looting.sourceId };
+            else {
+              const nearest = lootReach(state, self).nearest;
+              if (nearest !== null) lootFocus = { kind: nearest.sourceKind, id: nearest.sourceId };
+            }
+            const source = lootFocus.kind === 'loot' ? state.loot[lootFocus.id] : lootFocus.kind === 'bag' ? state.bags[lootFocus.id] : undefined;
+            if (source !== undefined && source.alive) mark = { x: source.x, z: source.z, bag: lootFocus.kind === 'bag' };
+          }
+          loot.update(state.loot, focus.x, focus.z, time.elapsed, lootFocus);
+          bags.update(state.bags, time.elapsed, lootFocus);
+          highlight.update(mark, time.elapsed);
+          status.update(state, actors.fighters, monsters.monsters, time.elapsed, focus.x, focus.z, viewRange);
+          circle.update(state.circle, time.elapsed, focus.x, focus.z);
           fx.update(time.elapsed);
           landmark.update(time.elapsed);
+          clouds.update(time.elapsed);
           const target = actors.fighters[rig.targetId] ?? actors.fighters[0]!;
           stepCamera(rig, target.x, target.y, target.z, time.delta, wheel);
           wheel = 0;
@@ -271,9 +413,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           if (port === undefined) return;
           const elapsed = world.getResource(Time).elapsed;
           if (elapsed - lastHud < HUD_INTERVAL) return;
-          lastHud = elapsed;
-          const state = driver.state;
-          post(buildHudState(state, driver.matchId, CAMERA_YAW_SIM, buildLabels(state, { fighters: actors.fighters, monsters: monsters.monsters }, project, rig.targetId, viewRange)));
+          postHud();
         },
       });
       world.addSystem(Update, hudSystem).unwrap();
@@ -283,12 +423,21 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       const unregister = host.gameProjection?.registerRead({
         id: 'royale.match',
         title: '对局状态',
-        description: '当前这一局的摘要：步数、阶段、存活人数、自己的血量 / 战力 / 位置、圈的半径、镜头跟着谁和镜头距离、是否允许锁定鼠标（固定为否）、是否正在朝指针走、比赛结束后过了几秒、怪物总数和这一帧更新了几只，以及画面实体和材质的数量。',
+        description: '当前这一局的摘要：步数、阶段、存活人数、自己的血量 / 战力 / 位置 / 余烬 / 阶位 / 身上四件的品质 / 是否眩晕 / 自动分解门槛 / 对比窗口里正在看哪一件、圈的半径、镜头跟着谁和镜头距离、是否允许锁定鼠标（固定为否）、是否正在朝指针走、开窗时按着的左键是否暂不算移动、指针是否停在 HUD 能点的区域上、地上的散件和遗物（活着几个、画了几个、遗物上几颗宝石）、按 F 会先处理哪一件和提示圈是否显示、画了几个眩晕 / 搜刮标记、各种特效累计放了几次、比赛结束后过了几秒、怪物总数和这一帧更新了几只，以及画面实体和材质的数量。',
         read: () => {
           const state = driver.state;
           const self = state.fighters[0]!;
           let alive = 0;
           for (const f of state.fighters) if (f.alive) alive += 1;
+          let lootAlive = 0;
+          for (const l of state.loot) if (l.alive) lootAlive += 1;
+          let bagsAlive = 0;
+          let bagItems = 0;
+          for (const b of state.bags) {
+            if (!b.alive) continue;
+            bagsAlive += 1;
+            bagItems += b.items.length;
+          }
           return {
             matchId: driver.matchId,
             seed: state.seed,
@@ -298,7 +447,21 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             winnerId: state.winnerId,
             autopilot: driver.autopilot,
             timescale: driver.timescale,
-            self: { alive: self.alive, hp: self.hp, maxHp: self.stats.maxHp, power: self.power, x: self.x, z: self.z, rank: self.rank },
+            self: {
+              alive: self.alive, hp: self.hp, maxHp: self.stats.maxHp, power: self.power, x: self.x, z: self.z, rank: self.rank,
+              exp: self.exp, realmLevel: self.realmLevel,
+              gear: self.gear.map((item) => (item === null ? -1 : item.rarity)),
+              stunned: self.stunTicks > 0,
+              autoDismantleBelow: self.autoDismantleBelow,
+              looting: self.looting === null ? null : { sourceKind: self.looting.sourceKind, sourceId: self.looting.sourceId, itemUid: self.looting.itemUid, handled: self.looting.handled },
+            },
+            autoDismantleSetting: driver.autoDismantleBelow,
+            uiPointerOver: driver.uiPointerOver,
+            loot: { total: state.loot.length, alive: lootAlive, shown: loot.shown },
+            bags: { total: state.bags.length, alive: bagsAlive, items: bagItems, shown: bags.shown, gemsShown: bags.gemsShown },
+            lootFocus: { kind: lootFocus.kind, id: lootFocus.id },
+            reachMarkShown: highlight.shown,
+            status: { stunnedFighters: status.stunnedFighters, stunnedMonsters: status.stunnedMonsters, lootingFighters: status.lootingFighters },
             circleRadius: state.circle.radius,
             cameraTarget: rig.targetId,
             cameraYaw: CAMERA_YAW_SIM,
@@ -307,16 +470,16 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             cameraLook: [rig.look[0], rig.look[1], rig.look[2]],
             pointerLockAllowed: false,
             moveGoal: goal.active ? { x: goal.x, z: goal.z } : null,
+            mouseHoldBlocked: holdBlocked,
             selfAuraTier: auras.tierOf(0),
             monsters: state.monsters.length,
             monsterWrites: monsters.lastWrites,
             viewRange,
             fxEmitted: { ...fx.emitted },
             secondsSinceFinish: finishedAt < 0 ? 0 : world.getResource(Time).elapsed - finishedAt,
-            meshEntities:
-              terrain.entities.length + scenery.entities.length + landmark.entities.length + actors.meshEntityCount +
-              monsters.meshEntityCount + auras.meshEntityCount + loot.meshEntityCount + circle.meshEntityCount + fx.meshEntityCount,
-            materials: materials.count,
+            // 含美术模型的实体和材质（占位木偶被模型顶替时只是藏起来，仍然算数）。
+            ...budget(),
+            modelInstances: models.registry.instanceCount,
           };
         },
       });

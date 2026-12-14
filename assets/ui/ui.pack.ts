@@ -1,12 +1,13 @@
 /**
- * 天宫大逃杀的前端 HUD 插件（forge.json#roots.frontend 指向这里的 'plugin/host' 输出）。
+ * 烬冠之争的前端 HUD 插件（forge.json#roots.frontend 指向这里的 'plugin/host' 输出）。
  *
  * 跑在浏览器页面主线程里（不是引擎 Worker）：
  *  1) 加载 hud.ui.html 这份 UI 资源，挂到 Host 给的 uiRoot 上（不碰 document.body）；
  *  2) 通过 GameHost 的消息端口接收引擎发来的 HudState / HudEvent（格式见 assets/shared/royale-protocol.ts），
  *     更新文字、小地图、头顶标签、飘字、播报和结算界面（hud-view.ts）；
  *  3) 合成音效（sfx.ts）：玩家第一次按键 / 点击后才出声。
- *  镜头是固定俯视角、鼠标不锁定：HUD 整层不拦鼠标（只有“再来一局”按钮能点），点击会落到下面的游戏画面上。
+ *  镜头是固定俯视角、鼠标不锁定：HUD 整层不拦鼠标（只有“再来一局”、对比窗口的两个按钮、拾取提示条和设置能点），点击会落到下面的游戏画面上。
+ *  4) 把浏览器的 localStorage 交给 HUD 记“自动分解”设置（拿不到就不记）。
  * 缺 uiRoot 或端口时直接报错，不悄悄跳过。
  */
 import type {} from '@forgeax/engine/app';
@@ -15,6 +16,7 @@ import { definePack, definePackageId } from '@forgeax/engine/pack/source';
 import type { Plugin } from '@forgeax/engine/plugin';
 import { ok } from '@forgeax/engine/types';
 import { mountUi, uiAssetContribution } from '@forgeax/engine/ui';
+import type { StorageLike } from './auto-dismantle-setting.ts';
 import { installHud } from './hud-view.ts';
 import { createSfx } from './sfx.ts';
 
@@ -27,9 +29,19 @@ type WindowLike = {
   location?: { search?: string };
   devicePixelRatio?: number;
   requestAnimationFrame?: (callback: () => void) => unknown;
+  localStorage?: StorageLike;
   addEventListener?: (type: string, listener: (event: never) => void, options?: unknown) => void;
   removeEventListener?: (type: string, listener: (event: never) => void, options?: unknown) => void;
 };
+
+/** 取 localStorage：有些环境（隐私模式、被禁用）一碰就抛错，那就当没有。 */
+function safeStorage(win: WindowLike): StorageLike | null {
+  try {
+    return win.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
 
 export const ui: Plugin.Object<{ readonly hud: string }> = {
   name: 'tiangong-royale/ui',
@@ -71,6 +83,7 @@ export const ui: Plugin.Object<{ readonly hud: string }> = {
         devicePixelRatio: win.devicePixelRatio ?? 1,
         sfx,
         requestFrame: typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame.bind(win) : undefined,
+        storage: safeStorage(win),
       });
       yield () => hud.dispose();
     }, 'tiangong-royale/ui');

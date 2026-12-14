@@ -1,8 +1,9 @@
 /**
- * 第二轮数值调整的验收：暗黑式“割草”手感。
- *  - 装备跟得上的话，小怪一两刀一只；旋风斩一下清掉一整窝。
+ * 暗黑式“割草”手感的验收（第 2 轮定的目标，第 3 轮按 8 档品质 + 阶位重新对了一遍）：
+ *  - 装备跟得上的话，小怪一两刀一只；钢刃回旋一下清掉一整窝。
  *  - 装备跟不上就往里冲，危险来自“怪打人疼 + 一窝好几只”，不是怪血厚。
  *  - 首领仍然是一场真正的首领战；玩家打玩家不会变成秒杀。
+ * 这里穿的都是“标准件”（主属性取中心值、没有词条），所以结果不靠运气。
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -13,18 +14,20 @@ import {
   MONSTER_TIERS,
   MONSTER_TOTAL_BUDGET,
   RARITY_NAMES,
+  REALMS,
   SKILL_WHIRLWIND,
   TICKS_PER_SECOND,
 } from '../config.ts';
 import { rollDamage } from '../damage.ts';
-import { refreshFighterStats } from '../gear.ts';
 import { createMatch, stepMatch } from '../match.ts';
 import { campMemberCounts, campRange } from '../monsters.ts';
-import type { EquippedRarity, Fighter, FighterInput, MatchState, Monster } from '../types.ts';
+import type { EquippedRarity, FighterInput, MatchState, Monster } from '../types.ts';
+import { equipBase, equipFullSet, inp } from './helpers.ts';
 
-/** 武器品质 → 攻击力（-1 = 裸装）。 */
-function atkOf(weapon: EquippedRarity): number {
-  return FIGHTER_BASE.atk + (weapon === -1 ? 0 : GEAR_TABLE.weapon.atk[weapon]);
+/** 武器品质 → 攻击力（-1 = 裸装），再乘上阶位加成。 */
+function atkOf(weapon: EquippedRarity, realm = 0): number {
+  const base = FIGHTER_BASE.atk + (weapon === -1 ? 0 : GEAR_TABLE.weapon.atk[weapon]);
+  return Math.round(base * (1 + REALMS[realm]!.statBonusPercent / 100));
 }
 /** 一刀最少 / 最多打多少（和 rollDamage 同一个公式：怪物没有防御，±10% 浮动后四舍五入）。 */
 function minHit(atk: number): number {
@@ -34,25 +37,18 @@ function maxHit(atk: number): number {
   return Math.round(atk * (1 + DAMAGE_VARIANCE));
 }
 /** 最倒霉（每刀都掷到最低）要几刀。 */
-function worstHits(hp: number, weapon: EquippedRarity): number {
-  return Math.ceil(hp / minHit(atkOf(weapon)));
+function worstHits(hp: number, weapon: EquippedRarity, realm = 0): number {
+  return Math.ceil(hp / minHit(atkOf(weapon, realm)));
 }
-function bestHits(hp: number, weapon: EquippedRarity): number {
-  return Math.ceil(hp / maxHit(atkOf(weapon)));
+function bestHits(hp: number, weapon: EquippedRarity, realm = 0): number {
+  return Math.ceil(hp / maxHit(atkOf(weapon, realm)));
 }
-function weaponName(w: EquippedRarity): string {
-  return w === -1 ? '裸装' : `${RARITY_NAMES[w]}武器`;
+function setName(w: EquippedRarity): string {
+  return w === -1 ? '裸装' : RARITY_NAMES[w];
 }
 
-const WEAPONS: EquippedRarity[] = [-1, 0, 1, 2, 3];
+const WEAPONS: EquippedRarity[] = [-1, 0, 1, 2, 3, 4, 5, 6, 7];
 const tier = (t: number) => MONSTER_TIERS[t - 1]!;
-
-/** 给玩家穿上一整套同品质装备（-1 = 脱光）并回满血。 */
-function dress(f: Fighter, rarity: EquippedRarity): void {
-  for (let s = 0; s < 4; s++) f.gear[s] = rarity;
-  refreshFighterStats(f);
-  f.hp = f.stats.maxHp;
-}
 
 /** 全是真人（都不动）的一局；0 号以外的人挪到地图另一头，免得碍事。 */
 function soloState(seed = 21): MatchState {
@@ -89,14 +85,14 @@ function campCenter(camp: Monster[]): { x: number; z: number } {
   return { x: x / camp.length, z: z / camp.length };
 }
 
-describe('几刀一只（按真实伤害公式，含 ±10% 浮动的最坏情况）', () => {
+describe('几刀一只（按真实伤害公式，含 ±10% 浮动的最坏情况；不算暴击和阶位）', () => {
   it('打印：各档怪物 × 各品质武器 的刀数表', () => {
-    const lines = ['怪物（血）      | ' + WEAPONS.map((w) => `${weaponName(w)}(攻${atkOf(w)})`.padEnd(13)).join('| ')];
+    const lines = ['怪物（血）      | ' + WEAPONS.map((w) => `${setName(w)}(攻${atkOf(w)})`.padEnd(11)).join('| ')];
     for (const cfg of MONSTER_TIERS) {
       const cells = WEAPONS.map((w) => {
         const best = bestHits(cfg.maxHp, w);
         const worst = worstHits(cfg.maxHp, w);
-        return (best === worst ? `${worst} 刀` : `${best}～${worst} 刀`).padEnd(15);
+        return (best === worst ? `${worst} 刀` : `${best}～${worst} 刀`).padEnd(13);
       });
       lines.push(`${cfg.name}（${cfg.maxHp}）`.padEnd(12) + '| ' + cells.join('| '));
     }
@@ -119,25 +115,27 @@ describe('几刀一只（按真实伤害公式，含 ±10% 浮动的最坏情况
     }
   });
 
-  it('史莱姆：裸装最多 2 刀，有任何一把武器就 1 刀', () => {
+  it('棘妖：裸装最多 2 刀，有任何一把武器就 1 刀', () => {
     expect(worstHits(tier(1).maxHp, -1)).toBeLessThanOrEqual(2);
-    for (const w of [0, 1, 2, 3] as const) expect(worstHits(tier(1).maxHp, w)).toBe(1);
+    for (const w of [0, 1, 2, 3, 4, 5, 6, 7] as const) expect(worstHits(tier(1).maxHp, w)).toBe(1);
   });
 
-  it('荒原狼：绿/蓝武器最多 2 刀，紫武器 1 刀', () => {
-    expect(worstHits(tier(2).maxHp, 1)).toBeLessThanOrEqual(2);
-    expect(worstHits(tier(2).maxHp, 2)).toBeLessThanOrEqual(2);
-    expect(worstHits(tier(2).maxHp, 3)).toBe(1);
+  it('荒牙狼：翠铜 / 霜银 / 紫晶 / 辉金武器最多 2 刀，龙血以上 1 刀', () => {
+    for (const w of [1, 2, 3, 4] as const) expect(worstHits(tier(2).maxHp, w)).toBeLessThanOrEqual(2);
+    for (const w of [5, 6, 7] as const) expect(worstHits(tier(2).maxHp, w)).toBe(1);
   });
 
-  it('石像魔：蓝/紫武器最多 2 刀', () => {
-    expect(worstHits(tier(3).maxHp, 2)).toBeLessThanOrEqual(2);
-    expect(worstHits(tier(3).maxHp, 3)).toBeLessThanOrEqual(2);
+  it('灰疤兽人：紫晶 / 辉金 / 龙血武器最多 2 刀；霜银武器到了骑士初阶也是 2 刀；星陨以上 1 刀', () => {
+    for (const w of [3, 4, 5] as const) expect(worstHits(tier(3).maxHp, w)).toBeLessThanOrEqual(2);
+    expect(worstHits(tier(3).maxHp, 2, 3)).toBeLessThanOrEqual(2);
+    for (const w of [6, 7] as const) expect(worstHits(tier(3).maxHp, w)).toBe(1);
+    // 龙血 + 骑士高阶：基本一刀。
+    expect(bestHits(tier(3).maxHp, 5, 5)).toBe(1);
   });
 
-  it('装备跟不上时明显更费刀：裸装打狼至少 3 刀、打石像魔至少 5 刀', () => {
+  it('装备跟不上时明显更费刀：裸装打狼至少 3 刀、打灰疤兽人至少 4 刀', () => {
     expect(bestHits(tier(2).maxHp, -1)).toBeGreaterThanOrEqual(3);
-    expect(bestHits(tier(3).maxHp, -1)).toBeGreaterThanOrEqual(5);
+    expect(bestHits(tier(3).maxHp, -1)).toBeGreaterThanOrEqual(4);
     // 每升一档武器，同一只怪要的刀数不会变多。
     for (const cfg of MONSTER_TIERS) {
       for (let i = 1; i < WEAPONS.length; i++) {
@@ -146,8 +144,9 @@ describe('几刀一只（按真实伤害公式，含 ±10% 浮动的最坏情况
     }
   });
 
-  it('首领不是一两刀的事：紫武器也要 20 刀以上', () => {
-    expect(bestHits(tier(4).maxHp, 3)).toBeGreaterThanOrEqual(20);
+  it('首领不是一两刀的事：辉金武器要 20 刀以上，烬冠武器 + 领主高阶也要 8 刀以上', () => {
+    expect(bestHits(tier(4).maxHp, 4)).toBeGreaterThanOrEqual(20);
+    expect(bestHits(tier(4).maxHp, 7, 8)).toBeGreaterThanOrEqual(8);
   });
 
   it('越往里怪打人越疼', () => {
@@ -172,7 +171,7 @@ describe('怪物成窝、总数在预算内', () => {
     expect(createMatch({ seed: 3, humanCount: 0 }).monsters.length).toBe(total);
   });
 
-  it('每窝只数：史莱姆 5～7、狼 4～5、石像魔 3～4、首领 1', () => {
+  it('每窝只数：棘妖 5～7、狼 4～5、灰疤兽人 3～4、首领 1', () => {
     const bands: [number, number][] = [[5, 7], [4, 5], [3, 4], [1, 1]];
     for (const cfg of MONSTER_TIERS) {
       const sizes = campMemberCounts(cfg.tier);
@@ -202,40 +201,39 @@ describe('怪物成窝、总数在预算内', () => {
   });
 });
 
-describe('旋风斩清一整窝', () => {
+describe('钢刃回旋清一整窝', () => {
   it.each([
     [1, -1],
     [2, 1],
     [3, 2],
-  ] as const)('%i 档怪：对应装备的人站进最大的一窝里放一次旋风斩，全灭', (t, weapon) => {
+  ] as const)('%i 档怪：拿着对应武器的人站进最大的一窝里放一次钢刃回旋，全灭', (t, weapon) => {
     // 最低伤害也够秒：不靠运气。
     expect(minHit(atkOf(weapon) * SKILL_WHIRLWIND.damageMultiplier)).toBeGreaterThanOrEqual(tier(t).maxHp);
     const sizes = campMemberCounts(t);
     const state = soloState();
     const camp = findCamp(state, t, Math.max(...sizes));
     const f = state.fighters[0]!;
-    f.gear[0] = weapon;
-    refreshFighterStats(f);
+    if (weapon >= 0) equipBase(f, 'weapon', weapon);
     const c = campCenter(camp);
     f.x = c.x;
     f.z = c.z;
-    stepMatch(state, [{ moveX: 0, moveZ: 0, dash: false, whirlwind: true }]);
+    stepMatch(state, [inp({ whirlwind: true })]);
     expect(camp.every((m) => !m.alive)).toBe(true);
     expect(f.monsterKills).toBe(camp.length);
   });
 });
 
 /** 站在一窝怪中间只用普攻（带顺劈）硬打，返回结果。 */
-function standAndFight(t: number, gear: EquippedRarity, useWhirlwind: boolean, seed = 21) {
+function standAndFight(t: number, gear: EquippedRarity, useWhirlwind: boolean, seed = 21, realm = 0) {
   const state = soloState(seed);
   const camp = findCamp(state, t, Math.max(...campMemberCounts(t)));
   for (const m of state.monsters) if (!camp.includes(m)) m.alive = false;
   const f = state.fighters[0]!;
-  dress(f, gear);
+  equipFullSet(f, gear, realm);
   const c = campCenter(camp);
   f.x = c.x;
   f.z = c.z;
-  const input: FighterInput = { moveX: 0, moveZ: 0, dash: false, whirlwind: useWhirlwind };
+  const input: FighterInput = inp({ whirlwind: useWhirlwind });
   let ticks = 0;
   while (f.alive && camp.some((m) => m.alive) && ticks < 120 * TICKS_PER_SECOND) {
     stepMatch(state, [input]);
@@ -254,7 +252,7 @@ function standAndFight(t: number, gear: EquippedRarity, useWhirlwind: boolean, s
 const PACK_SEEDS = [21, 3, 8, 14];
 
 describe('站在怪堆里：对应装备掉一截血，装备差太多会死', () => {
-  it('打印：一身同品质装备、只用普攻站桩打最大的一窝', () => {
+  it('打印：一身同品质装备（扈从初阶）、只用普攻站桩打最大的一窝', () => {
     const lines: string[] = [];
     for (const t of [1, 2, 3]) {
       const cells = WEAPONS.map((g) => {
@@ -269,15 +267,17 @@ describe('站在怪堆里：对应装备掉一截血，装备差太多会死', (
   it.each([
     [1, -1],
     [2, 1],
-    [3, 2],
-  ] as const)('%i 档怪 vs 对应装备：打得过，但会掉一截血（3%～50%）', (t, gear) => {
+    [2, 2],
+    [3, 3],
+    [3, 4],
+  ] as const)('%i 档怪 vs 这一环出的装备（品质 %i）：打得过，但会掉一截血（2%～50%）', (t, gear) => {
     const r = standAndFight(t, gear, false);
     expect(r.survived).toBe(true);
-    expect(r.hpLostFraction).toBeGreaterThan(0.03);
+    expect(r.hpLostFraction).toBeGreaterThan(0.02);
     expect(r.hpLostFraction).toBeLessThan(0.5);
   });
 
-  it('裸装硬闯内圈：只靠普攻站在一窝石像魔里会死；交了旋风斩也要掉一大截血', () => {
+  it('裸装硬闯内圈：只靠普攻站在一窝灰疤兽人里会死；交了钢刃回旋也要掉一大截血', () => {
     for (const seed of PACK_SEEDS) {
       expect(standAndFight(3, -1, false, seed).survived).toBe(false);
       const withSkill = standAndFight(3, -1, true, seed);
@@ -293,28 +293,29 @@ describe('站在怪堆里：对应装备掉一截血，装备差太多会死', (
   });
 
   /**
-   * 真人实际的节奏是“穿着上一环的装备进下一环”：外圈出白装 → 一身白去打狼；中圈出绿装 → 一身绿去打石像魔。
+   * 真人实际的节奏是“穿着上一环的装备进下一环”：外圈出粗铁 → 一身粗铁（扈从中阶）去打狼；
+   * 中圈出翠铜 / 霜银 → 一身霜银（扈从高阶）去打灰疤兽人。
    * 这时一窝怪只用普攻硬打，代价应该是“掉一截血”（一成到三成多），而不是半管血或者直接死。
    */
   it.each([
-    [2, 0],
-    [3, 1],
-  ] as const)('穿着上一环的装备打 %i 档怪最大的一窝（只用普攻）：掉血 8%～35%', (t, gear) => {
+    [2, 0, 1],
+    [3, 2, 2],
+  ] as const)('穿着上一环的装备打 %i 档怪最大的一窝（品质 %i、阶位 %i，只用普攻）：掉血 8%～40%', (t, gear, realm) => {
     const lost: number[] = [];
     for (const seed of PACK_SEEDS) {
-      const r = standAndFight(t, gear, false, seed);
+      const r = standAndFight(t, gear, false, seed, realm);
       expect(r.survived).toBe(true);
       lost.push(r.hpLostFraction);
       expect(r.hpLostFraction).toBeGreaterThan(0.08);
-      expect(r.hpLostFraction).toBeLessThan(0.35);
+      expect(r.hpLostFraction).toBeLessThan(0.4);
     }
-    console.log(`全${RARITY_NAMES[gear]} 打 ${tier(t).name}×${Math.max(...campMemberCounts(t))}（普攻）：掉血 ${lost.map((x) => Math.round(x * 100) + '%').join(' / ')}`);
+    console.log(`全${RARITY_NAMES[gear]}（${REALMS[realm]!.name}）打 ${tier(t).name}×${Math.max(...campMemberCounts(t))}（普攻）：掉血 ${lost.map((x) => Math.round(x * 100) + '%').join(' / ')}`);
   });
 
-  it('同样的情况先交一个旋风斩：掉血不到 15%', () => {
-    for (const [t, gear] of [[2, 0], [3, 1]] as const) {
+  it('同样的情况先交一个钢刃回旋：掉血不到 15%', () => {
+    for (const [t, gear, realm] of [[2, 0, 1], [3, 2, 2]] as const) {
       for (const seed of PACK_SEEDS) {
-        const r = standAndFight(t, gear, true, seed);
+        const r = standAndFight(t, gear, true, seed, realm);
         expect(r.survived).toBe(true);
         expect(r.hpLostFraction).toBeLessThan(0.15);
       }
@@ -328,13 +329,13 @@ describe('站在怪堆里：对应装备掉一截血，装备差太多会死', (
     const f = state.fighters[0]!;
     const slime = state.monsters.find((m) => m.tier === 1 && m.alive)!;
     for (const m of state.monsters) if (m !== slime) m.alive = false;
-    dress(f, 3);
+    equipFullSet(f, 3);
     f.hp = f.stats.maxHp * 0.5;
     f.x = slime.x + 1.5;
     f.z = slime.z;
-    // 这只史莱姆先别出手，免得混进它打的那一下。
+    // 这只棘妖先别出手，免得混进它打的那一下。
     slime.attackCdTicks = 999;
-    stepMatch(state, [{ moveX: 0, moveZ: 0, dash: false, whirlwind: false }]);
+    stepMatch(state, [inp()]);
     expect(slime.alive).toBe(false);
     expect(f.hp).toBeCloseTo(f.stats.maxHp * (0.5 + MONSTER_KILL_HEAL_PERCENT / 100), 5);
   });
@@ -351,49 +352,54 @@ describe('站在怪堆里：对应装备掉一截血，装备差太多会死', (
   });
 });
 
-/** 一个人单挑首领（站桩普攻 + 旋风斩好了就放）。 */
-function bossFight(gear: Fighter['gear']) {
+/** 一个人单挑首领（站桩普攻 + 钢刃回旋好了就放）。 */
+function bossFight(gear: EquippedRarity, realm: number) {
   const state = soloState();
   const boss = state.monsters[state.monsters.length - 1]!;
   for (const m of state.monsters) if (m !== boss) m.alive = false;
   const f = state.fighters[0]!;
-  for (let s = 0; s < 4; s++) f.gear[s] = gear[s]!;
-  refreshFighterStats(f);
-  f.hp = f.stats.maxHp;
+  equipFullSet(f, gear, realm);
   f.x = boss.x + 3;
   f.z = boss.z;
-  const input: FighterInput = { moveX: 0, moveZ: 0, dash: false, whirlwind: true };
+  const input: FighterInput = inp({ whirlwind: true });
   let ticks = 0;
   while (f.alive && boss.alive && ticks < 300 * TICKS_PER_SECOND) {
     stepMatch(state, [input]);
     ticks++;
   }
-  return { won: !boss.alive && f.alive, seconds: ticks / TICKS_PER_SECOND, hpLeft: f.alive ? f.hp / f.stats.maxHp : 0, bossHpLeft: boss.hp / boss.maxHp };
+  return { state, won: !boss.alive && f.alive, seconds: ticks / TICKS_PER_SECOND, hpLeft: f.alive ? f.hp / f.stats.maxHp : 0, bossHpLeft: boss.hp / boss.maxHp };
 }
 
 describe('首领战', () => {
-  it('一身紫 / 大部分紫：15～25 秒打完，自己掉不少血但死不了', () => {
-    for (const gear of [[3, 3, 3, 3], [3, 3, 3, 2], [3, 2, 3, 3], [3, 2, 2, 3]] as Fighter['gear'][]) {
-      const r = bossFight(gear);
-      console.log(`首领战 装备 ${gear.map((g) => RARITY_NAMES[g as 0]).join('')}：${r.seconds.toFixed(1)} 秒，剩余血量 ${Math.round(r.hpLeft * 100)}%`);
+  it('一身辉金 / 龙血 + 骑士：12～25 秒打完，自己掉不少血但死不了', () => {
+    for (const [gear, realm] of [[4, 3], [4, 4], [4, 5], [5, 4], [5, 5]] as const) {
+      const r = bossFight(gear, realm);
+      console.log(`首领战 全${RARITY_NAMES[gear]}（${REALMS[realm]!.name}）：${r.seconds.toFixed(1)} 秒，剩余血量 ${Math.round(r.hpLeft * 100)}%`);
       expect(r.won).toBe(true);
-      expect(r.seconds).toBeGreaterThanOrEqual(15);
+      expect(r.seconds).toBeGreaterThanOrEqual(12);
       expect(r.seconds).toBeLessThanOrEqual(25);
       expect(r.hpLeft).toBeLessThan(0.85);
     }
   });
 
-  it('装备不够（裸装 / 全白 / 全绿）单挑首领必死', () => {
-    for (const g of [-1, 0, 1] as const) {
-      const r = bossFight([g, g, g, g]);
+  it('首领死了掉 5 件，都是辉金以上', () => {
+    const r = bossFight(5, 5);
+    const drops = r.state.events.filter((e) => e.type === 'loot-drop');
+    expect(drops.length).toBe(5);
+    for (const d of drops) if (d.type === 'loot-drop') expect(d.item.rarity).toBeGreaterThanOrEqual(4);
+  });
+
+  it('装备不够（裸装 / 粗铁 / 翠铜 / 霜银，没有阶位）单挑首领必死', () => {
+    for (const g of [-1, 0, 1, 2] as const) {
+      const r = bossFight(g, 0);
       console.log(`首领战 ${g === -1 ? '裸装' : '全' + RARITY_NAMES[g]}：${r.seconds.toFixed(1)} 秒阵亡，首领还剩 ${Math.round(r.bossHpLeft * 100)}% 血`);
       expect(r.won).toBe(false);
     }
   });
 });
 
-/** 两个装备完全一样的人面对面站桩互砍（旋风斩好了就放），返回分出胜负用了几秒。 */
-function duelSeconds(rarity: EquippedRarity, seed: number): { seconds: number; firstHitFraction: number } {
+/** 两个装备完全一样的人面对面站桩互砍（钢刃回旋好了就放），返回分出胜负用了几秒。 */
+function duelSeconds(rarity: EquippedRarity, realm: number, seed: number): { seconds: number; firstHitFraction: number } {
   const state = createMatch({ seed, humanCount: 8 });
   for (const m of state.monsters) m.alive = false;
   const a = state.fighters[0]!;
@@ -402,13 +408,13 @@ function duelSeconds(rarity: EquippedRarity, seed: number): { seconds: number; f
     state.fighters[i]!.x = -200 + i * 20;
     state.fighters[i]!.z = 200;
   }
-  dress(a, rarity);
-  dress(b, rarity);
+  equipFullSet(a, rarity, realm);
+  equipFullSet(b, rarity, realm);
   a.x = 20;
   a.z = 0;
   b.x = 22;
   b.z = 0;
-  const input: FighterInput = { moveX: 0, moveZ: 0, dash: false, whirlwind: true };
+  const input: FighterInput = inp({ whirlwind: true });
   let ticks = 0;
   let biggest = 0;
   while (a.alive && b.alive && ticks < 120 * TICKS_PER_SECOND) {
@@ -421,32 +427,33 @@ function duelSeconds(rarity: EquippedRarity, seed: number): { seconds: number; f
   return { seconds: ticks / TICKS_PER_SECOND, firstHitFraction: biggest / a.stats.maxHp };
 }
 
+/**
+ * 同装备单挑的用时带（秒）。第 1、2 轮实测裸装约 14 秒、全紫约 24 秒；
+ * 第 3 轮换成 8 档 + 阶位以后按“这一档装备通常配的阶位”重新量：裸装约 14 秒 ～ 星陨 + 领主约 25 秒。
+ * 烬冠整套 + 领主高阶（一局里几乎不会出现）约 30 秒，单独放宽。
+ */
+const PVP_TTK_MIN_SECONDS = 10;
+const PVP_TTK_MAX_SECONDS = 27;
+
 describe('玩家打玩家仍然是拼数值，不会秒杀', () => {
   it('同装备单挑：分出胜负的时间在带内，单次伤害不超过最大生命的 30%', () => {
     const lines: string[] = [];
-    for (const r of WEAPONS) {
+    // [品质, 这一档装备通常配的阶位]
+    const cases: [EquippedRarity, number][] = [[-1, 0], [0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 8]];
+    for (const [r, realm] of cases) {
       const times: number[] = [];
       let worstBurst = 0;
       for (const seed of [1, 2, 3, 4, 5]) {
-        const d = duelSeconds(r, seed);
+        const d = duelSeconds(r, realm, seed);
         times.push(d.seconds);
         if (d.firstHitFraction > worstBurst) worstBurst = d.firstHitFraction;
       }
       const avg = times.reduce((x, y) => x + y, 0) / times.length;
-      lines.push(`${r === -1 ? '裸装' : '全' + RARITY_NAMES[r]}：平均 ${avg.toFixed(1)} 秒（${Math.min(...times).toFixed(1)}～${Math.max(...times).toFixed(1)}），最重一下占最大生命 ${Math.round(worstBurst * 100)}%`);
-      // 第二轮没有改玩家的攻击 / 生命 / 装备数值，单挑节奏和第一版一样（实测：裸装约 14 秒 ～ 全紫约 24 秒）。
+      lines.push(`${r === -1 ? '裸装' : '全' + RARITY_NAMES[r]}（${REALMS[realm]!.name}）：平均 ${avg.toFixed(1)} 秒（${Math.min(...times).toFixed(1)}～${Math.max(...times).toFixed(1)}），最重一下占最大生命 ${Math.round(worstBurst * 100)}%`);
       expect(Math.min(...times)).toBeGreaterThanOrEqual(PVP_TTK_MIN_SECONDS);
-      expect(Math.max(...times)).toBeLessThanOrEqual(PVP_TTK_MAX_SECONDS);
+      expect(Math.max(...times)).toBeLessThanOrEqual(r === 7 ? 32 : PVP_TTK_MAX_SECONDS);
       expect(worstBurst).toBeLessThan(0.3);
     }
-    console.log('\n同装备单挑用时：\n' + lines.join('\n') + '\n');
+    console.log('\n同装备单挑用时（标准件、无词条）：\n' + lines.join('\n') + '\n');
   });
 });
-
-/**
- * 同装备单挑的用时带（秒）。这是第一版就有的节奏（玩家的攻击 / 生命 / 装备数值两轮都没动过）：
- * 实测裸装约 14 秒、全紫约 24 秒，这里按实测值上下各留 2～3 秒。
- * （第二轮任务书里写的参考值是 6～12 秒，和第一版的实际节奏不符；要改成那个节奏需要把玩家互打的伤害翻倍，属于玩法决定，没有擅自改。）
- */
-const PVP_TTK_MIN_SECONDS = 12;
-const PVP_TTK_MAX_SECONDS = 27;

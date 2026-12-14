@@ -3,9 +3,15 @@
  *  - W/A/S/D 是相对屏幕的：镜头角度固定，所以 W 永远往屏幕上方（北，+Z）走，D 永远往屏幕右边走；
  *  - 按住鼠标左键 = 朝指针指着的地面走（暗黑式）；松开后会走到最后指的那一点再停；键盘一按就以键盘为准；
  *    松开后如果被树、石头、地图边缘挡住走不过去（约半秒没有靠近目的地），就自动停下，不会一直顶着障碍原地跑；
- *  - 技能键是“按下那一下”，画面帧和模拟步不是一一对应的，所以先记在 latch 里，等下一个模拟步取走。
+ *  - 技能键是“按下那一下”，画面帧和模拟步不是一一对应的，所以先记在 latch 里，等下一个模拟步取走；
+ *  - 搜刮的三个键（键位取自 config 的 LOOT_KEYS）也是“按下那一下”：F = 拾取，1 = 替换，2 = 分解。
+ *    按 F 的那一步会取消“朝指针走”的目的地（否则之前点地板留下的目的地会让人接着走，把刚开的窗口关掉）。
+ *    按 F 时左键还按着（按住走过去、不松手就按 F）：根插件 royale.pack.ts 会让这一次“按住”不再设目的地，
+ *    直到松开左键——松开后再点地面才算走开。否则下一帧目的地又被设上，窗口一闪就关。
+ *    窗口没有“关闭”键：有新的移动输入就关（规则在模拟层）。
  */
-import type { FighterInput } from '../sim/types.ts';
+import { LOOT_KEYS } from '../sim/config.ts';
+import type { FighterInput, LootChoice } from '../sim/types.ts';
 import { SCREEN_RIGHT, SCREEN_UP } from './royale-camera.ts';
 
 /** 输入快照里键盘的那两个方法（引擎的 InputSnapshot.keyboard 满足它，测试里用假键盘）。 */
@@ -22,6 +28,9 @@ export const KEYS = {
   dash: 'Space',
   whirlwind: 'KeyQ',
   restart: 'KeyR',
+  interact: LOOT_KEYS.interact.code,
+  replace: LOOT_KEYS.replace.code,
+  dismantle: LOOT_KEYS.dismantle.code,
 } as const;
 
 /** 还没被模拟步取走的“按了一下”。 */
@@ -29,10 +38,14 @@ export interface InputLatch {
   dash: boolean;
   whirlwind: boolean;
   restart: boolean;
+  /** 按了 F（拾取）。 */
+  interact: boolean;
+  /** 按了 1（替换）/ 2（分解）；同一帧两个都按，以后按到的为准。 */
+  lootChoice: LootChoice;
 }
 
 export function createLatch(): InputLatch {
-  return { dash: false, whirlwind: false, restart: false };
+  return { dash: false, whirlwind: false, restart: false, interact: false, lootChoice: 'none' };
 }
 
 /** 每个画面帧调用：把这一帧新按下的键记进 latch。 */
@@ -40,6 +53,9 @@ export function latchKeys(keyboard: KeyReader, latch: InputLatch): void {
   if (keyboard.justPressedCode(KEYS.dash)) latch.dash = true;
   if (keyboard.justPressedCode(KEYS.whirlwind)) latch.whirlwind = true;
   if (keyboard.justPressedCode(KEYS.restart)) latch.restart = true;
+  if (keyboard.justPressedCode(KEYS.interact)) latch.interact = true;
+  if (keyboard.justPressedCode(KEYS.replace)) latch.lootChoice = 'replace';
+  if (keyboard.justPressedCode(KEYS.dismantle)) latch.lootChoice = 'dismantle';
 }
 
 /** 当前按住的方向：horizontal 屏幕右正左负，vertical 屏幕上正下负。 */
@@ -134,10 +150,12 @@ export function goalMove(goal: MoveGoal, selfX: number, selfZ: number): { x: num
 }
 
 /**
- * 取走 latch 里的技能键，合成这一步的输入。
+ * 取走 latch 里的技能键和搜刮键，合成这一步的输入。
  * 键盘有方向就用键盘（并取消“朝指针走”）；否则朝 goal 走；都没有就不动。
+ * 这一步按了 F：先取消“朝指针走”，再算移动（键盘方向照常给：模拟层自己决定按 F 的这一步不走）。
  */
 export function takeFighterInput(keyboard: KeyReader | undefined, latch: InputLatch, goal?: MoveGoal, selfX = 0, selfZ = 0): FighterInput {
+  if (latch.interact && goal !== undefined) clearMoveGoal(goal);
   const axes = keyboard === undefined ? { horizontal: 0, vertical: 0 } : readAxes(keyboard);
   let move: { x: number; z: number };
   if (axes.horizontal !== 0 || axes.vertical !== 0) {
@@ -146,8 +164,12 @@ export function takeFighterInput(keyboard: KeyReader | undefined, latch: InputLa
   } else {
     move = goal === undefined ? { x: 0, z: 0 } : goalMove(goal, selfX, selfZ);
   }
-  const input: FighterInput = { moveX: move.x, moveZ: move.z, dash: latch.dash, whirlwind: latch.whirlwind };
+  const input: FighterInput = {
+    moveX: move.x, moveZ: move.z, dash: latch.dash, whirlwind: latch.whirlwind, interact: latch.interact, lootChoice: latch.lootChoice,
+  };
   latch.dash = false;
   latch.whirlwind = false;
+  latch.interact = false;
+  latch.lootChoice = 'none';
   return input;
 }

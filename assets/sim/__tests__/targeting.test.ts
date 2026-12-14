@@ -12,7 +12,7 @@ import type { FighterInput, MatchState, Monster } from '../types.ts';
 const REACH = FIGHTER_RADIUS * 2 + ATTACK_RANGE;
 
 /**
- * 两个真人（0 号、1 号）并排站着，都够得着对方；可选在 0 号另一边放一只打不死的史莱姆（0 号够得着，1 号够不着）。
+ * 两个真人（0 号、1 号）并排站着，都够得着对方；可选在 0 号另一边放一只打不死的棘妖（0 号够得着，1 号够不着）。
  * 其他人和怪都清掉。
  */
 function scene(withMonster: boolean): { state: MatchState; slime: Monster } {
@@ -104,7 +104,7 @@ describe('自动普攻选目标', () => {
     const { state } = scene(false);
     const a = state.fighters[0]!;
     const b = state.fighters[1]!;
-    const run: FighterInput = { moveX: 0, moveZ: 1, dash: false, whirlwind: false };
+    const run: FighterInput = { moveX: 0, moveZ: 1, dash: false, whirlwind: false, interact: false, lootChoice: 'none' };
     // 两个人并排一起往北跑（一直在对方的普攻距离内）：谁也不打谁。
     let hits = 0;
     for (let i = 0; i < 2 * TICKS_PER_SECOND; i++) {
@@ -125,21 +125,21 @@ describe('自动普攻选目标', () => {
     expect(more).toBeGreaterThanOrEqual(1);
   });
 
-  it('清怪的旋风斩扫到旁边的玩家：之后还是接着打怪，不会转去追着他砍', () => {
+  it('清怪的钢刃回旋扫到旁边的玩家：之后还是接着打怪，不会转去追着他砍', () => {
     const { state } = scene(true);
     const b = state.fighters[1]!;
     let onFighter = 0;
     let onMonster = 0;
     for (let i = 0; i < 4 * TICKS_PER_SECOND; i++) {
       b.attackCdTicks = 10;
-      stepMatch(state, [{ moveX: 0, moveZ: 0, dash: false, whirlwind: i === 0 }]);
+      stepMatch(state, [{ moveX: 0, moveZ: 0, dash: false, whirlwind: i === 0, interact: false, lootChoice: 'none' }]);
       for (const e of state.events) {
         if (e.type !== 'attack' || e.attackerId !== 0 || e.attackerKind !== 'fighter' || e.skill) continue;
         if (e.targetKind === 'fighter') onFighter++;
         else onMonster++;
       }
     }
-    // 旋风斩确实扫到了 1 号。
+    // 钢刃回旋确实扫到了 1 号。
     expect(b.lastAttackerId).toBe(0);
     expect(b.lastAttackerHits).toBe(1);
     expect(onFighter).toBe(0);

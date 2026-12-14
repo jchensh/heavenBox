@@ -11,10 +11,10 @@ import {
   SPAWN_PAIR_GAP,
   TICKS_PER_SECOND,
 } from '../config.ts';
-import { refreshFighterStats } from '../gear.ts';
 import { createMatch, NO_INPUT, stepMatch } from '../match.ts';
 import { campRange } from '../monsters.ts';
 import type { EquippedRarity, FighterInput, MatchState } from '../types.ts';
+import { equipFullSet } from './helpers.ts';
 
 const PEACE_TICKS = BOT_PEACE_SECONDS * TICKS_PER_SECOND;
 
@@ -37,7 +37,7 @@ function firstPvpHit(seed: number, humanCount: number, seconds: number): string 
 }
 
 describe('AI 开局不会误伤同出生点的邻居', () => {
-  it('同一出生点的两人确实在旋风斩范围内（前提）', () => {
+  it('同一出生点的两人确实在钢刃回旋范围内（前提）', () => {
     expect(SPAWN_PAIR_GAP).toBeLessThan(10);
   });
 
@@ -50,7 +50,7 @@ describe('AI 开局不会误伤同出生点的邻居', () => {
     for (const seed of [11, 12, 14, 19, 303, 5555, 7777, 808]) expect(firstPvpHit(seed, 0, BOT_PEACE_SECONDS)).toBe('');
   });
 
-  /** 两个 AI 面对面站在旋风斩范围内、普攻范围外（其他人和怪都清掉），返回 1 秒内谁放了旋风斩。 */
+  /** 两个 AI 面对面站在钢刃回旋范围内、普攻范围外（其他人和怪都清掉），返回 1 秒内谁放了钢刃回旋。 */
   function whirlwindCasters(rarityOfBot0: EquippedRarity): number[] {
     const state = createMatch({ seed: 11, humanCount: 0 });
     // 跳过开局发育期（那段时间 AI 不主动打人）。
@@ -63,9 +63,7 @@ describe('AI 开局不会误伤同出生点的邻居', () => {
     a.z = 0;
     b.x = 24.5;
     b.z = 0;
-    for (let s = 0; s < 4; s++) a.gear[s] = rarityOfBot0;
-    refreshFighterStats(a);
-    a.hp = a.stats.maxHp;
+    equipFullSet(a, rarityOfBot0);
     const casters: number[] = [];
     for (let i = 0; i < TICKS_PER_SECOND; i++) {
       stepMatch(state, []);
@@ -74,20 +72,20 @@ describe('AI 开局不会误伤同出生点的邻居', () => {
     return casters;
   }
 
-  it('战力相同、没决定开打：站在旋风斩范围内也不会放旋风斩', () => {
+  it('战力相同、没决定开打：站在钢刃回旋范围内也不会放钢刃回旋', () => {
     expect(whirlwindCasters(-1)).toEqual([]);
   });
 
-  it('战力碾压、决定开打：会对他放旋风斩', () => {
+  it('战力碾压、决定开打：会对他放钢刃回旋', () => {
     expect(whirlwindCasters(3)).toContain(0);
   });
 
-  it('清怪时旁边站着不想打的人：先不放旋风斩，免得把他卷进来', () => {
+  it('清怪时旁边站着不想打的人：先不放钢刃回旋，免得把他卷进来', () => {
     const state = createMatch({ seed: 11, humanCount: 0 });
     const a = state.fighters[0]!;
     const b = state.fighters[1]!;
     for (const f of state.fighters) if (f !== a && f !== b) f.alive = false;
-    // 只留一窝史莱姆，摆在 0 号身边；1 号站在旋风斩范围内、普攻范围外。
+    // 只留一窝棘妖，摆在 0 号身边；1 号站在钢刃回旋范围内、普攻范围外。
     const slimes = state.monsters.filter((m) => m.tier === 1).slice(0, 3);
     for (const m of state.monsters) if (!slimes.includes(m)) m.alive = false;
     a.x = 20;
@@ -130,7 +128,8 @@ describe('AI 按“外圈 → 中圈 → 内圈”的节奏打怪', () => {
         for (const f of state.fighters) {
           if (!f.alive || f.goal !== 'farm') continue;
           const m = state.monsters[f.brain.goalId];
-          if (m === undefined || !m.alive || m.targetFighterId === f.id) continue;
+          // 已经盯上我的怪不算“主动去找”；刚放弃追我、正在回家的怪也不算（AI 下一次“想”就会换目标）。
+          if (m === undefined || !m.alive || m.targetFighterId === f.id || m.returning) continue;
           // 主动去找（还没被它盯上）的怪，战力必须够这一档的门槛。
           expect(f.power).toBeGreaterThanOrEqual(BOT_TIER_MIN_POWER[m.tier - 1]!);
         }
@@ -160,7 +159,7 @@ describe('真人蹭到 AI 一下，AI 不会跟他拼命', () => {
     expect(BOT_PROVOKE_HITS).toBeGreaterThanOrEqual(2);
   });
 
-  it('战力相同的真人站在 AI 身边打了它一下：AI 让开，不还手、不放旋风斩', () => {
+  it('战力相同的真人站在 AI 身边打了它一下：AI 让开，不还手、不放钢刃回旋', () => {
     const state = humanAndBot();
     const human = state.fighters[0]!;
     const bot = state.fighters[1]!;
@@ -188,7 +187,7 @@ describe('真人蹭到 AI 一下，AI 不会跟他拼命', () => {
     const state = humanAndBot();
     const human = state.fighters[0]!;
     const bot = state.fighters[1]!;
-    const chase: FighterInput = { moveX: 0, moveZ: 0, dash: false, whirlwind: false };
+    const chase: FighterInput = { moveX: 0, moveZ: 0, dash: false, whirlwind: false, interact: false, lootChoice: 'none' };
     let botHits = 0;
     for (let i = 0; i < 8 * TICKS_PER_SECOND; i++) {
       // 每一步把 AI 按回真人身边（相当于真人一直贴着它）；真人站着自动普攻。
@@ -211,9 +210,7 @@ describe('真人蹭到 AI 一下，AI 不会跟他拼命', () => {
       const bot = state.fighters[1]!;
       // 真人站在 AI 普攻够不着、但看得见的地方，一动不动。
       human.x = bot.x - 8;
-      for (let s = 0; s < 4; s++) bot.gear[s] = 3;
-      refreshFighterStats(bot);
-      bot.hp = bot.stats.maxHp;
+      equipFullSet(bot, 5);
       let botHits = 0;
       for (let i = 0; i < 4 * TICKS_PER_SECOND; i++) {
         stepMatch(state, [NO_INPUT]);
@@ -238,7 +235,7 @@ describe('AI 给真人留怪', () => {
         if (Math.hypot(m.x - human.x, m.z - human.z) < Math.hypot(nearest.x - human.x, nearest.z - human.z)) nearest = m;
       }
       campRange(nearest.id, nearest.tier, range);
-      const input: FighterInput = { moveX: 0, moveZ: 0, dash: false, whirlwind: false };
+      const input: FighterInput = { moveX: 0, moveZ: 0, dash: false, whirlwind: false, interact: false, lootChoice: 'none' };
       // 一路走过去，直到离这窝怪 12 米（马上要被它们发现）。
       for (let i = 0; i < 30 * TICKS_PER_SECOND; i++) {
         const dx = nearest.x - human.x;

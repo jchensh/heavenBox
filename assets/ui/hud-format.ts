@@ -2,7 +2,7 @@
  * HUD 的纯文字 / 数值格式化（不碰 DOM，方便单元测试）。
  * 所有给玩家看的字都从这里出。
  */
-import { MONSTER_TIERS, RARITY_COLORS, RARITY_NAMES, SLOT_NAMES } from '../sim/config.ts';
+import { EXP_NAME, MONSTER_TIERS, RARITY_COLORS, RARITY_NAMES, SLOT_NAMES } from '../sim/config.ts';
 import type { EquippedRarity, Rarity, Slot } from '../sim/types.ts';
 import type { HudEvent, HudState } from '../shared/royale-protocol.ts';
 
@@ -40,24 +40,24 @@ export interface CircleLine {
   mode: CircleLineMode;
 }
 
-/** 还剩这么多秒开始缩圈时，状态行变成提醒色。 */
+/** 还剩这么多秒风暴开始收拢时，状态行变成提醒色。 */
 export const CIRCLE_SOON_SECONDS = 15;
 
 /**
- * 顶部的缩圈状态行。circle.phase = 已经开始过几轮（0～7）：
- *  - 没在缩：显示下一轮「第 k/7 圈  mm:ss 后缩圈」；
- *  - 正在缩：显示当前轮「第 k/7 圈  正在缩圈 mm:ss」；
- *  - 全部缩完：「决战！安全区已消失」。
+ * 顶部的风暴状态行。circle.phase = 已经开始过几轮（0～7）：
+ *  - 没在缩：显示下一轮「第 k/7 轮  mm:ss 后风暴收拢」；
+ *  - 正在缩：显示当前轮「第 k/7 轮  风暴收拢中 mm:ss」；
+ *  - 全部缩完：「决战！风暴已合拢」。
  */
 export function circleLine(circle: Pick<HudState['circle'], 'phase' | 'totalPhases' | 'shrinking' | 'secondsToNextChange'>): CircleLine {
   const total = Math.max(1, Math.round(circle.totalPhases));
   const started = Math.min(total, Math.max(0, Math.round(circle.phase)));
   if (circle.shrinking) {
-    return { text: `第 ${Math.max(1, started)}/${total} 圈  正在缩圈 ${formatCountdown(circle.secondsToNextChange)}`, mode: 'shrinking' };
+    return { text: `第 ${Math.max(1, started)}/${total} 轮  风暴收拢中 ${formatCountdown(circle.secondsToNextChange)}`, mode: 'shrinking' };
   }
-  if (started >= total) return { text: '决战！安全区已消失', mode: 'closed' };
+  if (started >= total) return { text: '决战！风暴已合拢', mode: 'closed' };
   return {
-    text: `第 ${started + 1}/${total} 圈  ${formatCountdown(circle.secondsToNextChange)} 后缩圈`,
+    text: `第 ${started + 1}/${total} 轮  ${formatCountdown(circle.secondsToNextChange)} 后风暴收拢`,
     mode: circle.secondsToNextChange <= CIRCLE_SOON_SECONDS ? 'soon' : 'waiting',
   };
 }
@@ -67,11 +67,11 @@ export function circleDamageText(percentPerSecond: number): string {
 }
 
 export function outsideWarningText(percentPerSecond: number): string {
-  return `你在毒圈外！每秒 -${formatPercent(percentPerSecond)}% 生命`;
+  return `你在风暴里！每秒 -${formatPercent(percentPerSecond)}% 生命`;
 }
 
 export function circleBannerText(phase: number, started: boolean): string {
-  return started ? `第 ${phase} 圈开始缩小！` : `第 ${phase} 圈已缩完`;
+  return started ? `第 ${phase} 轮风暴开始收拢！` : `第 ${phase} 轮风暴已停下`;
 }
 
 // ───────────────────────── 战力对比 ─────────────────────────
@@ -147,15 +147,35 @@ export function rarityColor(rarity: EquippedRarity): string | null {
 
 // ───────────────────────── 播报 ─────────────────────────
 
-export function lootToastText(slot: Slot, rarity: Rarity, equipped: boolean): string {
+/** 换上了一件装备的提示：“换上 紫晶 · 武器”；战力没涨的（玩家自己愿意换）把战力变化写在后面。 */
+export function replaceToastText(slot: Slot, rarity: Rarity, powerBefore: number, powerAfter: number): string {
   const item = `${rarityName(rarity)} · ${SLOT_NAMES[slot] ?? slot}`;
-  return equipped ? `获得 ${item}，已装备` : `发现 ${item}，不如身上的`;
+  const d = Math.round(powerAfter - powerBefore);
+  if (d > 0) return `换上 ${item}`;
+  return d < 0 ? `换上 ${item}（战力 -${-d}）` : `换上 ${item}（战力不变）`;
+}
+
+/** 自动分解的合并提示：“自动分解 ×3，余烬 +42”。 */
+export function autoDismantleToastText(count: number, exp: number): string {
+  return `自动分解 ×${Math.max(1, Math.round(count))}，${EXP_NAME} +${Math.max(0, Math.round(exp))}`;
+}
+
+/** 对比窗口被打断的小提示；正常关（处理完 / 阵亡）不提示，返回空串。 */
+export function lootCloseText(reason: 'moved' | 'done' | 'dead' | 'out-of-reach'): string {
+  if (reason === 'moved') return '移动了，拾取已中断';
+  if (reason === 'out-of-reach') return '离得太远，拾取已中断';
+  return '';
+}
+
+/** 稀有掉落：“稀有掉落！星陨 · 武器”。 */
+export function rareDropText(slot: Slot, rarity: Rarity): string {
+  return `稀有掉落！${rarityName(rarity)} · ${SLOT_NAMES[slot] ?? slot}`;
 }
 
 export type KillEvent = Extract<HudEvent, { kind: 'kill' }>;
 
 export function killFeedText(event: Pick<KillEvent, 'killer' | 'victim' | 'byCircle' | 'byMonster'>): string {
-  if (event.byCircle) return `${event.victim} 被毒圈吞没`;
+  if (event.byCircle) return `${event.victim} 被凋零风暴吞没`;
   if (event.byMonster) return `${event.victim} 被怪物「${event.killer}」击杀`;
   return `${event.killer} 击败了 ${event.victim}`;
 }
@@ -195,7 +215,7 @@ export function labelAlpha(dist: number): number {
 
 // ───────────────────────── 结算 ─────────────────────────
 
-export const WIN_TITLE = '大吉大利，天宫称王！';
+export const WIN_TITLE = '烬冠加冕，王座归你！';
 
 export function resultTitle(rank: number, won = false): string {
   return won || rank === 1 ? WIN_TITLE : `第 ${Math.max(2, Math.round(rank))} 名`;
@@ -205,7 +225,7 @@ export function resultTitle(rank: number, won = false): string {
 export function resultSubtitle(info: { won: boolean; killedBy: string; winnerName: string; finished: boolean }): string {
   if (info.won) return '你是最后的幸存者';
   const parts: string[] = [];
-  if (info.killedBy) parts.push(info.killedBy === '毒圈' ? '你被毒圈吞没' : `你被 ${info.killedBy} 击败`);
+  if (info.killedBy) parts.push(info.killedBy === '凋零风暴' ? '你被凋零风暴吞没' : `你被 ${info.killedBy} 击败`);
   if (info.finished && info.winnerName) parts.push(`本局冠军：${info.winnerName}`);
   else if (!info.finished) parts.push('比赛还在继续');
   return parts.join(' · ');

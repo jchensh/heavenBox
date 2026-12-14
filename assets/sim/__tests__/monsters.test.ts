@@ -48,7 +48,7 @@ describe('怪物仇恨与拴绳', () => {
   it('靠近会被盯上；追出太远就放弃，跑回家并回满血', () => {
     const state = createMatch({ seed: 8, humanCount: 8 });
     const f = state.fighters[0]!;
-    // 找离 0 号出生点最近的一只史莱姆。
+    // 找离 0 号出生点最近的一只棘妖。
     let m = state.monsters[0]!;
     for (const c of state.monsters) {
       if (c.tier === 1 && Math.hypot(c.x - f.x, c.z - f.z) < Math.hypot(m.x - f.x, m.z - f.z)) m = c;
@@ -71,7 +71,7 @@ describe('怪物仇恨与拴绳', () => {
     m.hp = 50;
 
     // 玩家一直往外跑，怪追出去。记录它离家最远跑了多远。
-    const run: FighterInput = { moveX: away.x, moveZ: away.z, dash: false, whirlwind: false };
+    const run: FighterInput = { moveX: away.x, moveZ: away.z, dash: false, whirlwind: false, interact: false, lootChoice: 'none' };
     let maxFromHome = 0;
     let sawReturning = false;
     for (let i = 0; i < 60 * 40; i++) {
@@ -102,7 +102,7 @@ describe('怪物仇恨与拴绳', () => {
     f.hp = 1;
     for (let i = 0; i < 60 * 30 && f.alive; i++) stepMatch(state, []);
     expect(f.alive).toBe(false);
-    expect(f.killedBy).toBe('荒原狼');
+    expect(f.killedBy).toBe('荒牙狼');
     for (let i = 0; i < 60 * 10; i++) stepMatch(state, []);
     expect(m.targetFighterId).toBe(-1);
     expect(m.returning).toBe(false);
@@ -128,7 +128,7 @@ describe('怪物不能被白嫖（放风筝）', () => {
     f.x = m.x + 8;
     f.z = m.z;
     const fighterReach = FIGHTER_RADIUS + m.radius + ATTACK_RANGE;
-    const input: FighterInput = { moveX: 0, moveZ: 0, dash: false, whirlwind: true };
+    const input: FighterInput = { moveX: 0, moveZ: 0, dash: false, whirlwind: true, interact: false, lootChoice: 'none' };
     let hitsTaken = 0;
     let hitsDealt = 0;
     for (let i = 0; i < 60 * 60 && m.alive; i++) {

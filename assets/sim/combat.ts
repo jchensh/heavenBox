@@ -1,6 +1,8 @@
 /**
- * 玩家的战斗：自动普攻（选目标 + 出手；打怪时带顺劈）和旋风斩。
- * 冲刺的位移在 movement.ts；冲刺期间（dashTicks > 0）免疫普攻/技能/怪物伤害，但不免毒圈。
+ * 玩家的战斗：自动普攻（选目标 + 出手；打怪时带顺劈；可能触发连击）和钢刃回旋。
+ * 每一下具体怎么结算（暴击 / 闪避 / 吸血 / 眩晕 / 反击）在 strike.ts。
+ * 冲刺的位移在 movement.ts；冲刺期间（dashTicks > 0）免疫普攻/技能/怪物伤害，但不免凋零风暴。
+ * 搜刮中（looting !== null）和眩晕中（stunTicks > 0）的人不选目标、不普攻、不放钢刃回旋。
  */
 import {
   ATTACK_INTERVAL_SECONDS,
@@ -11,7 +13,9 @@ import {
   SKILL_WHIRLWIND,
   TICKS_PER_SECOND,
 } from './config.ts';
-import { hurtFighter, hurtMonster, rollDamage, wasHitBy } from './damage.ts';
+import { wasHitBy } from './damage.ts';
+import { nextFloat } from './rng.ts';
+import { fighterHitsFighter, fighterHitsMonster, HIT_BASIC, HIT_CLEAVE, HIT_COMBO, HIT_SKILL } from './strike.ts';
 import type { Fighter, FighterInput, MatchState, Monster } from './types.ts';
 
 const ATTACK_COOLDOWN_TICKS = Math.round(ATTACK_INTERVAL_SECONDS * TICKS_PER_SECOND);
@@ -28,13 +32,13 @@ const FIGHTER_REACH = FIGHTER_RADIUS * 2 + ATTACK_RANGE;
 /**
  * 这个在普攻距离内的玩家 o，是不是 f “该优先打”的人（排在怪物前面）：
  *  - 真人：正在和 o 交手（o 刚打过我，或者我刚用普攻打过 o）。
- *    旋风斩顺带扫到的人不算“我打过他”：清怪时技能蹭到路人，不会因此丢下怪去追着他砍。
+ *    钢刃回旋顺带扫到的人不算“我打过他”：清怪时技能蹭到路人，不会因此丢下怪去追着他砍。
  *  - AI：o 是我决定要打的人；或者 o 连着打了我好几下（认定他是真要打我）。
  */
 function isHostileTarget(f: Fighter, o: Fighter, tick: number): boolean {
   if (!f.isBot) {
     if (wasHitBy(f, o, tick)) return true;
-    // o 最近挨的那一下是我打的，而且不是我那次旋风斩扫到的。
+    // o 最近挨的那一下是我打的，而且不是我那次钢刃回旋扫到的。
     return wasHitBy(o, f, tick) && o.lastAttackerTick !== f.lastWhirlwindTick;
   }
   if (f.goal === 'fight' && f.brain.goalId === o.id) return true;
@@ -117,7 +121,10 @@ export function selectTarget(state: MatchState, f: Fighter): void {
   }
 }
 
-/** 旋风斩：对周围一圈的其他玩家和怪物各结算一次伤害。 */
+/**
+ * 钢刃回旋：对周围一圈的其他玩家和怪物各结算一次伤害。
+ * 每个目标各掷一次暴击（WHIRLWIND_CAN_CRIT）、各算一次吸血；不能被闪避，不晕人，不触发连击和反击。
+ */
 function castWhirlwind(state: MatchState, f: Fighter): void {
   const tick = state.tick;
   f.skillCdTicks[1] = WHIRLWIND_COOLDOWN_TICKS;
@@ -125,7 +132,6 @@ function castWhirlwind(state: MatchState, f: Fighter): void {
   f.lastAttackTick = tick;
   f.lastCombatTick = tick;
   state.events.push({ type: 'whirlwind', fighterId: f.id, x: f.x, z: f.z });
-  const atk = f.stats.atk * SKILL_WHIRLWIND.damageMultiplier;
   const fighters = state.fighters;
   for (let i = 0; i < fighters.length; i++) {
     const o = fighters[i]!;
@@ -134,12 +140,7 @@ function castWhirlwind(state: MatchState, f: Fighter): void {
     const dx = o.x - f.x;
     const dz = o.z - f.z;
     if (dx * dx + dz * dz > reach * reach) continue;
-    const dmg = rollDamage(state, atk, o.stats.def);
-    state.events.push({
-      type: 'attack', attackerKind: 'fighter', attackerId: f.id,
-      targetKind: 'fighter', targetId: i, damage: dmg, x: o.x, z: o.z, skill: true,
-    });
-    hurtFighter(state, o, dmg, 'fighter', f.id);
+    fighterHitsFighter(state, f, o, HIT_SKILL);
     if (state.phase !== 'running') return;
   }
   const monsters = state.monsters;
@@ -151,52 +152,37 @@ function castWhirlwind(state: MatchState, f: Fighter): void {
     const dz = m.z - f.z;
     if (dx > reach || dx < -reach || dz > reach || dz < -reach) continue;
     if (dx * dx + dz * dz > reach * reach) continue;
-    const dmg = rollDamage(state, atk, 0);
-    state.events.push({
-      type: 'attack', attackerKind: 'fighter', attackerId: f.id,
-      targetKind: 'monster', targetId: i, damage: dmg, x: m.x, z: m.z, skill: true,
-    });
-    hurtMonster(state, m, dmg, f);
+    fighterHitsMonster(state, f, m, HIT_SKILL);
   }
 }
 
-/** 普攻一次当前目标（目标正在冲刺免疫时先不出手，留着这一刀）。 */
+/**
+ * 普攻一次当前目标（目标正在冲刺免疫时先不出手，留着这一刀）。
+ * 打人：本体 →（对方可能反击）→ 双方都还活着就掷连击，连击那一下不再触发反击和连击。
+ * 打怪：本体 → 顺劈带到的其他怪（不触发连击）→ 主目标还活着就掷连击。
+ */
 function autoAttack(state: MatchState, f: Fighter): void {
-  const tick = state.tick;
   if (f.targetKind === 'fighter') {
     const o = state.fighters[f.targetId]!;
     if (o.dashTicks > 0) return;
     if (f.moveSpeed === 0) f.yaw = Math.atan2(o.x - f.x, o.z - f.z);
-    const dmg = rollDamage(state, f.stats.atk, o.stats.def);
     f.attackCdTicks = ATTACK_COOLDOWN_TICKS;
-    f.lastAttackTick = tick;
-    f.lastCombatTick = tick;
-    state.events.push({
-      type: 'attack', attackerKind: 'fighter', attackerId: f.id,
-      targetKind: 'fighter', targetId: o.id, damage: dmg, x: o.x, z: o.z, skill: false,
-    });
-    hurtFighter(state, o, dmg, 'fighter', f.id);
+    fighterHitsFighter(state, f, o, HIT_BASIC);
+    if (state.phase !== 'running' || !f.alive || !o.alive) return;
+    if (f.stats.combo > 0 && nextFloat(state) < f.stats.combo) fighterHitsFighter(state, f, o, HIT_COMBO);
   } else if (f.targetKind === 'monster') {
     const m = state.monsters[f.targetId]!;
     if (f.moveSpeed === 0) f.yaw = Math.atan2(m.x - f.x, m.z - f.z);
     f.attackCdTicks = ATTACK_COOLDOWN_TICKS;
-    f.lastAttackTick = tick;
-    f.lastCombatTick = tick;
     // 先选好顺劈会带到的怪（主目标死了位置也不会变，所以先选后打结果一样）。
     const extra = CLEAVE_EXTRA > 0 ? selectCleaveTargets(state, f, m) : 0;
-    hitMonster(state, f, m);
-    for (let k = 0; k < extra; k++) hitMonster(state, f, state.monsters[cleaveIds[k]!]!);
+    fighterHitsMonster(state, f, m, HIT_BASIC);
+    for (let k = 0; k < extra; k++) {
+      const o = state.monsters[cleaveIds[k]!]!;
+      if (o.alive) fighterHitsMonster(state, f, o, HIT_CLEAVE);
+    }
+    if (m.alive && f.stats.combo > 0 && nextFloat(state) < f.stats.combo) fighterHitsMonster(state, f, m, HIT_COMBO);
   }
-}
-
-/** 普攻砍中一只怪：掷伤害、发事件、结算。 */
-function hitMonster(state: MatchState, f: Fighter, m: Monster): void {
-  const dmg = rollDamage(state, f.stats.atk, 0);
-  state.events.push({
-    type: 'attack', attackerKind: 'fighter', attackerId: f.id,
-    targetKind: 'monster', targetId: m.id, damage: dmg, x: m.x, z: m.z, skill: false,
-  });
-  hurtMonster(state, m, dmg, f);
 }
 
 /**
@@ -246,7 +232,7 @@ function selectCleaveTargets(state: MatchState, f: Fighter, primary: Monster): n
 }
 
 /**
- * 所有玩家的战斗步：选目标 → 旋风斩（按了且冷却好）→ 普攻（冷却好且有目标）。
+ * 所有玩家的战斗步：选目标 → 钢刃回旋（按了且冷却好）→ 普攻（冷却好且有目标）。
  * 每步轮换从谁开始结算，避免同一步互杀时总是 id 小的占便宜。
  */
 export function stepFighterCombat(state: MatchState, inputs: readonly (FighterInput | undefined)[]): void {
@@ -257,13 +243,18 @@ export function stepFighterCombat(state: MatchState, inputs: readonly (FighterIn
     const i = (k + offset) % n;
     const f = fighters[i]!;
     if (!f.alive) continue;
+    if (f.looting !== null || f.stunTicks > 0) {
+      f.targetKind = 'none';
+      f.targetId = -1;
+      continue;
+    }
     selectTarget(state, f);
     if (f.dashTicks > 0) continue;
     const input = inputs[i];
     if (input !== undefined && input.whirlwind && f.skillCdTicks[1] === 0) {
       castWhirlwind(state, f);
       if (state.phase !== 'running') return;
-      // 旋风斩可能把目标打死了，重新选一次。
+      // 钢刃回旋可能把目标打死了，重新选一次。
       selectTarget(state, f);
     }
     if (f.attackCdTicks === 0 && f.targetKind !== 'none') {

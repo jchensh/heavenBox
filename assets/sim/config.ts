@@ -1,8 +1,18 @@
 /**
- * 天宫大逃杀：全部玩法数值（唯一来源）。
+ * 烬冠之争：全部玩法数值（唯一来源）。
  * 纯数据，不依赖引擎；模拟（assets/sim）、画面（assets/game）和 HUD（assets/ui）都从这里读。
  * 改数值只改这个文件。
+ *
+ * 单位约定（第 3 轮起全文件统一）：
+ *  - 时间：名字带 Seconds 的是“秒”，模拟里一律换算成整数步（Math.round(秒 × TICKS_PER_SECOND)）；
+ *  - 概率 / 比例类的战斗属性（暴击、连击、闪避、眩晕、吸血、反击）：一律是 0～1 的小数（0.05 = 5%）；
+ *  - 名字带 Percent 的是 0～100 的百分数（沿用第 1、2 轮的写法，例如 KILL_HEAL_PERCENT、statBonusPercent）；
+ *  - 距离：米；速度：米/秒；品质：0～7 的整数下标。
+ *
+ * 标了【可调】的数是第一版估的，负责模拟层的人可以按测试结果改数值（不改名字和结构）；
+ * 没标的是“规则的一部分”，改之前要三层一起商量。
  */
+import type { AffixKind } from './types.ts';
 
 /** 模拟固定步长：每秒 60 步，和引擎 FixedUpdate 一致。所有“秒”在模拟里都换算成整数步。 */
 export const TICKS_PER_SECOND = 60;
@@ -69,7 +79,7 @@ export const DEF_CONSTANT = 100;
 /**
  * 自动普攻选目标的规矩（“打怪的时候不会莫名其妙跟旁边的人打起来”）：
  *  1. 正在交手的人（这么多秒以内他打过我、或者我用普攻打过他）→ 优先打他，边追边打也行；
- *  2. 否则身边有怪 → 打怪（旁边站着别的玩家也不理他；旋风斩顺带扫到他也不会因此转去打他）；
+ *  2. 否则身边有怪 → 打怪（旁边站着别的玩家也不理他；钢刃回旋顺带扫到他也不会因此转去打他）；
  *  3. 身边没有怪、只有别的玩家 → 站定了才会对他出第一刀（想打人：走到他身边停下）；
  *     只是跑动中擦肩而过不会出手。
  * AI 只打自己决定要打的人，不会因为“碰巧站得近”就出手。
@@ -83,11 +93,31 @@ export const REGEN_PERCENT_PER_SECOND = 2;
 /** 每打死一只怪，立刻回最大生命的百分比（割草越快回得越多，打完一窝不用站着干等回血）。 */
 export const MONSTER_KILL_HEAL_PERCENT = 1.5;
 
-/** 击杀玩家：击杀者立刻回最大生命的百分比；死者身上的装备全部掉在原地。不额外加战力。 */
+/** 击杀玩家：击杀者立刻回最大生命的百分比；死者身上的装备装进一个“遗物”掉在原地（见下面“掉落与拾取”）。不额外加战力。 */
 export const KILL_HEAL_PERCENT = 30;
 
-/** 战力 = 攻击×2 + 防御×2 + 最大生命÷5 +（移速−基础移速）×50，四舍五入。只由装备决定。 */
-export const POWER_WEIGHTS = { atk: 2, def: 2, hpDivisor: 5, speedBonus: 50 } as const;
+/**
+ * 战力（唯一的“我有多强”数字）=
+ *     攻击×atk + 防御×def + 最大生命÷hpDivisor +（移速 − 基础移速）×speedBonus
+ *   + 暴击×crit + 连击×combo + 闪避×dodge + 眩晕×stun + 吸血×lifesteal + 反击×counter
+ * 四舍五入成整数。用的是“最终属性”（Stats）：
+ *   - 攻击 / 防御 / 最大生命 已经乘过阶位加成，所以阶位自动算进战力；
+ *   - 六个战斗属性是 0～1 的小数、已经按上限截断，所以超过上限的词条不再涨战力。
+ * 六个属性的权重 = “这项属性加到 1.0（100%）值多少战力”，例如暴击 5% = 0.05 × 600 = 30 战力。【可调】
+ * 公式是纯加法：这样一件装备的评分（Item.score）就是它单独贡献的战力，好算也好解释。
+ */
+export const POWER_WEIGHTS = {
+  atk: 2,
+  def: 2,
+  hpDivisor: 5,
+  speedBonus: 50,
+  crit: 600,
+  combo: 600,
+  dodge: 600,
+  stun: 700,
+  lifesteal: 1200,
+  counter: 500,
+} as const;
 
 // ───────────────────────── 技能 ─────────────────────────
 
@@ -97,18 +127,18 @@ export interface SkillConfig {
   readonly cooldownSeconds: number;
 }
 
-/** 技能 1：闪避冲刺（空格）。朝移动方向（没在移动就朝面向）快速冲一段，冲刺期间免疫伤害。 */
+/** 技能 1：迅捷突进（空格）。朝移动方向（没在移动就朝面向）快速冲一段，冲刺期间免疫伤害。 */
 export const SKILL_DASH = {
-  name: '闪避冲刺',
+  name: '迅捷突进',
   key: 'Space',
   cooldownSeconds: 6,
   distance: 9,
   durationSeconds: 0.25,
 } as const;
 
-/** 技能 2：旋风斩（Q）。对周围一圈敌人造成攻击力倍数的伤害。 */
+/** 技能 2：钢刃回旋（Q）。对周围一圈敌人造成攻击力倍数的伤害。 */
 export const SKILL_WHIRLWIND = {
-  name: '旋风斩',
+  name: '钢刃回旋',
   key: 'KeyQ',
   cooldownSeconds: 12,
   radius: 5,
@@ -122,22 +152,221 @@ export const SKILLS: readonly SkillConfig[] = [SKILL_DASH, SKILL_WHIRLWIND];
 export const SLOTS = ['weapon', 'helmet', 'armor', 'boots'] as const;
 export const SLOT_NAMES = { weapon: '武器', helmet: '头盔', armor: '铠甲', boots: '靴子' } as const;
 
-/** 品质 0～3：白、绿、蓝、紫。 */
-export const RARITY_COUNT = 4;
-export const RARITY_NAMES = ['白', '绿', '蓝', '紫'] as const;
-/** 品质颜色（sRGB 十六进制），画面和 HUD 共用。 */
-export const RARITY_COLORS = ['#d9d9d9', '#3ddc5a', '#3d8bff', '#b455ff'] as const;
+/**
+ * 品质 0～7，一共 8 档（第 3 轮从 4 档扩成 8 档）：
+ *   0 粗铁（白） 1 翠铜（绿） 2 霜银（蓝） 3 紫晶（紫） 4 辉金（金） 5 龙血（红） 6 星陨（青） 7 烬冠（彩）
+ * 节奏目标：外圈出 粗铁 / 翠铜，中圈出 翠铜～紫晶，内圈出 紫晶～龙血，首领出 辉金～烬冠；
+ * 一局的冠军通常一身 辉金 / 龙血，运气好再带一件 星陨 或 烬冠。最高两档是稀有的惊喜。
+ */
+export const RARITY_COUNT = 8;
+/** 品质的正式名字（给玩家看）。 */
+export const RARITY_NAMES = ['粗铁', '翠铜', '霜银', '紫晶', '辉金', '龙血', '星陨', '烬冠'] as const;
+/** 品质的一个字简称（颜色名），地方小的时候用，例如横幅里的“武器 白 → 蓝”。 */
+export const RARITY_COLOR_NAMES = ['白', '绿', '蓝', '紫', '金', '红', '青', '彩'] as const;
+/**
+ * 品质颜色（sRGB 十六进制），画面和 HUD 共用。8 个都是合法的单色。
+ * 最后一档“烬冠”是彩色：RARITY_COLORS[7] 只是它的保底单色（不支持渐变的地方用），
+ * 能做渐变 / 变色的地方请改用 RAINBOW_COLORS（判断方法：rarity === RAINBOW_RARITY）。
+ */
+export const RARITY_COLORS = ['#d9d9d9', '#3ddc5a', '#3d8bff', '#b455ff', '#ffc530', '#ff4b3e', '#35e0e0', '#fff3d0'] as const;
+/** 哪一档是彩色（烬冠）。 */
+export const RAINBOW_RARITY = 7;
+/**
+ * 最高档（烬冠）的流动色（按顺序循环）：余烬红 → 金 → 炽白金 → 再落回余烬，HUD 用它做流动的描边 / 文字。
+ * 名字是旧的（第 4 轮是七道彩虹色）；第 5 轮改成和“烬冠”同名的余烬 + 金，只是显示颜色，不影响任何规则。
+ * 画面层（光柱 / 图标）用的是同一色系的 loot-meshes.ts EMBER_CROWN_COLORS。
+ */
+export const RAINBOW_COLORS = ['#d9532a', '#e8782e', '#f0a13a', '#f4c552', '#f8e39a', '#f2b848', '#e88a32'] as const;
+/** 掉出这一档及以上的装备时，HUD 额外播一条“稀有掉落”提示（见 royale-protocol.ts 的 rare-drop）。 */
+export const RARE_DROP_ANNOUNCE_RARITY = 6;
 
-/** 每个部位在每档品质下加的属性（下标 = 品质）。 */
+/**
+ * 每个部位在每档品质下的“主属性中心值”（下标 = 品质 0～7）。【可调】
+ * 真正掉出来的装备会在中心值上下浮动（见 ITEM_MAIN_VARIANCE），所以同品质的两件也有好有坏。
+ * 参考：四件同品质（都取中心值）、不算词条和阶位时的战力，大约是 光身 300，然后 8 档依次
+ *       459 / 557 / 680 / 834 / 1028 / 1262 / 1551 / 1907。
+ * 模拟层实测后的调整（相对契约第一版）：高档武器攻击略加、头盔 / 铠甲 / 靴子的生命略减，
+ * 让同装备单挑的用时留在 14～26 秒（原表到龙血 / 星陨要打 30 多秒），各档战力基本不变。
+ * 旧的 4 档（白绿蓝紫）大致对应新的 粗铁 / 翠铜～霜银 / 紫晶 / 辉金～龙血，所以第 2 轮调好的怪物强度基本还能用。
+ */
 export const GEAR_TABLE = {
-  weapon: { atk: [20, 45, 80, 130] },
-  helmet: { maxHp: [200, 450, 800, 1300] },
-  armor: { def: [12, 26, 45, 70], maxHp: [100, 200, 350, 550] },
-  boots: { speed: [0.3, 0.6, 0.9, 1.3], maxHp: [100, 200, 350, 550] },
+  weapon: { atk: [20, 36, 56, 82, 116, 158, 210, 275] },
+  helmet: { maxHp: [200, 320, 470, 660, 900, 1190, 1540, 1980] },
+  armor: { def: [12, 19, 28, 39, 53, 70, 91, 116], maxHp: [100, 150, 220, 300, 400, 520, 670, 860] },
+  boots: { speed: [0.3, 0.45, 0.6, 0.8, 1.0, 1.2, 1.45, 1.7], maxHp: [100, 150, 220, 300, 400, 520, 670, 860] },
 } as const;
 
-/** 走到掉落物这么近就自动捡；比身上同部位品质高才会换上（否则留在地上）。 */
-export const LOOT_PICKUP_RADIUS = 1.6;
+/**
+ * 同品质装备的主属性浮动：每一项主属性各自独立地乘 (1 − 这个数) ～ (1 + 这个数) 之间的随机数（种子随机数）。【可调】
+ * 取整规则：攻击 / 防御 / 生命 四舍五入成整数（至少 1）；移速保留两位小数。
+ * 0.12 时相邻两档的攻击 / 防御 / 生命不会重叠（高一档最差的也比低一档最好的强），只有靴子的移速可能略有重叠。
+ * 但“高一档一定更好”并不成立（词条不同、阶位上限截断），所以对比窗口一律以战力变化为准。
+ */
+export const ITEM_MAIN_VARIANCE = 0.12;
+
+// ───────────────────────── 装备：词条（六个战斗属性） ─────────────────────────
+
+/**
+ * 每档品质的装备带几条词条（下标 = 品质）：粗铁 / 翠铜没有，越往上越多，烬冠 4 条。【可调】
+ * 一件装备上的词条种类互不重复。
+ */
+export const RARITY_AFFIX_COUNT = [0, 0, 1, 1, 2, 2, 3, 4] as const;
+/** 词条数值随品质放大的倍数（下标 = 品质）：词条数值 = 基础范围里随机取一个数 × 这个倍数。【可调】 */
+export const AFFIX_RARITY_SCALE = [0, 0, 0.6, 0.8, 1, 1.25, 1.5, 1.8] as const;
+
+export interface AffixConfig {
+  /** 给玩家看的名字。 */
+  readonly name: string;
+  /** 一句话说明（HUD 的提示用）。 */
+  readonly hint: string;
+  /** 单条词条的基础数值范围（0～1 的小数；再乘 AFFIX_RARITY_SCALE[品质]）。 */
+  readonly rollMin: number;
+  readonly rollMax: number;
+  /** 这项属性在一个人身上的总上限（0～1）：四件装备加起来超过它就按它算。 */
+  readonly cap: number;
+  /** 抽词条种类时的权重（都是 1 = 六种一样常见）。 */
+  readonly pickWeight: number;
+}
+
+/** 六种词条的固定顺序（HUD 列属性、模拟层遍历都按这个顺序）。 */
+export const AFFIX_KINDS: readonly AffixKind[] = ['crit', 'combo', 'dodge', 'stun', 'lifesteal', 'counter'];
+
+/**
+ * 六个战斗属性。只来自装备词条（人物基础值全是 0），怪物没有这些属性。
+ * 抽词条：品质决定条数 → 按 pickWeight 不放回地抽种类 → 数值 = [rollMin, rollMax) 里均匀随机 × AFFIX_RARITY_SCALE[品质]，
+ *         四舍五入到 0.001（= 0.1%），至少 0.001。全部用种子随机数。
+ * 具体怎么生效见 assets/sim/CONTRACT-R3.md 的“战斗属性结算表”。数值【可调】。
+ */
+export const AFFIXES: Readonly<Record<AffixKind, AffixConfig>> = {
+  crit: { name: '暴击', hint: '造成伤害时有几率打出暴击（伤害 ×1.8）', rollMin: 0.03, rollMax: 0.06, cap: 0.5, pickWeight: 1 },
+  combo: { name: '连击', hint: '普攻后有几率立刻再打一下', rollMin: 0.03, rollMax: 0.06, cap: 0.4, pickWeight: 1 },
+  dodge: { name: '闪避', hint: '有几率完全躲开一次普攻', rollMin: 0.025, rollMax: 0.05, cap: 0.35, pickWeight: 1 },
+  stun: { name: '眩晕', hint: '普攻命中时有几率让对方晕 0.6 秒', rollMin: 0.02, rollMax: 0.04, cap: 0.25, pickWeight: 1 },
+  lifesteal: { name: '吸血', hint: '造成伤害的一部分变成自己的生命', rollMin: 0.015, rollMax: 0.03, cap: 0.2, pickWeight: 1 },
+  counter: { name: '反击', hint: '被普攻打中时有几率立刻还一下', rollMin: 0.03, rollMax: 0.06, cap: 0.4, pickWeight: 1 },
+};
+
+/**
+ * 玩家打玩家时，单次伤害的封顶：不超过【目标】最大生命的这个比例（普攻、连击、反击、钢刃回旋都算，暴击后再封顶）。【可调】
+ * 同装备对打时最重的一下也就三成上下，碰不到这个顶；它只管“装备 / 阶位差很多”的情况：
+ * 一身龙血的人对刚出生的白板放钢刃回旋，原本一下就是 100% 血，现在最多打掉这么多，被打的人至少有一次冲刺逃跑的机会。
+ * 只限玩家打玩家；打怪、怪打人、凋零风暴不受影响。设成 1 = 关掉封顶。
+ */
+export const PVP_HIT_MAX_HP_FRACTION = 0.4;
+
+/** 暴击伤害倍数（固定，不是属性）。 */
+export const CRIT_DAMAGE_MULTIPLIER = 1.8;
+/** 钢刃回旋能不能暴击（每个被打到的目标各掷一次）。钢刃回旋不触发连击 / 眩晕 / 反击，也不能被闪避。【可调】 */
+export const WHIRLWIND_CAN_CRIT = true;
+/** 连击那一下、反击那一下的伤害倍数（1 = 和一次普攻一样）。【可调】 */
+export const COMBO_DAMAGE_MULTIPLIER = 1;
+export const COUNTER_DAMAGE_MULTIPLIER = 1;
+/**
+ * 眩晕：固定晕这么多秒（不能移动、不能普攻、不能放技能、不能按 F 开始拾取）。
+ * 晕完以后还有 STUN_IMMUNITY_SECONDS 秒不会再被晕，所以玩家之间不可能把人晕到死（最多 0.6 / 3.6 ≈ 17% 的时间在晕）。
+ * 实现：晕上的那一步 stunTicks = 眩晕步数，stunImmuneTicks = 眩晕步数 + 免疫步数；两个数每步各减 1；
+ *       stunImmuneTicks > 0 时不会被晕（连概率都不用掷）。冲刺中的人本来就免疫伤害，也不会被晕。
+ */
+export const STUN_SECONDS = 0.6;
+export const STUN_IMMUNITY_SECONDS = 3;
+/** 首领（第 4 档怪）不吃眩晕；其他怪物会被晕，规则和玩家一样。 */
+export const BOSS_STUN_IMMUNE = true;
+
+// ───────────────────────── 掉落与拾取（“搜刮”） ─────────────────────────
+
+/**
+ * 第 3 轮起：没有任何自动拾取 / 自动换装。
+ * 站在掉落物旁边按 F（LOOT_KEYS.interact）打开对比窗口，只有两个选择：
+ *   替换（1）= 穿上地上这件，身上原来那件就地分解成余烬（原来没穿就没有余烬）；
+ *   分解（2）= 地上这件直接分解成余烬。
+ * 游戏不暂停；打开窗口期间不能移动 / 普攻 / 放技能，一动就关窗（详细规则见 CONTRACT-R3.md）。
+ */
+/** 人和掉落物（或遗物）的圆心距离不超过这么多米才能按 F；“够得着的下一件”也按这个距离找。【可调】 */
+export const LOOT_INTERACT_RADIUS = 3;
+/** 窗口开着的时候被挤开超过这么多米，窗口自动关掉（正常站着不会触发，只防被人推走后隔空拾取）。 */
+export const LOOT_KEEP_RADIUS = 4.5;
+/**
+ * 真人的防误触：一件装备刚显示出来的这么多秒内不接受“替换 / 分解”（连按两下不会把下一件也稀里糊涂处理掉）。
+ * 自动分解不受这个限制。
+ */
+export const LOOT_HUMAN_DECISION_GUARD_SECONDS = 0.2;
+/** 窗口开着时挨打，HUD 的窗口闪红这么多秒（HudState.self.looting.underAttack 在这段时间内为 true）。 */
+export const LOOT_HIT_FLASH_SECONDS = 0.5;
+/** 玩家死亡掉的那个包叫什么（HUD 显示“布兰德的遗物”）。 */
+export const LOOT_BAG_NAME = '遗物';
+
+/**
+ * 拾取相关的按键（键盘由引擎侧读取，HUD 只负责显示提示和提供可点击的按钮）。
+ * code = KeyboardEvent.code，label = 界面上显示的字。R 已经是“再来一局”，所以不用 R。
+ */
+export const LOOT_KEYS = {
+  interact: { code: 'KeyF', label: 'F', name: '拾取' },
+  replace: { code: 'Digit1', label: '1', name: '替换' },
+  dismantle: { code: 'Digit2', label: '2', name: '分解' },
+} as const;
+
+/**
+ * 自动分解：每个人一个“品质门槛”，品质【低于】门槛的装备在按 F 时直接分解（不弹窗口、不用等）。
+ * 0 = 关（默认）；3 = 粗铁 / 翠铜 / 霜银 自动分解；最大 7（除了烬冠全自动分解）。
+ * 真人在 HUD 设置里改，改动作为输入（FighterInput.autoDismantleBelow）进入模拟。
+ */
+export const AUTO_DISMANTLE_DEFAULT = 0;
+export const AUTO_DISMANTLE_MAX = RARITY_COUNT - 1;
+
+// ───────────────────────── 余烬与阶位 ─────────────────────────
+
+/** 经验在游戏里叫什么。 */
+export const EXP_NAME = '余烬';
+/**
+ * 分解一件装备得多少余烬（下标 = 品质）。余烬【只】来自分解（主动分解、自动分解、替换时换下来的旧装备）。【可调】
+ * 模拟层实测后比契约第一版压平了（原来 10 … 300）：高档装备给得太多时，领先的人靠搜刮一路滚到领主高阶，
+ * 落后的人却迟迟升不了第一层。
+ */
+export const DISMANTLE_EXP = [10, 14, 20, 28, 40, 58, 90, 150] as const;
+
+export const REALM_MAJOR_NAMES = ['扈从', '骑士', '领主'] as const;
+export const REALM_STAGE_NAMES = ['初阶', '中阶', '高阶'] as const;
+/** 三个大阶位的代表色（升级特效和 HUD 阶位徽章用）。 */
+export const REALM_MAJOR_COLORS = ['#cfd8dc', '#57d6ff', '#ffd76a'] as const;
+
+export interface RealmLevelConfig {
+  /** 0～8。 */
+  readonly level: number;
+  /** 完整名字，例如“骑士·中阶”。 */
+  readonly name: string;
+  /** 大阶位 0～2（扈从 / 骑士 / 领主）。 */
+  readonly major: 0 | 1 | 2;
+  /** 小阶段 0～2（初阶 / 中阶 / 高阶）。 */
+  readonly stage: 0 | 1 | 2;
+  /** 累计余烬达到这个数就处在这一层（第 0 层为 0）。 */
+  readonly expRequired: number;
+  /** 这一层给 攻击 / 防御 / 最大生命 的加成（百分数，对“基础 + 装备主属性”之和生效；不加移速和六个战斗属性）。 */
+  readonly statBonusPercent: number;
+}
+
+/**
+ * 阶位表：3 个大阶位 × 3 个小阶段 = 9 层（下标 = Fighter.realmLevel）。
+ * 余烬够了当场自动升（不用读条），一次分解够升几层就连升几层。
+ * 加成：每升一个小阶段 +4%，跨大阶位那一下 +10%。
+ * 节奏目标【可调】：一直在打怪搜刮的玩家大约 1 分钟升一层，好的一局打到后期（约 6～7 分钟）才进领主，领主高阶很少见。
+ * 领主三层的门槛评审后调高过（原来 720 / 1050 / 1450 时每个冠军都进领主、近三成到高阶）：
+ * 40 局全 AI 实测，冠军结束时的余烬在 490～1820 之间（多数 1000～1500）：冠军一半停在领主·初阶、一半到中阶，高阶 40 局只出了 2 人；
+ * 全部人里进领主的约 19%，中位时间约 395 秒。前五层没动。
+ * 门槛按全 AI 对局实测的余烬曲线定的（活着的人的中位数：1 分钟约 20、3 分钟约 100、5 分钟约 300、8 分钟约 700；
+ * 头两件装备是穿在空部位上的，没有旧装备可分解，所以第一层的门槛要低）。
+ */
+export const REALMS: readonly RealmLevelConfig[] = [
+  { level: 0, name: '扈从·初阶', major: 0, stage: 0, expRequired: 0, statBonusPercent: 0 },
+  { level: 1, name: '扈从·中阶', major: 0, stage: 1, expRequired: 25, statBonusPercent: 4 },
+  { level: 2, name: '扈从·高阶', major: 0, stage: 2, expRequired: 80, statBonusPercent: 8 },
+  { level: 3, name: '骑士·初阶', major: 1, stage: 0, expRequired: 160, statBonusPercent: 18 },
+  { level: 4, name: '骑士·中阶', major: 1, stage: 1, expRequired: 260, statBonusPercent: 22 },
+  { level: 5, name: '骑士·高阶', major: 1, stage: 2, expRequired: 400, statBonusPercent: 26 },
+  { level: 6, name: '领主·初阶', major: 2, stage: 0, expRequired: 850, statBonusPercent: 36 },
+  { level: 7, name: '领主·中阶', major: 2, stage: 1, expRequired: 1300, statBonusPercent: 40 },
+  { level: 8, name: '领主·高阶', major: 2, stage: 2, expRequired: 1750, statBonusPercent: 44 },
+];
+export const REALM_MAX_LEVEL = 8;
 
 // ───────────────────────── 怪物 ─────────────────────────
 
@@ -163,54 +392,70 @@ export interface MonsterTierConfig {
   readonly respawnSeconds: number;
   /** 每只怪死的时候有多大概率掉东西（0～1）。不掉就什么都没有。 */
   readonly dropChance: number;
-  /** 掉的话掉几件。 */
+  /** 掉的话掉几件（部位各自随机；每件都是独立掉在地上的散件，不是遗物）。 */
   readonly dropCount: number;
-  /** 每件掉落的品质概率（下标 = 品质，和为 1）。 */
-  readonly dropRarityWeights: readonly [number, number, number, number];
+  /** 每件掉落的品质概率（下标 = 品质 0～7，8 个数，和为 1）。 */
+  readonly dropRarityWeights: RarityWeights;
 }
+
+/** 8 档品质各自的概率。 */
+export type RarityWeights = readonly [number, number, number, number, number, number, number, number];
 
 /**
  * 越靠中心怪越强、掉得越好。小怪整窝死光后过一阵会在原地重生（respawnSeconds），首领不重生。
  *
  * 暗黑式“割草”手感：小怪血很薄，装备跟得上的话一两刀一只；
  * 危险感来自“一窝好几只 + 越往里每下越疼”，而不是血厚。
- *   - 史莱姆 60 血：裸装（攻击 50）两刀，捡到任何一把武器（攻击 ≥ 70）就一刀。一窝打下来裸装掉一成血。
- *   - 荒原狼 160 血：绿/蓝武器两刀，紫武器一刀；裸装要 3～4 刀。
- *     一窝 5 只只用普攻硬打：一身白掉两三成血（“穿着上一环的装备进来”的正常代价），一身绿掉 5%，裸装掉六成。
- *   - 石像魔 230 血：蓝/紫武器两刀；裸装要 5～6 刀。
- *     一窝 4 只只用普攻硬打：一身绿掉三成血，一身蓝掉不到一成，一身白掉七成，裸装会死。
- *   - 天宫守卫是真正的首领战：一身紫装也要打 18 秒左右，全绿以下单挑必死。
- * 怪物数量是第一版的三倍、还会重生，所以不是每只都掉装备（dropChance），整局的装备成长节奏才拉得开：
- *   外圈出白装为主（少量绿），中圈出绿装为主（蓝装是极小概率的惊喜），蓝装主要靠内圈，紫装主要靠首领（内圈小概率）。
+ *   - 棘妖 60 血：裸装（攻击 50）两刀，捡到任何一把武器（攻击 ≥ 70）就一刀。一窝打下来裸装掉一成血。
+ *   - 荒牙狼 150 血：翠铜～紫晶武器两刀（暴击能一刀），龙血以上一刀；裸装要 3～4 刀。
+ *     一窝 5 只只用普攻硬打：穿着外圈的粗铁进来掉两三成血（“穿着上一环的装备进来”的正常代价），裸装掉六成。
+ *   - 灰疤兽人 220 血：紫晶 / 辉金武器两刀（霜银 + 骑士初阶也是两刀），龙血加上骑士接近一刀；裸装要 4～5 刀。
+ *     一窝 4 只只用普攻硬打：一身翠铜掉三成血以上，一身紫晶掉一成左右，一身粗铁很危险，裸装会死。
+ *   - 烬冠古龙是真正的首领战：一身辉金 + 骑士也要打 20 秒左右，一身霜银以下单挑必死。
+ *   （具体数字见 __tests__/pve-tuning.test.ts 打印的刀数表和站桩表；狼和灰疤兽人的血比第 2 轮各少 10，
+ *     因为翠铜 / 霜银武器比旧的绿 / 蓝武器攻击低一点，不减的话“两刀一只”会变成偶尔三刀。）
+ * 怪物数量是第一版的三倍、还会重生，所以不是每只都掉装备（dropChance），整局的装备成长节奏才拉得开。
  * 全图怪物总数不要超过 MONSTER_TOTAL_BUDGET（画面层按这个数预留资源；重生沿用原来的怪，不会超）。
+ *
+ * 第 3 轮（8 档品质 + 阶位）的掉落安排（品质下标 0 粗铁 … 7 烬冠）：
+ *   - 棘妖（外圈）：粗铁为主，约四分之一翠铜，霜银是小惊喜；
+ *   - 荒牙狼（中圈）：翠铜 / 霜银为主，一成紫晶，辉金是 1% 的惊喜；
+ *   - 灰疤兽人（内圈）：紫晶 / 辉金为主，不到一成龙血；星陨 0.4%、烬冠 0.05%（真正的惊喜）；
+ *   - 烬冠古龙（首领）：掉 5 件，辉金 / 龙血为主，约三成的局带 1 件星陨，约 7% 的局出一件烬冠。
+ *   （评审后把最高两档又压了一轮，原来首领是 12% / 3%、灰疤兽人 0.6% / 0.1%：死人的装备会通过遗物一路集中到冠军身上，
+ *     全图掉多少件星陨 / 烬冠，冠军差不多就能凑到多少件。40 局全 AI 实测：每局全图掉 0.7 件星陨 + 0.1 件烬冠，
+ *     冠军平均 0.6 件星陨以上、0.1 件烬冠，40 个冠军里 6 个有两件；冠军平均品质 4.96。见 progression 测试打印的表。）
+ * 上面“一两刀”的手感按当前档位的装备 + 阶位估算仍然成立（旧的白绿蓝紫 ≈ 新的 粗铁 / 翠铜～霜银 / 紫晶 / 辉金～龙血）。
+ * 【可调】maxHp / atk / dropChance / dropRarityWeights：负责模拟层的人按 pve 测试和“约 1 分钟升一层”的节奏目标微调。
+ * dropChance 比第 2 轮略高：现在每件都要停下来按 F 处理，而且余烬只来自分解，掉得太少循环转不起来。
  */
 export const MONSTER_TIERS: readonly MonsterTierConfig[] = [
   {
-    tier: 1, name: '史莱姆', count: 162, campSizes: [6, 5, 7], ringInner: 0.62, ringOuter: 0.97,
+    tier: 1, name: '棘妖', count: 162, campSizes: [6, 5, 7], ringInner: 0.62, ringOuter: 0.97,
     maxHp: 60, atk: 10, speed: 4.5, radius: 0.6, attackIntervalSeconds: 1.4, respawnSeconds: 40,
-    dropChance: 0.18, dropCount: 1, dropRarityWeights: [0.85, 0.15, 0, 0],
+    dropChance: 0.24, dropCount: 1, dropRarityWeights: [0.7, 0.27, 0.03, 0, 0, 0, 0, 0],
   },
   {
-    tier: 2, name: '荒原狼', count: 117, campSizes: [4, 5], ringInner: 0.3, ringOuter: 0.62,
-    maxHp: 160, atk: 30, speed: 6, radius: 0.7, attackIntervalSeconds: 1.2, respawnSeconds: 60,
-    dropChance: 0.22, dropCount: 1, dropRarityWeights: [0.23, 0.75, 0.02, 0],
+    tier: 2, name: '荒牙狼', count: 117, campSizes: [4, 5], ringInner: 0.3, ringOuter: 0.62,
+    maxHp: 150, atk: 30, speed: 6, radius: 0.7, attackIntervalSeconds: 1.2, respawnSeconds: 60,
+    dropChance: 0.28, dropCount: 1, dropRarityWeights: [0.1, 0.42, 0.36, 0.11, 0.01, 0, 0, 0],
   },
   {
-    tier: 3, name: '石像魔', count: 56, campSizes: [3, 4], ringInner: 0.07, ringOuter: 0.3,
-    maxHp: 230, atk: 85, speed: 4.2, radius: 1.1, attackIntervalSeconds: 1.5, respawnSeconds: 90,
-    dropChance: 0.3, dropCount: 1, dropRarityWeights: [0, 0.1, 0.86, 0.04],
+    tier: 3, name: '灰疤兽人', count: 56, campSizes: [3, 4], ringInner: 0.07, ringOuter: 0.3,
+    maxHp: 220, atk: 85, speed: 4.2, radius: 1.1, attackIntervalSeconds: 1.5, respawnSeconds: 90,
+    dropChance: 0.36, dropCount: 1, dropRarityWeights: [0, 0.04, 0.18, 0.4, 0.2925, 0.083, 0.004, 0.0005],
   },
   {
-    tier: 4, name: '天宫守卫', count: 1, campSizes: [1], ringInner: 0, ringOuter: 0,
+    tier: 4, name: '烬冠古龙', count: 1, campSizes: [1], ringInner: 0, ringOuter: 0,
     maxHp: 4200, atk: 180, speed: 4.8, radius: 2.2, attackIntervalSeconds: 1.8, respawnSeconds: 0,
-    dropChance: 1, dropCount: 5, dropRarityWeights: [0, 0, 0.2, 0.8],
+    dropChance: 1, dropCount: 5, dropRarityWeights: [0, 0, 0, 0, 0.42, 0.5, 0.065, 0.015],
   },
 ];
 
 /**
  * 怪物重生（按窝）：一窝全死光、过了 respawnSeconds 后，还要同时满足两条才重生：
  *  - 这么多米以内没有活着的玩家（比画面层能看见怪的距离 40 米略大，所以不会在眼前凭空冒出来）；
- *  - 窝离毒圈边缘还有 MONSTER_RESPAWN_EDGE_MARGIN 米以上（圈外和马上要被圈吞掉的地方不再重生）。
+ *  - 窝离凋零风暴边缘还有 MONSTER_RESPAWN_EDGE_MARGIN 米以上（圈外和马上要被圈吞掉的地方不再重生）。
  * 重生沿用原来的怪（同一个 id 复活），全图怪物总数不会超过开局的数量。
  */
 export const MONSTER_RESPAWN_CLEAR_RADIUS = 45;
@@ -247,7 +492,7 @@ export const TERRAIN_MAX_HEIGHT = 9;
 
 // ───────────────────────── AI 对手 ─────────────────────────
 
-export const BOT_NAMES = ['青龙', '白虎', '朱雀', '玄武', '麒麟', '饕餮', '貔貅'] as const;
+export const BOT_NAMES = ['布兰德', '赛琳', '托尔格', '艾薇拉', '卡斯托', '奥德里', '梅拉'] as const;
 /** AI 看得见其他玩家的距离（米）。 */
 export const BOT_SIGHT_RADIUS = 32;
 /** AI 血量低于这个比例就逃跑。 */
@@ -266,8 +511,41 @@ export const BOT_PEACE_SECONDS = 60;
 export const BOT_PROVOKE_HITS = 2;
 /**
  * AI 的战力达到这个数才去打对应档位的怪（下标 = 档位 - 1），让 AI 按“外圈 → 中圈 → 内圈 → 首领”的节奏成长，
- * 不会刚捡到一把好武器就冲进内圈。参考：裸装 300、全白 459、全绿 642、全蓝 895、全紫 1245。
- * 内圈的门槛（760）比全绿高：中圈几乎不出蓝装，所以 AI 实际上要等第 2 轮缩圈（4 分钟）才进内圈，蓝装也就在那之后才普及。
+ * 不会刚捡到一把好武器就冲进内圈。
+ * 参考（四件同品质、不算词条和阶位）：光身 300、粗铁 459、翠铜 557、霜银 680、紫晶 834、辉金 1028、龙血 1262。
+ * 内圈门槛 800 ≈ 一身霜银 + 骑士初阶；首领门槛 1150 ≈ 一身辉金带一点阶位。【可调】
  * 战力不够也有放行的时候：缩圈已经进行到第（档位 - 1）轮，圈快把人赶进那一环了，这时不再卡战力（但还是要估算打得过才打）。
  */
-export const BOT_TIER_MIN_POWER: readonly number[] = [0, 430, 760, 950];
+export const BOT_TIER_MIN_POWER: readonly number[] = [0, 430, 800, 1150];
+
+// ───────────────────────── AI 对手：搜刮 ─────────────────────────
+
+/**
+ * AI 和真人用同一套规则：要走到掉落物旁边停下、按 F、窗口期间不能动不能打。
+ * 每看一件装备，AI 要“想”这么多秒才做决定（在 min～max 之间用种子随机数取），这段时间它是站着挨打的。【可调】
+ * 低于自动分解门槛的装备不用想（当场分解）。
+ */
+export const BOT_LOOT_DECISION_SECONDS = { min: 0.6, max: 1 } as const;
+/** 最近这么多秒内被【玩家】打过 = “正在被人打”：这时 AI 不去搜刮，已经开着的窗口也会走开（除非是大提升）。 */
+export const BOT_LOOT_UNDER_ATTACK_SECONDS = 2.5;
+/** “大提升”：换上以后战力至少涨这么大比例（相对当前战力，0～1）。是大提升的话，被人打着也照搜刮。【可调】 */
+export const BOT_LOOT_BIG_UPGRADE_FRACTION = 0.12;
+/**
+ * AI 的自动分解门槛 = 身上四件里最低的品质 − 这个数（没穿满四件时门槛为 0；结果小于 0 按 0）。
+ * 例：四件最低是紫晶（3）→ 门槛 2 → 粗铁、翠铜直接分解，霜银及以上才打开窗口比较。
+ */
+export const BOT_AUTO_DISMANTLE_MARGIN = 1;
+/**
+ * 正看着一件装备时才挨了别的玩家第一下：只要血量还在这个比例以上，AI 会把【眼前这一件】想完、选完再走
+ * （最多再站 BOT_LOOT_DECISION_SECONDS 那么久，这段时间是真的在挨打）；选完后窗口跳到下一件时，还在被打就走开。
+ * 血量低于这个比例、或者这件是挨打以后才翻到的，就立刻走开。【可调】
+ */
+export const BOT_LOOT_FINISH_ITEM_HP_FRACTION = 0.5;
+/**
+ * 偷袭搜刮的人：对手开着拾取窗口（不能动、不能还手）时，AI 更愿意上去打他。【可调】
+ *  - powerRatio：我的战力 ≥ 对手 × 这个比例就敢打（平时是 BOT_ENGAGE_POWER_RATIO）；
+ *  - timeFactor：还要求“我砍死他的时间 ≤ 他砍死我的时间 × 这个系数”（平时系数是 0.55 起、随缩圈变大；这里放宽到势均力敌也上）；
+ *  - scoreBonus：挑目标时，搜刮的人相当于“近了这么多米”，优先打他。
+ * 开局发育期（BOT_PEACE_SECONDS）内不偷袭。对真人和 AI 一视同仁：搜刮就是有风险。
+ */
+export const BOT_AMBUSH_LOOTER = { powerRatio: 0.75, timeFactor: 1.0, scoreBonus: 8 } as const;

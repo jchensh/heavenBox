@@ -1,9 +1,13 @@
 /**
  * 测试辅助：把一局跑到结束并收集统计数据。
  */
-import { TICKS_PER_SECOND } from '../config.ts';
+import { RARITY_COLOR_NAMES, RARITY_COUNT, TICKS_PER_SECOND } from '../config.ts';
 import { createMatch, stepMatch } from '../match.ts';
-import type { FighterInput, MatchState } from '../types.ts';
+import type { Affix, Fighter, FighterInput, Gear, Item, Loot, MatchState, Rarity, Slot } from '../types.ts';
+import { baseItem, itemScore } from '../items.ts';
+import { refreshFighterStats, slotIndex } from '../gear.ts';
+import { realmLevelForExp } from '../realm.ts';
+import { REALMS, SLOTS } from '../config.ts';
 
 export interface MatchSummary {
   seed: number;
@@ -20,8 +24,19 @@ export interface MatchSummary {
   /** 第一次玩家杀玩家发生在第几秒；没有为 -1。 */
   firstPkSecond: number;
   winnerPower: number;
-  /** 冠军在比赛结束时身上的四件装备品质。 */
+  /** 冠军在比赛结束时身上的四件装备品质（-1 = 没穿）。 */
   winnerGear: number[];
+  /** 冠军结束时的阶位层数和累计余烬。 */
+  winnerRealm: number;
+  winnerExp: number;
+  /** 每个人升到第 N 层阶位是第几秒（下标 0 不用；没升到为 -1）。下标 = 玩家 id。 */
+  realmSeconds: number[][];
+  /** AI 单次搜刮窗口开得最久的一次（秒）：用来抓“AI 永远卡在窗口里”的问题。 */
+  longestLootWindowSeconds: number;
+  /** 各种搜刮事件的次数。 */
+  lootCounts: { open: number; replace: number; dismantle: number; autoDismantle: number; taken: number; closeMoved: number; bagDrops: number; bagItemsLooted: number };
+  /** 被玩家打死的人里，死的时候正开着搜刮窗口的有几个。 */
+  killedWhileLooting: number;
   /** 第 5 / 10 分钟时活着的人的平均战力（没人活着或比赛已结束为 0）。 */
   avgPowerAt5: number;
   avgPowerAt10: number;
@@ -32,7 +47,7 @@ export interface MatchSummary {
   progress: ProgressSample[];
   /** 每个人捡到第一件装备是第几秒（没捡到过为 -1），下标 = 玩家 id。 */
   firstItemSeconds: number[];
-  /** 每个人第一次穿上某品质装备是第几秒：[白, 绿, 蓝, 紫]，没穿过为 -1。下标 = 玩家 id。 */
+  /** 每个人第一次穿上某品质装备是第几秒（下标 = 品质 0～7），没穿过为 -1。下标 = 玩家 id。 */
   firstRaritySeconds: number[][];
   /** 冠军一整局打死首领了吗。 */
   bossKilled: boolean;
@@ -46,23 +61,60 @@ export interface ProgressSample {
   alive: number;
   avgPower: number;
   maxPower: number;
-  /** 活着的人身上所有部位的品质分布：[没穿, 白, 绿, 蓝, 紫] 各占多少件。 */
+  /** 活着的人身上所有部位的品质分布：[没穿, 粗铁, 翠铜, …, 烬冠] 各占多少件（9 个数）。 */
   gearCounts: number[];
+  /** 活着的人的平均 / 最高阶位层数。 */
+  avgRealm: number;
+  maxRealm: number;
+}
+
+/** 身上四件的品质（-1 = 没穿）。 */
+export function gearRarities(gear: Gear): number[] {
+  return gear.map((g) => (g === null ? -1 : g.rarity));
+}
+
+/** 把一串品质写成“白绿蓝紫金红青彩”，没穿写 -。 */
+export function rarityLetters(rarities: readonly number[]): string {
+  return rarities.map((g) => (g < 0 ? '-' : RARITY_COLOR_NAMES[g])).join('');
+}
+
+/** 测试用：给人直接穿上一件“标准件”（中心值、无词条），并刷新属性。返回这件装备。 */
+export function equipBase(f: Fighter, slot: Slot, rarity: number, uid = 0): Item {
+  const item = baseItem(slot, rarity as Rarity, uid);
+  f.gear[slotIndex(slot)] = item;
+  refreshFighterStats(f);
+  return item;
+}
+
+/** 测试用：四件都穿同一品质的标准件，并把阶位设到 realmLevel（余烬设成刚好够）；血回满。 */
+export function equipFullSet(f: Fighter, rarity: number, realmLevel = 0): void {
+  for (const slot of SLOTS) f.gear[slotIndex(slot)] = rarity < 0 ? null : baseItem(slot, rarity as Rarity);
+  f.exp = REALMS[realmLevel]!.expRequired;
+  f.realmLevel = realmLevelForExp(f.exp);
+  refreshFighterStats(f);
+  f.hp = f.stats.maxHp;
 }
 
 function sampleProgress(state: MatchState, second: number): ProgressSample {
-  const gearCounts = [0, 0, 0, 0, 0];
+  const gearCounts = Array.from({ length: RARITY_COUNT + 1 }, () => 0);
   let alive = 0;
   let sum = 0;
   let max = 0;
+  let realmSum = 0;
+  let maxRealm = 0;
   for (const f of state.fighters) {
     if (!f.alive) continue;
     alive++;
     sum += f.power;
     if (f.power > max) max = f.power;
-    for (const g of f.gear) gearCounts[g + 1]!++;
+    realmSum += f.realmLevel;
+    if (f.realmLevel > maxRealm) maxRealm = f.realmLevel;
+    for (const g of f.gear) gearCounts[(g === null ? -1 : g.rarity) + 1]!++;
   }
-  return { second, alive, avgPower: alive > 0 ? Math.round(sum / alive) : 0, maxPower: max, gearCounts };
+  return {
+    second, alive, avgPower: alive > 0 ? Math.round(sum / alive) : 0, maxPower: max, gearCounts,
+    avgRealm: alive > 0 ? realmSum / alive : 0, maxRealm,
+  };
 }
 
 function avgAlivePower(state: MatchState): number {
@@ -96,7 +148,12 @@ export function runMatch(
   let bossKilled = false;
   const progress: ProgressSample[] = [];
   const firstItemSeconds = state.fighters.map(() => -1);
-  const firstRaritySeconds = state.fighters.map(() => [-1, -1, -1, -1]);
+  const firstRaritySeconds = state.fighters.map(() => Array.from({ length: RARITY_COUNT }, () => -1));
+  const realmSeconds = state.fighters.map(() => Array.from({ length: REALMS.length }, () => -1));
+  const lootCounts = { open: 0, replace: 0, dismantle: 0, autoDismantle: 0, taken: 0, closeMoved: 0, bagDrops: 0, bagItemsLooted: 0 };
+  let longestLootWindowSeconds = 0;
+  let killedWhileLooting = 0;
+  let winnerGear: number[] = [];
   const stuckReports: string[] = [];
   // 卡住检测：每个 AI 记一个 20 秒窗口的起点；窗口内打过架、或者圈已经很小，就不算。
   const winX = state.fighters.map((f) => f.x);
@@ -110,18 +167,49 @@ export function runMatch(
     stepMatch(state, inputs);
     for (const e of state.events) {
       if (e.type === 'fighter-death') {
+        // 死之前那条 loot-close('dead') 说明他是开着窗口被打死的。
+        const prev = state.events[state.events.indexOf(e) - 1];
+        if (e.killerKind === 'fighter' && prev !== undefined && prev.type === 'loot-close' && prev.reason === 'dead' && prev.fighterId === e.fighterId) {
+          killedWhileLooting++;
+        }
         deathCauses.push(e.killerKind);
         deathSeconds.push(Math.round(state.tick / TICKS_PER_SECOND));
         if (e.killerKind === 'fighter' && firstPkSecond < 0) firstPkSecond = state.tick / TICKS_PER_SECOND;
       } else if (e.type === 'monster-death') {
         monstersKilled++;
         if (e.tier === 4) bossKilled = true;
-      } else if (e.type === 'loot-pickup') {
+      } else if (e.type === 'loot-replace') {
         const sec = state.tick / TICKS_PER_SECOND;
+        lootCounts.replace++;
+        if (e.sourceKind === 'bag') lootCounts.bagItemsLooted++;
         if (firstItemSeconds[e.fighterId]! < 0) firstItemSeconds[e.fighterId] = sec;
         const fr = firstRaritySeconds[e.fighterId]!;
         if (fr[e.item.rarity]! < 0) fr[e.item.rarity] = sec;
+      } else if (e.type === 'loot-dismantle') {
+        if (e.auto) lootCounts.autoDismantle++;
+        else lootCounts.dismantle++;
+        if (e.sourceKind === 'bag') lootCounts.bagItemsLooted++;
+      } else if (e.type === 'loot-open') {
+        lootCounts.open++;
+      } else if (e.type === 'loot-taken-by-other') {
+        lootCounts.taken++;
+      } else if (e.type === 'loot-close') {
+        if (e.reason === 'moved') lootCounts.closeMoved++;
+      } else if (e.type === 'bag-drop') {
+        lootCounts.bagDrops++;
+      } else if (e.type === 'realm-up') {
+        realmSeconds[e.fighterId]![e.level] = state.tick / TICKS_PER_SECOND;
       }
+    }
+    for (const f of state.fighters) {
+      if (f.alive && f.looting !== null) {
+        const open = (state.tick - f.looting.windowOpenTick) / TICKS_PER_SECOND;
+        if (open > longestLootWindowSeconds) longestLootWindowSeconds = open;
+      }
+    }
+    if ((state.phase as string) === 'finished') {
+      const w = state.fighters[state.winnerId];
+      if (w !== undefined) winnerGear = gearRarities(w.gear);
     }
     for (const sec of PROGRESS_SECONDS) {
       if (state.tick === sec * TICKS_PER_SECOND && state.phase === 'running') progress.push(sampleProgress(state, sec));
@@ -165,7 +253,13 @@ export function runMatch(
     circleDeaths: deathCauses.filter((c) => c === 'circle').length,
     firstPkSecond,
     winnerPower: winner ? winner.power : 0,
-    winnerGear: winner ? [...winner.gear] : [],
+    winnerGear: winner ? (winnerGear.length > 0 ? winnerGear : gearRarities(winner.gear)) : [],
+    winnerRealm: winner ? winner.realmLevel : 0,
+    winnerExp: winner ? winner.exp : 0,
+    realmSeconds,
+    longestLootWindowSeconds,
+    lootCounts,
+    killedWhileLooting,
     avgPowerAt5,
     avgPowerAt10,
     stuckReports,
@@ -182,11 +276,11 @@ export function formatSummary(s: MatchSummary): string {
   const causes = s.deathCauses
     .map((c, i) => `${s.deathSeconds[i]}${c === 'fighter' ? '人' : c === 'monster' ? '怪' : '圈'}`)
     .join(' ');
-  const gear = s.winnerGear.map((g) => (g < 0 ? '-' : '白绿蓝紫'[g])).join('');
+  const gear = rarityLetters(s.winnerGear);
   return (
     `seed ${String(s.seed).padStart(4)} | 结束 ${s.endSecond.toFixed(0).padStart(3)}s | 死因 ${causes} ` +
     `(人${s.fighterDeaths} 怪${s.monsterDeaths} 圈${s.circleDeaths}) | 首杀 ${s.firstPkSecond.toFixed(0).padStart(3)}s | ` +
-    `冠军战力 ${String(s.winnerPower).padStart(4)} 装备 ${gear} | 5分均战力 ${s.avgPowerAt5} 10分 ${s.avgPowerAt10} | ` +
+    `冠军战力 ${String(s.winnerPower).padStart(4)} 装备 ${gear} 阶位 ${s.winnerRealm} | 5分均战力 ${s.avgPowerAt5} 10分 ${s.avgPowerAt10} | ` +
     `杀怪 ${s.monstersKilled} | 卡住 ${s.stuckReports.length} | ${s.wallMs.toFixed(0)}ms`
   );
 }
@@ -210,12 +304,48 @@ export function findBadNumber(value: unknown, path = 'state'): string {
   return '';
 }
 
-/** 成长曲线的一行摘要：每个采样时刻的“平均战力(最高战力) 没穿/白/绿/蓝/紫 件数”。 */
+/** 成长曲线的一行摘要：每个采样时刻的“平均战力(最高战力) 阶位 平均/最高 [没穿/粗铁/…/烬冠 件数]”。 */
 export function formatProgress(s: MatchSummary): string {
   const parts = s.progress.map(
-    (p) => `${p.second / 60}分 ${p.avgPower}(${p.maxPower}) [${p.gearCounts.join('/')}]×${p.alive}人`,
+    (p) => `${p.second / 60}分 ${p.avgPower}(${p.maxPower}) 境${p.avgRealm.toFixed(1)}/${p.maxRealm} [${p.gearCounts.join('/')}]×${p.alive}人`,
   );
   const got = s.firstItemSeconds.filter((t) => t >= 0);
   const avgFirst = got.length > 0 ? got.reduce((a, b) => a + b, 0) / got.length : -1;
   return `seed ${String(s.seed).padStart(5)} | 首件 ${avgFirst.toFixed(0)}s | ${parts.join(' | ')} | 首领${s.bossKilled ? '已杀' : '没杀'}`;
+}
+
+/** 测试用：一件带指定词条的装备（主属性取中心值）。 */
+export function makeItem(slot: Slot, rarity: number, affixes: Affix[] = [], uid = 0): Item {
+  const item = baseItem(slot, rarity as Rarity, uid);
+  item.affixes = affixes;
+  item.score = itemScore(item.main, affixes);
+  return item;
+}
+
+/** 测试用：直接在 (x,z) 放一件散件（不散开、不消耗随机数、不发事件）。 */
+export function placeLoot(state: MatchState, x: number, z: number, item: Item): Loot {
+  const loot: Loot = { id: state.loot.length, alive: true, x, z, item };
+  state.loot.push(loot);
+  return loot;
+}
+
+/** 测试用：拼一份输入，没写的字段都是“没按”。 */
+export function inp(partial: Partial<FighterInput> = {}): FighterInput {
+  return { moveX: 0, moveZ: 0, dash: false, whirlwind: false, interact: false, lootChoice: 'none', ...partial };
+}
+
+/**
+ * 测试用的空场地：8 个人都是真人（不给输入就不动），怪物全清掉；
+ * 0 号站在 (20, 0)，其余的人沿着远处一条线排开（互相够不着），需要谁就自己挪过来。
+ */
+export function arena(seed = 11): MatchState {
+  const state = createMatch({ seed, humanCount: 8 });
+  for (const m of state.monsters) m.alive = false;
+  for (const f of state.fighters) {
+    f.x = -200 + f.id * 20;
+    f.z = 150;
+  }
+  state.fighters[0]!.x = 20;
+  state.fighters[0]!.z = 0;
+  return state;
 }

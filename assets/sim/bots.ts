@@ -3,23 +3,34 @@
  *
  * 做法分两层：
  *  - “想”（每 10 步一次）：看看周围，决定现在干什么（goal）以及要不要放技能。
- *    优先级：出圈了先进圈 → 该逃就逃（被没打算打的人贴上了就让开）→ 有能打的人就打 → 提前转移进下一个圈 → 捡更好的装备 → 打合适的怪 → 找人/游走。
+ *    优先级：出圈了先进圈 → 该逃就逃（被没打算打的人贴上了就让开）→ 有能打的人就打 → 提前转移进下一个圈 → 去搜刮掉落物 / 遗物 → 打合适的怪 → 找人/游走。
  *    对人的态度：开局 BOT_PEACE_SECONDS 秒内不主动打人；别人只蹭到一下不还手，连着挨打才算“他真要打我”。
  *  - “走”（每一步）：朝目标走，路上绕开障碍物；卡住了会换个方向绕。
+ *
+ * 搜刮（第 3 轮）：和真人同一套规则——走到掉落物旁边停下 → 按 F → 等“思考时间”（decideTick，期间站着挨打）→ 选替换或分解。
+ *    换上以后战力更高就替换，否则分解换余烬；正被别的玩家打着就不搜刮（已经开着的窗口：把眼前这件想完就走开），除非是大提升。
+ *    反过来，看到别人开着窗口（不能动、不能还手），势均力敌也会上去偷袭（BOT_AMBUSH_LOOTER）。
  *
  * AI 的记忆全在 fighter.brain / fighter.goal 里（纯数据），本文件里的模块级变量只是每步都会重写的临时草稿。
  */
 import {
   ATTACK_INTERVAL_SECONDS,
   ATTACK_RANGE,
+  BOT_AMBUSH_LOOTER,
   BOT_ENGAGE_POWER_RATIO,
+  BOT_AUTO_DISMANTLE_MARGIN,
   BOT_FLEE_HP_FRACTION,
+  BOT_LOOT_BIG_UPGRADE_FRACTION,
+  BOT_LOOT_FINISH_ITEM_HP_FRACTION,
+  BOT_LOOT_UNDER_ATTACK_SECONDS,
   BOT_PEACE_SECONDS,
   BOT_PROVOKE_HITS,
   BOT_SIGHT_RADIUS,
   BOT_TIER_MIN_POWER,
   DAMAGE_VARIANCE,
+  DISMANTLE_EXP,
   FIGHTER_RADIUS,
+  LOOT_INTERACT_RADIUS,
   MAP_RADIUS,
   MONSTER_AGGRO_RADIUS,
   MONSTER_TIERS,
@@ -28,11 +39,12 @@ import {
   TICKS_PER_SECOND,
 } from './config.ts';
 import { expectedDamage, wasHitBy } from './damage.ts';
-import { isUpgrade } from './gear.ts';
+import { powerAfterReplace } from './gear.ts';
+import { currentLootItem } from './looting.ts';
 import { campRange } from './monsters.ts';
 import { getObstacleGrid, gridCellIndex } from './movement.ts';
 import { nextFloat } from './rng.ts';
-import type { Fighter, FighterInput, MatchState, Monster } from './types.ts';
+import type { Fighter, FighterInput, Item, MatchState, Monster } from './types.ts';
 
 // ───────────── AI 行为参数（只影响 AI 的决策，不是玩法数值） ─────────────
 
@@ -82,8 +94,19 @@ const NEIGHBOUR_RADIUS = 18;
 const FIGHTER_AVOID_RADIUS = FIGHTER_RADIUS * 2 + ATTACK_RANGE + 1;
 /** 追人：对方在跑、我又不比他快、距离还超过这么多米、冲刺也没好，就不追了。 */
 const CHASE_GIVE_UP_DISTANCE = 7;
-/** 多远以内的更好装备值得专门去捡。 */
+/** 多远以内的“能让我变强”的装备值得专门去搜刮。 */
 const LOOT_SEEK_RADIUS = 45;
+/** 多远以内的“用不上”的装备也顺路去搜刮（分解换余烬）。 */
+const LOOT_EXP_SEEK_RADIUS = 16;
+/** 走到离掉落物 / 遗物这么近就停下按 F（要明显小于 LOOT_INTERACT_RADIUS）。 */
+const LOOT_STOP_DISTANCE = LOOT_INTERACT_RADIUS * 0.4;
+/** 身边这么近还有盯着我的怪时先不搜刮（开着窗口不能还手，先把怪清掉）。 */
+const LOOT_MONSTER_CLEAR_RADIUS = 9;
+/** 给真人留装备：真人离一件掉落物不到这么远、而且不比我远出 LOOT_HUMAN_YIELD_MARGIN 米时，这件留给他。 */
+const LOOT_HUMAN_RESERVE_RADIUS = 25;
+const LOOT_HUMAN_YIELD_MARGIN = 8;
+/** 估算“打这一档怪值不值”时，1 点余烬折算成多少“品质档数的提升”。 */
+const EXP_VALUE = 0.004;
 /** 打怪时预留的安全余量：预计掉血不能超过（当前血 − 逃跑线）× 这个比例。 */
 const FARM_SAFETY = 0.85;
 /** 估算打怪时间时，给“走位、转身”留的一点时间（秒）。 */
@@ -106,6 +129,7 @@ const DETOUR_ANGLE = 1.2;
 
 const ROTATE_EARLY_TICKS = ROTATE_EARLY_SECONDS * TICKS_PER_SECOND;
 const PEACE_TICKS = BOT_PEACE_SECONDS * TICKS_PER_SECOND;
+const LOOT_UNDER_ATTACK_TICKS = Math.round(BOT_LOOT_UNDER_ATTACK_SECONDS * TICKS_PER_SECOND);
 const MELEE_STOP = ATTACK_RANGE * 0.6;
 
 // ───────────── 每步重写的临时草稿（不是状态） ─────────────
@@ -117,7 +141,9 @@ const camp = { start: 0, end: 0 };
 const tierValue = [0, 0, 0, 0];
 
 function inputFor(id: number): FighterInput {
-  while (botInputs.length <= id) botInputs.push({ moveX: 0, moveZ: 0, dash: false, whirlwind: false });
+  while (botInputs.length <= id) {
+    botInputs.push({ moveX: 0, moveZ: 0, dash: false, whirlwind: false, interact: false, lootChoice: 'none', autoDismantleBelow: undefined });
+  }
   return botInputs[id]!;
 }
 
@@ -153,13 +179,13 @@ export function botCanKill(state: MatchState, f: Fighter, m: Monster): boolean {
   }
   // 一窝 n 只同时打我：第一只死之前挨 n 份伤害，之后依次减少。
   let taken = incomingDps * (firstTime * mates + (eachTime * (mates - 1) * mates) / 2);
-  // 实际上怪是陆续跑过来的，顺劈和旋风斩又会一次带走好几只，所以一窝怪打下来掉的血比“一只一只砍”少得多。
+  // 实际上怪是陆续跑过来的，顺劈和钢刃回旋又会一次带走好几只，所以一窝怪打下来掉的血比“一只一只砍”少得多。
   if (mates > 1) taken *= BOT_PACK_DAMAGE_FACTOR;
   const budget = (f.hp - f.stats.maxHp * BOT_FLEE_HP_FRACTION) * FARM_SAFETY;
   return taken <= budget;
 }
 
-/** 打这一档怪对我有多大价值：掉落里“比我身上好”的期望提升量。 */
+/** 打这一档怪对我有多大价值：掉落里“比我身上好”的期望提升量，加上分解能换到的余烬（所以装备到顶了也还值得打）。 */
 function computeTierValues(f: Fighter): void {
   for (let t = 0; t < MONSTER_TIERS.length; t++) {
     const cfg = MONSTER_TIERS[t]!;
@@ -169,10 +195,11 @@ function computeTierValues(f: Fighter): void {
       if (w <= 0) continue;
       let gain = 0;
       for (let s = 0; s < 4; s++) {
-        const have = f.gear[s]!;
+        const worn = f.gear[s]!;
+        const have = worn === null ? -1 : worn.rarity;
         if (r > have) gain += r - have;
       }
-      v += (w * gain) / 4;
+      v += w * (gain / 4 + DISMANTLE_EXP[r]! * EXP_VALUE);
     }
     tierValue[t] = v * cfg.dropCount * cfg.dropChance;
   }
@@ -201,14 +228,14 @@ function resolveGoal(state: MatchState, f: Fighter): void {
     goalPoint.z = m.z;
     goalPoint.stop = FIGHTER_RADIUS + m.radius + MELEE_STOP;
   } else if (f.goal === 'loot') {
-    const l = state.loot[b.goalId];
+    const l = b.goalLootKind === 'bag' ? state.bags[b.goalId] : state.loot[b.goalId];
     if (l === undefined || !l.alive) {
       goalPoint.valid = false;
       return;
     }
     goalPoint.x = l.x;
     goalPoint.z = l.z;
-    goalPoint.stop = 0.2;
+    goalPoint.stop = LOOT_STOP_DISTANCE;
   } else {
     goalPoint.x = b.goalX;
     goalPoint.z = b.goalZ;
@@ -371,7 +398,7 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
   let threatened = false;
   let nearestThreat = Infinity;
   let whirlFighters = 0;
-  /** 旋风斩会波及、但我并不想打的人（路过的邻居）。 */
+  /** 钢刃回旋会波及、但我并不想打的人（路过的邻居）。 */
   let whirlBystanders = 0;
   const whirlReach = SKILL_WHIRLWIND.radius + FIGHTER_RADIUS - 0.3;
   for (let i = 0; i < fighters.length; i++) {
@@ -393,8 +420,13 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
       (!peace &&
         ((f.power >= o.power * BOT_ENGAGE_POWER_RATIO && myTime <= theirTime * aggression) ||
           myTime <= theirTime * OPPORTUNIST_RATIO)) ||
-      (attackingMe && myTime <= theirTime * RETALIATE_RATIO);
-    // 旋风斩只算“我决定要打的人”：已经判定要打、本来就是我的目标、或者他真的在打我。
+      (attackingMe && myTime <= theirTime * RETALIATE_RATIO) ||
+      // 他正开着拾取窗口（不能动、不能还手）：势均力敌也上去偷袭。
+      (!peace &&
+        o.looting !== null &&
+        f.power >= o.power * BOT_AMBUSH_LOOTER.powerRatio &&
+        myTime <= theirTime * BOT_AMBUSH_LOOTER.timeFactor);
+    // 钢刃回旋只算“我决定要打的人”：已经判定要打、本来就是我的目标、或者他真的在打我。
     // 只是路过的邻居（比如同一出生点的另一个人）不算，免得一个技能把两人拖进一场谁也没打算打的决斗。
     if (engage || attackingMe || (f.goal === 'fight' && b.goalId === i)) {
       if (d <= whirlReach && o.dashTicks === 0) whirlFighters++;
@@ -410,6 +442,7 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
     if (engage && !uncatchable) {
       let score = d + myTime * 3;
       if (f.goal === 'fight' && b.goalId === i) score -= 6;
+      if (o.looting !== null) score -= BOT_AMBUSH_LOOTER.scoreBonus;
       if (score < preyScore) {
         preyScore = score;
         preyId = i;
@@ -432,9 +465,11 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
     }
   }
 
-  // ── 看怪（只关心盯上我的，和旋风斩够得着的）──
+  // ── 看怪（只关心盯上我的，和钢刃回旋够得着的）──
   let whirlMonsters = 0;
   let whirlWorth = false;
+  /** 身边有没有盯着我的怪（有的话先不搜刮）。 */
+  let monstersOnMe = false;
   for (let i = 0; i < monsters.length; i++) {
     const m = monsters[i]!;
     if (!m.alive) continue;
@@ -443,6 +478,7 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
     const dx = m.x - f.x;
     const dz = m.z - f.z;
     const d = Math.sqrt(dx * dx + dz * dz);
+    if (onMe && d <= LOOT_MONSTER_CLEAR_RADIUS + m.radius) monstersOnMe = true;
     if (d <= SKILL_WHIRLWIND.radius + m.radius - 0.3) {
       whirlMonsters++;
       if (m.hp > f.stats.atk) whirlWorth = true;
@@ -458,8 +494,8 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
     }
   }
 
-  // ── 技能：旋风斩 ──
-  // 清怪用的旋风斩：旁边站着不想打的人时先不放（会把他卷进来，变成一场谁也没打算打的架）。
+  // ── 技能：钢刃回旋 ──
+  // 清怪用的钢刃回旋：旁边站着不想打的人时先不放（会把他卷进来，变成一场谁也没打算打的架）。
   const whirlForMonsters = whirlBystanders === 0 && (whirlMonsters >= 2 || (whirlMonsters >= 1 && whirlWorth));
   if (f.skillCdTicks[1] === 0 && (whirlFighters >= 1 || whirlForMonsters)) {
     input.whirlwind = true;
@@ -522,7 +558,7 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
   } else if (distC > planR - ROTATE_MARGIN) {
     // 4. 提前转移进下一个圈。
     setRotateGoal(f, cdx, cdz, distC, planR);
-  } else if (!pickLoot(state, f, planR) && !pickMonster(state, f, planR) && !pickHunt(state, f)) {
+  } else if (!(!monstersOnMe && pickLoot(state, f, planR)) && !pickMonster(state, f, planR) && !pickHunt(state, f)) {
     // 5～7 都没有合适的：沿着适合自己战力的环带游走。
     setRoamGoal(state, f, cdx, cdz, planR);
   }
@@ -560,35 +596,87 @@ function setRotateGoal(f: Fighter, cdx: number, cdz: number, distC: number, plan
   b.goalZ = cdz * k;
 }
 
-/** 5. 附近有比身上好的装备就去捡。 */
+/** 这件装备换上以后战力涨多少（≤ 0 = 用不上，只能分解换余烬）。 */
+function lootGain(f: Fighter, item: Item): number {
+  return powerAfterReplace(f, item) - f.power;
+}
+
+/** 最近是不是被别的【玩家】打过（BOT_LOOT_UNDER_ATTACK_SECONDS 秒以内）。 */
+function underFighterAttack(f: Fighter, tick: number): boolean {
+  return f.lastAttackerId >= 0 && tick - f.lastAttackerTick <= LOOT_UNDER_ATTACK_TICKS;
+}
+
+/**
+ * 5. 附近有值得搜刮的掉落物 / 遗物就过去（到了以后由 drive 按 F）。
+ *  - 能让我变强的：LOOT_SEEK_RADIUS 以内都去；用不上的（分解换余烬）：只搜刮 LOOT_EXP_SEEK_RADIUS 以内顺路的；
+ *  - 正被别的玩家打着：只为“大提升”冒险；
+ *  - 真人眼前的掉落留给真人（多半是他刚打出来的）。
+ */
 function pickLoot(state: MatchState, f: Fighter, planR: number): boolean {
   const loot = state.loot;
+  const bags = state.bags;
+  const fighters = state.fighters;
   const boss = bossOf(state);
+  const attacked = underFighterAttack(f, state.tick);
+  const bigGain = f.power * BOT_LOOT_BIG_UPGRADE_FRACTION;
   let best = -1;
-  let bestD2 = LOOT_SEEK_RADIUS * LOOT_SEEK_RADIUS;
-  // 只捡“走过去也不会触发往里转移”的，否则会在捡装备和进圈之间来回横跳。
+  let bestBag = false;
+  let bestScore = Infinity;
+  // 只搜刮“走过去也不会触发往里转移”的，否则会在搜刮和进圈之间来回横跳。
   const safeR = planR - ROTATE_MARGIN + 1;
   const safe2 = safeR > 0 ? safeR * safeR : 0;
-  for (let i = 0; i < loot.length; i++) {
-    const l = loot[i]!;
-    if (!l.alive) continue;
-    const dx = l.x - f.x;
-    const dz = l.z - f.z;
+  const total = loot.length + bags.length;
+  for (let n = 0; n < total; n++) {
+    const isBag = n >= loot.length;
+    const i = isBag ? n - loot.length : n;
+    const src = isBag ? bags[i]! : loot[i]!;
+    if (!src.alive) continue;
+    const dx = src.x - f.x;
+    const dz = src.z - f.z;
     const d2 = dx * dx + dz * dz;
-    if (d2 >= bestD2) continue;
-    if (!isUpgrade(f.gear, l.item)) continue;
-    if (l.x * l.x + l.z * l.z > safe2) continue;
+    if (d2 >= LOOT_SEEK_RADIUS * LOOT_SEEK_RADIUS) continue;
+    // 这一处最多能让我涨多少战力（遗物看里面最好的那件）。
+    let gain: number;
+    if (isBag) {
+      const items = bags[i]!.items;
+      gain = -Infinity;
+      for (let k = 0; k < items.length; k++) {
+        const g = lootGain(f, items[k]!);
+        if (g > gain) gain = g;
+      }
+    } else {
+      gain = lootGain(f, loot[i]!.item);
+    }
+    if (attacked && gain < bigGain) continue;
+    if (gain <= 0 && d2 >= LOOT_EXP_SEEK_RADIUS * LOOT_EXP_SEEK_RADIUS) continue;
+    if (src.x * src.x + src.z * src.z > safe2) continue;
     if (boss !== undefined && boss.targetFighterId !== f.id) {
-      const bx = l.x - boss.x;
-      const bz = l.z - boss.z;
+      const bx = src.x - boss.x;
+      const bz = src.z - boss.z;
       if (bx * bx + bz * bz < BOSS_AVOID_RADIUS * BOSS_AVOID_RADIUS) continue;
     }
+    const d = Math.sqrt(d2);
+    let reserved = false;
+    for (let j = 0; j < fighters.length; j++) {
+      const o = fighters[j]!;
+      if (o.isBot || !o.alive) continue;
+      const hx = o.x - src.x;
+      const hz = o.z - src.z;
+      const hd = Math.sqrt(hx * hx + hz * hz);
+      if (hd < LOOT_HUMAN_RESERVE_RADIUS && hd < d + LOOT_HUMAN_YIELD_MARGIN) reserved = true;
+    }
+    if (reserved) continue;
+    // 能变强的优先（距离折半）；一样的话取近的、先散件后遗物、id 小的（循环顺序保证）。
+    const score = gain > 0 ? d * 0.5 : d;
+    if (score >= bestScore) continue;
     best = i;
-    bestD2 = d2;
+    bestBag = isBag;
+    bestScore = score;
   }
   if (best < 0) return false;
   f.goal = 'loot';
   f.brain.goalId = best;
+  f.brain.goalLootKind = bestBag ? 'bag' : 'loot';
   return true;
 }
 
@@ -706,8 +794,8 @@ function setRoamGoal(state: MatchState, f: Fighter, cdx: number, cdz: number, pl
     if (gx * gx + gz * gz > 9 && gr2 <= (planR - 4) * (planR - 4)) return;
   }
   let tierIndex = 0;
-  if (f.power >= 800) tierIndex = 2;
-  else if (f.power >= 450) tierIndex = 1;
+  if (f.power >= BOT_TIER_MIN_POWER[2]!) tierIndex = 2;
+  else if (f.power >= BOT_TIER_MIN_POWER[1]!) tierIndex = 1;
   const cfg = MONSTER_TIERS[tierIndex]!;
   let ringR = ((cfg.ringInner + cfg.ringOuter) / 2) * MAP_RADIUS;
   const maxR = planR - 15 > planR * 0.5 ? planR - 15 : planR * 0.5;
@@ -734,6 +822,11 @@ function drive(state: MatchState, f: Fighter, input: FighterInput): void {
   const dz = goalPoint.z - f.z;
   const d = Math.sqrt(dx * dx + dz * dz);
   if (d <= goalPoint.stop) {
+    if (f.goal === 'loot') {
+      // 走到掉落物旁边了：站定按 F（被晕着 / 冲刺中按了没用，下一步接着按）。
+      input.interact = true;
+      return;
+    }
     // 走到了：打架/打怪就站着输出；其他目标马上重新想下一步去哪。
     if (f.goal !== 'fight' && f.goal !== 'farm') f.brain.nextThinkTick = state.tick;
     return;
@@ -743,6 +836,62 @@ function drive(state: MatchState, f: Fighter, input: FighterInput): void {
   input.moveZ = steerOut.z;
 }
 
+/**
+ * AI 的自动分解门槛：四件都穿上以后 = 身上最低品质 − BOT_AUTO_DISMANTLE_MARGIN（不小于 0）；没穿满为 0。
+ */
+function botAutoDismantle(f: Fighter): number {
+  let min = Infinity;
+  for (let i = 0; i < f.gear.length; i++) {
+    const item = f.gear[i]!;
+    if (item === null) return 0;
+    if (item.rarity < min) min = item.rarity;
+  }
+  const v = min - BOT_AUTO_DISMANTLE_MARGIN;
+  return v > 0 ? v : 0;
+}
+
+/**
+ * 窗口开着时 AI 的输入：站着不动，等到 decideTick 再选（换上战力更高 → 替换，否则分解）。
+ * 危险时（被别的玩家打着 / 残血还在挨打 / 人在凋零风暴里）走开关窗——除非这件是大提升。
+ */
+function botLootWindow(state: MatchState, f: Fighter, input: FighterInput): void {
+  const L = f.looting!;
+  const tick = state.tick;
+  f.goal = 'loot';
+  const item = currentLootItem(state, f);
+  if (item === null) return;
+  const gain = lootGain(f, item);
+  const big = gain >= f.power * BOT_LOOT_BIG_UPGRADE_FRACTION;
+  if (!big) {
+    const lowAndHit =
+      f.hp < f.stats.maxHp * BOT_FLEE_HP_FRACTION && L.lastHitTick >= 0 && tick - L.lastHitTick <= TICKS_PER_SECOND;
+    const attacker = underFighterAttack(f, tick) ? state.fighters[f.lastAttackerId] : undefined;
+    // 眼前这件是挨打之前就翻开的、血也还够：把这一件想完再走（这一小段时间是站着挨打的）。
+    const finishThisOne =
+      attacker !== undefined && f.lastAttackerTick > L.itemTick && f.hp >= f.stats.maxHp * BOT_LOOT_FINISH_ITEM_HP_FRACTION;
+    if ((attacker !== undefined && !finishThisOne) || lowAndHit || f.outsideCircle) {
+      // 走开：背离打我的人；没有的话朝圆心。关窗后下一步马上重新想。
+      let ax = state.circle.cx - f.x;
+      let az = state.circle.cz - f.z;
+      if (attacker !== undefined && attacker.alive) {
+        ax = f.x - attacker.x;
+        az = f.z - attacker.z;
+      }
+      const len = Math.sqrt(ax * ax + az * az);
+      if (len > 1e-6) {
+        input.moveX = ax / len;
+        input.moveZ = az / len;
+      } else {
+        input.moveX = Math.sin(f.yaw);
+        input.moveZ = Math.cos(f.yaw);
+      }
+      f.brain.nextThinkTick = tick + 1;
+      return;
+    }
+  }
+  if (tick >= L.decideTick) input.lootChoice = gain > 0 ? 'replace' : 'dismantle';
+}
+
 /** 算出一个 AI 玩家这一步的输入。返回的对象是复用的，调用方用完即可，不要存起来。 */
 export function computeBotInput(state: MatchState, f: Fighter): FighterInput {
   const input = inputFor(f.id);
@@ -750,6 +899,15 @@ export function computeBotInput(state: MatchState, f: Fighter): FighterInput {
   input.moveZ = 0;
   input.dash = false;
   input.whirlwind = false;
+  input.interact = false;
+  input.lootChoice = 'none';
+  // 自动分解门槛跟着身上的装备走，变了才在输入里带上。
+  const below = botAutoDismantle(f);
+  input.autoDismantleBelow = below !== f.autoDismantleBelow ? below : undefined;
+  if (f.looting !== null) {
+    botLootWindow(state, f, input);
+    return input;
+  }
   if (state.tick >= f.brain.nextThinkTick) think(state, f, input);
   drive(state, f, input);
   return input;

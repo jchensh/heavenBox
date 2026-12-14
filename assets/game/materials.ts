@@ -1,14 +1,30 @@
 /**
- * 全场共用的材质（一共 34 个，远低于 60 的预算）。
- * 大部分东西的颜色写在网格顶点色里，只用一个白色受光材质；
+ * 全场共用的材质（一共 52 个，上限 60，留 8 个备用；数量由 loot-views.test 守着）。
+ * 第 5 轮（西方史诗奇幻 / 手绘写实）：个数和名字不变，只把参数从“玩具”改成“写实”——
+ * 石头、树皮、布和皮都是哑光的；金属是磨旧的钢（钢灰和品质色混合，不再是整块品质色的亮塑料）；
+ * 镶边是不发光的旧金；队伍色是不发光的染布。发光只留给品质光、风暴墙、符文和特效。
+ * 四个方向（角色 / 场景 / 掉落与特效 / HUD）都从这里取，不要各自再建材质。
+ * 颜色全部来自 palette.ts（品质色来自规则层的 RARITY_COLORS），说明见 docs/art-direction.md 第 3 节。
+ *
+ * 思路不变：大部分东西的颜色写在网格顶点色里，只用白色受光材质；
  * 需要“换装变色”的部件（武器 / 头盔 / 铠甲 / 靴子）按品质各有一个材质，换装 = 换材质句柄。
+ * 最高档（烬冠）不另建材质：光柱和散件图标用顶点色做成“余烬红 → 金”的网格（配白色的 lootRainbow / glowSoft），
+ * 身上穿的烬冠装备是“每个部件各取一个品质色、一起轮换”（一身同时有好几种颜色，见 actor-view.ts），光环在品质色之间轮换。
+ *
+ * 一览（名字 → 个数）：
+ *   ground 1 · scenery 1 · actor 1 · toy 1 · trim 1           受光（ground / scenery 另乘一张手绘笔触贴图，见 paint-texture.ts）
+ *   gear 8 · weapon 8 · identity 8                           受光，按品质 / 按玩家
+ *   flash 1 · glow 1 · glowSoft 1 · glowAdd 1 · blobShadow 1  不受光
+ *   lootGem 8（受光的金属 + 微光）· lootBeam 8 · lootRainbow 1 · wall 1      其余不受光，发光
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import { Materials } from '@forgeax/engine/render';
 import type { AssetHandle, MaterialRootAsset } from '@forgeax/engine/types';
 import { RenderQueue } from '@forgeax/engine/types';
-import { FIGHTER_COUNT, RARITY_COLORS } from '../sim/config.ts';
-import { hex, shade, type Rgb } from './mesh-kit.ts';
+import { FIGHTER_COUNT, RAINBOW_RARITY, RARITY_COLORS } from '../sim/config.ts';
+import { hex, mix, shade, type Rgb } from './mesh-kit.ts';
+import { buildPaintTexture, PAINT_GROUND_METERS, PAINT_PROP_METERS, PAINT_SAMPLER } from './paint-texture.ts';
+import { CIRCLE, HERO, INK, PROPS, TEAM_COLORS } from './palette.ts';
 
 export type MaterialHandle = AssetHandle<'material'>;
 
@@ -18,11 +34,41 @@ const ALPHA_BLEND = {
   alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
 } as const;
 
-/** 8 个玩家各自的识别色（披风 / 头巾）：0 号（自己）是金色。 */
-export const FIGHTER_COLORS = ['#ffc533', '#e5484d', '#3d8bff', '#3ddc5a', '#ff8a3d', '#b455ff', '#30c9c9', '#f2f2f2'] as const;
+/** 8 个战士各自的识别色（罩袍 / 披风 / 盔缨 / 盾面的染布）：0 号（自己）是王室金。定义在 palette.ts，这里保留原来的导出名。 */
+export const FIGHTER_COLORS = TEAM_COLORS;
 
 /** 品质色（线性）。 */
 export const RARITY_LINEAR: readonly Rgb[] = RARITY_COLORS.map((c) => hex(c));
+
+/**
+ * 防具 / 武器的自发光强度（下标 = 品质 0～7）：一档比一档亮，但都很克制。
+ * 写实风格下金属靠受光和高光显亮，自发光只是“好装备的刃口和镶边带一点微光”：
+ * 防具封顶 0.12（大面积，再亮人就糊成一团色块），武器封顶 0.5（只有高档才明显），都不到泛光阈值。
+ */
+export const GEAR_GLOW = [0, 0.01, 0.02, 0.04, 0.06, 0.08, 0.1, 0.12] as const;
+export const WEAPON_GLOW = [0, 0.03, 0.07, 0.12, 0.2, 0.3, 0.4, 0.5] as const;
+
+/** 磨旧的钢灰（sRGB #8a8f96）：盔甲和武器的金属底色，品质色往它里面掺。 */
+export const STEEL: Rgb = hex('#8a8f96');
+/** 盔甲底色里品质色占几成（0.26 = 钢约 74 : 品质色 26）；武器的刃更“钢”一点（82 : 18）。 */
+export const GEAR_RARITY_MIX = 0.26;
+export const WEAPON_RARITY_MIX = 0.18;
+/**
+ * 金属度。art-direction 第 3 节先试的是 0.8 / 0.9，但这一轮没有截图确认“没有环境贴图时高金属度不发黑”，
+ * 所以先取文档给的保守值 0.6（金属感来自较低的粗糙度和钢灰底色）；截图确认不发黑以后再往上调。
+ */
+export const GEAR_METALLIC = 0.6;
+/** 地上散件的钢里掺几成品质色；品质光的亮度倍数（第 4 轮 2.5，第 5 轮初版 2.1，返修后 1.25）。 */
+export const LOOT_RARITY_MIX = 0.14;
+export const LOOT_BEAM_GAIN = 1.25;
+export const WEAPON_METALLIC = 0.65;
+
+/**
+ * 粗铁散件图标的色调：品质色是灰白，直接用的话在浅色石板 / 干草地上会“化”进地面，所以图标压成偏蓝的钢灰（仍然是八档里唯一的无彩色）。
+ * 只影响地上的图标和遗物上的宝石；HUD 上的粗铁色不变。
+ */
+export const STEEL_TINT: Rgb = [0.5, 0.56, 0.7];
+const mulRgb = (a: Rgb, b: Rgb): Rgb => [a[0] * b[0], a[1] * b[1], a[2] * b[2]];
 
 /** 发光体的亮度倍数：画面是 HDR 的，超过泛光阈值的部分才会有光晕。 */
 export const GLOW = 5;
@@ -32,11 +78,18 @@ export interface RoyaleMaterials {
   readonly ground: MaterialHandle;
   /** 白色受光材质 × 顶点色：树 / 石头 / 废墟。 */
   readonly scenery: MaterialHandle;
-  /** 白色受光材质 × 顶点色：角色和怪物的身体。 */
+  /** 白色受光材质 × 顶点色：角色和怪物的身体（布、皮、毛，哑光）。 */
   readonly actor: MaterialHandle;
-  /** 装备材质（头盔 / 铠甲 / 靴子）：下标 = 品质 + 1（0 = 没穿，布衣色）。品质越高自发光越强，从高处也能一眼分出来。 */
+  /** 白色受光材质 × 顶点色、半光滑（键名是旧的）：湿润的 / 带鳞的东西——龙鳞、眼睛、宝石、水晶。 */
+  readonly toy: MaterialHandle;
+  /** 不发光的旧金（不吃顶点色的色相，顶点色只调明暗）：王座和古龙的饰边、遗物的扣件。 */
+  readonly trim: MaterialHandle;
+  /**
+   * 装备材质（头盔 / 铠甲 / 靴子）：下标 = 品质 + 1（0 = 没穿，亚麻衬甲色；1～7 = 粗铁～星陨）。底色是钢灰掺品质色，品质越高越光滑、略带微光。
+   * 没有“烬冠”这一个：烬冠装备是每个部件各取 1～7 里的一个颜色、一起轮换（rarity-look.ts 的 wornRarity），不用单独的材质。
+   */
   readonly gear: readonly MaterialHandle[];
-  /** 武器材质：下标 = 品质 + 1（0 = 木棍）。比同品质的防具更亮，蓝 / 紫武器会带光晕。 */
+  /** 武器材质：下标 = 品质 + 1（0 = 木棍；同样没有烬冠那一个）。比同品质的防具更亮。 */
   readonly weapon: readonly MaterialHandle[];
   /** 玩家识别色：下标 = 玩家 id。 */
   readonly identity: readonly MaterialHandle[];
@@ -46,15 +99,23 @@ export interface RoyaleMaterials {
   readonly glow: MaterialHandle;
   /** 半透明 × 顶点色（中心光柱、特效）。 */
   readonly glowSoft: MaterialHandle;
+  /** 叠加发光 × 顶点色（火花、刀光、星芒这类“越叠越亮”的特效）。在很亮的地面上会发白，光柱 / 光环还是用 glowSoft。 */
+  readonly glowAdd: MaterialHandle;
+  /** 脚下的软阴影圆片：暗褐（INK）半透明 × 顶点色的透明度（网格中心不透明、边缘透明）。只给玩家和 Boss 用，小怪靠真实阴影。 */
+  readonly blobShadow: MaterialHandle;
   /**
-   * 掉落物宝石 / 光柱：下标 = 品质。
-   * lootBeam 是“品质色的半透明发光”，战力光环、换装光柱、刀光也共用这 4 个（不为每个角色单独建材质）。
+   * 掉落物宝石 / 光柱：下标 = 品质 0～7。
+   * lootBeam 是“品质色的半透明发光”，战力光环、换装 / 升阶位光柱、刀光也共用这 8 个（不为每个角色单独建材质）。
    */
   readonly lootGem: readonly MaterialHandle[];
   readonly lootBeam: readonly MaterialHandle[];
-  /** 毒圈墙、下一圈的提示环。 */
+  /**
+   * 烬冠档“余烬红 → 金”的图标 / 宝石（键名是旧的）：白色不受光 × 顶点色，单面（和 lootGem 一样）。
+   * 不能用 glow：glow 是双面的，“鼓出一圈翻面”的描边壳会把里面的图标整个盖成黑的。
+   */
+  readonly lootRainbow: MaterialHandle;
+  /** 凋零风暴的雾墙（墙外压暗的地面和下一圈的提示用 glowSoft，不另建材质）。 */
   readonly wall: MaterialHandle;
-  readonly wallNext: MaterialHandle;
   readonly count: number;
   dispose(): void;
 }
@@ -83,39 +144,62 @@ export function createMaterials(assets: AssetRegistry): RoyaleMaterials {
       }),
     );
   const white: Rgb = [1, 1, 1];
-  const cloth = hex('#8a6a4a');
+  const ink = hex(INK);
+  // 手绘笔触贴图（paint-texture.ts）：按世界坐标三向投影乘在顶点色上，地面和摆设各用一个铺贴尺寸。贴图和采样器不算材质。
+  const paintTexture = assets.createOwned(buildPaintTexture()).unwrap();
+  const paintSampler = assets.create(PAINT_SAMPLER).unwrap();
+  const painted = (roughness: number, meters: number) =>
+    make(
+      Materials.standard({
+        baseColor: [1, 1, 1, 1],
+        roughness,
+        metallic: 0,
+        baseColorTexture: { texture: paintTexture, sampler: paintSampler },
+        triplanar: { space: 'world', scale: 1 / meters, sharpness: 4 },
+      }),
+    );
   const materials: Omit<RoyaleMaterials, 'count' | 'dispose'> = {
-    ground: lit(white, 0.95),
-    scenery: lit(white, 0.9),
-    actor: lit(white, 0.8),
+    ground: painted(0.95, PAINT_GROUND_METERS),
+    scenery: painted(0.9, PAINT_PROP_METERS),
+    actor: lit(white, 0.75),
+    toy: lit(white, 0.45),
+    trim: lit(hex(PROPS.gold[1]), 0.4, GEAR_METALLIC),
+    // 防具：钢灰掺 GEAR_RARITY_MIX 品质色的磨旧金属，品质越高越光滑；粗铁再压暗一点（生铁）。
     gear: [
-      lit(cloth, 0.9),
-      lit(shade(RARITY_LINEAR[0]!, 0.75), 0.45, 0.6),
-      lit(RARITY_LINEAR[1]!, 0.4, 0.5, 0.35),
-      lit(RARITY_LINEAR[2]!, 0.35, 0.5, 0.8),
-      lit(RARITY_LINEAR[3]!, 0.3, 0.5, 1.5),
+      lit(hex(HERO.cloth[1]), 0.85),
+      lit(shade(mix(STEEL, RARITY_LINEAR[0]!, GEAR_RARITY_MIX), 0.8), 0.5, GEAR_METALLIC),
+      ...RARITY_LINEAR.slice(1, RAINBOW_RARITY).map((c, i) => lit(mix(STEEL, c, GEAR_RARITY_MIX), 0.46 - i * 0.015, GEAR_METALLIC, GEAR_GLOW[i + 1]!)),
     ],
+    // 武器：钢色的刃，品质色只染 WEAPON_RARITY_MIX；比防具更光滑。
     weapon: [
-      lit(hex('#6b4a2e'), 0.9),
-      lit(RARITY_LINEAR[0]!, 0.3, 0.8, 0.15),
-      lit(RARITY_LINEAR[1]!, 0.3, 0.6, 1.0),
-      lit(RARITY_LINEAR[2]!, 0.25, 0.6, 2.2),
-      lit(RARITY_LINEAR[3]!, 0.2, 0.6, 3.6),
+      lit(hex(HERO.wood[1]), 0.8),
+      ...RARITY_LINEAR.slice(0, RAINBOW_RARITY).map((c, i) => lit(mix(STEEL, c, WEAPON_RARITY_MIX), 0.34 - i * 0.012, WEAPON_METALLIC, WEAPON_GLOW[i]!)),
     ],
-    identity: Array.from({ length: FIGHTER_COUNT }, (_, i) => lit(hex(FIGHTER_COLORS[i % FIGHTER_COLORS.length]!), 0.7, 0, 0.25)),
+    // 队伍色：染布，哑光，不发光。
+    identity: Array.from({ length: FIGHTER_COUNT }, (_, i) => lit(hex(FIGHTER_COLORS[i % FIGHTER_COLORS.length]!), 0.85)),
     flash: make(Materials.unlit([3, 3, 3, 1])),
     glow: make(Materials.unlit([1, 1, 1, 1], { renderState: { cullMode: 'none' } })),
     glowSoft: soft(white, 1),
-    lootGem: RARITY_LINEAR.map((c) => make(Materials.unlit([c[0] * GLOW, c[1] * GLOW, c[2] * GLOW, 1]))),
-    lootBeam: RARITY_LINEAR.map((c) => soft(shade(c, 2.5), 0.55)),
-    wall: soft([1.6, 0.35, 2.6], 0.32),
-    wallNext: soft([2.4, 2.4, 2.4], 0.5),
+    glowAdd: make(Materials.unlit([1, 1, 1, 1], { blendMode: 'additive', renderState: { cullMode: 'none' } })),
+    blobShadow: soft(ink, 0.5),
+    // 地上的散件和遗物上的小宝石：不透明的磨旧钢，只掺 LOOT_RARITY_MIX 的品质色、几乎不自发光——像一件真东西摆在地上；
+    // “这是哪一档”交给身后的细光柱、脚下的细环和 HUD 标签（第 5 轮返修：原来掺 34% + 罩在前面的光柱，看着是一块品质色的果冻）。
+    lootGem: RARITY_LINEAR.map((c, i) => (i === 0 ? mulRgb(c, STEEL_TINT) : c)).map((c) =>
+      make(Materials.standard({ baseColor: [...mix(STEEL, c, LOOT_RARITY_MIX), 1], roughness: 0.42, metallic: GEAR_METALLIC, emissive: c, emissiveIntensity: 0.03 })),
+    ),
+    // 品质光（光柱、脚下的环、战力光环、换装光柱共用）：刚到泛光阈值（1.1）上下，颜色还在，不再是荧光棒。
+    lootBeam: RARITY_LINEAR.map((c) => soft(shade(c, LOOT_BEAM_GAIN), 0.46)),
+    lootRainbow: make(Materials.unlit([1, 1, 1, 1])),
+    // 风暴的雾墙：灰紫色的雾，不超过泛光阈值（原来 ×1.5 的冷紫会被色调映射成一条霓虹带）。
+    wall: soft(hex(CIRCLE.wall), 0.55),
   };
   return {
     ...materials,
     count: all.length,
     dispose() {
       for (const handle of all.splice(0).reverse()) assets.release(handle).unwrap();
+      assets.release(paintSampler).unwrap();
+      assets.release(paintTexture).unwrap();
     },
   };
 }

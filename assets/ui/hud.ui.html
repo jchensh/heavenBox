@@ -1,5 +1,6 @@
 <div class="vignette" data-ui-part="vignette" aria-hidden="true"></div>
 
+<div class="loot-labels" data-ui-part="loot-labels" aria-hidden="true"></div>
 <div class="labels" data-ui-part="labels" aria-hidden="true"></div>
 <div class="floaters" data-ui-part="floaters" aria-hidden="true"></div>
 
@@ -7,10 +8,10 @@
   <div class="top-row">
     <div class="pill alive"><span class="key">存活</span><strong data-ui-part="alive">8/8</strong></div>
     <div class="pill clock"><strong data-ui-part="timer">00:00</strong></div>
-    <div class="pill dmg"><span class="key">圈外伤害</span><strong data-ui-part="circle-dmg">1%/秒</strong></div>
+    <div class="pill dmg"><span class="key">风暴伤害</span><strong data-ui-part="circle-dmg">1%/秒</strong></div>
   </div>
-  <div class="circle-line" data-ui-part="circle-line">第 1/7 圈  02:00 后缩圈</div>
-  <div class="warn" data-ui-part="warn" aria-live="assertive">你在毒圈外！</div>
+  <div class="circle-line" data-ui-part="circle-line">第 1/7 轮  02:00 后风暴收拢</div>
+  <div class="warn" data-ui-part="warn" aria-live="assertive">你在风暴里！</div>
   <div class="banner" data-ui-part="banner" aria-live="polite"></div>
 </section>
 
@@ -27,11 +28,53 @@
   <strong>操作说明</strong>
   <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span>
   <span>按住<kbd>鼠标左键</kbd>朝光标移动</span>
-  <span><kbd>空格</kbd> 冲刺</span>
-  <span><kbd>Q</kbd> 旋风斩</span>
+  <span><kbd>空格</kbd> 突进</span>
+  <span><kbd>Q</kbd> 回旋斩</span>
   <span>靠近敌人自动攻击</span>
+  <span>站在掉落物旁按 <kbd>F</kbd> 搜刮遗物（不会自动捡）</span>
+  <span><kbd>1</kbd> 替换 <kbd>2</kbd> 分解，移动即关闭</span>
+  <span>搜刮时不能动也不还手，小心被偷袭</span>
   <span><kbd>滚轮</kbd> 拉近 / 拉远镜头</span>
 </section>
+
+<button type="button" tabindex="-1" class="settings-btn" data-ui-part="settings-btn" aria-label="设置" aria-expanded="false">⚙</button>
+<section class="settings" data-ui-part="settings" aria-label="设置" hidden>
+  <strong class="settings-title">设置</strong>
+  <span class="settings-now" data-ui-part="settings-now">自动分解：关</span>
+  <span class="settings-tip">品质低于所选档位的装备，按 F 时直接分解成余烬，不弹窗口</span>
+  <div class="settings-options" data-ui-part="settings-options"></div>
+</section>
+
+<div class="loot-wrap">
+<div class="loot-stack">
+<section class="loot" data-ui-part="loot" aria-label="装备对比" hidden>
+  <div class="loot-head">
+    <strong class="loot-title" data-ui-part="loot-title"></strong>
+    <span class="loot-count" data-ui-part="loot-count"></span>
+  </div>
+  <div class="loot-cols">
+    <div class="loot-col" data-ui-part="loot-old"></div>
+    <div class="loot-arrow" aria-hidden="true">→</div>
+    <div class="loot-col" data-ui-part="loot-new"></div>
+  </div>
+  <strong class="loot-power" data-ui-part="loot-power"></strong>
+  <div class="loot-btns">
+    <button type="button" tabindex="-1" class="loot-btn replace" data-ui-part="loot-replace"></button>
+    <button type="button" tabindex="-1" class="loot-btn dismantle" data-ui-part="loot-dismantle"></button>
+  </div>
+  <span class="loot-hint">移动即关闭 · 游戏不会暂停</span>
+</section>
+<div class="loot-notice" data-ui-part="loot-notice" aria-live="polite"></div>
+</div>
+</div>
+
+<button type="button" tabindex="-1" class="prompt" data-ui-part="prompt" hidden>
+  <kbd data-ui-part="prompt-key">F</kbd>
+  <span class="prompt-body">
+    <strong class="prompt-text" data-ui-part="prompt-text"></strong>
+    <span class="prompt-sub" data-ui-part="prompt-sub"></span>
+  </span>
+</button>
 
 <section class="upgrade" data-ui-part="upgrade" aria-label="战力提升" aria-live="polite">
   <div class="upgrade-card" data-ui-part="upgrade-card">
@@ -50,12 +93,18 @@
 
 <section class="status" aria-label="我的状态">
   <div class="power-box">
-    <div class="power-head"><span class="key">战力</span><span class="tier tier-0" data-ui-part="tier">凡人</span></div>
+    <div class="power-head"><span class="key">战力</span><span class="tier tier-0" data-ui-part="tier">新兵</span></div>
     <strong class="power" data-ui-part="power">0</strong>
     <span class="power-delta" data-ui-part="power-delta"></span>
     <div class="tier-track"><div class="tier-fill" data-ui-part="tier-fill"></div></div>
     <span class="tier-next" data-ui-part="tier-next"></span>
     <span class="power-rank" data-ui-part="power-rank"></span>
+    <div class="realm-box">
+      <span class="realm major-0" data-ui-part="realm">扈从·初阶</span>
+      <div class="realm-track"><div class="realm-fill" data-ui-part="realm-fill"></div></div>
+      <span class="realm-exp" data-ui-part="realm-exp">余烬 0/0</span>
+      <span class="exp-gain" data-ui-part="exp-gain"></span>
+    </div>
   </div>
   <div class="core">
     <div class="core-head">
@@ -67,28 +116,54 @@
         <span class="stat">移速 <b data-ui-part="stat-spd">0</b><span class="stat-d" data-ui-part="stat-spd-d"></span></span>
       </span>
     </div>
+    <div class="attrs" aria-label="战斗属性">
+      <span class="attr">暴击 <b data-ui-part="attr-crit">0%</b></span>
+      <span class="attr">连击 <b data-ui-part="attr-combo">0%</b></span>
+      <span class="attr">闪避 <b data-ui-part="attr-dodge">0%</b></span>
+      <span class="attr">眩晕 <b data-ui-part="attr-stun">0%</b></span>
+      <span class="attr">吸血 <b data-ui-part="attr-lifesteal">0%</b></span>
+      <span class="attr">反击 <b data-ui-part="attr-counter">0%</b></span>
+    </div>
     <div class="hp">
       <div class="hp-lag" data-ui-part="hp-lag"></div>
       <div class="hp-fill" data-ui-part="hp-fill"></div>
       <span class="hp-text" data-ui-part="hp-text">0 / 0</span>
     </div>
     <div class="gear">
-      <div class="slot" data-ui-part="slot-0"><span class="slot-name">武器</span><b data-ui-part="slot-0-q">空</b></div>
-      <div class="slot" data-ui-part="slot-1"><span class="slot-name">头盔</span><b data-ui-part="slot-1-q">空</b></div>
-      <div class="slot" data-ui-part="slot-2"><span class="slot-name">铠甲</span><b data-ui-part="slot-2-q">空</b></div>
-      <div class="slot" data-ui-part="slot-3"><span class="slot-name">靴子</span><b data-ui-part="slot-3-q">空</b></div>
+      <div class="slot" data-ui-part="slot-0">
+        <div class="slot-top"><span class="slot-name">武器</span><b data-ui-part="slot-0-q">空</b></div>
+        <span class="slot-main" data-ui-part="slot-0-main"></span>
+        <span class="slot-affix" data-ui-part="slot-0-affix"></span>
+      </div>
+      <div class="slot" data-ui-part="slot-1">
+        <div class="slot-top"><span class="slot-name">头盔</span><b data-ui-part="slot-1-q">空</b></div>
+        <span class="slot-main" data-ui-part="slot-1-main"></span>
+        <span class="slot-affix" data-ui-part="slot-1-affix"></span>
+      </div>
+      <div class="slot" data-ui-part="slot-2">
+        <div class="slot-top"><span class="slot-name">铠甲</span><b data-ui-part="slot-2-q">空</b></div>
+        <span class="slot-main" data-ui-part="slot-2-main"></span>
+        <span class="slot-affix" data-ui-part="slot-2-affix"></span>
+      </div>
+      <div class="slot" data-ui-part="slot-3">
+        <div class="slot-top"><span class="slot-name">靴子</span><b data-ui-part="slot-3-q">空</b></div>
+        <span class="slot-main" data-ui-part="slot-3-main"></span>
+        <span class="slot-affix" data-ui-part="slot-3-affix"></span>
+      </div>
     </div>
   </div>
   <div class="skills">
     <div class="skill" data-ui-part="skill-0">
       <div class="skill-sweep" data-ui-part="skill-0-sweep"></div>
-      <span class="skill-name">闪避冲刺</span>
+      <div class="skill-icon" aria-hidden="true"><span class="ic-bar b1"></span><span class="ic-bar b2"></span><span class="ic-bar b3"></span><span class="ic-tri-ink"></span><span class="ic-tri"></span></div>
+      <span class="skill-name">迅捷突进</span>
       <span class="skill-cd" data-ui-part="skill-0-cd"></span>
       <kbd>空格</kbd>
     </div>
     <div class="skill" data-ui-part="skill-1">
       <div class="skill-sweep" data-ui-part="skill-1-sweep"></div>
-      <span class="skill-name">旋风斩</span>
+      <div class="skill-icon" aria-hidden="true"><span class="ic-ring-ink"></span><span class="ic-ring"></span><span class="ic-head-ink"></span><span class="ic-head"></span><span class="ic-dot"></span></div>
+      <span class="skill-name">钢刃回旋</span>
       <span class="skill-cd" data-ui-part="skill-1-cd"></span>
       <kbd>Q</kbd>
     </div>
@@ -103,6 +178,7 @@
       <div><dt>击败玩家</dt><dd data-ui-part="result-kills">0</dd></div>
       <div><dt>击杀怪物</dt><dd data-ui-part="result-monsters">0</dd></div>
       <div><dt>最终战力</dt><dd data-ui-part="result-power">0</dd></div>
+      <div><dt>阶位</dt><dd class="result-realm" data-ui-part="result-realm">扈从·初阶</dd></div>
       <div><dt>存活时间</dt><dd data-ui-part="result-time">00:00</dd></div>
     </dl>
     <button type="button" tabindex="-1" class="restart" data-ui-part="result-restart">再来一局 (R)</button>

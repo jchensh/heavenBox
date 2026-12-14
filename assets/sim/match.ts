@@ -1,12 +1,14 @@
 /**
  * 对局主流程：开一局（createMatch）和推进一步（stepMatch）。
  * 一步里的顺序是固定的（确定性的一部分）：
- *   冷却 → 缩圈 → AI 出输入 → 玩家移动 → 怪物行动 → 互相挤开 → 玩家出手 → 毒圈掉血 → 脱战回血 → 自动拾取 → 怪物重生 → 超时判定
+ *   冷却和眩晕倒数 → 缩圈 → AI 出输入 → 搜刮 → 玩家移动 → 怪物行动 → 互相挤开 → 玩家出手 → 凋零风暴掉血 → 脱战回血 → 怪物重生 → 超时判定
+ *（第 3 轮起没有“自动拾取”这一步；搜刮的规则在 looting.ts）
  */
 import { computeBotInput } from './bots.ts';
 import { createCircle, stepCircle } from './circle.ts';
 import { stepFighterCombat } from './combat.ts';
 import {
+  AUTO_DISMANTLE_DEFAULT,
   BOT_NAMES,
   DT,
   FIGHTER_COUNT,
@@ -18,15 +20,22 @@ import {
 } from './config.ts';
 import { finishMatch, killFighter } from './damage.ts';
 import { computePower, computeStats } from './gear.ts';
-import { stepLootPickup } from './loot.ts';
+import { stepLooting } from './looting.ts';
 import { generateMap } from './map.ts';
 import { spawnMonsters, stepMonsterRespawn, stepMonsters } from './monsters.ts';
 import { moveFighters, resolveUnitCollisions } from './movement.ts';
 import { nextInt, seedToState } from './rng.ts';
 import type { CreateMatchOptions, Fighter, FighterInput, MatchState } from './types.ts';
 
-/** 全零输入：不动、不放技能。 */
-export const NO_INPUT: FighterInput = Object.freeze({ moveX: 0, moveZ: 0, dash: false, whirlwind: false });
+/** 全零输入：不动、不放技能、不按 F、不选。 */
+export const NO_INPUT: FighterInput = Object.freeze({
+  moveX: 0,
+  moveZ: 0,
+  dash: false,
+  whirlwind: false,
+  interact: false,
+  lootChoice: 'none',
+});
 
 const HARD_LIMIT_TICKS = MATCH_HARD_LIMIT_SECONDS * TICKS_PER_SECOND;
 const REGEN_DELAY_TICKS = REGEN_DELAY_SECONDS * TICKS_PER_SECOND;
@@ -50,6 +59,8 @@ export function createMatch(options: CreateMatchOptions): MatchState {
     fighters: [],
     monsters: [],
     loot: [],
+    bags: [],
+    nextItemUid: 1,
     circle: createCircle(),
     rngState: seedToState(seed),
     events: [],
@@ -85,8 +96,8 @@ export function createMatch(options: CreateMatchOptions): MatchState {
     } else {
       name = options.humanNames?.[id] ?? `玩家${id + 1}`;
     }
-    const gear: Fighter['gear'] = [-1, -1, -1, -1];
-    const stats = computeStats(gear);
+    const gear: Fighter['gear'] = [null, null, null, null];
+    const stats = computeStats(gear, 0);
     state.fighters.push({
       id,
       name,
@@ -100,6 +111,12 @@ export function createMatch(options: CreateMatchOptions): MatchState {
       stats,
       power: computePower(stats),
       gear,
+      exp: 0,
+      realmLevel: 0,
+      autoDismantleBelow: AUTO_DISMANTLE_DEFAULT,
+      looting: null,
+      stunTicks: 0,
+      stunImmuneTicks: 0,
       kills: 0,
       monsterKills: 0,
       attackCdTicks: 0,
@@ -126,6 +143,7 @@ export function createMatch(options: CreateMatchOptions): MatchState {
         goalX: x,
         goalZ: z,
         goalId: -1,
+        goalLootKind: 'loot',
         stuckX: x,
         stuckZ: z,
         stuckTick: 0,
@@ -139,7 +157,7 @@ export function createMatch(options: CreateMatchOptions): MatchState {
   return state;
 }
 
-/** 技能和普攻冷却、冲刺剩余步数各减一步。 */
+/** 技能和普攻冷却、冲刺剩余步数、眩晕和眩晕免疫各减一步。 */
 function tickCooldowns(state: MatchState): void {
   const fighters = state.fighters;
   for (let i = 0; i < fighters.length; i++) {
@@ -150,10 +168,20 @@ function tickCooldowns(state: MatchState): void {
     if (f.dashTicks > 0) f.dashTicks--;
     if (f.skillCdTicks[0] > 0) f.skillCdTicks[0]--;
     if (f.skillCdTicks[1] > 0) f.skillCdTicks[1]--;
+    if (f.stunTicks > 0) f.stunTicks--;
+    if (f.stunImmuneTicks > 0) f.stunImmuneTicks--;
+  }
+  // 怪物的眩晕和眩晕免疫也在这里倒数（只有刚被晕过的怪才有数，绝大多数直接跳过）。
+  const monsters = state.monsters;
+  for (let i = 0; i < monsters.length; i++) {
+    const m = monsters[i]!;
+    if (m.stunImmuneTicks === 0) continue;
+    m.stunImmuneTicks--;
+    if (m.stunTicks > 0) m.stunTicks--;
   }
 }
 
-/** 毒圈：圈外的人每秒掉最大生命的一定百分比（冲刺也躲不掉）。 */
+/** 凋零风暴：圈外的人每秒掉最大生命的一定百分比（冲刺也躲不掉）。 */
 function applyCircleDamage(state: MatchState): void {
   const c = state.circle;
   const fighters = state.fighters;
@@ -242,6 +270,7 @@ export function stepMatch(state: MatchState, inputs: readonly (FighterInput | un
   }
   resolvedInputs.length = fighters.length;
 
+  stepLooting(state, resolvedInputs);
   moveFighters(state, resolvedInputs);
   stepMonsters(state);
   if (state.phase !== 'running') return;
@@ -251,7 +280,6 @@ export function stepMatch(state: MatchState, inputs: readonly (FighterInput | un
   applyCircleDamage(state);
   if (state.phase !== 'running') return;
   applyRegen(state);
-  stepLootPickup(state);
   stepMonsterRespawn(state);
 
   if (tick >= HARD_LIMIT_TICKS) resolveHardLimit(state);

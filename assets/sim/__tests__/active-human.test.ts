@@ -14,7 +14,7 @@ describe('开局：走向最近的怪，只用普攻', () => {
   const runs: ActiveHumanResult[] = OPENING_SEEDS.map((seed) => runActiveHuman(seed, { seconds: 90, maxTier: 1 }));
 
   it('打印', () => {
-    console.log('\n开局 90 秒（只打史莱姆、只用普攻）：\n' + runs.map(formatActiveHuman).join('\n') + '\n');
+    console.log('\n开局 90 秒（只打棘妖、只用普攻）：\n' + runs.map(formatActiveHuman).join('\n') + '\n');
   });
 
   it('前 60 秒没有任何“玩家打玩家”（谁先动手都算），也没人死', () => {
@@ -25,14 +25,14 @@ describe('开局：走向最近的怪，只用普攻', () => {
     }
   });
 
-  it('90 秒内没有人死在别的玩家手里（最多 1 局例外），也没人被史莱姆打死', () => {
+  it('90 秒内没有人死在别的玩家手里（最多 1 局例外），也没人被棘妖打死', () => {
     const killedByFighter = runs.filter((r) => r.dead && r.killerKind === 'fighter');
     const killedByMonster = runs.filter((r) => r.dead && r.killerKind === 'monster');
     expect(killedByFighter.length).toBeLessThanOrEqual(1);
     expect(killedByMonster.length).toBe(0);
   });
 
-  it('外圈割草很轻松：打史莱姆这段时间血量一直在 60% 以上', () => {
+  it('外圈割草很轻松：打棘妖这段时间血量一直在 60% 以上', () => {
     for (const r of runs) expect(r.minHpFractionRing1, `seed ${r.seed}`).toBeGreaterThan(0.6);
   });
 
@@ -50,12 +50,12 @@ describe('开局：走向最近的怪，只用普攻', () => {
   });
 });
 
-describe('整局：按战力一环一环往里打（普攻 + 旋风斩，残血歇一下）', () => {
+describe('整局：按战力一环一环往里打（普攻 + 钢刃回旋，残血歇一下）', () => {
   const SEEDS = [11, 33, 44, 55, 66, 77, 88, 99, 123, 321, 555, 808];
   const runs: ActiveHumanResult[] = SEEDS.map((seed) => runActiveHuman(seed, { seconds: 420, whirlwind: true, restBelow: 0.45 }));
 
   it('打印', () => {
-    console.log('\n前 7 分钟（按战力打怪，会放旋风斩）：\n' + runs.map(formatActiveHuman).join('\n') + '\n');
+    console.log('\n前 7 分钟（按战力打怪，会放钢刃回旋）：\n' + runs.map(formatActiveHuman).join('\n') + '\n');
   });
 
   it('不会被小怪打死（脚本不躲不跑，所以这是“规则对真人够友好”的下限）', () => {
@@ -79,7 +79,39 @@ describe('整局：按战力一环一环往里打（普攻 + 旋风斩，残血�
     expect(kills / minutes).toBeGreaterThanOrEqual(10);
   });
 
-  it('打进中圈的人不止打史莱姆：多数局杀过狼', () => {
+  it('装备全是自己按 F 搜刮来的：每局都开过窗口，有替换也有分解', () => {
+    for (const r of runs) {
+      expect(r.lootOpens, `seed ${r.seed}`).toBeGreaterThan(5);
+      expect(r.lootReplaces, `seed ${r.seed}`).toBeGreaterThanOrEqual(4);
+      expect(r.lootDismantles, `seed ${r.seed}`).toBeGreaterThan(0);
+      expect(r.finalGear.filter((g) => g >= 0).length, `seed ${r.seed}`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('阶位节奏：积极打怪搜刮的人大约 1 分钟升一层，7 分钟时在骑士后段到领主中阶之间', () => {
+    const first = runs.map((r) => r.realmSeconds[1]!).filter((x) => x >= 0).sort((a, b) => a - b);
+    expect(first.length).toBe(runs.length);
+    const medianFirst = first[Math.floor(first.length / 2)]!;
+    expect(medianFirst).toBeLessThanOrEqual(90);
+    // 每升一层平均用多少秒（只看升到过第 3 层以上的局）。
+    const paces = runs.filter((r) => r.finalRealm >= 3).map((r) => r.realmSeconds[r.finalRealm]! / r.finalRealm);
+    const avgPace = paces.reduce((a, b) => a + b, 0) / paces.length;
+    const survivors = runs.filter((r) => !r.dead);
+    console.log(
+      `脚本真人：第一层中位 ${medianFirst.toFixed(0)} 秒；平均每 ${avgPace.toFixed(0)} 秒升一层；` +
+        `活满 7 分钟的 ${survivors.length} 局阶位 ${survivors.map((r) => r.finalRealm).join('/')}，战力 ${survivors.map((r) => r.finalPower).join('/')}`,
+    );
+    expect(avgPace).toBeGreaterThanOrEqual(40);
+    expect(avgPace).toBeLessThanOrEqual(90);
+    for (const r of survivors) {
+      expect(r.finalRealm, `seed ${r.seed}`).toBeGreaterThanOrEqual(4);
+      expect(r.finalRealm, `seed ${r.seed}`).toBeLessThanOrEqual(7);
+      // 战力一直在涨：7 分钟时至少是一身紫晶的水平。
+      expect(r.finalPower, `seed ${r.seed}`).toBeGreaterThan(1000);
+    }
+  });
+
+  it('打进中圈的人不止打棘妖：多数局杀过狼', () => {
     const wolves = runs.filter((r) => r.killsByTier[1]! > 0).length;
     expect(wolves).toBeGreaterThanOrEqual(Math.ceil(runs.length * 0.6));
   });

@@ -4,7 +4,7 @@ import {
 } from '../label-priority.ts';
 import { makeLabel } from './fixtures.ts';
 
-const monster = (id: number, over: Parameters<typeof makeLabel>[0] = {}) => makeLabel({ kind: 'monster', id, name: '史莱姆', power: 1, ...over });
+const monster = (id: number, over: Parameters<typeof makeLabel>[0] = {}) => makeLabel({ kind: 'monster', id, name: '棘妖', power: 1, ...over });
 
 describe('危险 / 可击杀', () => {
   it(`对方战力超过我的 ${THREAT_RATIO} 倍 = 危险；我超过对方 ${THREAT_RATIO} 倍 = 可击杀；中间不标`, () => {
@@ -45,7 +45,7 @@ describe('挑哪些标签来画', () => {
   it(`怪太多：最多 ${MONSTER_LABEL_MAX} 个，目标和首领一定留，离画面中心近的优先`, () => {
     const crowd = Array.from({ length: 40 }, (_, i) => monster(i, { sx: 0.5 + (i + 1) * 0.01, sy: 0.5 }));
     crowd.push(monster(100, { sx: 0.99, sy: 0.99, targeted: true }));
-    crowd.push(monster(101, { sx: 0.01, sy: 0.01, power: 4, name: '天宫守卫' }));
+    crowd.push(monster(101, { sx: 0.01, sy: 0.01, power: 4, name: '烬冠古龙' }));
     crowd.push(monster(102, { sx: 0.98, sy: 0.5, hpFraction: 0.5 }));
     const out = selectLabels(crowd);
     expect(out).toHaveLength(MONSTER_LABEL_MAX);

@@ -1,10 +1,16 @@
 /**
- * 天宫大逃杀：引擎（游戏逻辑 Worker）和前端（HUD 页面）之间的消息格式（契约文件）。
+ * 烬冠之争：引擎（游戏逻辑 Worker）和前端（HUD 页面）之间的消息格式（契约文件）。
  * 走 GameHost.port（双向）。两边都只认 type 以 'br-' 开头的消息，其余忽略。
  * 这个文件只放类型和很小的纯函数，引擎和前端都会引入它，所以不能 import 引擎运行时或 DOM。
+ *
+ * 第 3 轮（8 档品质 / 六个战斗属性 / 手动搜刮 / 余烬与阶位）的分工：
+ *  - 所有“算数”都在引擎侧做完（对比窗口里的属性差、战力差、能得多少余烬、阶位进度）：HUD 只管显示，不引入模拟层的规则代码；
+ *  - HUD 可以直接读 assets/sim/config.ts 里的名字、颜色、上限等“数值表”，以及 assets/sim/types.ts 的类型；
+ *  - 键盘（F / 1 / 2）由引擎侧读取；HUD 只显示按键提示，并提供可以用鼠标点的按钮（点了就发 HudCommand）。
+ * 单位：六个战斗属性是 0～1 的小数（显示时 ×100 加百分号，保留一位小数）；时间是秒；屏幕坐标是 0～1。
  */
 
-import type { EquippedRarity, Rarity, Slot } from '../sim/types.ts';
+import type { AffixKind, EquippedRarity, Gear, Item, LootSourceKind, Rarity, Slot, Stats } from '../sim/types.ts';
 
 /** 头顶标签：引擎把世界坐标投影成屏幕坐标后发给 HUD，HUD 用 DOM 画名字 / 战力 / 血条。 */
 export interface HudLabel {
@@ -21,10 +27,96 @@ export interface HudLabel {
   power: number;
   /** 是否是自己当前的普攻目标。 */
   targeted: boolean;
+  /** 玩家的阶位层数 0～8（名字查 REALMS[realmLevel].name）；怪物恒为 0。 */
+  realmLevel: number;
+  /** 这个玩家正开着对比窗口（站着不动、不还手 = 下手的好机会）；怪物恒为 false。 */
+  looting: boolean;
+  /** 正在眩晕中（玩家和怪物都可能）。 */
+  stunned: boolean;
+}
+
+/**
+ * 掉落物的小标签：只发自己附近（约 12 米内）、在画面里的，最多 8 个，离自己近的优先。
+ * HUD 用它在掉落物上方画品质名 / “某某的遗物 ×3”，并在 inReach 的那个上面画“按 F”的键位提示。
+ */
+export interface HudLootLabel {
+  kind: LootSourceKind;
+  /** Loot.id 或 LootBag.id。 */
+  id: number;
+  sx: number;
+  sy: number;
+  /** 离镜头的距离（米）。 */
+  dist: number;
+  /** 散件：它的品质；遗物：包里最高的品质。 */
+  rarity: Rarity;
+  /** 散件：它的部位；遗物：null。 */
+  slot: Slot | null;
+  /** 散件恒为 1；遗物 = 里面还剩几件。 */
+  count: number;
+  /** 遗物主人的名字；散件为空串。 */
+  ownerName: string;
+  /** 自己现在按 F 就会先处理它（同一时刻最多一个为 true）。 */
+  inReach: boolean;
 }
 
 /** 小地图上的点：扁平数组，每 3 个数一组 [x, z, 类型]；类型 0 = 其他玩家，1 = 怪物（按档位另算），2 = 掉落物。 */
 export type MinimapDots = number[];
+
+/** 十项属性的“变化量”（后 − 前），键和 Stats 一样：maxHp / atk / def / speed / crit / combo / dodge / stun / lifesteal / counter。 */
+export type HudStatDelta = Stats;
+
+/** 六个战斗属性的当前值（0～1，已按上限截断）。上限查 AFFIXES[kind].cap，到上限时 HUD 可以标“已满”。 */
+export type HudAttrs = Record<AffixKind, number>;
+
+/**
+ * 对比窗口（“搜刮”窗口）的全部内容。HudState.self.looting 不为 null 就显示窗口，为 null 就关掉；
+ * item.uid 变了 = 换了一件（重播入场动画）。这是窗口内容的唯一来源，不要用事件去拼。
+ */
+export interface HudLooting {
+  sourceKind: LootSourceKind;
+  sourceId: number;
+  /** 遗物主人的名字（标题“布兰德的遗物”）；散件为空串。 */
+  bagOwner: string;
+  /** 地上（或包里）正在看的这一件。 */
+  item: Item;
+  /** 身上同部位现在穿的；null = 这个部位是空的。 */
+  equipped: Item | null;
+  /** 如果选“替换”，十项最终属性各变多少（已考虑阶位加成和属性上限；没变的项为 0）。 */
+  delta: HudStatDelta;
+  /** 现在的战力、替换后的战力、差值（= powerAfter − powerNow，可能是负数）。 */
+  powerNow: number;
+  powerAfter: number;
+  powerDelta: number;
+  /** 选“替换”得多少余烬（旧装备分解；身上没有旧装备为 0）。 */
+  replaceExp: number;
+  /** 选“分解”得多少余烬。 */
+  dismantleExp: number;
+  /** 这一件处理完之后，够得着的范围里还剩几件（散件 + 各遗物里的件数；不含这一件）。0 = 处理完窗口就关。 */
+  remaining: number;
+  /** 从按 F 起这次窗口已经处理了几件。 */
+  handled: number;
+  /** false = 刚显示出来的防误触时间里（约 0.2 秒），这时按键和按钮都不生效，按钮请画成不可点。 */
+  ready: boolean;
+  /** 窗口开着时刚挨了打（最近 LOOT_HIT_FLASH_SECONDS 秒内）：窗口边框闪红。 */
+  underAttack: boolean;
+}
+
+/** “附近有东西，按 F 拾取”的提示。自己活着、没开窗口、够得着的范围里有东西时才有。 */
+export interface HudLootPrompt {
+  /** 按 F 会先处理的那个是散件还是遗物。 */
+  sourceKind: LootSourceKind;
+  /** 那一件的品质和部位（遗物 = 包里排第一的那件）。 */
+  rarity: Rarity;
+  slot: Slot;
+  /** 遗物主人的名字；散件为空串。 */
+  bagOwner: string;
+  /** 够得着的一共几件。 */
+  count: number;
+  /** 够得着的里面最高的品质（提示的颜色可以跟它走）。 */
+  bestRarity: Rarity;
+  /** 那一件低于自己的自动分解门槛：按 F 会直接分解，不弹窗口。 */
+  willAutoDismantle: boolean;
+}
 
 export interface HudState {
   type: 'br-hud';
@@ -44,11 +136,25 @@ export interface HudState {
     atk: number;
     def: number;
     speed: number;
+    /** 六个战斗属性的当前值（0～1）。 */
+    attrs: HudAttrs;
+    /** 战力：已包含六个战斗属性和阶位加成。 */
     power: number;
-    /** 顺序同 SLOTS：武器、头盔、铠甲、靴子；-1 = 没穿。 */
-    gear: [EquippedRarity, EquippedRarity, EquippedRarity, EquippedRarity];
-    /** 技能冷却剩余秒数 [冲刺, 旋风斩]；0 = 可用。 */
+    /** 身上的四件装备（完整数据：主属性、词条、评分），顺序同 SLOTS：武器、头盔、铠甲、靴子；null = 没穿。 */
+    gear: Gear;
+    /** 累计余烬。 */
+    exp: number;
+    /** 阶位层数 0～8（名字、大阶位、加成查 REALMS[realmLevel]）。 */
+    realmLevel: number;
+    /** 当前这一层里已经攒了多少余烬 / 升下一层一共要多少（已是最高层时 realmExpSpan = 0）。 */
+    realmExpInto: number;
+    realmExpSpan: number;
+    /** 当前这一层的进度 0～1（最高层恒为 1）。 */
+    realmProgress: number;
+    /** 技能冷却剩余秒数 [冲刺, 钢刃回旋]；0 = 可用。 */
     skillCd: [number, number];
+    /** 正在眩晕中（技能格和移动都不能用）。 */
+    stunned: boolean;
     kills: number;
     monsterKills: number;
     x: number;
@@ -61,6 +167,12 @@ export interface HudState {
     /** 淘汰后的名次；活着为 0。 */
     rank: number;
     killedBy: string;
+    /** 当前生效的自动分解门槛 0～7（0 = 关）：品质低于它的装备按 F 时直接分解。HUD 设置面板显示它。 */
+    autoDismantleBelow: number;
+    /** 对比窗口；没开为 null。 */
+    looting: HudLooting | null;
+    /** “按 F 拾取”提示；不该显示时为 null。 */
+    lootPrompt: HudLootPrompt | null;
   };
   circle: {
     cx: number;
@@ -76,13 +188,17 @@ export interface HudState {
     damagePercentPerSecond: number;
   };
   labels: HudLabel[];
+  /** 自己附近的掉落物标签（最多 8 个）。 */
+  lootLabels: HudLootLabel[];
   minimap: {
     /** 其他存活玩家：[x, z, 战力, ...]（每 3 个一组）。 */
     fighters: number[];
     /** 存活怪物：[x, z, 档位, ...]。 */
     monsters: number[];
-    /** 地上的掉落物：[x, z, 品质, ...]。 */
+    /** 地上的散件：[x, z, 品质 0～7, ...]。 */
     loot: number[];
+    /** 遗物：[x, z, 包里最高的品质 0～7, ...]。 */
+    bags: number[];
   };
   /** 结算信息；比赛进行中且自己还活着时为 null。 */
   result: null | {
@@ -92,30 +208,84 @@ export interface HudState {
     kills: number;
     monsterKills: number;
     power: number;
+    /** 结束时的阶位层数 0～8。 */
+    realmLevel: number;
     survivedSec: number;
   };
 }
 
-/** 即时事件（击杀播报、拾取提示、飘字）。 */
+/**
+ * 即时事件（击杀播报、变强反馈、飘字）。除了 'kill' 和 'circle'，都只发和 0 号玩家（自己）有关的。
+ *
+ * “变强了”的表现（第 2 轮做的：屏幕中间的“战力 +N ↑”横幅、战力数字滚动、属性旁的 +x、装备格闪光）
+ * 现在由两种事件触发：
+ *   - 'loot-replace' 且 powerAfter > powerBefore（换上了更强的）；
+ *   - 'realm-up'（升阶位，一定变强；major = true 时用更隆重的表现）。
+ * 两者都带 powerBefore / powerAfter / delta，可以共用同一条横幅并在一秒内合并。
+ */
 export type HudEvent =
   | { type: 'br-event'; matchId: number; kind: 'kill'; killer: string; victim: string; byCircle: boolean; byMonster: boolean; selfInvolved: boolean; aliveLeft: number }
-  | { type: 'br-event'; matchId: number; kind: 'loot'; slot: Slot; rarity: Rarity; equipped: boolean;
-      /** 换装前后的战力和属性变化（没换上时前后相同），HUD 用来做“变强了”的表现。 */
-      replaced: EquippedRarity; powerBefore: number; powerAfter: number;
-      atkDelta: number; defDelta: number; maxHpDelta: number; speedDelta: number }
+  /**
+   * 自己选了“替换”：穿上 item，换下 old（null = 原来没穿）。replaced = 旧装备的品质（-1 = 没有）。
+   * powerAfter 可能比 powerBefore 低（玩家自己愿意换）：这时不要播“变强了”，播一条普通提示即可。
+   * expGained = 旧装备分解得到的余烬（0 = 没有旧装备）；HUD 用它播“余烬 +N”。
+   */
+  | { type: 'br-event'; matchId: number; kind: 'loot-replace'; slot: Slot; rarity: Rarity; replaced: EquippedRarity; item: Item; old: Item | null;
+      powerBefore: number; powerAfter: number; delta: HudStatDelta; expGained: number }
+  /** 自己分解了一件装备，得到 exp 点余烬。auto = true：自动分解的（没弹窗口），提示要低调些，短时间内多条请合并。 */
+  | { type: 'br-event'; matchId: number; kind: 'loot-dismantle'; slot: Slot; rarity: Rarity; exp: number; auto: boolean }
+  /** 自己正在看的那件被别人先拿走了：窗口上显示“已被 某某 拿走”，然后内容自动跳到下一件（或关闭）。 */
+  | { type: 'br-event'; matchId: number; kind: 'loot-taken'; byName: string; slot: Slot; rarity: Rarity }
+  /** 自己的窗口关了。只有 'moved'（移动打断）和 'out-of-reach' 值得给个小提示；'done' / 'dead' 不用提示。 */
+  | { type: 'br-event'; matchId: number; kind: 'loot-close'; reason: 'moved' | 'done' | 'dead' | 'out-of-reach' }
+  /** 自己升了一层阶位。name = 新阶位的完整名字（如“骑士·初阶”）；major = 跨了大阶位。 */
+  | { type: 'br-event'; matchId: number; kind: 'realm-up'; level: number; name: string; major: boolean;
+      powerBefore: number; powerAfter: number; delta: HudStatDelta }
+  /**
+   * 稀有掉落：自己打死的怪掉了 RARE_DROP_ANNOUNCE_RARITY（星陨）及以上的装备。
+   * sx / sy = 掉落物的屏幕位置（可能在画面外，HUD 自己判断要不要指过去）。
+   */
+  | { type: 'br-event'; matchId: number; kind: 'rare-drop'; slot: Slot; rarity: Rarity; sx: number; sy: number }
   /** 自己击杀了怪物：HUD 做连杀计数和“一刀秒”提示。hits = 这只怪吃了自己几次伤害才死。 */
   | { type: 'br-event'; matchId: number; kind: 'monster-kill'; tier: number; hits: number; sx: number; sy: number }
-  | { type: 'br-event'; matchId: number; kind: 'damage'; amount: number; dealtBySelf: boolean; sx: number; sy: number; skill: boolean }
+  /**
+   * 一次伤害结算的飘字（自己打出的，或者自己挨的）。
+   *   dodged = true：这一下被闪避了，amount = 0，飘“闪避”；
+   *   crit：暴击（数字更大更亮）；combo：这是“连击”多打的那一下；counter：这是“反击”打的那一下；
+   *   stun：这一下把目标打晕了（数字旁加“眩晕”）；
+   *   heal > 0：攻击者这一下吸血回了这么多生命（只在 dealtBySelf 时有意义，飘绿色“+N”）。
+   */
+  | { type: 'br-event'; matchId: number; kind: 'damage'; amount: number; dealtBySelf: boolean; sx: number; sy: number; skill: boolean;
+      crit: boolean; dodged: boolean; combo: boolean; counter: boolean; stun: boolean; heal: number }
   | { type: 'br-event'; matchId: number; kind: 'circle'; phase: number; started: boolean }
   | { type: 'br-event'; matchId: number; kind: 'skill'; skill: 0 | 1 };
 
-/** 前端 → 引擎的命令。 */
+/**
+ * 前端 → 引擎的命令。
+ * 搜刮相关的命令不直接改模拟：引擎侧把它们变成 0 号玩家下一个模拟步的输入（FighterInput），保证确定性。
+ */
 export type HudCommand =
   | { type: 'br-command'; kind: 'restart' }
   /** 观战 / 调试：让 AI 接管 0 号玩家（1 开 0 关）。无界面测试和截图用。 */
   | { type: 'br-command'; kind: 'autopilot'; value: 0 | 1 }
   /** 调试：时间加速倍数（1～16），截图和验收用，正式玩法不显示这个入口。 */
-  | { type: 'br-command'; kind: 'timescale'; value: number };
+  | { type: 'br-command'; kind: 'timescale'; value: number }
+  /** 点了“按 F 拾取”提示（等同于按一下 F）。 */
+  | { type: 'br-command'; kind: 'loot-interact' }
+  /**
+   * 点了对比窗口里的“替换”或“分解”按钮（等同于按 1 / 2）。
+   * itemUid = 点的时候窗口里显示的那件装备的 uid：引擎侧发现它和模拟里当前那件不一致（窗口已经跳到下一件）就丢弃这条命令，
+   * 防止“点的是 A，处理的却是 B”。
+   */
+  | { type: 'br-command'; kind: 'loot-choice'; choice: 'replace' | 'dismantle'; itemUid: number }
+  /** 在设置里改了自动分解门槛：below = 0～7（0 = 关；n = 品质低于 n 的直接分解）。引擎侧记住它，新开一局也沿用。 */
+  | { type: 'br-command'; kind: 'auto-dismantle'; below: number }
+  /**
+   * 鼠标指针进入（1）/ 离开（0）HUD 上“能点的区域”（对比窗口、设置面板、拾取提示、再来一局按钮）。
+   * 指针在这些区域上时，引擎侧不把“按住左键”当成“朝指针走”——否则点一下“替换”按钮，人就走开把窗口关了。
+   * HUD 在 pointerenter / pointerleave 时发；能点的区域消失时（窗口关了）也要补发一条 0。
+   */
+  | { type: 'br-command'; kind: 'ui-pointer'; over: 0 | 1 };
 
 export type HudMessage = HudState | HudEvent;
 

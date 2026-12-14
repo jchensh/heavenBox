@@ -1,9 +1,10 @@
 /**
  * 底部面板里和“战力”有关的一整块：让玩家看得见自己变强了。
  *  - 战力数字：涨了不是直接跳，而是滚上去（rollup.ts），同时闪一下并冒出 +N；
- *  - 段位徽章（凡人 → 勇士 → 精英 → 传说 → 天神，power-tier.ts）+ 到下一段的进度条，升段时闪光；
+ *  - 威名徽章（新兵 → 老兵 → 勇将 → 英豪 → 传奇，power-tier.ts）+ 到下一段的进度条，升段时闪光；
  *  - 战力排名（在还活着的人里排第几，power-rank.ts）；
- *  - 攻击 / 防御 / 生命 / 移速 旁边冒绿色的 +x（换上装备时）。
+ *  - 攻击 / 防御 / 生命 / 移速 旁边冒绿色的 +x（换上更强的装备、升阶位时）。
+ * 阶位徽章和余烬条在 realm-view.ts，六个战斗属性在 attrs-view.ts。
  */
 import type { HudState } from '../shared/royale-protocol.ts';
 import { replayAnimation, setStyle, setText } from './dom-util.ts';
@@ -11,7 +12,8 @@ import { formatPower, formatSpeed } from './hud-format.ts';
 import { powerRank, powerRankText } from './power-rank.ts';
 import { POWER_TIER_NAMES, powerTierInfo, tierNextText, type PowerTierInfo } from './power-tier.ts';
 import { rollDone, rollNow, startRoll, type Roll } from './rollup.ts';
-import { statDeltaText, type LootEvent } from './upgrade-banner.ts';
+import type { Stats } from '../sim/types.ts';
+import { statDeltaText } from './upgrade-banner.ts';
 
 export const POWER_PARTS = [
   'power', 'power-delta', 'tier', 'tier-fill', 'tier-next', 'power-rank',
@@ -23,14 +25,14 @@ export type PowerPartName = (typeof POWER_PARTS)[number];
 export interface PowerView {
   /**
    * 按最新状态刷新。gained = 这一条状态里战力涨了多少（没涨给 null）。
-   * 返回升到的新段位；没升段返回 null。
+   * 返回升到的新威名；没升段返回 null。
    */
   update(state: HudState, nowMs: number, gained: number | null): PowerTierInfo | null;
-  /** 换上装备：在各属性旁边冒 +x。 */
-  showDeltas(event: LootEvent): void;
+  /** 换上装备 / 升阶位：在各属性旁边冒 +x（delta = 四项最终属性各变了多少）。 */
+  showDeltas(delta: Partial<Stats> | undefined): void;
   /** 推进数字滚动；还在滚返回 true。 */
   tick(nowMs: number): boolean;
-  /** 新的一局：忘掉上一局的战力和段位。 */
+  /** 新的一局：忘掉上一局的战力和威名。 */
   reset(): void;
 }
 
@@ -88,7 +90,7 @@ export function createPowerView(part: (name: PowerPartName) => HTMLElement): Pow
       setText(el.hp, formatPower(self.maxHp));
       setText(el.spd, formatSpeed(self.speed));
 
-      // 段位：徽章、进度条、还差多少
+      // 威名：徽章、进度条、还差多少
       const info = powerTierInfo(self.power);
       setText(el.tier, info.name);
       for (let i = 0; i < POWER_TIER_NAMES.length; i++) el.tier.classList.toggle(`tier-${i}`, i === info.index);
@@ -101,11 +103,11 @@ export function createPowerView(part: (name: PowerPartName) => HTMLElement): Pow
       setText(el.rank, self.alive ? powerRankText(powerRank(self.power, state.minimap.fighters)) : '');
       return promoted ? info : null;
     },
-    showDeltas(event) {
-      showDelta(el.atkD, statDeltaText(event.atkDelta));
-      showDelta(el.defD, statDeltaText(event.defDelta));
-      showDelta(el.hpD, statDeltaText(event.maxHpDelta));
-      showDelta(el.spdD, statDeltaText(event.speedDelta, 1));
+    showDeltas(delta) {
+      showDelta(el.atkD, statDeltaText(delta?.atk ?? 0));
+      showDelta(el.defD, statDeltaText(delta?.def ?? 0));
+      showDelta(el.hpD, statDeltaText(delta?.maxHp ?? 0));
+      showDelta(el.spdD, statDeltaText(delta?.speed ?? 0, 1));
     },
     tick,
     reset() {

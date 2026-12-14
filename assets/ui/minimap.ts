@@ -7,8 +7,9 @@
  *  - 小地图“上方”对应 heading 这个朝向（默认 0 = +Z 朝上，固定不转；传 cameraYaw 就是跟着镜头转）。
  *    这样小地图上的左右和玩家在画面里看到的左右一致。
  */
-import { RARITY_COLORS } from '../sim/config.ts';
+import { MONSTER_TIERS, RAINBOW_RARITY, RARITY_COLORS } from '../sim/config.ts';
 import type { HudState } from '../shared/royale-protocol.ts';
+import { isNotableRarity, isRareDrop } from './rarity-style.ts';
 
 export interface MinimapGeo {
   /** 画布边长（像素，正方形）。 */
@@ -65,10 +66,10 @@ export function arrowPoints(geo: MinimapGeo, x: number, z: number, yaw: number, 
 
 /** 怪物点的样式（下标 = 档位 - 1）：越强越大、越醒目。 */
 export const MONSTER_DOT_STYLE: readonly { radius: number; color: string }[] = [
-  { radius: 1.2, color: '#9fb38a' },
-  { radius: 1.8, color: '#ffb347' },
-  { radius: 2.6, color: '#ff7a2f' },
-  { radius: 5, color: '#ff4fc8' },
+  { radius: 1.2, color: '#c49a63' },
+  { radius: 1.8, color: '#9fb4c8' },
+  { radius: 2.6, color: '#8aa658' },
+  { radius: 5, color: '#ff8a2a' },
 ];
 
 export function monsterDotStyle(tier: number): { radius: number; color: string } {
@@ -76,11 +77,49 @@ export function monsterDotStyle(tier: number): { radius: number; color: string }
   return MONSTER_DOT_STYLE[i]!;
 }
 
+export interface LootDotStyle {
+  /** 小方块的半边长（像素，还要乘设备像素比）。 */
+  half: number;
+  color: string;
+  /** 不透明度：不值钱的画淡一些，免得满地图都是点。 */
+  alpha: number;
+  /** 描边颜色；null = 不描边。只有值得注意的品质（辉金及以上）才描。 */
+  ring: string | null;
+}
+
+/**
+ * 地上散件的点（8 档品质）：粗铁～紫晶只是很小、偏淡的点；辉金 / 龙血大一圈带黑边；
+ * 星陨 / 烬冠（稀有掉落）最大、带白边，一眼能看到。
+ */
+export function lootDotStyle(rarity: number): LootDotStyle {
+  const r = Math.min(RARITY_COLORS.length - 1, Math.max(0, Math.round(Number.isFinite(rarity) ? rarity : 0)));
+  const color = RARITY_COLORS[r]!;
+  if (isRareDrop(r)) return { half: r === RAINBOW_RARITY ? 3.4 : 3, color, alpha: 1, ring: '#ffffff' };
+  if (isNotableRarity(r)) return { half: 2.2, color, alpha: 1, ring: 'rgba(0, 0, 0, 0.85)' };
+  return { half: r >= 2 ? 1.3 : 1, color, alpha: r >= 2 ? 0.8 : 0.55, ring: null };
+}
+
+/** 遗物的标记：一个尖朝上的小三角（和怪物的圆点、首领的菱形、散件的方块都不一样），返回 3 个顶点。 */
+export function bagMarkerPoints(px: number, py: number, size: number): [number, number][] {
+  return [[px, py - size], [px + size * 0.95, py + size * 0.75], [px - size * 0.95, py + size * 0.75]];
+}
+
 export type MinimapData = Pick<HudState, 'mapRadius' | 'circle' | 'minimap'> & {
   self: Pick<HudState['self'], 'x' | 'z' | 'yaw' | 'alive'>;
 };
 
 const TAU = Math.PI * 2;
+
+/**
+ * 小地图的地面环带（从外到内画，后画的盖住先画的）：苍翠古林 → 荒风原野 → 残垣废堡 → 龙眠王座。
+ * 半径 = 各档怪物环带的内沿（占地图半径的比例），和场景地面的分环（terrain-mesh）是同一组数。
+ */
+export const GROUND_BANDS: readonly { outer: number; color: string }[] = [
+  { outer: 1, color: '#2c4b25' },
+  { outer: MONSTER_TIERS[0]!.ringInner, color: '#645c31' },
+  { outer: MONSTER_TIERS[1]!.ringInner, color: '#4b4a45' },
+  { outer: MONSTER_TIERS[2]!.ringInner, color: '#3f3732' },
+];
 
 /** 把一帧状态画到 canvas 上。dpr = 设备像素比（只影响线宽和点的大小）。 */
 export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data: MinimapData, dpr = 1): void {
@@ -93,28 +132,43 @@ export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data
 
   ctx.clearRect(0, 0, size, size);
 
-  // 地面
-  ctx.beginPath();
-  ctx.arc(c, c, mapR, 0, TAU);
-  ctx.fillStyle = '#2c4a34';
-  ctx.fill();
+  // 地面：四个环带（和场景地面同色系，压暗一档好让上面的点看得清）
+  for (const band of GROUND_BANDS) {
+    ctx.beginPath();
+    ctx.arc(c, c, mapR * band.outer, 0, TAU);
+    ctx.fillStyle = band.color;
+    ctx.fill();
+  }
 
-  // 毒圈区域：地图圆减去安全区（evenodd 挖洞）
+  // 凋零风暴区域：地图圆减去安全区（evenodd 挖洞）
   const safeR = Math.max(0, Math.min(geo.mapRadius, circle.radius)) * s;
   ctx.beginPath();
   ctx.arc(c, c, mapR, 0, TAU);
   if (safeR > 0.5) ctx.arc(ccx, ccy, safeR, 0, TAU);
-  ctx.fillStyle = 'rgba(190, 40, 160, 0.5)';
+  ctx.fillStyle = 'rgba(110, 60, 200, 0.5)';
   ctx.fill('evenodd');
 
-  // 掉落物：品质色小方块
-  const loot = data.minimap.loot;
-  for (let i = 0; i + 2 < loot.length; i += 3) {
-    const [px, py] = worldToMinimap(geo, loot[i]!, loot[i + 1]!);
-    const h = 1.4 * dpr;
-    ctx.fillStyle = RARITY_COLORS[loot[i + 2]!] ?? RARITY_COLORS[0];
-    ctx.fillRect(px - h, py - h, h * 2, h * 2);
-  }
+  // 掉落物：品质色小方块。先画不值钱的小点，值得注意的（辉金及以上）放到怪物点之后再画，不会被盖住。
+  const loot = data.minimap.loot ?? [];
+  const drawLoot = (notable: boolean) => {
+    for (let i = 0; i + 2 < loot.length; i += 3) {
+      const rarity = loot[i + 2]!;
+      if (isNotableRarity(rarity) !== notable) continue;
+      const [px, py] = worldToMinimap(geo, loot[i]!, loot[i + 1]!);
+      const style = lootDotStyle(rarity);
+      const h = style.half * dpr;
+      ctx.globalAlpha = style.alpha;
+      ctx.fillStyle = style.color;
+      ctx.fillRect(px - h, py - h, h * 2, h * 2);
+      if (style.ring !== null) {
+        ctx.lineWidth = 1 * dpr;
+        ctx.strokeStyle = style.ring;
+        ctx.strokeRect(px - h, py - h, h * 2, h * 2);
+      }
+    }
+    ctx.globalAlpha = 1;
+  };
+  drawLoot(false);
 
   // 怪物：按档位大小 / 颜色；4 档是首领，另画一个菱形标记
   const monsters = data.minimap.monsters;
@@ -140,6 +194,25 @@ export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data
       ctx.arc(px, py, r, 0, TAU);
       ctx.fill();
     }
+  }
+
+  drawLoot(true);
+
+  // 遗物（玩家死后掉的包）：小三角，颜色 = 包里最高的品质，白边
+  const bags = data.minimap.bags ?? [];
+  for (let i = 0; i + 2 < bags.length; i += 3) {
+    const [px, py] = worldToMinimap(geo, bags[i]!, bags[i + 1]!);
+    const pts = bagMarkerPoints(px, py, 4.2 * dpr);
+    ctx.beginPath();
+    ctx.moveTo(pts[0]![0], pts[0]![1]);
+    ctx.lineTo(pts[1]![0], pts[1]![1]);
+    ctx.lineTo(pts[2]![0], pts[2]![1]);
+    ctx.closePath();
+    ctx.fillStyle = RARITY_COLORS[bags[i + 2]!] ?? RARITY_COLORS[0];
+    ctx.fill();
+    ctx.lineWidth = 1.2 * dpr;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
   }
 
   // 下一圈（虚线）

@@ -92,12 +92,12 @@ describe('标签视图（假 DOM）', () => {
   };
   it('显示名字、战力和血条；用 transform 定位', () => {
     const { layer, view } = setup();
-    view.update([makeLabel({ id: 2, name: '白虎', power: 1234, hpFraction: 0.5, sx: 0.2, sy: 0.4, dist: 10 })], 300);
+    view.update([makeLabel({ id: 2, name: '赛琳', power: 1234, hpFraction: 0.5, sx: 0.2, sy: 0.4, dist: 10 })], 300);
     expect(layer.children).toHaveLength(1);
     const node = layer.children[0]!;
     expect(node.className).toBe('label fighter stronger danger snap');
     expect(node.find('label-tag')!.textContent).toBe('☠ 危险');
-    expect(node.find('label-name')!.textContent).toBe('白虎');
+    expect(node.find('label-name')!.textContent).toBe('赛琳');
     expect(node.find('label-power')!.textContent).toBe('1234');
     expect(node.find('label-fill')!.style.getPropertyValue('transform')).toBe('scaleX(0.5)');
     expect(node.style.getPropertyValue('transform')).toBe('translate(200px, 200px) scale(1)');
@@ -106,7 +106,7 @@ describe('标签视图（假 DOM）', () => {
   it('怪物：名字为空时按档位补名字', () => {
     const { layer, view } = setup();
     view.update([makeLabel({ kind: 'monster', id: 9, name: '', power: 2 })], 300);
-    expect(layer.children[0]!.find('label-name')!.textContent).toBe('荒原狼');
+    expect(layer.children[0]!.find('label-name')!.textContent).toBe('荒牙狼');
     expect(layer.children[0]!.className).toBe('label monster tier-2 mini snap');
   });
   it('第二帧去掉 snap；内容没变就不重写文字', () => {
@@ -126,7 +126,7 @@ describe('标签视图（假 DOM）', () => {
     expect(layer.children).toHaveLength(3);
     view.update([makeLabel({ id: 1 })], 300);
     expect(layer.children.filter((c) => c.className === 'label off')).toHaveLength(2);
-    view.update([makeLabel({ id: 1 }), makeLabel({ kind: 'monster', id: 7, name: '史莱姆', power: 1 }), makeLabel({ id: 8 })], 300);
+    view.update([makeLabel({ id: 1 }), makeLabel({ kind: 'monster', id: 7, name: '棘妖', power: 1 }), makeLabel({ id: 8 })], 300);
     expect(layer.children).toHaveLength(3);
     expect(view.createdCount).toBe(3);
     expect(view.activeCount).toBe(3);

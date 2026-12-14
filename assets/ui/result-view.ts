@@ -1,15 +1,16 @@
 /**
  * 结算界面：state.result 不为 null 时显示（自己被淘汰，或比赛结束）。
- * 第 1 名显示“大吉大利，天宫称王！”，否则“第 N 名”；下面是被谁击败、击败数、战力、存活时间和“再来一局”。
+ * 第 1 名显示“烬冠加冕，王座归你！”，否则“第 N 名”；下面是被谁击败、击败数、战力、阶位、存活时间和“再来一局”。
  * 镜头是固定俯视角，鼠标一直是自由的，按钮可以直接点；也可以按 R 键。
  * R 键由引擎侧（assets/game）自己读并重开，HUD 不监听，避免一次按键重开两次。
  */
 import type { HudState } from '../shared/royale-protocol.ts';
-import { requirePart, setText } from './dom-util.ts';
+import { requirePart, setStyle, setText } from './dom-util.ts';
 import { formatClock, formatPower, resultSubtitle, resultTitle } from './hud-format.ts';
+import { realmInfo } from './realm-format.ts';
 
 export const RESULT_PARTS = [
-  'result', 'result-title', 'result-sub', 'result-kills', 'result-monsters', 'result-power', 'result-time', 'result-restart',
+  'result', 'result-title', 'result-sub', 'result-kills', 'result-monsters', 'result-power', 'result-realm', 'result-time', 'result-restart',
 ] as const;
 
 export interface ResultTexts {
@@ -18,6 +19,9 @@ export interface ResultTexts {
   kills: string;
   monsterKills: string;
   power: string;
+  /** 结束时的阶位（“骑士·中阶”）和它的大阶代表色。 */
+  realm: string;
+  realmColor: string;
   time: string;
   won: boolean;
 }
@@ -27,12 +31,15 @@ export function resultTexts(state: Pick<HudState, 'phase' | 'result'> & { self: 
   const r = state.result;
   if (!r) return null;
   const won = r.won || r.rank === 1;
+  const realm = realmInfo(r.realmLevel ?? 0);
   return {
     title: resultTitle(r.rank, r.won),
     subtitle: resultSubtitle({ won, killedBy: state.self.killedBy, winnerName: r.winnerName, finished: state.phase === 'finished' }),
     kills: String(r.kills),
     monsterKills: String(r.monsterKills),
     power: formatPower(r.power),
+    realm: realm.name,
+    realmColor: realm.color,
     time: formatClock(r.survivedSec),
     won,
   };
@@ -53,6 +60,7 @@ export function createResultView(root: ParentNode, onRestart: () => void): Resul
   const kills = requirePart(root, 'result-kills');
   const monsters = requirePart(root, 'result-monsters');
   const power = requirePart(root, 'result-power');
+  const realm = requirePart(root, 'result-realm');
   const time = requirePart(root, 'result-time');
   const button = requirePart<HTMLButtonElement>(root, 'result-restart');
   let visible = false;
@@ -82,6 +90,8 @@ export function createResultView(root: ParentNode, onRestart: () => void): Resul
       setText(kills, texts.kills);
       setText(monsters, texts.monsterKills);
       setText(power, texts.power);
+      setText(realm, texts.realm);
+      setStyle(realm, '--fx-q', texts.realmColor);
       setText(time, texts.time);
       panel.classList.toggle('won', texts.won);
       setVisible(true);

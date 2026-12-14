@@ -1,6 +1,7 @@
 /**
  * 测试辅助：一个“真的在玩”的脚本真人（0 号），用来检查真人的实际体验。
- * 打法很朴素：走向最近的、自己这身装备该打的怪 → 站着自动普攻 → 看到更好的装备就去捡 → 圈快缩过来就往里走。
+ * 打法很朴素：走向最近的、自己这身装备该打的怪 → 站着自动普攻 → 怪清完了就走到掉落物 / 遗物旁边停下按 F，
+ *   等过防误触时间后选“替换”（换上战力更高）或“分解”（换余烬）→ 圈快缩过来就往里走。
  * 不躲人、不逃跑、不用冲刺（比真人笨），所以它能活下来说明规则本身对真人是友好的。
  */
 import {
@@ -11,13 +12,15 @@ import {
   TICKS_PER_SECOND,
 } from '../config.ts';
 import { isUpgrade } from '../gear.ts';
+import { currentLootItem } from '../looting.ts';
+import { gearRarities, rarityLetters } from './helpers.ts';
 import { createMatch, stepMatch } from '../match.ts';
 import type { FighterInput, MatchState } from '../types.ts';
 
 export interface ActiveHumanOptions {
   /** 跑多少秒（真人死了或比赛结束会提前停）。 */
   seconds: number;
-  /** 旋风斩好了、身边有 2 只以上的怪就放。默认不放（只用普攻）。 */
+  /** 钢刃回旋好了、身边有 2 只以上的怪就放。默认不放（只用普攻）。 */
   whirlwind?: boolean;
   /** 只打这一档及以下的怪。默认按战力决定（和 AI 用同一张门槛表 BOT_TIER_MIN_POWER）。 */
   maxTier?: number;
@@ -39,7 +42,7 @@ export interface ActiveHumanResult {
   /** 被别的玩家打掉的血、被怪打掉的血（合计）。 */
   damageFromFighters: number;
   damageFromMonsters: number;
-  /** 各档怪杀了几只：[史莱姆, 狼, 石像魔, 首领]。 */
+  /** 各档怪杀了几只：[棘妖, 狼, 灰疤兽人, 首领]。 */
   killsByTier: number[];
   /** 每一分钟里杀了几只怪（下标 = 第几分钟，从 0 开始）。 */
   killsPerMinute: number[];
@@ -49,10 +52,21 @@ export interface ActiveHumanResult {
   /** 最长连续多少秒没杀到怪（从开局算起，到结束或死亡为止）。 */
   longestDrySeconds: number;
   finalPower: number;
+  /** 身上四件的品质（-1 = 没穿）。 */
   finalGear: number[];
+  finalRealm: number;
+  finalExp: number;
+  /** 按 F 开了几次窗口、替换了几件、分解了几件（含自动分解）。 */
+  lootOpens: number;
+  lootReplaces: number;
+  lootDismantles: number;
+  /** 升到第 N 层阶位是第几秒（下标 0 不用；没升到为 -1）。 */
+  realmSeconds: number[];
 }
 
 const STOP_FRACTION = 0.6;
+/** 走到离掉落物这么近就停下按 F。 */
+const LOOT_STOP = 1.2;
 /** 只找这么远以内的怪。 */
 const SEARCH_RADIUS = 70;
 
@@ -62,8 +76,16 @@ function scriptInput(state: MatchState, options: ActiveHumanOptions, out: Fighte
   out.moveZ = 0;
   out.dash = false;
   out.whirlwind = false;
+  out.interact = false;
+  out.lootChoice = 'none';
   const f = state.fighters[0]!;
   if (!f.alive) return;
+  // 窗口开着：站着不动，过了防误触时间就选（换上战力更高 → 替换，否则分解）。
+  if (f.looting !== null) {
+    const item = currentLootItem(state, f);
+    if (item !== null && state.tick >= f.looting.decideTick) out.lootChoice = isUpgrade(f, item) ? 'replace' : 'dismantle';
+    return;
+  }
   const c = state.circle;
   const planR = c.shrinking || c.ticksToNextChange < 40 * TICKS_PER_SECOND ? c.toRadius : c.radius;
   const distC = Math.hypot(f.x, f.z);
@@ -93,17 +115,28 @@ function scriptInput(state: MatchState, options: ActiveHumanOptions, out: Fighte
   let tz = 0;
   let stop = 0;
   let found = false;
-  // 20 米内有更好的装备就先去捡。
+  // 身边没有追着我的怪时：20 米内有更好的装备、或者 8 米内有任何掉落（分解换余烬），就走过去按 F。
+  let chasedNear = false;
+  for (const m of state.monsters) {
+    if (m.alive && m.targetFighterId === 0 && Math.hypot(m.x - f.x, m.z - f.z) < 9 + m.radius) chasedNear = true;
+  }
   let bestD = 20;
-  for (const l of state.loot) {
-    if (!l.alive || !isUpgrade(f.gear, l.item)) continue;
-    const d = Math.hypot(l.x - f.x, l.z - f.z);
-    if (d < bestD && Math.hypot(l.x, l.z) < planR - 6) {
+  if (!chasedNear) {
+    const consider = (x: number, z: number, upgrade: boolean): void => {
+      const d = Math.hypot(x - f.x, z - f.z);
+      if (d >= bestD || (!upgrade && d > 8) || Math.hypot(x, z) >= planR - 6) return;
       bestD = d;
-      tx = l.x;
-      tz = l.z;
-      stop = 0.2;
+      tx = x;
+      tz = z;
+      stop = LOOT_STOP;
       found = true;
+    };
+    for (const l of state.loot) if (l.alive) consider(l.x, l.z, isUpgrade(f, l.item));
+    for (const b of state.bags) if (b.alive) consider(b.x, b.z, b.items.some((it) => isUpgrade(f, it)));
+    if (found && bestD <= LOOT_STOP) {
+      // 到了：站定按 F。
+      out.interact = true;
+      return;
     }
   }
   if (!found) {
@@ -150,7 +183,7 @@ function scriptInput(state: MatchState, options: ActiveHumanOptions, out: Fighte
 export function runActiveHuman(seed: number, options: ActiveHumanOptions): ActiveHumanResult {
   const state = createMatch({ seed, humanCount: 1 });
   const f = state.fighters[0]!;
-  const input: FighterInput = { moveX: 0, moveZ: 0, dash: false, whirlwind: false };
+  const input: FighterInput = { moveX: 0, moveZ: 0, dash: false, whirlwind: false, interact: false, lootChoice: 'none' };
   const inputs = [input];
   const minutes = Math.ceil(options.seconds / 60);
   const result: ActiveHumanResult = {
@@ -171,8 +204,15 @@ export function runActiveHuman(seed: number, options: ActiveHumanOptions): Activ
     longestDrySeconds: 0,
     finalPower: 0,
     finalGear: [],
+    finalRealm: 0,
+    finalExp: 0,
+    lootOpens: 0,
+    lootReplaces: 0,
+    lootDismantles: 0,
+    realmSeconds: Array.from({ length: 9 }, () => -1),
   };
   let lastKillTick = 0;
+  let lastGear = gearRarities(f.gear);
   const endTick = options.seconds * TICKS_PER_SECOND;
   while (state.phase === 'running' && state.tick < endTick && f.alive) {
     scriptInput(state, options, input);
@@ -197,12 +237,22 @@ export function runActiveHuman(seed: number, options: ActiveHumanOptions): Activ
         const dry = (state.tick - lastKillTick) / TICKS_PER_SECOND;
         if (dry > result.longestDrySeconds) result.longestDrySeconds = dry;
         lastKillTick = state.tick;
+      } else if (e.type === 'loot-open' && e.fighterId === 0 && e.first) {
+        result.lootOpens++;
+      } else if (e.type === 'loot-replace' && e.fighterId === 0) {
+        result.lootReplaces++;
+      } else if (e.type === 'loot-dismantle' && e.fighterId === 0) {
+        result.lootDismantles++;
+      } else if (e.type === 'realm-up' && e.fighterId === 0) {
+        result.realmSeconds[e.level] = sec;
       } else if (e.type === 'fighter-death' && e.fighterId === 0) {
+        // 遗物已经掉了，身上是空的：记死前那一刻的装备要在这之前（见下面的 lastGear）。
         result.dead = true;
         result.killerKind = e.killerKind;
         result.killedBy = e.killerName;
       }
     }
+    if (f.alive) lastGear = gearRarities(f.gear);
     const frac = f.alive ? f.hp / f.stats.maxHp : 0;
     if (frac < result.minHpFraction) result.minHpFraction = frac;
     if (f.power < BOT_TIER_MIN_POWER[1]! && state.circle.phase === 0 && frac < result.minHpFractionRing1) {
@@ -213,17 +263,19 @@ export function runActiveHuman(seed: number, options: ActiveHumanOptions): Activ
   if (dry > result.longestDrySeconds) result.longestDrySeconds = dry;
   result.survivedSeconds = state.tick / TICKS_PER_SECOND;
   result.finalPower = f.power;
-  result.finalGear = [...f.gear];
+  result.finalGear = lastGear;
+  result.finalRealm = f.realmLevel;
+  result.finalExp = f.exp;
   return result;
 }
 
 /** 一行摘要。 */
 export function formatActiveHuman(r: ActiveHumanResult): string {
-  const gear = r.finalGear.map((g) => (g < 0 ? '-' : '白绿蓝紫'[g])).join('');
+  const gear = rarityLetters(r.finalGear);
   const fate = r.dead ? `第 ${r.survivedSeconds.toFixed(0)} 秒死于 ${r.killedBy}` : `活到 ${r.survivedSeconds.toFixed(0)} 秒`;
   return (
     `seed ${String(r.seed).padStart(4)} | ${fate.padEnd(16)} | 被人打 ${String(Math.round(r.damageFromFighters)).padStart(4)}（首次 ${r.firstHitByFighterSecond.toFixed(0)}s）` +
     ` 被怪打 ${String(Math.round(r.damageFromMonsters)).padStart(5)} | 最低血 ${Math.round(r.minHpFraction * 100)}%（外圈阶段 ${Math.round(r.minHpFractionRing1 * 100)}%）` +
-    ` | 杀怪 ${r.killsByTier.join('/')} 每分钟 [${r.killsPerMinute.join(',')}] 最长空窗 ${r.longestDrySeconds.toFixed(0)}s | 战力 ${r.finalPower} ${gear}`
+    ` | 杀怪 ${r.killsByTier.join('/')} 每分钟 [${r.killsPerMinute.join(',')}] 最长空窗 ${r.longestDrySeconds.toFixed(0)}s | 战力 ${r.finalPower} ${gear} 阶位 ${r.finalRealm}（余烬 ${r.finalExp}）| F ${r.lootOpens} 换 ${r.lootReplaces} 拆 ${r.lootDismantles}`
   );
 }

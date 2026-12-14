@@ -1,10 +1,16 @@
 /**
  * HUD 总控：把端口收到的消息变成界面。
  *   端口消息 → hud-store（丢过期局、攒播报）→ 各个小视图（小地图 / 头顶标签 / 飘字 / 播报 / 结算，
- *   以及“变强了”的那一套：战力面板 power-view、升级横幅 upgrade-banner-view、连杀 streak-view、一击必杀 kill-pop-view）。
+ *   “变强了”的那一套：战力面板 power-view、升级横幅 upgrade-banner-view、连杀 streak-view、一击必杀 kill-pop-view，
+ *   以及第 3 轮的：对比窗口 loot-panel-view、拾取提示 loot-prompt-view、掉落物标签 loot-labels-view、
+ *   阶位和余烬 realm-view、六个战斗属性 attrs-view、装备格 gear-slots-view、设置 settings-view）。
  * 约定：
  *  - 只用 addEventListener + start() 听端口，不覆盖 port.onmessage，也不关闭端口（端口是借来的）。
- *  - 整个 HUD 不接收鼠标，只有结算界面的“再来一局”按钮能点。
+ *  - 整个 HUD 不接收鼠标，能点的只有：“再来一局”、对比窗口的“替换 / 分解”、拾取提示条、设置齿轮和设置面板。
+ *    指针进出这些地方时发 'ui-pointer' 命令（ui-pointer.ts），引擎那边就不会把这次按键当成“朝指针走”。
+ *  - 搜刮的键盘（F / 1 / 2）和 R 一样只归引擎侧读；HUD 只提供能用鼠标点的按钮，点了发 HudCommand，由引擎变成下一步的输入。
+ *  - “变强了”的表现由两种事件触发：'loot-replace'（战力涨了才算）和 'realm-up'。对比窗口、提示条、阶位、装备格都只看 HudState。
+ *  - 自动分解门槛：玩家在设置里选的值存在 localStorage，每一局收到第一条状态后重发一次（引擎重建、刷新页面后也不丢）。
  *  - R 键重开只归引擎侧管（assets/game 从引擎输入里读 R，并用 canRestart() 把关）。HUD 不监听 R：
  *    两边都处理的话，一次按键可能先后触发两次重开（引擎先重开一次，HUD 的命令晚一步到又重开一次）。
  *    引擎在焦点留在界面里时收不到键盘，所以按钮点完必须失焦（见 restart / result-view.ts）。
@@ -13,35 +19,46 @@
  *  - 网址参数 ?auto=1 / ?speed=N：每一局收到第一条状态后各发一次调试命令（无界面验收用）。
  */
 import { SKILLS } from '../sim/config.ts';
+import { createAttrsView, ATTR_PARTS } from './attrs-view.ts';
+import { clampAutoDismantle, loadAutoDismantle, saveAutoDismantle, type StorageLike } from './auto-dismantle-setting.ts';
 import { isHudMessage, type HudCommand, type HudEvent, type HudState } from '../shared/royale-protocol.ts';
 import { createDamageView } from './damage-view.ts';
 import { replayAnimation, requirePart, setStyle, setText } from './dom-util.ts';
+import { createGearSlotsView, SLOT_PARTS } from './gear-slots-view.ts';
 import {
   circleBannerText, circleDamageText, circleLine, cooldownFraction, cooldownText, formatAlive, formatClock, formatHp,
-  hpFraction, hpLevel, outsideWarningText, rarityColor, rarityName, truncateName,
+  hpFraction, hpLevel, outsideWarningText, rareDropText, truncateName,
 } from './hud-format.ts';
 import { applyMessage, createHudStore, expireEntries } from './hud-store.ts';
 import { createKillPopView } from './kill-pop-view.ts';
 import { isStreakMilestone } from './kill-streak.ts';
 import { createKillfeedView } from './killfeed.ts';
 import { createLabelsView } from './labels-view.ts';
+import { createLootLabelsView } from './loot-labels-view.ts';
+import { createLootPanelView, LOOT_PARTS } from './loot-panel-view.ts';
+import { createLootPromptView, PROMPT_PARTS } from './loot-prompt-view.ts';
 import { createMinimapView } from './minimap.ts';
 import { tierUpText } from './power-tier.ts';
 import { createPowerView, POWER_PARTS } from './power-view.ts';
+import { createRealmView, REALM_PARTS } from './realm-view.ts';
 import { createResultView, RESULT_PARTS } from './result-view.ts';
+import { createSettingsView, SETTINGS_PARTS } from './settings-view.ts';
 import type { Sfx } from './sfx.ts';
 import { createStreakView, STREAK_PARTS } from './streak-view.ts';
+import { createUiPointerTracker, trackHover } from './ui-pointer.ts';
 import { createUpgradeBannerView, UPGRADE_PARTS } from './upgrade-banner-view.ts';
 import { parseUrlOptions } from './url-options.ts';
+import { parseShowcaseStage, type ShowcaseMessage } from '../shared/showcase-message.ts';
 
 /** HUD 需要的全部 data-ui-part（hud.ui.html 里每个都要有且只出现一次；有测试检查）。 */
 export const HUD_PARTS = [
-  'vignette', 'labels', 'floaters',
+  'vignette', 'loot-labels', 'labels', 'floaters',
   'alive', 'timer', 'circle-dmg', 'circle-line', 'warn', 'banner',
   'minimap', 'feed', 'toasts', 'hint',
-  ...UPGRADE_PARTS, ...STREAK_PARTS, ...POWER_PARTS,
+  ...UPGRADE_PARTS, ...STREAK_PARTS, ...POWER_PARTS, ...REALM_PARTS, ...ATTR_PARTS,
+  ...SETTINGS_PARTS, ...LOOT_PARTS, ...PROMPT_PARTS,
   'self-name', 'hp-lag', 'hp-fill', 'hp-text',
-  'slot-0', 'slot-0-q', 'slot-1', 'slot-1-q', 'slot-2', 'slot-2-q', 'slot-3', 'slot-3-q',
+  ...SLOT_PARTS,
   'skill-0', 'skill-0-sweep', 'skill-0-cd', 'skill-1', 'skill-1-sweep', 'skill-1-cd',
   ...RESULT_PARTS,
 ] as const;
@@ -66,6 +83,8 @@ export interface HudEnv {
   sfx?: Sfx;
   /** 浏览器的 requestAnimationFrame（逐帧动画用）；不给就只靠状态消息推进。 */
   requestFrame?: (callback: () => void) => unknown;
+  /** 浏览器的 localStorage（记住自动分解门槛）；不给或读写失败就只在这次打开页面期间有效。 */
+  storage?: StorageLike | null;
 }
 
 export interface HudHandle {
@@ -75,6 +94,8 @@ export interface HudHandle {
 export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}): HudHandle {
   const now = env.now ?? (() => Date.now());
   const options = parseUrlOptions(env.search ?? '');
+  /** 看画面用的调试参数 ?showcase=N（0 = 关）。 */
+  const showcaseStage = parseShowcaseStage(env.search ?? '');
   const sfx = env.sfx;
   const part = (name: (typeof HUD_PARTS)[number]) => requirePart(root, name);
   const send = (command: HudCommand) => port.postMessage(command);
@@ -84,13 +105,13 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     circleLine: part('circle-line'), warn: part('warn'), banner: part('banner'), hint: part('hint'),
     power: part('power'), selfName: part('self-name'),
     hpLag: part('hp-lag'), hpFill: part('hp-fill'), hpText: part('hp-text'),
-    slots: [0, 1, 2, 3].map((i) => ({ box: part(`slot-${i}` as never), q: part(`slot-${i}-q` as never) })),
     skills: [0, 1].map((i) => ({
       box: part(`skill-${i}` as never), sweep: part(`skill-${i}-sweep` as never), cd: part(`skill-${i}-cd` as never),
     })),
   };
   const hpBox = el.hpFill.parentElement;
   const statusBox = el.power.parentElement?.parentElement ?? null;
+  const streakBox = part('streak');
 
   const store = createHudStore();
   const minimap = createMinimapView(part('minimap'), env.devicePixelRatio ?? 1);
@@ -101,6 +122,23 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
   const upgrade = createUpgradeBannerView(part);
   const streak = createStreakView(part);
   const killPops = createKillPopView(part('floaters'));
+  const pointer = createUiPointerTracker((over) => send({ type: 'br-command', kind: 'ui-pointer', over }));
+  const lootPanel = createLootPanelView(part, send, pointer);
+  const lootPrompt = createLootPromptView(part, send, pointer);
+  const lootLabels = createLootLabelsView(part('loot-labels'));
+  const realm = createRealmView(part);
+  const attrs = createAttrsView(part);
+  const gear = createGearSlotsView(part);
+  // 自动分解门槛：玩家选过的值（null = 从没选过，用引擎的默认值，不主动发）。
+  let autoPref = loadAutoDismantle(env.storage);
+  const sendAutoDismantle = () => {
+    if (autoPref !== null) send({ type: 'br-command', kind: 'auto-dismantle', below: autoPref });
+  };
+  const settings = createSettingsView(part, (below) => {
+    autoPref = clampAutoDismantle(below);
+    saveAutoDismantle(env.storage, autoPref);
+    sendAutoDismantle();
+  }, pointer);
 
   // 逐帧动画：只要还有东西在动就继续要下一帧，都停了就不再跑。
   let disposed = false;
@@ -110,7 +148,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     const rolling = power.tick(t);
     const streaking = streak.tick(t);
     const bannerUp = upgrade.tick(t);
-    return rolling || streaking || bannerUp;
+    const noticeUp = lootPanel.tick(t);
+    return rolling || streaking || bannerUp || noticeUp;
   };
   const scheduleFrame = () => {
     if (!env.requestFrame || framePending || disposed) return;
@@ -131,11 +170,11 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     ((root as ShadowRoot).activeElement as HTMLElement | null)?.blur?.();
   };
   const result = createResultView(root, restart);
+  const untrackRestart = trackHover(pointer, 'restart', part('result-restart'));
 
   // 每局重置的记忆
   let debugSentFor = -1;
   let seenPulse = 0;
-  let prevGear: number[] | null = null;
   let prevCooling = [false, false];
   let wonPlayedFor = -1;
 
@@ -172,7 +211,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     hpBox?.classList.toggle('low', level === 'low' && self.alive);
     statusBox?.classList.toggle('dead', !self.alive);
 
-    // 战力：涨了就滚上去、闪一下并冒出 +N；段位、进度条、排名一起刷新；升段时出横幅
+    // 战力：涨了就滚上去、闪一下并冒出 +N；威名、进度条、排名一起刷新；升段时出横幅
     let gained: number | null = null;
     if (store.powerPulse !== seenPulse) {
       seenPulse = store.powerPulse;
@@ -185,18 +224,22 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     }
     setText(el.selfName, truncateName(self.name, 10));
 
-    // 装备格：按品质上色，换上更好的时闪一下
-    for (let i = 0; i < el.slots.length; i++) {
-      const rarity = self.gear[i] ?? -1;
-      const before = prevGear ? prevGear[i]! : null;
-      if (before === rarity) continue;
-      const slot = el.slots[i]!;
-      setText(slot.q, rarityName(rarity));
-      setStyle(slot.box, '--fx-q', rarityColor(rarity));
-      slot.box.classList.toggle('has', rarity >= 0);
-      if (before !== null && rarity > before) replayAnimation(slot.box, 'sa', 'sb');
-    }
-    prevGear = [...self.gear];
+    // 装备格（完整装备数据）、六个战斗属性、阶位和余烬条
+    gear.update(self.gear);
+    attrs.update(self.attrs);
+    realm.update(self);
+    settings.update(self.autoDismantleBelow ?? 0);
+
+    // 对比窗口和拾取提示：只看状态（不为 null 就显示）。淘汰 / 结算后都不显示
+    // （结算界面不拦鼠标，窗口留在它下面的话两个按钮还能点）。
+    const looting = self.alive && state.result === null ? (self.looting ?? null) : null;
+    // 设置面板和对比窗口在同一个角上：窗口一开就把设置面板收起，免得盖住窗口。
+    if (looting !== null) settings.close();
+    lootPanel.update(looting);
+    lootPrompt.update(self.alive && looting === null && state.result === null ? (self.lootPrompt ?? null) : null);
+    lootLabels.update(state.result === null ? state.lootLabels : []);
+    // 连杀计数也在左边：开着窗口时让开。
+    streakBox.classList.toggle('under', looting !== null);
 
     // 技能冷却：黑色遮罩从上往下退 + 剩余秒数
     for (let i = 0; i < el.skills.length; i++) {
@@ -211,7 +254,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
       prevCooling[i] = cooling;
     }
 
-    el.hint.classList.toggle('on', state.timeSec < HINT_SECONDS && self.alive && state.result === null);
+    // 开局操作说明和对比窗口都在左边：开着窗口时把说明让开。
+    el.hint.classList.toggle('on', state.timeSec < HINT_SECONDS && self.alive && state.result === null && looting === null);
 
     minimap?.draw(state);
     labels.update(state.labels, self.power);
@@ -221,6 +265,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
       wonPlayedFor = state.matchId;
       sfx?.play('win');
     }
+    // “再来一局”按钮跟着结算界面一起消失时，浏览器不一定给 pointerleave。
+    if (!result.visible) pointer.leave('restart');
 
     expireEntries(store, now());
     killfeed.render(store, now());
@@ -231,7 +277,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     switch (event.kind) {
       case 'damage':
         damage.show(event, store.hud?.self.maxHp);
-        sfx?.play(event.dealtBySelf ? 'hit' : 'hurt');
+        // 被闪掉的那一下没有打中：只飘“闪避”，不响命中 / 受伤的声音。
+        if (!event.dodged) sfx?.play(event.dealtBySelf ? 'hit' : 'hurt');
         break;
       case 'kill':
         killfeed.render(store, now());
@@ -240,15 +287,40 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
           sfx?.play('kill');
         }
         break;
-      case 'loot':
+      case 'loot-replace':
         killfeed.render(store, now());
-        if (event.equipped) {
-          // 换上了更好的装备：正中弹横幅、属性旁边冒 +x、响一声
-          upgrade.push(event, now());
-          power.showDeltas(event);
+        if (event.expGained > 0) realm.gain(event.expGained, now());
+        if (event.powerAfter > event.powerBefore) {
+          // 换上了更强的装备：正中弹横幅、属性旁边冒 +x、那一格闪一下、响一声
+          // 属性旁边的 +x 用横幅合并后的总数：同一步里替换 + 升阶位时，四个数才对得上横幅。
+          power.showDeltas(upgrade.push(event, now()).delta);
+          gear.flash(event.slot);
           sfx?.play('upgrade');
-          scheduleFrame();
         }
+        scheduleFrame();
+        break;
+      case 'loot-dismantle':
+        killfeed.render(store, now());
+        realm.gain(event.exp, now());
+        break;
+      case 'loot-taken':
+        lootPanel.taken(event.byName, now());
+        scheduleFrame();
+        break;
+      case 'loot-close':
+        killfeed.render(store, now());
+        break;
+      case 'realm-up':
+        // 升阶位：一定变强。小阶段 = 横幅 + 徽章闪；跨大阶 = 隆重的“晋封”横幅 + 号角。
+        power.showDeltas(upgrade.push(event, now()).delta);
+        realm.levelUp(event.major);
+        sfx?.play(event.major ? 'tierup' : 'upgrade');
+        scheduleFrame();
+        break;
+      case 'rare-drop':
+        killfeed.render(store, now());
+        showBanner(rareDropText(event.slot, event.rarity), true);
+        sfx?.play('streak');
         break;
       case 'monster-kill': {
         const s = streak.kill(now());
@@ -277,6 +349,12 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     if (r.newMatch) {
       // 新的一局：清掉上一局留在画面上的东西
       labels.clear();
+      lootLabels.clear();
+      lootPanel.clear();
+      lootPrompt.clear();
+      settings.close();
+      realm.reset();
+      gear.reset();
       damage.clear();
       killPops.clear();
       upgrade.clear();
@@ -285,8 +363,10 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
       result.hide();
       debugSentFor = -1;
       wonPlayedFor = -1;
-      prevGear = null;
       prevCooling = [false, false];
+      pointer.leave('restart');
+      // 引擎在新开一局时把“指针在界面上”复位成 0：指针其实还压着（比如设置按钮）就补发一条。
+      pointer.resync();
       seenPulse = store.powerPulse;
       killfeed.render(store, now());
     }
@@ -296,6 +376,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
         debugSentFor = store.matchId;
         if (options.auto) send({ type: 'br-command', kind: 'autopilot', value: 1 });
         if (options.speed !== null) send({ type: 'br-command', kind: 'timescale', value: options.speed });
+        sendAutoDismantle();
+        if (showcaseStage > 0) port.postMessage({ type: 'br-debug', kind: 'showcase', stage: showcaseStage } satisfies ShowcaseMessage);
       }
       renderState(r.state);
     } else {
@@ -315,6 +397,10 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
       port.removeEventListener('message', onMessage);
       env.keyTarget?.removeEventListener('resize', onResize);
       result.dispose();
+      untrackRestart();
+      lootPanel.dispose();
+      lootPrompt.dispose();
+      settings.dispose();
     },
   };
 }

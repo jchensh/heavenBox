@@ -10,9 +10,10 @@ import {
   MONSTER_TIERS,
   TICKS_PER_SECOND,
 } from './config.ts';
-import { dropFighterGear, dropMonsterLoot } from './loot.ts';
+import { dropFighterBag, dropMonsterLoot } from './loot.ts';
+import { closeLooting } from './looting.ts';
 import { nextFloat } from './rng.ts';
-import type { Fighter, MatchState, Monster } from './types.ts';
+import type { Fighter, MatchState, Monster, SimEvent } from './types.ts';
 
 const HOSTILE_TICKS = Math.round(FIGHTER_HOSTILE_SECONDS * TICKS_PER_SECOND);
 
@@ -21,19 +22,33 @@ export function wasHitBy(f: Fighter, o: Fighter, tick: number): boolean {
   return f.lastAttackerId === o.id && tick - f.lastAttackerTick <= HOSTILE_TICKS;
 }
 
-/** 毒圈杀人时显示的名字。 */
-export const CIRCLE_KILLER_NAME = '毒圈';
+/** 凋零风暴杀人时显示的名字。 */
+export const CIRCLE_KILLER_NAME = '凋零风暴';
 
 /** 不带随机浮动的期望伤害：攻击 × 100 / (100 + 防御)。 */
 export function expectedDamage(atk: number, def: number): number {
   return (atk * DEF_CONSTANT) / (DEF_CONSTANT + def);
 }
 
-/** 实际伤害：期望伤害 × (0.9 ～ 1.1) 的随机浮动，四舍五入，至少 1。 */
-export function rollDamage(state: MatchState, atk: number, def: number): number {
+/** 实际伤害：期望伤害 × (0.9 ～ 1.1) 的随机浮动 × 暴击倍数（没暴击传 1），四舍五入，至少 1。 */
+export function rollDamage(state: MatchState, atk: number, def: number, critMultiplier = 1): number {
   const variance = 1 - DAMAGE_VARIANCE + 2 * DAMAGE_VARIANCE * nextFloat(state);
-  const dmg = Math.round(expectedDamage(atk, def) * variance);
+  const dmg = Math.round(expectedDamage(atk, def) * variance * critMultiplier);
   return dmg < 1 ? 1 : dmg;
+}
+
+/**
+ * 记下“谁刚打了我、连着打了几下”（被我闪避掉的那一下也算）。
+ * 换了人、或者两下之间隔了 FIGHTER_HOSTILE_SECONDS 以上，就从 1 重新数。
+ */
+export function noteAttacker(target: Fighter, attackerId: number, tick: number): void {
+  if (target.lastAttackerId === attackerId && tick - target.lastAttackerTick <= HOSTILE_TICKS) {
+    target.lastAttackerHits++;
+  } else {
+    target.lastAttackerId = attackerId;
+    target.lastAttackerHits = 1;
+  }
+  target.lastAttackerTick = tick;
 }
 
 export function countAlive(state: MatchState): number {
@@ -54,7 +69,8 @@ export function finishMatch(state: MatchState, winnerId: number): void {
 
 /**
  * 玩家死亡。名次 = 死的时候还活着几个人（含自己）。
- * 装备全部掉在原地（gear 清空）；stats / power 保留死前的数值，方便结算界面展示。
+ * 顺序：（正在搜刮）关窗 → fighter-death（带 bagId）→ 装备装进遗物掉在脚下（bag-drop）→（只剩一人）match-end。
+ * gear 清空；stats / power / exp / realmLevel 保留死前的数值，方便结算界面展示。
  */
 export function killFighter(
   state: MatchState,
@@ -84,8 +100,11 @@ export function killFighter(
   f.targetKind = 'none';
   f.targetId = -1;
   f.dashTicks = 0;
+  f.stunTicks = 0;
+  f.stunImmuneTicks = 0;
   f.moveSpeed = 0;
-  state.events.push({
+  closeLooting(state, f, 'dead');
+  const death: SimEvent & { type: 'fighter-death' } = {
     type: 'fighter-death',
     fighterId: f.id,
     killerKind,
@@ -94,8 +113,11 @@ export function killFighter(
     rank,
     x: f.x,
     z: f.z,
-  });
-  dropFighterGear(state, f);
+    bagId: -1,
+  };
+  state.events.push(death);
+  // 事件要排在 bag-drop 前面，所以先发事件、掉完包再把包的 id 补进去。
+  death.bagId = dropFighterBag(state, f);
 
   if (rank === 2) {
     // 只剩一个人了：他就是冠军。
@@ -120,16 +142,9 @@ export function hurtFighter(
   const tick = state.tick;
   target.hp -= amount;
   target.lastCombatTick = tick;
-  if (killerKind === 'fighter') {
-    // 记下“谁刚打了我、连着打了几下”。
-    if (target.lastAttackerId === killerId && tick - target.lastAttackerTick <= HOSTILE_TICKS) {
-      target.lastAttackerHits++;
-    } else {
-      target.lastAttackerId = killerId;
-      target.lastAttackerHits = 1;
-    }
-    target.lastAttackerTick = tick;
-  }
+  // 搜刮时挨打不关窗，只记一下（HUD 让窗口闪红）；凋零风暴不算。
+  if (target.looting !== null && killerKind !== 'circle') target.looting.lastHitTick = tick;
+  if (killerKind === 'fighter') noteAttacker(target, killerId, tick);
   if (target.hp <= 0) killFighter(state, target, killerKind, killerId);
 }
 
@@ -156,7 +171,9 @@ export function hurtMonster(state: MatchState, m: Monster, amount: number, attac
       x: m.x,
       z: m.z,
     });
-    dropMonsterLoot(state, m);
+    m.stunTicks = 0;
+    m.stunImmuneTicks = 0;
+    dropMonsterLoot(state, m, attacker.id);
     return;
   }
   if (m.targetFighterId < 0 && !m.returning) m.targetFighterId = attacker.id;

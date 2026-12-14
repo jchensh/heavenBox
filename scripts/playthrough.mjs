@@ -1,4 +1,4 @@
-// 天宫大逃杀的最小验收脚本：只等游戏把"状态读取口"（read projection）注册好，读一次状态、截一张图。
+// 烬冠之争的最小验收脚本：只等游戏把"状态读取口"（read projection）注册好，读一次状态、截一张图。
 // 运行方式（会启动浏览器，本机必须带 --headless true，且一般不用它，画面检查走 tools/headless-shot.mjs）：
 //   npx --no-install forgeax project play scripts/playthrough.mjs --headless true --json
 // PlayContext 的全部帮助函数见 skills/forgeax-engine-authoring/references/api/play.md。

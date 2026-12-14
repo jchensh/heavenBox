@@ -1,5 +1,6 @@
-/** 测试用的示例 HudState：开局第 30 秒，8 人存活，自己满血、没装备。 */
-import type { HudLabel, HudState } from '../../shared/royale-protocol.ts';
+/** 测试用的示例数据：HudState（开局第 30 秒，8 人存活，自己满血、没装备、扈从初阶）、装备、对比窗口、头顶标签。 */
+import type { HudLabel, HudLooting, HudLootPrompt, HudState, HudStatDelta } from '../../shared/royale-protocol.ts';
+import type { Affix, Item, Rarity, Slot } from '../../sim/types.ts';
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends readonly unknown[] ? T[K] : T[K] extends object | null ? DeepPartial<T[K]> : T[K] };
 
@@ -14,15 +15,19 @@ export function makeState(over: DeepPartial<HudState> = {}): HudState {
     mapRadius: 300,
     self: {
       alive: true, name: '玩家1', hp: 1000, maxHp: 1000, atk: 50, def: 0, speed: 7, power: 300,
-      gear: [-1, -1, -1, -1], skillCd: [0, 0], kills: 0, monsterKills: 0,
+      attrs: { crit: 0, combo: 0, dodge: 0, stun: 0, lifesteal: 0, counter: 0 },
+      gear: [null, null, null, null], exp: 0, realmLevel: 0, realmExpInto: 0, realmExpSpan: 50, realmProgress: 0,
+      skillCd: [0, 0], stunned: false, kills: 0, monsterKills: 0,
       x: 0, z: 270, yaw: Math.PI, cameraYaw: Math.PI, outsideCircle: false, rank: 0, killedBy: '',
+      autoDismantleBelow: 0, looting: null, lootPrompt: null,
     },
     circle: {
       cx: 0, cz: 0, radius: 300, toRadius: 240, phase: 0, totalPhases: 7, shrinking: false,
       secondsToNextChange: 90, damagePercentPerSecond: 1,
     },
     labels: [],
-    minimap: { fighters: [], monsters: [], loot: [] },
+    lootLabels: [],
+    minimap: { fighters: [], monsters: [], loot: [], bags: [] },
     result: null,
   };
   return {
@@ -37,5 +42,38 @@ export function makeState(over: DeepPartial<HudState> = {}): HudState {
 }
 
 export function makeLabel(over: Partial<HudLabel> = {}): HudLabel {
-  return { kind: 'fighter', id: 1, name: '青龙', sx: 0.5, sy: 0.5, dist: 10, hpFraction: 1, power: 300, targeted: false, ...over };
+  return { kind: 'fighter', id: 1, name: '布兰德', sx: 0.5, sy: 0.5, dist: 10, hpFraction: 1, power: 300, targeted: false, realmLevel: 0, looting: false, stunned: false, ...over };
+}
+
+let nextUid = 1000;
+
+/** 造一件装备：主属性按部位给一个简单的数，词条自己传。 */
+export function makeItem(slot: Slot, rarity: Rarity, over: Partial<Item> = {}, affixes: Affix[] = []): Item {
+  const main = { maxHp: 0, atk: 0, def: 0, speed: 0 };
+  if (slot === 'weapon') main.atk = 20 + rarity * 30;
+  else if (slot === 'helmet') main.maxHp = 200 + rarity * 200;
+  else if (slot === 'armor') Object.assign(main, { def: 12 + rarity * 10, maxHp: 100 + rarity * 100 });
+  else Object.assign(main, { speed: 0.3 + rarity * 0.2, maxHp: 100 + rarity * 100 });
+  return { uid: nextUid++, slot, rarity, main, affixes, score: 100 + rarity * 50, ...over };
+}
+
+export function zeroDelta(over: Partial<HudStatDelta> = {}): HudStatDelta {
+  return { maxHp: 0, atk: 0, def: 0, speed: 0, crit: 0, combo: 0, dodge: 0, stun: 0, lifesteal: 0, counter: 0, ...over };
+}
+
+/** 造一个对比窗口：默认地上一件紫晶武器（暴击 4.5%），身上空，替换后战力 +132。 */
+export function makeLooting(over: Partial<HudLooting> = {}): HudLooting {
+  return {
+    sourceKind: 'loot', sourceId: 7, bagOwner: '',
+    item: makeItem('weapon', 3, { uid: 501, score: 177 }, [{ kind: 'crit', value: 0.045 }]),
+    equipped: null,
+    delta: zeroDelta({ atk: 110, crit: 0.045 }),
+    powerNow: 300, powerAfter: 432, powerDelta: 132,
+    replaceExp: 0, dismantleExp: 42, remaining: 0, handled: 0, ready: true, underAttack: false,
+    ...over,
+  };
+}
+
+export function makePrompt(over: Partial<HudLootPrompt> = {}): HudLootPrompt {
+  return { sourceKind: 'loot', rarity: 3, slot: 'weapon', bagOwner: '', count: 1, bestRarity: 3, willAutoDismantle: false, ...over };
 }

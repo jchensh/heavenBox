@@ -1,0 +1,327 @@
+/**
+ * 摆进场景里的一个美术模型（一个战士、一只怪、一套环境件的模板……）。
+ *
+ * 实体结构：
+ *   root（位置 / 朝向 / 显隐由游戏每帧写；动画播放器也挂在它上面）
+ *    └ mount（清单里登记的固定缩放 / 转向 / 平移）
+ *       └ 引擎实例化出来的模型（节点、骨骼、网格，全是普通实体）
+ *
+ * 能做的事：摆位置、显示 / 隐藏、按名字显示 / 隐藏某个节点（换装；装备节点都是蒙皮网格，包括武器）、给某个材质换成染过色的那一份、
+ * 把 clip-map.ts 算出来的“每个片段的时间和权重”写给引擎的动画播放器。
+ * 这里不决定“该播什么、该穿什么”，那是各个画面模块（model-hero-layer.ts 等）的事。
+ */
+import { AnimationPlayer, AnimationTargetId, bindAnimationTargets, defineAnimationMask } from '@forgeax/engine/animation';
+import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
+import type { EntityHandle, World } from '@forgeax/engine/ecs';
+import { MeshFilter, MeshRenderer, ShadowParticipation, Visibility, VisibilityStateValue } from '@forgeax/engine/render';
+import { ChildOf, collectSubtree, Name, Transform } from '@forgeax/engine/scene';
+import { Skin } from '@forgeax/engine/skinning';
+import type { AssetHandle } from '@forgeax/engine/types';
+import { ClipDriver, type ClipTable } from './clip-map.ts';
+import type { ResolvedSlot } from './model-slots.ts';
+
+type MaterialHandle = AssetHandle<'material'>;
+
+/** 一个已经加载好的模型文件：场景、动画片段、材质（都是引擎的资产句柄）。 */
+export interface LoadedModel {
+  readonly scene: AssetHandle<'scene'>;
+  readonly clips: readonly { readonly name: string; readonly duration: number; readonly handle: AssetHandle<'animation-clip'> }[];
+  /** 材质名 → 模型自带的材质。 */
+  readonly materials: ReadonlyMap<string, MaterialHandle>;
+  /** 实例化之后的补充步骤（只有测试用的内存加载器需要：它要自己把蒙皮绑上）。 */
+  readonly finish?: (world: World, nodes: ReadonlyMap<string, EntityHandle>) => void;
+  /** 归还全部句柄。 */
+  release(): void;
+}
+
+interface MeshNode {
+  readonly entity: EntityHandle;
+  readonly name: string;
+  readonly mesh: AssetHandle<'mesh'>;
+  /** 这个网格的材质位名字（= glb 里的材质名）。 */
+  readonly slots: readonly string[];
+  /** 每个材质位现在用的替换材质（null = 用模型自带的）。 */
+  readonly overrides: (MaterialHandle | null)[];
+}
+
+/** 一个节点上的网格和它的材质位（给“只借用网格”的用法：地上的散件、环境套件）。 */
+export interface NodeMesh {
+  readonly mesh: AssetHandle<'mesh'>;
+  readonly slots: readonly string[];
+}
+
+const HIDDEN_Y = -500;
+const NO_OVERLAY: readonly ('attack' | 'hit')[] = [];
+const MIXED_SKIN_WARNED = new Set<string>();
+
+function yawQuat(yaw: number, pitch = 0): [number, number, number, number] {
+  // 先俯仰（绕 X）再转身（绕 Y）。
+  const cy = Math.cos(yaw / 2), sy = Math.sin(yaw / 2);
+  const cx = Math.cos(pitch / 2), sx = Math.sin(pitch / 2);
+  return [cy * sx, sy * cx, -sy * sx, cy * cx];
+}
+
+/** 画面上的朝向朝目标朝向平滑追过去（和占位模型同一个手感）。 */
+export function turnToward(current: number, target: number, dt: number): number {
+  let d = (target - current) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return current + d * (1 - Math.exp(-16 * dt));
+}
+
+export class ModelInstance {
+  readonly root: EntityHandle;
+  /** 节点名 → 实体（重名时取先遇到的那个）。 */
+  readonly nodes = new Map<string, EntityHandle>();
+  readonly driver: ClipDriver | null;
+  /** 这个实例一共有多少实体 / 其中带网格的有多少（预算统计用）。 */
+  readonly entityCount: number;
+  readonly meshEntityCount: number;
+  /** 建的时候没做成的事（比如动画没绑上），给人看的。 */
+  readonly issues: string[] = [];
+  private readonly meshNodes: MeshNode[] = [];
+  /** 会被动画驱动的实体（骨骼等）和它们的初始姿势。 */
+  private readonly rest: { readonly entity: EntityHandle; readonly pos: number[]; readonly quat: number[]; readonly scale: number[] }[] = [];
+  /** 上一帧哪些片段的权重大于 0（按位记）。 */
+  private activeClips = 0;
+  private readonly nodeShown = new Map<string, boolean>();
+  /** 上半身 / 下半身的动画遮罩（槽位写了 overlay、并且骨架里找得到那根根骨骼时才有；0 = 没有）。 */
+  private upperMask = 0;
+  private lowerMask = 0;
+  /** 现在写给引擎的遮罩是哪一组（overlay 片段 × 1000 + under 片段；-1 = 全部不遮）。 */
+  private maskKey = -1;
+  private shown = false;
+  private disposed = false;
+
+  constructor(
+    private readonly world: World,
+    private readonly assets: AssetRegistry,
+    readonly slot: ResolvedSlot,
+    private readonly model: LoadedModel,
+    table: ClipTable,
+    private readonly onDispose: (instance: ModelInstance) => void,
+  ) {
+    this.root = world
+      .spawn({ component: Transform, data: { pos: [0, HIDDEN_Y, 0] } }, { component: Visibility, data: { state: VisibilityStateValue.hidden } })
+      .unwrap();
+    try {
+      const mount = world
+        .spawn(
+          { component: Transform, data: { pos: [slot.offset[0], slot.offset[1], slot.offset[2]], quat: yawQuat(slot.yaw), scale: [slot.scale, slot.scale, slot.scale] } },
+          { component: ChildOf, data: { parent: this.root } },
+          { component: Visibility, data: { state: VisibilityStateValue.inherited } },
+        )
+        .unwrap();
+      const sceneRoot = assets.instantiate(model.scene, world, mount);
+      if (!sceneRoot.ok) throw new Error(`实例化失败：${String((sceneRoot.error as { code?: unknown }).code ?? sceneRoot.error)}`);
+      const subtree = [...collectSubtree(world, sceneRoot.value)] as EntityHandle[];
+      const targets: EntityHandle[] = [];
+      for (const entity of subtree) {
+        const name = world.get(entity, Name);
+        const label = name.ok ? String((name.value as { value: unknown }).value) : '';
+        if (label !== '' && !this.nodes.has(label)) this.nodes.set(label, entity);
+        // 每个实体都写上“显隐跟随父级”：隐藏 root 或某个装备节点时，下面挂的东西要一起藏住。
+        if (!world.hasComponent(entity, Visibility)) world.addComponent(entity, { component: Visibility, data: { state: VisibilityStateValue.inherited } }).unwrap();
+        if (world.hasComponent(entity, AnimationTargetId)) {
+          targets.push(entity);
+          const t = world.get(entity, Transform).unwrap();
+          this.rest.push({ entity, pos: [...t.pos], quat: [...t.quat], scale: [...t.scale] });
+        }
+        if (!world.hasComponent(entity, MeshFilter)) continue;
+        const mesh = (world.get(entity, MeshFilter).unwrap() as { assetHandle: AssetHandle<'mesh'> }).assetHandle;
+        const read = assets.read(mesh, ['materialSlots'] as never) as { ok: boolean; value?: { materialSlots?: readonly { slotName?: string }[] } };
+        const slots = read.ok ? (read.value?.materialSlots ?? []).map((s) => s.slotName ?? '') : [];
+        this.meshNodes.push({ entity, name: label, mesh, slots, overrides: slots.map(() => null) });
+        if (!world.hasComponent(entity, ShadowParticipation)) {
+          world.addComponent(entity, { component: ShadowParticipation, data: { cast: slot.castShadow, receive: true } }).unwrap();
+        }
+      }
+      model.finish?.(world, this.nodes);
+      this.checkSkinnedMaterials();
+      this.entityCount = 2 + subtree.length;
+      this.meshEntityCount = this.meshNodes.length;
+
+      let driver: ClipDriver | null = null;
+      if (model.clips.length > 0) {
+        const zeros = model.clips.map(() => 0);
+        const added = world.addComponent(this.root, {
+          component: AnimationPlayer,
+          data: { clips: model.clips.map((c) => c.handle), times: [...zeros], weights: [...zeros], speeds: [...zeros] },
+        });
+        const bound = added.ok ? bindAnimationTargets(world, this.root, targets) : added;
+        if (bound.ok) driver = new ClipDriver(table);
+        else this.issues.push(`动画没绑上：${String((bound.error as { code?: unknown }).code ?? bound.error)}`);
+        if (driver !== null && slot.overlay !== null) this.buildOverlayMasks(slot.overlay.root);
+      }
+      this.driver = driver;
+    } catch (error) {
+      world.despawn(this.root).unwrap();
+      throw error;
+    }
+  }
+
+  hasNode(name: string): boolean {
+    return this.nodes.has(name);
+  }
+
+  /**
+   * 引擎的规矩：一个材质要么给蒙皮网格用、要么给不蒙皮的网格用（导入时按“谁在用它”定着色器）。
+   * 同一个材质两边都用了的话，不蒙皮的那几个节点画不出来，控制台每帧刷 material-skin-attr-missing。
+   * 这里在建实例时查一遍，把原因写进 issues 和控制台（每个文件只报一次），免得只看到“武器不见了”。
+   */
+  private checkSkinnedMaterials(): void {
+    const use = new Map<string, { skinned: string[]; rigid: string[] }>();
+    for (const m of this.meshNodes) {
+      const skinned = this.world.hasComponent(m.entity, Skin);
+      for (const name of m.slots) {
+        const entry = use.get(name) ?? { skinned: [], rigid: [] };
+        (skinned ? entry.skinned : entry.rigid).push(m.name);
+        use.set(name, entry);
+      }
+    }
+    for (const [name, entry] of use) {
+      if (entry.skinned.length === 0 || entry.rigid.length === 0) continue;
+      const issue = `材质 ${name} 同时用在蒙皮的网格（${entry.skinned.join('、')}）和不蒙皮的网格（${entry.rigid.join('、')}）上：不蒙皮的那几个画不出来，请把它们也蒙皮（100% 绑到一根骨骼）或换一个材质`;
+      this.issues.push(issue);
+      if (!MIXED_SKIN_WARNED.has(`${this.slot.file}|${name}`)) {
+        MIXED_SKIN_WARNED.add(`${this.slot.file}|${name}`);
+        console.warn(`[models] ${this.slot.file}：${issue}`);
+      }
+    }
+  }
+
+  /** 这个模型能不能做上半身叠加，能的话是哪些状态（传给 ClipDriver.step）。 */
+  get overlayStates(): readonly ('attack' | 'hit')[] {
+    return this.upperMask !== 0 && this.slot.overlay !== null ? this.slot.overlay.states : NO_OVERLAY;
+  }
+
+  /** 上半身 = root 这根骨骼和它下面所有会被动画驱动的骨骼；其余的都算下半身。找不到 root 就不建（退回整身播）。 */
+  private buildOverlayMasks(rootName: string): void {
+    const world = this.world;
+    const rootBone = this.nodes.get(rootName);
+    if (rootBone === undefined) {
+      this.issues.push(`找不到骨骼 ${rootName}：上半身叠加不生效`);
+      return;
+    }
+    const upper: { targetId: string; weight: number }[] = [];
+    for (const entity of collectSubtree(world, rootBone) as Iterable<EntityHandle>) {
+      if (!world.hasComponent(entity, AnimationTargetId)) continue;
+      upper.push({ targetId: String((world.get(entity, AnimationTargetId).unwrap() as { value: unknown }).value), weight: 1 });
+    }
+    if (upper.length === 0) return;
+    const up = defineAnimationMask(upper as never, 0);
+    const low = defineAnimationMask(upper.map((t) => ({ ...t, weight: 0 })) as never, 1);
+    if (!up.ok || !low.ok) {
+      this.issues.push('上半身遮罩建不出来：上半身叠加不生效');
+      return;
+    }
+    this.upperMask = world.allocSharedRef('AnimationMask', up.value) as unknown as number;
+    this.lowerMask = world.allocSharedRef('AnimationMask', low.value) as unknown as number;
+  }
+
+  /** 显示 / 隐藏整个模型（隐藏时同时挪到地下，双保险）。 */
+  setShown(shown: boolean): void {
+    if (this.disposed || shown === this.shown) return;
+    this.shown = shown;
+    this.world.set(this.root, Visibility, { state: shown ? VisibilityStateValue.inherited : VisibilityStateValue.hidden }).unwrap();
+    if (!shown) this.world.set(this.root, Transform, { pos: [0, HIDDEN_Y, 0] }).unwrap();
+  }
+
+  get isShown(): boolean {
+    return this.shown;
+  }
+
+  /** 摆位置。yaw = 朝向（弧度，0 = 朝 +Z）；pitch = 向后放倒多少（弧度，倒地的退路用）；scale = 额外的整体缩放。 */
+  place(x: number, y: number, z: number, yaw: number, pitch = 0, scale = 1): void {
+    if (this.disposed) return;
+    this.world.set(this.root, Transform, { pos: [x, y, z], quat: yawQuat(yaw, pitch), scale: [scale, scale, scale] }).unwrap();
+  }
+
+  /** 按名字显示 / 隐藏一个节点（和它下面挂的东西）。节点不存在返回 false。 */
+  setNodeVisible(name: string, visible: boolean): boolean {
+    const entity = this.nodes.get(name);
+    if (entity === undefined || this.disposed) return false;
+    if (this.nodeShown.get(name) === visible) return true;
+    this.nodeShown.set(name, visible);
+    this.world.set(entity, Visibility, { state: visible ? VisibilityStateValue.inherited : VisibilityStateValue.hidden }).unwrap();
+    return true;
+  }
+
+  /**
+   * 把名叫 material 的材质换成 handle（传 null = 换回模型自带的）。node 不传 = 整个模型里所有用到它的网格；
+   * 传了 = 只换那个节点上的（同一个 gear_metal，武器和头盔可以是不同品质的颜色）。返回换了几个网格。
+   */
+  setMaterial(material: string, handle: MaterialHandle | null, node?: string): number {
+    if (this.disposed) return 0;
+    let changed = 0;
+    for (const m of this.meshNodes) {
+      if (node !== undefined && m.name !== node) continue;
+      const index = m.slots.indexOf(material);
+      if (index < 0 || m.overrides[index] === handle) continue;
+      m.overrides[index] = handle;
+      // 引擎的“替换材质”是按材质位排的一整列：没替换的位置填模型自带的那个。
+      const list: MaterialHandle[] = [];
+      let complete = true;
+      for (let i = 0; i < m.slots.length; i += 1) {
+        const use = m.overrides[i] ?? this.model.materials.get(m.slots[i]!);
+        if (use === undefined) complete = false;
+        else list.push(use);
+      }
+      if (!complete && m.slots.length > 1) {
+        this.issues.push(`节点 ${m.name} 有的材质位找不到自带材质，没法只换 ${material}`);
+        continue;
+      }
+      this.world.set(m.entity, MeshRenderer, { materials: m.overrides.every((o) => o === null) ? [] : complete ? list : [handle!] }).unwrap();
+      changed += 1;
+    }
+    return changed;
+  }
+
+  /** 一个节点上的网格（借给别的实体用）。 */
+  nodeMesh(name: string): NodeMesh | null {
+    const m = this.meshNodes.find((n) => n.name === name);
+    return m === undefined ? null : { mesh: m.mesh, slots: m.slots };
+  }
+
+  /** 带网格的节点名（调试 / 测试用）。 */
+  meshNodeNames(): string[] {
+    return this.meshNodes.map((m) => m.name);
+  }
+
+  /**
+   * 把动画驱动这一帧算好的时间和权重写给引擎。
+   * 引擎的规矩是“片段里没有关键帧的骨骼保持原样”：如果 attack 动了手、idle 没给手打关键帧，
+   * 切回 idle 以后手会停在挥出去的姿势上。所以每当有片段退场（权重回到 0），先把所有骨骼摆回初始姿势，
+   * 还在播的片段随后会把它们管的骨骼重新写上。
+   */
+  applyAnimation(): void {
+    if (this.disposed || this.driver === null) return;
+    let active = 0;
+    for (let i = 0; i < this.driver.weights.length && i < 31; i += 1) if (this.driver.weights[i]! > 0) active |= 1 << i;
+    if ((this.activeClips & ~active) !== 0) {
+      for (const r of this.rest) this.world.set(r.entity, Transform, { pos: r.pos, quat: r.quat, scale: r.scale }).unwrap();
+    }
+    this.activeClips = active;
+    // 上半身叠加开始 / 结束 / 换片段时改一次遮罩：overlay 片段只管上半身，under（run）只管下半身，其余不遮。
+    const overlay = this.upperMask === 0 ? -1 : this.driver.overlayClip, under = this.driver.underClip;
+    const key = overlay < 0 ? -1 : overlay * 1000 + under;
+    if (key !== this.maskKey) {
+      this.maskKey = key;
+      const masks = key < 0 ? [] : this.driver.weights.map((_, i) => (i === overlay ? this.upperMask : i === under ? this.lowerMask : 0));
+      this.world.set(this.root, AnimationPlayer, { masks } as never).unwrap();
+    }
+    this.world.set(this.root, AnimationPlayer, { times: this.driver.times, weights: this.driver.weights }).unwrap();
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    // 删 root 会连带删掉它下面的整棵树。
+    this.world.despawn(this.root).unwrap();
+    // 遮罩是按引用计数的：这里还掉建的时候拿的那一份（播放器手里的那份随实体一起还了）。
+    for (const mask of [this.upperMask, this.lowerMask]) if (mask !== 0) this.world.sharedRefs.release(mask as never);
+    this.upperMask = 0;
+    this.lowerMask = 0;
+    this.onDispose(this);
+  }
+}

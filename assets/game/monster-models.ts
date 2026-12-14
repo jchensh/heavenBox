@@ -4,6 +4,7 @@
  * 不再单独转手脚，动作全靠整体的位移 / 倾斜 / 压扁拉长来做（见 monster-view.ts）。
  */
 import { buildMonsterModels, type ActorModel, type RigKind } from './actor-models.ts';
+import type { PartMaterial } from './actor-parts.ts';
 import { MeshKit, type Vec3 } from './mesh-kit.ts';
 
 export interface MonsterModel {
@@ -12,7 +13,9 @@ export interface MonsterModel {
   readonly height: number;
   /** 身体：所有受光部件拼成的一个网格（用白色受光材质 × 顶点色）。 */
   readonly body: MeshKit;
-  /** 发光部件（只有首领的光环）：单独一个实体，因为要用不受光的发光材质，还要自己转。 */
+  /** 身体用哪个受光材质：第 5 轮四档都是哑光的 actor。取第一个受光部件的材质。 */
+  readonly material: PartMaterial;
+  /** 发光部件（只有首领：古龙眼睛、喉咙和鳞缝里的火光）：单独一个实体，因为要用不受光的发光材质。 */
   readonly glow?: { readonly kit: MeshKit; readonly pivot: Vec3 };
 }
 
@@ -21,6 +24,7 @@ export function mergeModel(model: ActorModel): MonsterModel {
   const body = new MeshKit();
   const origin = new Map<string, Vec3>();
   let glow: MonsterModel['glow'];
+  const material = model.parts.find((def) => def.material !== 'glow')?.material ?? 'actor';
   for (const def of model.parts) {
     const parent = def.parent === '' ? ([0, 0, 0] as const) : origin.get(def.parent) ?? ([0, 0, 0] as const);
     const at: Vec3 = [parent[0] + def.pivot[0], parent[1] + def.pivot[1], parent[2] + def.pivot[2]];
@@ -28,7 +32,7 @@ export function mergeModel(model: ActorModel): MonsterModel {
     if (def.material === 'glow') glow = { kit: def.kit, pivot: at };
     else body.append(def.kit, { x: at[0], y: at[1], z: at[2] });
   }
-  return glow === undefined ? { rig: model.rig, height: model.height, body } : { rig: model.rig, height: model.height, body, glow };
+  return glow === undefined ? { rig: model.rig, height: model.height, body, material } : { rig: model.rig, height: model.height, body, material, glow };
 }
 
 /** 怪物档位（1～4）→ 一体式模型。 */

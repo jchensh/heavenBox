@@ -85,7 +85,7 @@ describe('移动与碰撞', () => {
     const f = state.fighters[0]!;
     f.x = 0;
     f.z = 0;
-    const input: FighterInput = { moveX: 30, moveZ: 40, dash: false, whirlwind: false };
+    const input: FighterInput = { moveX: 30, moveZ: 40, dash: false, whirlwind: false, interact: false, lootChoice: 'none' };
     for (let i = 0; i < 60; i++) stepMatch(state, [input]);
     expect(Math.hypot(f.x, f.z)).toBeCloseTo(7, 5);
     expect(f.moveSpeed).toBeCloseTo(7, 5);
@@ -103,7 +103,7 @@ describe('移动与碰撞', () => {
     // 从障碍物左边稍微偏一点的位置一直往右走。
     f.x = o.x - o.r - 3;
     f.z = o.z + 0.3;
-    const input: FighterInput = { moveX: 1, moveZ: 0, dash: false, whirlwind: false };
+    const input: FighterInput = { moveX: 1, moveZ: 0, dash: false, whirlwind: false, interact: false, lootChoice: 'none' };
     for (let i = 0; i < 60 * 4; i++) {
       stepMatch(state, [input]);
       for (const ob of state.map.obstacles) {
@@ -118,7 +118,7 @@ describe('移动与碰撞', () => {
     const state = createMatch({ seed: 5, humanCount: 8 });
     for (const m of state.monsters) m.alive = false;
     const f = state.fighters[0]!;
-    const out: FighterInput = { moveX: f.x, moveZ: f.z, dash: true, whirlwind: false };
+    const out: FighterInput = { moveX: f.x, moveZ: f.z, dash: true, whirlwind: false, interact: false, lootChoice: 'none' };
     for (let i = 0; i < 60 * 8 && f.alive; i++) {
       stepMatch(state, [out]);
       expect(Math.hypot(f.x, f.z)).toBeLessThanOrEqual(MAP_RADIUS - FIGHTER_RADIUS + 1e-6);
@@ -143,7 +143,7 @@ describe('移动与碰撞', () => {
     const state = createMatch({ seed: 5, humanCount: 8 });
     const f = state.fighters[0]!;
     const x = f.x;
-    stepMatch(state, [{ moveX: NaN, moveZ: Infinity, dash: false, whirlwind: false }]);
+    stepMatch(state, [{ moveX: NaN, moveZ: Infinity, dash: false, whirlwind: false, interact: false, lootChoice: 'none' }]);
     expect(f.x).toBe(x);
     expect(Number.isFinite(f.z)).toBe(true);
   });

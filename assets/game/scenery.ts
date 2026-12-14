@@ -1,9 +1,19 @@
 /**
- * 场景摆设：把模拟层给的障碍物（树 / 石头 / 废墟）画出来。
+ * 场景摆设：把模拟层给的障碍物（树 / 石头 / 废墟）画出来，再撒上不挡路的草丛、野花、碎石（ground-decor.ts）。
  * 每局地图的障碍位置不同，所以每开一局重建一次。
  * 做法：按位置分成 4×4 块，每块把所有摆设拼成一个带顶点色的网格（一块一个实体、一次绘制），
- * 比“一个障碍一个实体”省四百个实体，每棵树还能有自己的颜色。
- * 外观跟着所在的环带走：外圈是绿树，中圈是枯黄的树，内圈是发暗的枯木和黑石。
+ * 比“一个障碍一个实体”省四百个实体，每棵树还能有自己的颜色。地面装饰另外分 4×4 块（不投影子）。
+ *
+ * 第 5 轮的样子（西方史诗奇幻 / 手绘写实，颜色来自 palette.ts 的 PROPS）。这些都是**占位模型**：
+ * 正式的树 / 石 / 废墟由美术团队提供（docs/asset-list.md），到时只换 addTree / addRock / addRuin 这三个入口。
+ *  - 树：按环带是三个树种，都是“真树的比例”（树干细、树冠是几团不规则的叶簇，不是圆球）：
+ *    外环古橡树（粗干、板根、宽而扁的深绿树冠）；中环桦树（细而浅色的干、竖长的金褐叶簇）；内环霜松（一层层下垂的蓝灰针叶）。
+ *  - 石头：有棱有面的岩块（平面着色），一大一小靠在一起，顶上一块斜的岩板；古林和废堡里的石头顶上长苔。
+ *  - 废墟：风化石灰岩的残垣——一圈旧地基上立着一段越塌越矮的断墙（带转角）、一座半塌的石拱、断柱和倒下的柱鼓、
+ *    碎石堆；大的废墟边上还插着一面褪色的绯红破旗。
+ *
+ * 和碰撞对齐：规则层的障碍是圆（半径 o.r）。树干、石头、废墟地基的占地都不超过这个圆（石头最多鼓出一成），
+ * 只有树冠比碰撞圆大——人可以走到树冠底下。
  * 高度限制：镜头固定从南边高处往下看（俯角约 57°），高 h 的东西会挡住它北边约 0.65 × h 米的地面。
  * 合并网格做不了“挡住主角时变透明”（没有逐物体的透明度），所以所有摆设都压到 5 米以内，最多挡住约 3 米的一条。
  */
@@ -13,92 +23,218 @@ import { MeshFilter, MeshRenderer, ShadowParticipation } from '@forgeax/engine/r
 import { Mobility, MobilityKindValue, Transform } from '@forgeax/engine/scene';
 import { MAP_RADIUS } from '../sim/config.ts';
 import type { Obstacle } from '../sim/types.ts';
+import { buildDecorKits } from './ground-decor.ts';
 import type { MaterialHandle } from './materials.ts';
 import { hex, MeshKit, mix, shade, type Rgb } from './mesh-kit.ts';
-import { hash2, RING_INNER, RING_MID, type HeightField } from './terrain-mesh.ts';
+import { CREAM, GROUND, PROPS } from './palette.ts';
+import { groundRing, hash2, type HeightField } from './terrain-mesh.ts';
 
 const GRID = 4;
+/** 所有摆设的最高点都不超过这个高度（米）。 */
+export const SCENERY_MAX_HEIGHT = 5;
 
-const TRUNK = hex('#5b4030');
-const LEAF_GREEN = hex('#3f8f3a');
-const LEAF_LIGHT = hex('#7dbb45');
-const LEAF_DRY = hex('#c08a34');
-const LEAF_RED = hex('#a8552c');
-const DEAD_WOOD = hex('#3a3238');
-const ROCK = hex('#8d8a85');
-const ROCK_DARK = hex('#3b3944');
-const RUIN = hex('#cfc7b4');
-const RUIN_SHADOW = hex('#8f8878');
-const MOSS = hex('#6f9a52');
+type Tone = readonly [Rgb, Rgb, Rgb];
+const tone = (t: readonly [string, string, string]): Tone => [hex(t[0]), hex(t[1]), hex(t[2])];
+const TRUNK = tone(PROPS.trunk);
+/** 桦树的浅色树皮：暖色石头掺羊皮纸白，根部还是树干的深褐。 */
+const BIRCH_BARK: Tone = [TRUNK[1], mix(hex(PROPS.rockWarm[2]), hex(CREAM), 0.25), mix(hex(PROPS.rockWarm[2]), hex(CREAM), 0.55)];
+/** 树冠按环带换色：下标 = groundRing()（3 = 王座，那里没有障碍，按霜松算）。 */
+const LEAVES: readonly Tone[] = [tone(PROPS.leafGreen), tone(PROPS.leafAutumn), tone(PROPS.leafSpirit), tone(PROPS.leafSpirit)];
+const ROCKS: readonly Tone[] = [tone(PROPS.rock), tone(PROPS.rockWarm), tone(PROPS.rock), tone(PROPS.rock)];
+/** 石头顶上的苔：古林里是灌木的绿，废堡里是石缝里那种灰绿；原野上的石头是干的，不长。 */
+const MOSS: readonly (readonly [Rgb, Rgb] | null)[] = [
+  [hex(PROPS.bush[0]), hex(PROPS.bush[1])],
+  null,
+  [shade(hex(GROUND[2].accent), 0.7), hex(GROUND[2].accent)],
+  null,
+];
+const STONE = tone(PROPS.marble);
+const BANNER = tone(PROPS.pillarRed);
+const COPPER = tone(PROPS.roofTeal);
 
-/** 一棵树：树干 + 三层收尖的树冠（内圈是光秃的枯木）。 */
-export function addTree(kit: MeshKit, o: Obstacle, y: number): void {
-  const f = Math.hypot(o.x, o.z) / MAP_RADIUS;
-  const rnd = hash2(Math.round(o.x * 7), Math.round(o.z * 7));
-  // 镜头是固定的高处俯视：树太高、树冠太大就会把树后面的人挡住，所以树做得矮而瘦（最高约 5 米）。
-  const height = 3.2 + o.variant * 1.8;
-  const trunkR = Math.max(0.22, o.r * 0.6);
-  const yaw = rnd * Math.PI * 2;
-  const tree = new MeshKit();
-  if (f < RING_INNER) {
-    // 枯木：歪的树干加两根秃枝。
-    tree.prism(0, -0.4, 0, trunkR, trunkR * 0.35, height * 0.8, 5, DEAD_WOOD, shade(DEAD_WOOD, 1.4), 0.5);
-    tree.box(trunkR * 1.6, height * 0.5, 0, height * 0.32, 0.16, 0.16, DEAD_WOOD, 0.6, 0.4);
-    tree.box(-trunkR * 1.4, height * 0.62, 0.2, height * 0.26, 0.14, 0.14, shade(DEAD_WOOD, 1.3), 0.6, -0.7);
-  } else {
-    const leaf = f > RING_MID ? mix(LEAF_GREEN, LEAF_LIGHT, rnd) : mix(LEAF_DRY, LEAF_RED, rnd);
-    tree.prism(0, -0.4, 0, trunkR, trunkR * 0.6, height * 0.45, 5, TRUNK, shade(TRUNK, 1.25));
-    const crown = 1.15 + o.variant * 0.6;
-    for (let layer = 0; layer < 3; layer += 1) {
-      const k = 1 - layer * 0.24;
-      tree.prism(0, height * (0.3 + layer * 0.2), 0, crown * k, 0, height * 0.36, 6, shade(leaf, 0.72 + layer * 0.14), shade(leaf, 1.05 + layer * 0.1));
+/** 一团叶簇：位置和半径都以“树冠半径 R”为单位，down 是它的中心比树顶低多少。 */
+type Clump = readonly [x: number, down: number, z: number, rx: number, ry: number];
+/** 古橡树：一团大的在正中，四团小的错落地围着，整体宽而扁。最高的一团顶在树顶。 */
+const OAK_CROWN: readonly Clump[] = [
+  [0, 0.72, 0, 1, 0.7],
+  [0.62, 1.0, 0.3, 0.6, 0.48],
+  [-0.55, 0.9, 0.35, 0.58, 0.46],
+  [-0.1, 1.05, -0.65, 0.62, 0.45],
+  [0.35, 0.5, -0.3, 0.5, 0.42],
+];
+/** 桦树：竖长的叶簇从上到下错开，整体窄而高。 */
+const BIRCH_CROWN: readonly Clump[] = [
+  [0, 0.95, 0, 0.8, 0.95],
+  [0.45, 1.7, 0.2, 0.6, 0.6],
+  [-0.4, 1.5, -0.25, 0.55, 0.62],
+  [0.1, 2.2, -0.3, 0.5, 0.45],
+];
+
+/** 把一组叶簇画出来：底下暗、朝天的一面亮，每一团的亮度略有不同（像一笔一笔画上去的）。 */
+function addCrown(tree: MeshKit, clumps: readonly Clump[], top: number, crownR: number, leaf: Tone, seed: number): void {
+  for (let i = 0; i < clumps.length; i += 1) {
+    const [cx, down, cz, rx, ry] = clumps[i]!;
+    const k = hash2(Math.round(seed * 977) + i * 31, i * 7 + 3);
+    // 第 5 轮返修：整体压暗一档（树冠是画面里最大的色块，原来偏亮偏匀，像一团团橡皮泥）。
+    const low = shade(i === 0 ? leaf[0] : mix(leaf[0], leaf[1], 0.25), 0.8);
+    const high = mix(leaf[1], leaf[2], 0.04 + k * 0.34);
+    // 方一点（1.6）：叶簇是有块面的一团，不是光溜溜的球。
+    tree.ball(cx * crownR, top - down * crownR, cz * crownR, rx * crownR, ry * crownR, rx * crownR * (0.86 + k * 0.2), low, high, i === 0 ? 12 : 9, i === 0 ? 7 : 5, 1.6);
+    // 每一团外面再鼓出两小簇深浅不一的叶子，把光滑的大轮廓打碎成不规则的叶团。
+    for (let n = 0; n < 2; n += 1) {
+      const h = hash2(Math.round(seed * 613) + i * 17 + n * 5, n * 11 + i);
+      const a = h * Math.PI * 2 + n * 2.1, r = rx * crownR;
+      const sr = r * (0.3 + h * 0.2);
+      tree.ball(cx * crownR + Math.sin(a) * r * 0.82, top - down * crownR + (h - 0.35) * ry * crownR * 0.9, cz * crownR + Math.cos(a) * r * 0.82, sr, sr * 0.8, sr, shade(low, 0.9), mix(leaf[1], leaf[2], h * 0.45), 5, 3, 1.5);
     }
   }
-  kit.append(tree, { x: o.x, y, z: o.z, yaw });
 }
 
-/** 一块石头：压扁的低模椭球，一半埋在土里。 */
+/** 一棵树（占位模型）。树干根部的占地 = 碰撞圆；树冠在两米以上向外伸，人可以从底下走过。 */
+export function addTree(kit: MeshKit, o: Obstacle, y: number): void {
+  const ring = groundRing(o.x, o.z);
+  const rnd = hash2(Math.round(o.x * 7), Math.round(o.z * 7));
+  const leaf = LEAVES[ring]!;
+  const tree = new MeshKit();
+  // 镜头是固定的高处俯视：树太高就会把树后面的人挡住，所以三种树都在 5 米以内。
+  if (ring === 0) {
+    // 古橡树：粗干、根部外张成板根的样子，约 3.9～4.8 米。
+    const height = 3.9 + o.variant * 0.9;
+    tree.lathe(0, 0, 0, [[o.r * 0.98, -0.4], [o.r * 0.8, 0.15], [o.r * 0.62, 0.7], [o.r * 0.55, height * 0.4], [o.r * 0.42, height * 0.62]], TRUNK[0], TRUNK[2], 9);
+    addCrown(tree, OAK_CROWN, height, 1.25 + o.variant * 0.4, leaf, rnd);
+  } else if (ring === 1) {
+    // 桦树：细而浅色的树干，约 4.0～4.9 米。
+    const height = 4 + o.variant * 0.9;
+    tree.lathe(0, 0, 0, [[o.r * 0.8, -0.4], [o.r * 0.55, 0.2], [o.r * 0.42, height * 0.5], [o.r * 0.3, height * 0.78]], BIRCH_BARK[0], BIRCH_BARK[2], 8);
+    addCrown(tree, BIRCH_CROWN, height, 0.85 + o.variant * 0.3, leaf, rnd);
+  } else {
+    // 霜松：四层下垂的针叶裙，越往上越小，顶上收成一个尖，约 4.1～4.9 米。
+    const height = 4.1 + o.variant * 0.8;
+    const skirt = 1.25 + o.variant * 0.3;
+    tree.lathe(0, 0, 0, [[o.r * 0.75, -0.4], [o.r * 0.5, 0.3], [o.r * 0.32, height * 0.5], [o.r * 0.2, height * 0.72]], TRUNK[0], TRUNK[1], 7);
+    for (let i = 0; i < 4; i += 1) {
+      const base = height * (0.24 + i * 0.17);
+      const tier = Math.min(height * 0.3, height - base);
+      const radius = skirt * (1 - i * 0.22);
+      const k = hash2(Math.round(o.x * 3) + i * 13, Math.round(o.z * 3));
+      // 轮廓从裙底的中心出发：先往外到裙边（朝下的底面，暗），再往上收到尖（朝天的一面，亮）。
+      tree.lathe(0, 0, 0, [[0, base + 0.1], [radius, base], [radius * 0.45, base + tier * 0.5], [0, base + tier]], shade(leaf[0], 0.8), mix(leaf[1], leaf[2], 0.2 + k * 0.4 + i * 0.1), 8);
+    }
+  }
+  kit.append(tree, { x: o.x, y, z: o.z, yaw: rnd * Math.PI * 2 });
+}
+
+/** 一块石头（占位模型）：有棱有面的岩块，下半截埋在土里；大石头旁边靠一块小的，顶上压一块斜的岩板。 */
 export function addRock(kit: MeshKit, o: Obstacle, y: number): void {
-  const f = Math.hypot(o.x, o.z) / MAP_RADIUS;
+  const ring = groundRing(o.x, o.z);
   const rnd = hash2(Math.round(o.x * 5), Math.round(o.z * 5));
-  const base: Rgb = f < RING_INNER ? ROCK_DARK : mix(ROCK, hex('#a99c7e'), f < RING_MID ? 0.6 : 0);
+  const c = ROCKS[ring]!;
   const rock = new MeshKit();
-  const h = o.r * (0.75 + o.variant * 0.7);
-  rock.blob(0, h * 0.25, 0, o.r * 1.05, h, o.r * (0.8 + rnd * 0.25), 5, 3, shade(base, 0.7), shade(base, 1.15));
-  if (o.r > 1) rock.blob(o.r * 0.7, h * 0.05, o.r * 0.3, o.r * 0.5, h * 0.5, o.r * 0.45, 5, 3, shade(base, 0.65), base);
+  const h = o.r * (0.5 + o.variant * 0.45);
+  // 主体：平面着色的低面数椭球（一个个朝向不同的面，受光后自然有明暗）。半径取 0.95：不超出碰撞圆。
+  const rx = o.r * 0.95, rz = o.r * (0.7 + rnd * 0.16);
+  rock.blob(0, h * 0.2, 0, rx, h * 0.8, rz, 7, 4, c[0], mix(c[1], c[2], 0.55));
+  // 顶上一块斜压着的岩板，颜色亮一点（受光面）。
+  const slab = new MeshKit();
+  slab.blob(0, 0, 0, o.r * 0.5, h * 0.3, o.r * 0.4, 6, 3, c[1], c[2]);
+  rock.append(slab, { x: -o.r * 0.15, y: h * 0.72, z: o.r * 0.1, yaw: rnd * 4 });
+  if (o.r > 1.2) {
+    const side = new MeshKit();
+    side.blob(0, h * 0.08, 0, o.r * 0.5, h * 0.5, o.r * 0.4, 6, 3, c[0], c[1]);
+    rock.append(side, { x: o.r * 0.38, y: 0, z: o.r * 0.26, yaw: rnd * 5 });
+  }
+  const moss = MOSS[ring];
+  if (moss && rnd > 0.3) rock.blob(o.r * 0.1, h * 0.92, -o.r * 0.12, rx * 0.5, h * 0.13, rz * 0.5, 7, 3, moss[0], moss[1]);
   kit.append(rock, { x: o.x, y, z: o.z, yaw: rnd * Math.PI * 2 });
 }
 
-/** 一处废墟：石台 + 断柱（大的废墟是一圈断柱加一根横梁）。 */
+/** 废墟地基的顶面高度（米）。 */
+const RUIN_FLOOR = 0.28;
+
+/** 一块石灰岩方料：k（0～1）决定它偏暗还是偏亮，越高的地方越亮一点（风吹日晒的顶面）。 */
+function block(ruin: MeshKit, x: number, bottom: number, z: number, sx: number, sy: number, sz: number, k: number, yaw = 0): void {
+  const lift = Math.min(1, (bottom + sy) / 4);
+  ruin.box(x, bottom + sy / 2, z, sx, sy, sz, mix(mix(STONE[0], STONE[1], k), STONE[2], lift * 0.45), 1, yaw);
+}
+
+/** 一处废墟（占位模型）：旧地基（占地 = 碰撞圆）+ 断墙、半塌的石拱、断柱、碎石、破旗。全部在碰撞圆以内、5 米以下。 */
 export function addRuin(kit: MeshKit, o: Obstacle, y: number): void {
   const rnd = hash2(Math.round(o.x * 3), Math.round(o.z * 3));
+  const rand = (n: number) => hash2(Math.round(o.x * 3) + n * 17, Math.round(o.z * 3) - n * 5);
+  const r = o.r;
   const ruin = new MeshKit();
-  ruin.prism(0, -0.5, 0, o.r * 1.02, o.r * 0.95, 0.85, 8, RUIN_SHADOW, RUIN);
-  const column = (x: number, z: number, radius: number, height: number) => {
-    ruin.prism(x, 0.3, z, radius * 1.25, radius * 1.25, 0.3, 6, RUIN_SHADOW, RUIN);
-    ruin.prism(x, 0.6, z, radius, radius * 0.88, height, 6, shade(RUIN, 0.82), RUIN);
-    // 断口：斜着的一小截。
-    ruin.prism(x, 0.6 + height, z, radius * 0.88, radius * 0.3, 0.35, 5, RUIN, mix(RUIN, MOSS, 0.5), 0.6);
-  };
-  if (o.r < 1.6) {
-    column(0, 0, Math.max(0.35, o.r * 0.5), 1.5 + o.variant * 1.7);
-  } else {
-    const count = 4;
-    const heights: number[] = [];
-    for (let i = 0; i < count; i += 1) {
-      const a = (i / count) * Math.PI * 2 + Math.PI / 4;
-      const height = 1.6 + hash2(i * 13 + Math.round(o.x), Math.round(o.z)) * 2.2;
-      heights.push(height);
-      column(Math.sin(a) * o.r * 0.62, Math.cos(a) * o.r * 0.62, Math.min(0.7, o.r * 0.2), height);
+  // 地基：一圈磨圆了边的旧石板台，埋进土里半米。
+  ruin.lathe(0, 0, 0, [[r, -0.5], [r, 0.14], [r * 0.985, 0.24], [r * 0.93, RUIN_FLOOR], [0, RUIN_FLOOR]], STONE[0], mix(STONE[0], STONE[1], 0.7), 28);
+  const column = Math.min(0.45, Math.max(0.2, r * 0.12));
+  if (r < 1.6) {
+    // 小废墟：一根断柱、一块方料、两块碎石。
+    ruin.lathe(0, 0, 0, [[column * 1.4, RUIN_FLOOR], [column * 1.4, RUIN_FLOOR + 0.18], [column, RUIN_FLOOR + 0.3], [column * 0.94, 1.5 + o.variant], [column * 0.5, 1.6 + o.variant], [0, 1.6 + o.variant]], STONE[0], STONE[2], 10);
+    block(ruin, r * 0.45, RUIN_FLOOR, -r * 0.3, r * 0.4, 0.3, r * 0.3, rand(1), rnd * 3);
+    ruin.blob(-r * 0.4, RUIN_FLOOR + 0.05, r * 0.35, r * 0.2, 0.16, r * 0.16, 5, 3, STONE[0], STONE[1]);
+    kit.append(ruin, { x: o.x, y, z: o.z, yaw: rnd * Math.PI * 2 });
+    return;
+  }
+  // 左右镜像：一半的废墟高的一头在左，一半在右。
+  const dir = rnd > 0.5 ? 1 : -1;
+  // 断墙：沿 x 方向的五段，从一头的整墙高一段段塌到另一头只剩墙脚；每段顶上再压一块小一圈的方料（参差的墙头）。
+  const wallHeight = 3.2 + o.variant * 0.9;
+  const thick = Math.min(0.6, r * 0.16);
+  const wallZ = -r * 0.42;
+  const span = (r * 1.24) / 5;
+  const steps = [1, 0.82, 0.55, 0.3, 0.12] as const;
+  for (let i = 0; i < 5; i += 1) {
+    const x = dir * (r * 0.62 - span * (i + 0.5));
+    const hgt = wallHeight * steps[i]! * (0.92 + rand(i) * 0.12) - 0.3;
+    block(ruin, x, RUIN_FLOOR, wallZ, span, hgt, thick * (0.9 + rand(i + 9) * 0.1), rand(i + 20));
+    if (i < 4) block(ruin, x + dir * span * 0.12, RUIN_FLOOR + hgt, wallZ, span * 0.62, 0.3, thick * 0.85, rand(i + 30));
+  }
+  // 转角：高的那一头往里拐出两段。
+  for (let i = 0; i < 2; i += 1) {
+    const hgt = wallHeight * (i === 0 ? 0.86 : 0.42);
+    block(ruin, dir * (r * 0.62 - thick / 2), RUIN_FLOOR, wallZ + thick / 2 + r * 0.15 * (i + 0.5), thick, hgt, r * 0.15, rand(i + 40));
+  }
+  // 石拱：两根门墩 + 叠涩的拱券（一块块往中间探的方料）。一半的废墟只剩半边拱。
+  const half = Math.min(r * 0.34, 1.2);
+  const pier = Math.min(0.7, r * 0.2);
+  const archZ = r * 0.38;
+  const spring = RUIN_FLOOR + 2.3 + o.variant * 0.5;
+  const whole = rand(50) > 0.5;
+  for (const side of [-1, 1]) {
+    const standing = whole || side === dir;
+    block(ruin, side * half, RUIN_FLOOR, archZ, pier, (standing ? spring : spring * (0.3 + rand(51) * 0.25)) - RUIN_FLOOR, pier, rand(side + 52));
+    if (!standing) continue;
+    // 拱券：从门墩顶往中间三步，每步探出去一点、抬高一点。
+    for (let n = 0; n < 2; n += 1) {
+      const a = ((n + 0.5) / 3) * (Math.PI / 2);
+      if (n === 2 && !whole) break;
+      block(ruin, side * half * Math.cos(a), spring + half * Math.sin(a) - 0.2, archZ, half * 0.5, 0.4, pier * 0.9, rand(n + 60 + side));
     }
-    // 还立着的两根柱子上架一根横梁。
-    const top = Math.min(heights[0]!, heights[1]!) + 0.75;
-    const a0 = Math.PI / 4, a1 = a0 + Math.PI / 2;
-    const x0 = Math.sin(a0) * o.r * 0.62, z0 = Math.cos(a0) * o.r * 0.62;
-    const x1 = Math.sin(a1) * o.r * 0.62, z1 = Math.cos(a1) * o.r * 0.62;
-    ruin.box((x0 + x1) / 2, top, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) + 1, 0.5, 0.8, RUIN, 1, Math.atan2(-(z1 - z0), x1 - x0));
-    // 地上倒着的一块。
-    ruin.box(0, 0.6, 0, o.r * 0.5, 0.45, o.r * 0.28, shade(RUIN, 0.9), 1, 0.5);
+  }
+  // 拱心石（只有整拱才有）。
+  if (whole) block(ruin, 0, spring + half - 0.1, archZ, half * 0.5, 0.45, pier, 0.8);
+  // 一根断柱，和倒在地基上的一截柱鼓。
+  const stump = 0.9 + rand(70) * 1.1;
+  ruin.lathe(-dir * r * 0.34, 0, -r * 0.02, [[column * 1.4, RUIN_FLOOR], [column * 1.4, RUIN_FLOOR + 0.2], [column, RUIN_FLOOR + 0.34], [column * 0.94, RUIN_FLOOR + stump], [column * 0.6, RUIN_FLOOR + stump + 0.1], [0, RUIN_FLOOR + stump + 0.1]], STONE[0], STONE[2], 10);
+  const drum = new MeshKit();
+  drum.lathe(0, 0, 0, [[0, -r * 0.2], [column * 0.94, -r * 0.2], [column, r * 0.2], [0, r * 0.2]], STONE[1], STONE[2], 10, 'z');
+  ruin.append(drum, { x: dir * r * 0.18, y: RUIN_FLOOR + column, z: r * 0.02, yaw: 0.6 + rnd * 2 });
+  // 碎石：墙脚和拱下散着几块。
+  for (let i = 0; i < 4; i += 1) {
+    const a = rand(80 + i) * Math.PI * 2, d = r * (0.2 + rand(84 + i) * 0.5);
+    const size = 0.22 + rand(88 + i) * 0.25;
+    ruin.blob(Math.sin(a) * d, RUIN_FLOOR + size * 0.25, Math.cos(a) * d, size, size * 0.6, size * 0.8, 5, 3, STONE[0], STONE[1]);
+  }
+  // 一块掉下来的铜绿屋面板（平放在地基上）。
+  block(ruin, -dir * r * 0.5, RUIN_FLOOR, r * 0.3, r * 0.2, 0.07, r * 0.13, 0, rnd * 2);
+  ruin.box(-dir * r * 0.5, RUIN_FLOOR + 0.1, r * 0.3, r * 0.18, 0.05, r * 0.11, COPPER[1], 1, rnd * 2);
+  if (r >= 2.4) {
+    // 破旗：一根木旗杆+ 横杆 + 两条长短不一的褪色绯红布。
+    const px = -dir * r * 0.62, pz = -r * 0.1;
+    const pole = Math.min(4.3, wallHeight + 0.5);
+    ruin.prism(px, RUIN_FLOOR, pz, 0.08, 0.05, pole, 6, TRUNK[0], TRUNK[2]);
+    ruin.box(px, RUIN_FLOOR + pole - 0.25, pz + 0.3, 0.07, 0.07, 0.8, TRUNK[1]);
+    ruin.box(px, RUIN_FLOOR + pole - 0.95, pz + 0.2, 0.04, 1.3, 0.34, BANNER[1]);
+    ruin.box(px, RUIN_FLOOR + pole - 0.75, pz + 0.52, 0.04, 0.9, 0.26, BANNER[0]);
   }
   kit.append(ruin, { x: o.x, y, z: o.z, yaw: rnd * Math.PI * 2 });
 }
@@ -125,8 +261,8 @@ export function createScenery(
     else addRuin(kit, o, y);
   }
   const entities: EntityHandle[] = [];
-  for (const kit of kits) {
-    if (kit.triangleCount === 0) continue;
+  const spawn = (kit: MeshKit, cast: boolean) => {
+    if (kit.triangleCount === 0) return;
     const mesh = assets.createOwned(kit.toMeshAsset()).unwrap();
     entities.push(
       world
@@ -134,13 +270,16 @@ export function createScenery(
           { component: Transform, data: { pos: [0, 0, 0] } },
           { component: MeshFilter, data: { assetHandle: mesh } },
           { component: MeshRenderer, data: { materials: [material] } },
-          { component: ShadowParticipation, data: { cast: true, receive: true } },
+          { component: ShadowParticipation, data: { cast, receive: true } },
           { component: Mobility, data: { kind: MobilityKindValue.static } },
         )
         .unwrap(),
     );
     assets.release(mesh).unwrap();
-  }
+  };
+  for (const kit of kits) spawn(kit, true);
+  // 草丛 / 野花 / 碎石：太小，影子只会在地上变成噪点，所以不投影子（也省掉三级阴影里的重复绘制）。
+  for (const kit of buildDecorKits(field, obstacles)) spawn(kit, false);
   return {
     entities,
     dispose() {

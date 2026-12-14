@@ -63,15 +63,94 @@ describe('HUD UI 源文件', () => {
     expect(new Set(HUD_PARTS).size).toBe(HUD_PARTS.length);
   });
 
-  it('整层不接收鼠标，只有“再来一局”按钮能点；按钮不抢键盘焦点', () => {
+  it('整层不接收鼠标；能点的只有：再来一局、对比窗口的两个按钮、拾取提示条、设置齿轮和设置面板；按钮都不抢键盘焦点', () => {
     expect(css).toMatch(/:host \{[^}]*pointer-events: none/);
-    expect([...css.matchAll(/pointer-events:\s*auto/g)]).toHaveLength(1);
-    expect(css).toMatch(/\.restart \{[^}]*pointer-events: auto/);
+    const clickable = [...css.matchAll(/(?:^|\n)([^\n{}]+) \{[^}]*pointer-events:\s*auto/g)].map((m) => m[1]!.trim()).sort();
+    expect(clickable).toEqual(['.loot-btn', '.prompt', '.restart', '.settings', '.settings-btn', '.settings-option']);
+    // 对比窗口本身不拦鼠标（只有里面的两个按钮能点）
+    expect(css).toMatch(/(?:^|\n)\.loot \{/);
+    expect(css.match(/(?:^|\n)\.loot \{([^}]*)\}/)![1]).not.toMatch(/pointer-events/);
     const buttons = html.match(/<button[^>]*>/g) ?? [];
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0]).toContain('type="button"');
-    expect(buttons[0]).toContain('tabindex="-1"');
+    expect(buttons).toHaveLength(5);
+    for (const b of buttons) {
+      expect(b).toContain('type="button"');
+      expect(b).toContain('tabindex="-1"');
+    }
     expect(html).toContain('再来一局 (R)');
+  });
+
+  it('对比窗口贴在屏幕一侧、上下居中、宽度不大：不挡正中的主角', () => {
+    // 位置由外面的 .loot-wrap 决定：贴左边，占“设置按钮以下、底部状态面板以上”那一段，窗口在里面上下居中
+    const rule = css.match(/(?:^|\n)\.loot-wrap \{([^}]*)\}/)![1]!;
+    expect(rule).toMatch(/position:\s*absolute/);
+    expect(rule).toMatch(/left:\s*14px/);
+    expect(rule).toMatch(/justify-content:\s*center/);
+    expect(rule).toMatch(/max-width:\s*34%/);
+    expect(Number(rule.match(/(?:^|\s)width:\s*(\d+)px/)![1])).toBeLessThanOrEqual(400);
+    expect(Number(rule.match(/bottom:\s*(\d+)px/)![1])).toBeGreaterThanOrEqual(200);
+    expect(Number(rule.match(/z-index:\s*(\d+)/)![1])).toBeLessThan(10);
+    expect(rule).not.toMatch(/pointer-events/);
+    expect(html).toMatch(/<div class="loot-wrap">\s*<div class="loot-stack">\s*<section class="loot"/);
+    // 挨打闪红只改边框和阴影，不隐藏窗口
+    expect(css.match(/(?:^|\n)\.loot\.hit \{([^}]*)\}/)![1]).not.toMatch(/display|opacity/);
+  });
+
+  it('挨打闪红不顶掉入场动画：闪完不会再播一遍入场（窗口不抖）', () => {
+    // .loot.hit 自己不写 animation；闪红和入场写在同一条里一起挂，摘掉 hit 时入场动画不算新动画
+    expect(css.match(/(?:^|\n)\.loot\.hit \{([^}]*)\}/)![1]).not.toMatch(/animation/);
+    for (const [cls, frames] of [['la', 'loot-a'], ['lb', 'loot-b']] as const) {
+      const m = css.match(new RegExp(`(?:^|\\n)\\.loot\\.hit\\.${cls} \\{ animation: ([^;]*); \\}`));
+      expect(m, cls).not.toBeNull();
+      expect(m![1]).toMatch(new RegExp(`^${frames} [^,]*, hit-flash `));
+    }
+  });
+
+  it('“已被拿走”只盖住窗口的标题行，不挡属性对比', () => {
+    expect(html).toMatch(/<\/section>\s*<div class="loot-notice"[^>]*><\/div>\s*<\/div>\s*<\/div>/);
+    expect(css).toMatch(/(?:^|\n)\.loot-stack \{[^}]*position: relative/);
+    const rule = css.match(/(?:^|\n)\.loot-notice \{([^}]*)\}/)![1]!;
+    expect(rule).toMatch(/position:\s*absolute/);
+    expect(rule).toMatch(/top:\s*0;/);
+    expect(rule).not.toMatch(/top:\s*50%|transform/);
+    // 高度不超过“窗口上内边距 + 标题行 + 行距”
+    expect(Number(rule.match(/(?:^|\s)height:\s*(\d+)px/)![1])).toBeLessThanOrEqual(40);
+    for (const name of ['notice-a', 'notice-b']) {
+      expect(css.match(new RegExp(`@keyframes ${name} \\{([\\s\\S]*?)\\n\\}`))![1]).not.toMatch(/translate/);
+    }
+  });
+
+  it('彩色档不会被别的动画顶掉：会带 q-rainbow 的元素上，每条 animation 规则都有“一起挂循环变色”的配套', () => {
+    // animation 是整条覆盖的：.slot.sa / .toast / .upgrade-card.ua 这类规则会把 .q-rainbow 的循环变色顶掉。
+    const rules = [...css.matchAll(/(?:^|\n)([^\n{}@]+) \{([^}]*)\}/g)].map((m) => ({ selectors: m[1]!.split(',').map((x) => x.trim()), body: m[2]! }));
+    const animated = (selector: string) => rules.filter((r) => r.selectors.includes(selector) && /animation:/.test(r.body));
+    // 会被加上 q-rainbow 的元素（applyRarity / RAINBOW_CLASS 的全部用处）和它们各自会挂的动画类
+    const carriers: Record<string, string[]> = {
+      '.slot': ['.sa', '.sb'],
+      '.toast': [''],
+      '.upgrade-card': ['.ua', '.ub', '.ma', '.mb'],
+      '.loot-name': [], '.loot-label': [], '.prompt': [], '.settings-option': [],
+    };
+    for (const [base, states] of Object.entries(carriers)) {
+      for (const state of states) {
+        expect(animated(`${base}${state}`), `${base}${state}`).toHaveLength(1);
+        const combined = animated(`${base}.q-rainbow${state}`);
+        expect(combined, `${base}.q-rainbow${state}`).toHaveLength(1);
+        expect(combined[0]!.body).toMatch(/animation: [^;]*, rainbow 2\.8s linear infinite;/);
+        // 配套规则必须写在被它盖过的那条后面（.toast 那条特异性只高一级，顺序也要对）
+        expect(css.indexOf(`${base}.q-rainbow${state} {`)).toBeGreaterThan(css.indexOf(`${base}${state} {`));
+      }
+      // 除了上面列的，这个元素上没有别的带动画的规则
+      const others = rules.filter((r) => /animation:/.test(r.body) && r.selectors.some((x) => x === base || (x.startsWith(`${base}.`) && !x.includes(' '))));
+      expect(others.flatMap((r) => r.selectors).filter((x) => x === base || x.startsWith(`${base}.`)).sort(), base)
+        .toEqual(states.flatMap((x) => (x === '' ? [base, `${base}.q-rainbow`] : [`${base}${x}`, `${base}.q-rainbow${x}`])).sort());
+    }
+  });
+
+  it('彩色档（烬冠）：关键帧用的就是 config.RAINBOW_COLORS', async () => {
+    const { RAINBOW_COLORS } = await import('../../sim/config.ts');
+    const frames = css.match(/@keyframes rainbow \{([\s\S]*?)\n\}/)![1]!;
+    for (const color of RAINBOW_COLORS) expect(frames).toContain(color);
+    expect(css).toMatch(/\.q-rainbow \{[^}]*animation: rainbow/);
   });
 
   it('层叠：标签层 / 飘字层自成层叠上下文，面板在它们上面，结算界面在最上面', () => {
@@ -103,7 +182,8 @@ describe('HUD UI 源文件', () => {
   });
 
   it('文案：操作说明、装备格、技能按键提示；模板自带的英文说明已删掉', () => {
-    for (const text of ['移动', '按住<kbd>鼠标左键</kbd>朝光标移动', '冲刺', '旋风斩', '靠近敌人自动攻击', '滚轮', '生命', '凡人', '武器', '头盔', '铠甲', '靴子', '闪避冲刺', '<kbd>空格</kbd>', '<kbd>Q</kbd>', '战力', '存活']) {
+    for (const text of ['移动', '按住<kbd>鼠标左键</kbd>朝光标移动', '突进', '回旋斩', '钢刃回旋', '靠近敌人自动攻击', '滚轮', '生命', '新兵', '武器', '头盔', '铠甲', '靴子', '迅捷突进', '<kbd>空格</kbd>', '<kbd>Q</kbd>', '战力', '存活',
+      '按 <kbd>F</kbd> 搜刮', '<kbd>1</kbd> 替换', '<kbd>2</kbd> 分解', '移动即关闭', '暴击', '连击', '闪避', '眩晕', '吸血', '反击', '扈从·初阶', '自动分解']) {
       expect(html).toContain(text);
     }
     expect(html).not.toMatch(/3C starter|checkpoint|Click to lock|touch-controls/i);

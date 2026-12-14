@@ -1,19 +1,20 @@
 /**
- * 战力段位（纯逻辑）：把“战力”这个数字翻译成玩家一眼能懂的称号，穿上好装备就升段。
- * 门槛不写死，全部从 assets/sim/config.ts 的数值表（FIGHTER_BASE / GEAR_TABLE / POWER_WEIGHTS）推出来：
- *   凡人 = 光身；勇士 = 全身白装；精英 = 全身绿装；传说 = 全身蓝装；天神 = 蓝装和紫装的正中间（大约半身紫装）。
+ * 战力威名（纯逻辑）：把“战力”这个数字翻译成玩家一眼能懂的称号，越强威名越高。
+ * 门槛不写死，全部从 assets/sim/config.ts 的数值表（FIGHTER_BASE / GEAR_TABLE / POWER_WEIGHTS）推出来。第 3 轮品质扩成 8 档后：
+ *   新兵 = 光身；老兵 = 一身粗铁；勇将 = 一身霜银；英豪 = 一身辉金；传奇 = 一身星陨
+ *  （都按“四件同品质、主属性取中心值、不算词条和阶位”的战力算，也就是隔一档品质升一段）。
+ * 真实的战力还包含词条和阶位加成，所以实际会比“字面上那一身”更早到：一身辉金 / 龙血、阶位到骑士高阶的冠军大约就在“传奇”门口。
  * 别人改了装备数值，这里的门槛会自动跟着变。
  *
  * 界面层只引入模拟层的“数值表和类型”，不引入它的规则代码（assets/sim/gear.ts 里还有改状态的函数，不该进页面）。
- * 所以战力公式在这里照着写了一遍；__tests__/power-tier.test.ts 会拿它和模拟层的 computeStats / computePower 逐档核对，
- * 模拟层的公式一改，那个测试就会报错提醒同步。
+ * 所以“四件同品质”的战力在这里照着公式写了一遍，只用来定门槛；玩家自己的战力永远用引擎发来的数，不在界面里算。
  */
 import { FIGHTER_BASE, GEAR_TABLE, POWER_WEIGHTS, RARITY_COUNT } from '../sim/config.ts';
 import type { EquippedRarity } from '../sim/types.ts';
 
-export const POWER_TIER_NAMES = ['凡人', '勇士', '精英', '传说', '天神'] as const;
+export const POWER_TIER_NAMES = ['新兵', '老兵', '勇将', '英豪', '传奇'] as const;
 
-/** 四个部位都穿同一档品质时的战力；-1 = 光身。公式同 assets/sim/gear.ts。 */
+/** 四个部位都穿同一档品质（主属性取中心值、没有词条、扈从初阶）时的战力；-1 = 光身。公式同 config.POWER_WEIGHTS 的注释。 */
 export function fullSetPower(rarity: EquippedRarity): number {
   const at = (table: readonly number[]): number => (rarity === -1 ? 0 : (table[rarity] ?? 0));
   const atk = FIGHTER_BASE.atk + at(GEAR_TABLE.weapon.atk);
@@ -28,17 +29,21 @@ export function attainablePowerRange(): { min: number; max: number } {
   return { min: fullSetPower(-1), max: fullSetPower((RARITY_COUNT - 1) as EquippedRarity) };
 }
 
-/**
- * 各段位的起点战力（下标同 POWER_TIER_NAMES，严格递增，第 0 个是光身战力）。
- * 中间的门槛 = 全身某一档品质的战力；最高段 = 倒数第二档和最高档的正中间。
- */
+/** 第 i 段（1 起）对应“一身哪一档品质”：在 0 ～ 倒数第二档之间均匀取（8 档品质、5 个威名时是 0 / 2 / 4 / 6）。 */
+export function tierRarity(tierIndex: number): EquippedRarity {
+  const steps = POWER_TIER_NAMES.length - 1;
+  if (tierIndex <= 0) return -1;
+  const top = Math.max(0, RARITY_COUNT - 2);
+  const r = steps <= 1 ? top : Math.round(((Math.min(steps, tierIndex) - 1) * top) / (steps - 1));
+  return Math.min(RARITY_COUNT - 1, r) as EquippedRarity;
+}
+
+/** 各威名的起点战力（下标同 POWER_TIER_NAMES，严格递增，第 0 个是光身战力）。 */
 export function derivePowerTierThresholds(): number[] {
   const steps = POWER_TIER_NAMES.length - 1;
-  const { min, max } = attainablePowerRange();
-  const out = [min];
+  const out = [fullSetPower(-1)];
   for (let i = 1; i <= steps; i++) {
-    const rarity = Math.min(i - 1, RARITY_COUNT - 1) as EquippedRarity;
-    let value = i < steps ? fullSetPower(rarity) : Math.round((fullSetPower((RARITY_COUNT - 2) as EquippedRarity) + max) / 2);
+    let value = fullSetPower(tierRarity(i));
     // 防御：数值表被改得不单调时，仍保证门槛严格递增。
     const prev = out[i - 1]!;
     if (!(value > prev)) value = prev + 1;
@@ -50,7 +55,7 @@ export function derivePowerTierThresholds(): number[] {
 export const POWER_TIER_THRESHOLDS: readonly number[] = derivePowerTierThresholds();
 
 export interface PowerTierInfo {
-  /** 段位下标 0～4。 */
+  /** 威名下标 0～4。 */
   index: number;
   name: string;
   /** 下一段的名字和起点；已是最高段时为 null。 */
@@ -74,11 +79,11 @@ export function powerTierInfo(power: number, thresholds: readonly number[] = POW
   return { index, name, nextName: POWER_TIER_NAMES[index + 1] ?? null, nextAt, remaining: Math.max(0, Math.ceil(nextAt - p)), progress };
 }
 
-/** 段位徽章下面那行小字。 */
+/** 威名徽章下面那行小字。 */
 export function tierNextText(info: PowerTierInfo): string {
-  return info.nextName === null ? '已达最高段位' : `距「${info.nextName}」还差 ${info.remaining}`;
+  return info.nextName === null ? '已达最高威名' : `距「${info.nextName}」还差 ${info.remaining}`;
 }
 
 export function tierUpText(info: Pick<PowerTierInfo, 'name'>): string {
-  return `战力晋升「${info.name}」！`;
+  return `威名晋升「${info.name}」！`;
 }

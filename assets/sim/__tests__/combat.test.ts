@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ATTACK_INTERVAL_SECONDS, MELEE_CLEAVE, SKILL_DASH, SKILL_WHIRLWIND, TICKS_PER_SECOND } from '../config.ts';
 import { expectedDamage, killFighter, rollDamage } from '../damage.ts';
-import { refreshFighterStats } from '../gear.ts';
+import { equipBase } from './helpers.ts';
 import { createMatch, NO_INPUT, stepMatch } from '../match.ts';
 import type { FighterInput, MatchState } from '../types.ts';
 
@@ -73,14 +73,13 @@ describe('自动普攻', () => {
   it('防御会减伤', () => {
     const state = duelState();
     const b = state.fighters[1]!;
-    b.gear = [-1, -1, 3, -1];
-    refreshFighterStats(b);
+    equipBase(b, 'armor', 3);
     const before = b.hp;
     stepMatch(state, []);
     const hit = before - b.hp;
-    // 50 × 100 / 170 ≈ 29.4，±10%
-    expect(hit).toBeGreaterThanOrEqual(26);
-    expect(hit).toBeLessThanOrEqual(33);
+    // 紫晶铠甲防御 39：50 × 100 / 139 ≈ 36，±10%
+    expect(hit).toBeGreaterThanOrEqual(32);
+    expect(hit).toBeLessThanOrEqual(40);
   });
 });
 
@@ -88,7 +87,7 @@ describe('技能', () => {
   it('冲刺：约 0.25 秒内位移 9 米，期间免疫伤害，之后进入冷却', () => {
     const state = duelState();
     const b = state.fighters[1]!;
-    const dashInput: FighterInput = { moveX: 1, moveZ: 0, dash: true, whirlwind: false };
+    const dashInput: FighterInput = { moveX: 1, moveZ: 0, dash: true, whirlwind: false, interact: false, lootChoice: 'none' };
     const startX = b.x;
     stepMatch(state, [NO_INPUT, dashInput]);
     expect(state.events.some((e) => e.type === 'dash' && e.fighterId === 1)).toBe(true);
@@ -102,7 +101,7 @@ describe('技能', () => {
     expect(b.skillCdTicks[0]).toBeGreaterThan(5 * TICKS_PER_SECOND);
     // 冷却中再按没用。
     const x = b.x;
-    stepMatch(state, [NO_INPUT, { moveX: 0, moveZ: 0, dash: true, whirlwind: false }]);
+    stepMatch(state, [NO_INPUT, { moveX: 0, moveZ: 0, dash: true, whirlwind: false, interact: false, lootChoice: 'none' }]);
     expect(b.x).toBe(x);
   });
 
@@ -111,7 +110,7 @@ describe('技能', () => {
     const a = state.fighters[0]!;
     const b = state.fighters[1]!;
     const dashTicks = Math.round(SKILL_DASH.durationSeconds * TICKS_PER_SECOND);
-    const dash: FighterInput = { moveX: 1, moveZ: 0, dash: true, whirlwind: false };
+    const dash: FighterInput = { moveX: 1, moveZ: 0, dash: true, whirlwind: false, interact: false, lootChoice: 'none' };
     let movedTicks = 0;
     let firstHitStep = -1;
     for (let step = 0; step < dashTicks + 5 && firstHitStep < 0; step++) {
@@ -133,7 +132,7 @@ describe('技能', () => {
     expect(firstHitStep).toBe(dashTicks);
   });
 
-  it('旋风斩：打到周围一圈所有敌人，伤害是攻击力的 2.5 倍', () => {
+  it('钢刃回旋：打到周围一圈所有敌人，伤害是攻击力的 2.5 倍', () => {
     const state = duelState(4);
     const c = state.fighters[2]!;
     c.x = 20;
@@ -142,7 +141,7 @@ describe('技能', () => {
     far.x = 20;
     far.z = -9;
     const a = state.fighters[0]!;
-    stepMatch(state, [{ moveX: 0, moveZ: 0, dash: false, whirlwind: true }]);
+    stepMatch(state, [{ moveX: 0, moveZ: 0, dash: false, whirlwind: true, interact: false, lootChoice: 'none' }]);
     expect(state.events.some((e) => e.type === 'whirlwind' && e.fighterId === 0)).toBe(true);
     const expected = 50 * SKILL_WHIRLWIND.damageMultiplier;
     for (const id of [1, 2]) {
@@ -157,7 +156,7 @@ describe('技能', () => {
 });
 
 describe('普攻顺劈（只对怪物）', () => {
-  /** 0 号站在 (20,0)，把几只史莱姆摆到指定位置（其余怪都清掉），血量调高方便数刀数。 */
+  /** 0 号站在 (20,0)，把几只棘妖摆到指定位置（其余怪都清掉），血量调高方便数刀数。 */
   function cleaveState(spots: readonly (readonly [number, number])[]): MatchState {
     const state = duelState(60);
     const slimes = state.monsters.filter((m) => m.tier === 1).slice(0, spots.length);
@@ -225,12 +224,14 @@ describe('普攻顺劈（只对怪物）', () => {
 });
 
 describe('击杀与死亡', () => {
-  it('打死人：击杀数 +1、回 30% 血、死者名次正确并掉出全部装备', () => {
+  it('打死人：击杀数 +1、回 30% 血、死者名次正确，装备全部装进一个遗物掉在脚下', () => {
     const state = duelState();
     const a = state.fighters[0]!;
     const b = state.fighters[1]!;
-    b.gear = [1, 2, -1, 3];
-    refreshFighterStats(b);
+    const weapon = equipBase(b, 'weapon', 1, 901);
+    const helmet = equipBase(b, 'helmet', 2, 902);
+    const boots = equipBase(b, 'boots', 3, 903);
+    const powerBefore = b.power;
     b.hp = 1;
     a.hp = 500;
     stepMatch(state, []);
@@ -239,17 +240,34 @@ describe('击杀与死亡', () => {
     expect(b.killedBy).toBe(a.name);
     expect(b.deathTick).toBe(1);
     expect(a.kills).toBe(1);
-    // 500 + 30% × 1000，再减去 1 号临死前可能砍到的一刀（他拿着绿武器，攻击 95，最多 105）。
-    expect(a.hp).toBeGreaterThanOrEqual(800 - 105);
+    // 500 + 30% × 1000，再减去 1 号临死前可能砍到的一刀（他拿着翠铜武器，攻击 86，最多 95）。
+    expect(a.hp).toBeGreaterThanOrEqual(800 - 95);
+    // 不再散落成好几件：没有 loot-drop，只有一个遗物。
+    expect(state.events.filter((e) => e.type === 'loot-drop').length).toBe(0);
+    expect(state.bags.length).toBe(1);
+    const bag = state.bags[0]!;
+    expect(bag).toMatchObject({ id: 0, alive: true, ownerId: 1, ownerName: b.name });
+    expect(bag.items).toEqual([weapon, helmet, boots]);
+    expect(Math.hypot(bag.x - b.x, bag.z - b.z)).toBeLessThan(1.5);
+    expect(b.gear).toEqual([null, null, null, null]);
+    // 死前的战力留给结算界面。
+    expect(b.power).toBe(powerBefore);
+    // 事件顺序：fighter-death（带 bagId）在 bag-drop 前面。
+    const types = state.events.map((e) => e.type);
+    expect(types.indexOf('fighter-death')).toBeLessThan(types.indexOf('bag-drop'));
     const death = state.events.find((e) => e.type === 'fighter-death');
-    expect(death).toMatchObject({ fighterId: 1, killerKind: 'fighter', killerId: 0, rank: 8 });
-    const drops = state.events.filter((e) => e.type === 'loot-drop');
-    expect(drops.length).toBe(3);
-    expect(b.gear).toEqual([-1, -1, -1, -1]);
-    for (const d of drops) {
-      if (d.type !== 'loot-drop') continue;
-      expect(Math.hypot(d.x - b.x, d.z - b.z)).toBeLessThan(4);
-    }
+    expect(death).toMatchObject({ fighterId: 1, killerKind: 'fighter', killerId: 0, rank: 8, bagId: 0 });
+    expect(state.events.find((e) => e.type === 'bag-drop')).toMatchObject({ bagId: 0, ownerId: 1, itemCount: 3, bestRarity: 3 });
+  });
+
+  it('身上一件装备都没有的人死了：不掉遗物，bagId = -1', () => {
+    const state = duelState();
+    state.fighters[1]!.hp = 1;
+    stepMatch(state, []);
+    expect(state.fighters[1]!.alive).toBe(false);
+    expect(state.bags.length).toBe(0);
+    expect(state.events.find((e) => e.type === 'fighter-death')).toMatchObject({ fighterId: 1, bagId: -1 });
+    expect(state.events.some((e) => e.type === 'bag-drop')).toBe(false);
   });
 
   it('只剩一人时比赛结束，他是第 1 名', () => {

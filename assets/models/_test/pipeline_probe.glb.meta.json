@@ -1,0 +1,375 @@
+{
+  "importSettings": {
+    "defaultSceneIndex": 0,
+    "diagnostics": {
+      "matrixTrsCoexistNodes": [],
+      "nodeNames": [
+        "rig_probe",
+        "hips",
+        "spine",
+        "head",
+        "socket_weapon_r",
+        "leg_l",
+        "leg_r",
+        "body",
+        "team",
+        "helmet_a",
+        "weapon_a"
+      ],
+      "unsupportedExtensions": []
+    }
+  },
+  "importer": "gltf",
+  "kind": "external-asset-package",
+  "schemaVersion": 1,
+  "source": "pipeline_probe.glb",
+  "sourceOverrideDescriptors": [
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:body"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:team"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:weapon_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:helmet_a"
+    }
+  ],
+  "sourceOverrides": {
+    "mesh:body": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a2742e-dc37-7991-834c-47b8995d1094",
+          "slotName": "body",
+          "sourceKey": "material:body"
+        }
+      ]
+    },
+    "mesh:helmet_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a2742e-dc37-7991-834c-47ba2d013963",
+          "slotName": "gear_metal",
+          "sourceKey": "material:gear_metal"
+        },
+        {
+          "defaultMaterialGuid": "01a2748a-70e3-715e-a5ae-c52556f4eed6",
+          "slotName": "gear_trim",
+          "sourceKey": "material:gear_trim"
+        }
+      ]
+    },
+    "mesh:team": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a2742e-dc37-7991-834c-47b931bc8c95",
+          "slotName": "team_cloth",
+          "sourceKey": "material:team_cloth"
+        }
+      ]
+    },
+    "mesh:weapon_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a2742e-dc37-7991-834c-47ba2d013963",
+          "slotName": "gear_metal",
+          "sourceKey": "material:gear_metal"
+        },
+        {
+          "defaultMaterialGuid": "01a2748a-70e3-715e-a5ae-c52556f4eed6",
+          "slotName": "gear_trim",
+          "sourceKey": "material:gear_trim"
+        }
+      ]
+    }
+  },
+  "subAssets": [
+    {
+      "guid": "01a2742e-dc37-7991-834c-47b59159eda4",
+      "kind": "mesh",
+      "name": "body",
+      "sourceIndex": 0,
+      "sourceKey": "mesh:body"
+    },
+    {
+      "guid": "01a2742e-dc37-7991-834c-47b6baa4e3d7",
+      "kind": "mesh",
+      "name": "team",
+      "sourceIndex": 1,
+      "sourceKey": "mesh:team"
+    },
+    {
+      "guid": "01a2742e-dc37-7991-834c-47b753b3d186",
+      "kind": "mesh",
+      "name": "weapon_a",
+      "sourceIndex": 2,
+      "sourceKey": "mesh:weapon_a"
+    },
+    {
+      "guid": "01a2748a-70e2-7294-af92-88d6afb84fc0",
+      "kind": "mesh",
+      "name": "helmet_a",
+      "sourceIndex": 3,
+      "sourceKey": "mesh:helmet_a"
+    },
+    {
+      "guid": "01a2742e-dc37-7991-834c-47b8995d1094",
+      "kind": "material",
+      "name": "body",
+      "sourceIndex": 0,
+      "sourceKey": "material:body"
+    },
+    {
+      "guid": "01a2742e-dc37-7991-834c-47b931bc8c95",
+      "kind": "material",
+      "name": "team_cloth",
+      "sourceIndex": 1,
+      "sourceKey": "material:team_cloth"
+    },
+    {
+      "guid": "01a2742e-dc37-7991-834c-47ba2d013963",
+      "kind": "material",
+      "name": "gear_metal",
+      "sourceIndex": 2,
+      "sourceKey": "material:gear_metal"
+    },
+    {
+      "guid": "01a2748a-70e3-715e-a5ae-c52556f4eed6",
+      "kind": "material",
+      "name": "gear_trim",
+      "sourceIndex": 3,
+      "sourceKey": "material:gear_trim"
+    },
+    {
+      "guid": "01a2742e-dc37-7991-834c-47bbbbc42a09",
+      "kind": "scene",
+      "name": "pipeline_probe",
+      "sourceIndex": 0,
+      "sourceKey": "scene:pipeline_probe"
+    },
+    {
+      "guid": "01a2742e-dc37-7991-834c-47bcfa8831d8",
+      "kind": "texture",
+      "name": "probe_basecolor",
+      "sourceIndex": 0,
+      "sourceKey": "texture:probe_basecolor"
+    },
+    {
+      "guid": "01a2748a-70e3-715e-a5ae-c526e0349aee",
+      "kind": "texture",
+      "name": "probe_team",
+      "sourceIndex": 1,
+      "sourceKey": "texture:probe_team"
+    },
+    {
+      "guid": "01a2748a-70e3-715e-a5ae-c527ec1a41b8",
+      "kind": "texture",
+      "name": "probe_metal",
+      "sourceIndex": 2,
+      "sourceKey": "texture:probe_metal"
+    },
+    {
+      "guid": "01a2748a-70e3-715e-a5ae-c5285672dd43",
+      "kind": "texture",
+      "name": "probe_trim",
+      "sourceIndex": 3,
+      "sourceKey": "texture:probe_trim"
+    },
+    {
+      "guid": "01a2748a-70e3-715e-a5ae-c529ddfd0252",
+      "kind": "texture",
+      "name": "probe_trim_emissive",
+      "sourceIndex": 4,
+      "sourceKey": "texture:probe_trim_emissive"
+    },
+    {
+      "guid": "01a2742e-dc37-7991-834c-47bdb98d37b2",
+      "kind": "sampler",
+      "sourceIndex": 0,
+      "sourceKey": "sampler"
+    },
+    {
+      "guid": "01a2742e-dc37-7991-834c-47bebc5521ee",
+      "kind": "skeleton",
+      "sourceIndex": 0,
+      "sourceKey": "skeleton"
+    },
+    {
+      "guid": "01a2742e-dc38-7553-beec-7e0efec47a30",
+      "kind": "skin",
+      "sourceIndex": 0,
+      "sourceKey": "skin"
+    },
+    {
+      "guid": "01a2742e-dc38-7553-beec-7e0f7ed1bd1e",
+      "kind": "animation-clip",
+      "name": "idle",
+      "sourceIndex": 0,
+      "sourceKey": "animation-clip:idle"
+    },
+    {
+      "guid": "01a2742e-dc38-7553-beec-7e1084464cda",
+      "kind": "animation-clip",
+      "name": "run",
+      "sourceIndex": 1,
+      "sourceKey": "animation-clip:run"
+    },
+    {
+      "guid": "01a2742e-dc38-7553-beec-7e1147aaacd9",
+      "kind": "animation-clip",
+      "name": "attack_1",
+      "sourceIndex": 2,
+      "sourceKey": "animation-clip:attack_1"
+    }
+  ]
+}

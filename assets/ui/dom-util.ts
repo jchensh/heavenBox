@@ -34,3 +34,16 @@ export function requirePart<T extends Element = HTMLElement>(root: ParentNode, n
   if (!el) throw new Error(`HUD 缺少部件 data-ui-part="${name}"`);
   return el;
 }
+
+/** 新建一个带类名（和文字）的元素。运行时才建的节点都走这里，不拼 innerHTML。 */
+export function makeEl(owner: { ownerDocument: Document | null }, tag: string, className: string, text = ''): HTMLElement {
+  const el = owner.ownerDocument!.createElement(tag);
+  el.className = className;
+  if (text !== '') el.textContent = text;
+  return el;
+}
+
+/** 按钮点完马上失焦：焦点留在界面里的话，引擎收不到键盘。 */
+export function blurButton(button: { blur?: () => void }): void {
+  button.blur?.();
+}

@@ -1,6 +1,11 @@
 /**
  * 伤害飘字：收到 'damage' 事件时在 (sx, sy) 冒一个数字，往上飘并淡出（动画在 CSS 里）。
  * 黄色 = 我打出去的，红色 = 我受到的；技能伤害换个颜色。
+ * 第 3 轮的六个战斗属性各有各的飘字：
+ *  - 暴击：数字前加“暴击”，字更大、换成橙红色；
+ *  - 闪避：这一下没打中，不飘数字，飘“闪避”；
+ *  - 连击 / 反击：数字前加“连击”/“反击”（多打的那一下）；眩晕：数字后加“眩晕”；
+ *  - 吸血：自己这一下回了血，另飘一个绿色的“+N”。
  * 字的大小跟着伤害走（damageScale）：
  *  - 我打出去的：和“光身一刀”（基础攻击力）比。装备越好，打出来的数字越大，一眼能看出自己变强了；
  *  - 我受到的：和自己的最大生命比。蹭一下是小字，一口掉两成血是大字。
@@ -35,9 +40,24 @@ export function damageScale(event: Pick<DamageEvent, 'amount' | 'dealtBySelf'>, 
   return Math.round(Math.min(DAMAGE_SCALE_MAX, Math.max(DAMAGE_SCALE_MIN, scale)) * 100) / 100;
 }
 
+/** 暴击的字再放大这么多倍（上限仍是 DAMAGE_SCALE_MAX）。 */
+export const CRIT_SCALE_BOOST = 1.3;
+export const DODGE_TEXT = '闪避';
+
+type Flags = Partial<Pick<DamageEvent, 'crit' | 'dodged' | 'combo' | 'counter' | 'stun'>>;
+
+/** 算上暴击放大后的最终倍数；闪避固定 1 倍。 */
+export function floaterScale(event: Pick<DamageEvent, 'amount' | 'dealtBySelf'> & Flags, selfMaxHp?: number): number {
+  if (event.dodged) return 1;
+  const base = damageScale(event, selfMaxHp);
+  return event.crit ? Math.round(Math.min(DAMAGE_SCALE_MAX, Math.max(DAMAGE_BIG_SCALE, base * CRIT_SCALE_BOOST)) * 100) / 100 : base;
+}
+
 /** 飘字的类名（纯函数，不含动画类）。 */
-export function floaterClassName(event: Pick<DamageEvent, 'dealtBySelf' | 'skill'>, scale = 1): string {
-  return `floater${event.dealtBySelf ? '' : ' taken'}${event.skill ? ' skill' : ''}${scale >= DAMAGE_BIG_SCALE ? ' big' : ''}`;
+export function floaterClassName(event: Pick<DamageEvent, 'dealtBySelf' | 'skill'> & Flags, scale = 1): string {
+  if (event.dodged) return `floater dodge${event.dealtBySelf ? '' : ' taken'}`;
+  return `floater${event.dealtBySelf ? '' : ' taken'}${event.skill ? ' skill' : ''}${scale >= DAMAGE_BIG_SCALE ? ' big' : ''}`
+    + `${event.crit ? ' crit' : ''}${event.combo ? ' combo' : ''}${event.counter ? ' counter' : ''}${event.stun ? ' stun' : ''}`;
 }
 
 /** 第 n 个飘字的横向错开量（像素）：连续几个数字不会叠在一起。 */
@@ -49,6 +69,22 @@ export function damageText(amount: number): string {
   return String(Math.max(1, Math.round(amount)));
 }
 
+/** 飘字的完整文字：“闪避” / “暴击 123” / “连击·暴击 123 眩晕”。 */
+export function floaterText(event: Pick<DamageEvent, 'amount'> & Flags): string {
+  if (event.dodged) return DODGE_TEXT;
+  const tags: string[] = [];
+  if (event.combo) tags.push('连击');
+  if (event.counter) tags.push('反击');
+  if (event.crit) tags.push('暴击');
+  return `${tags.length > 0 ? `${tags.join('·')} ` : ''}${damageText(event.amount)}${event.stun ? ' 眩晕' : ''}`;
+}
+
+/** 吸血回血的飘字：“+12”；没回血返回空串。只有自己打出的那一下才算。 */
+export function healText(event: Pick<DamageEvent, 'dealtBySelf'> & { heal?: number }): string {
+  const heal = Math.round(event.heal ?? 0);
+  return event.dealtBySelf && heal > 0 ? `+${heal}` : '';
+}
+
 export interface DamageView {
   show(event: DamageEvent, selfMaxHp?: number): void;
   clear(): void;
@@ -58,22 +94,27 @@ export function createDamageView(layer: HTMLElement): DamageView {
   const doc = layer.ownerDocument!;
   const nodes: HTMLElement[] = [];
   let next = 0;
+  const emit = (cls: string, text: string, px: number, sx: number, sy: number) => {
+    const index = next++ % FLOATER_COUNT;
+    let node = nodes[index];
+    if (!node) {
+      node = doc.createElement('span');
+      nodes[index] = node;
+      layer.append(node);
+    }
+    const animA = !node.classList.contains('fa');
+    node.className = `${cls} ${animA ? 'fa' : 'fb'}`;
+    setText(node, text);
+    setStyle(node, 'font-size', `${px}px`);
+    setStyle(node, 'left', `calc(${(sx * 100).toFixed(2)}% + ${floaterOffset(index)}px)`);
+    setStyle(node, 'top', `${(sy * 100).toFixed(2)}%`);
+  };
   return {
     show(event, selfMaxHp) {
-      const index = next++ % FLOATER_COUNT;
-      let node = nodes[index];
-      if (!node) {
-        node = doc.createElement('span');
-        nodes[index] = node;
-        layer.append(node);
-      }
-      const scale = damageScale(event, selfMaxHp);
-      const animA = !node.classList.contains('fa');
-      node.className = `${floaterClassName(event, scale)} ${animA ? 'fa' : 'fb'}`;
-      setText(node, damageText(event.amount));
-      setStyle(node, 'font-size', `${Math.round(FLOATER_BASE_PX * scale)}px`);
-      setStyle(node, 'left', `calc(${(event.sx * 100).toFixed(2)}% + ${floaterOffset(index)}px)`);
-      setStyle(node, 'top', `${(event.sy * 100).toFixed(2)}%`);
+      const scale = floaterScale(event, selfMaxHp);
+      emit(floaterClassName(event, scale), floaterText(event), Math.round(FLOATER_BASE_PX * scale), event.sx, event.sy);
+      const heal = healText(event);
+      if (heal !== '') emit('floater heal', heal, FLOATER_BASE_PX, event.sx, event.sy);
     },
     clear() {
       for (const node of nodes) if (node) node.className = 'floater';
