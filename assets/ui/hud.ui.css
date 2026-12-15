@@ -87,10 +87,10 @@ kbd {
   height: 100%;
   z-index: 0;
   background:
-    radial-gradient(ellipse at center, rgb(10 8 6 / 0%) 48%, rgb(10 8 6 / 22%) 78%, rgb(10 8 6 / 50%) 100%),
-    radial-gradient(ellipse at 12% 0%, rgb(255 196 120 / 20%) 0%, rgb(255 196 120 / 0%) 55%),
-    radial-gradient(ellipse at 100% 100%, rgb(40 70 110 / 22%) 0%, rgb(40 70 110 / 0%) 60%),
-    linear-gradient(180deg, rgb(168 190 212 / 30%) 0%, rgb(168 190 212 / 12%) 18%, rgb(168 190 212 / 0%) 40%);
+    radial-gradient(ellipse at center, rgb(10 8 6 / 0%) 55%, rgb(10 8 6 / 14%) 82%, rgb(10 8 6 / 36%) 100%),
+    radial-gradient(ellipse at 12% 0%, rgb(255 196 120 / 12%) 0%, rgb(255 196 120 / 0%) 50%),
+    radial-gradient(ellipse at 100% 100%, rgb(40 70 110 / 12%) 0%, rgb(40 70 110 / 0%) 55%),
+    linear-gradient(180deg, rgb(168 190 212 / 10%) 0%, rgb(168 190 212 / 4%) 14%, rgb(168 190 212 / 0%) 30%);
 }
 .vignette::after {
   content: "";

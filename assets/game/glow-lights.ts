@@ -1,0 +1,219 @@
+/**
+ * 小光源：让“会发光的东西”真的把周围照亮（在这之前，全场只有一盏太阳 + 一盏轮廓光，发光体只是自己亮）。
+ *
+ * 四类，全部是引擎的点光源（PointLight，不投影，开销很小）：
+ *  1. 王庭：正中和一圈余烬裂纹上的橙色火光（会轻微闪动）、四座方尖碑符文的青光——固定的；
+ *  2. 掉落物：每件散件按品质色在脚下打一小圈色光，品质越高越亮、照得越远；遗物是暖金色。
+ *     光源是一个固定大小的池子，每帧分给离镜头焦点最近（高品质优先）的那几件，画面外的不占名额；
+ *  3. 主角补光：跟着镜头正在看的人，从镜头这一侧的斜上方打一盏很弱的暖光，让画面中心比四周亮一点、人脸和盔甲正面不发闷；
+ *  4. 战斗闪光：暴击、钢刃回旋、升阶位的一瞬间闪一下，很快熄掉。
+ *
+ * 亮度的参照：太阳照在地面上约 3.5（见 environment.ts 的 LOOK），点光源在 d 米外是 强度 / d²。
+ * 数值集中在 GLOW_LOOK 里，对着截图调。这里不建网格、不占材质，也不碰规则。
+ */
+import type { EntityHandle, World } from '@forgeax/engine/ecs';
+import { PointLight } from '@forgeax/engine/render';
+import { Transform } from '@forgeax/engine/scene';
+import { BOSS_ARENA_RADIUS } from '../sim/index.ts';
+import type { Loot, LootBag, SimEvent } from '../sim/types.ts';
+import { RARITY_LINEAR } from './materials.ts';
+import { hex, type Rgb } from './mesh-kit.ts';
+import { FX, GROUND, PROPS } from './palette.ts';
+import type { HeightField } from './terrain-mesh.ts';
+
+export const GLOW_LOOK = {
+  /** 掉落物色光的强度，下标 = 品质 0～7（粗铁不打光）。 */
+  lootIntensity: [0, 1.2, 2.2, 3.4, 5, 7, 9.5, 13],
+  /** 色光照多远（米），下标 = 品质。 */
+  lootRange: [0, 3, 3.5, 4, 4.5, 5.5, 6.5, 8],
+  /** 色光离地多高（米）：太低只是地上一个亮点，太高照不出颜色。 */
+  lootHeight: 0.9,
+  bagIntensity: 6,
+  bagRange: 5,
+  /** 只给离镜头焦点这么近的掉落物打光（比画面能看到的范围略大）。 */
+  lootRadius: 46,
+  /** 王庭正中的火光、一圈余烬的火光、方尖碑的青光。 */
+  emberCore: 60,
+  emberRing: 22,
+  emberRange: 16,
+  rune: 12,
+  runeRange: 9,
+  /** 主角补光：强度、照多远、离地多高、往镜头这一侧（-Z）偏多少米。 */
+  heroIntensity: 9,
+  heroRange: 14,
+  heroHeight: 4.2,
+  heroBack: 3.2,
+  /** 战斗闪光：暴击 / 钢刃回旋 / 升阶位的峰值强度，以及各自持续多少秒。 */
+  critFlash: 26,
+  whirlFlash: 20,
+  realmFlash: 44,
+  flashSeconds: 0.22,
+  realmSeconds: 0.7,
+} as const;
+
+/** 给掉落物用的光源个数、给战斗闪光用的个数。 */
+export const LOOT_LIGHTS = 14;
+export const FLASH_LIGHTS = 6;
+const EMBER_RING_LIGHTS = 6;
+
+const EMBER: Rgb = hex(GROUND[3].accent);
+const RUNE: Rgb = hex(PROPS.crystal[1]);
+const BAG_GOLD: Rgb = hex(PROPS.gold[2]);
+const HERO_WARM: Rgb = [1, 0.9, 0.74];
+const OFF: [number, number, number] = [0, -500, 0];
+
+interface Flash {
+  x: number;
+  y: number;
+  z: number;
+  color: Rgb;
+  peak: number;
+  range: number;
+  start: number;
+  seconds: number;
+}
+
+interface LootPick {
+  x: number;
+  z: number;
+  color: Rgb;
+  intensity: number;
+  range: number;
+  score: number;
+}
+
+/**
+ * 从活着的掉落物和遗物里挑出最该打光的几件（纯函数，可单测）：只看离焦点 radius 米以内的，
+ * 近的优先，品质每高一档相当于近 6 米（高品质的光最亮，缺了最显眼），遗物相当于近 30 米；粗铁不打光。结果按优先级从高到低，最多 limit 件。
+ */
+export function pickLootLights(loot: readonly Loot[], bags: readonly LootBag[], focusX: number, focusZ: number, limit = LOOT_LIGHTS, radius: number = GLOW_LOOK.lootRadius): LootPick[] {
+  const picks: LootPick[] = [];
+  for (const l of loot) {
+    if (!l.alive) continue;
+    const rarity = l.item.rarity;
+    const intensity = GLOW_LOOK.lootIntensity[rarity] ?? 0;
+    if (intensity <= 0) continue;
+    const d = Math.hypot(l.x - focusX, l.z - focusZ);
+    if (d > radius) continue;
+    picks.push({ x: l.x, z: l.z, color: RARITY_LINEAR[rarity]!, intensity, range: GLOW_LOOK.lootRange[rarity]!, score: d - rarity * 6 });
+  }
+  for (const b of bags) {
+    if (!b.alive) continue;
+    const d = Math.hypot(b.x - focusX, b.z - focusZ);
+    if (d > radius) continue;
+    picks.push({ x: b.x, z: b.z, color: BAG_GOLD, intensity: GLOW_LOOK.bagIntensity, range: GLOW_LOOK.bagRange, score: d - 30 });
+  }
+  picks.sort((a, b) => a.score - b.score);
+  if (picks.length > limit) picks.length = limit;
+  return picks;
+}
+
+/** 闪光的亮度曲线：一瞬间到顶，然后平滑熄掉（t = 已经过了几成）。 */
+export function flashCurve(t: number): number {
+  if (t < 0 || t >= 1) return 0;
+  const k = 1 - t;
+  return k * k;
+}
+
+export class GlowLights {
+  private readonly entities: EntityHandle[] = [];
+  private readonly embers: { e: EntityHandle; base: number; phase: number }[] = [];
+  private readonly lootSlots: EntityHandle[] = [];
+  private readonly flashSlots: EntityHandle[] = [];
+  private readonly hero: EntityHandle;
+  private readonly flashes: Flash[] = [];
+
+  constructor(private readonly world: World, private readonly field: HeightField) {
+    const y0 = field.sample(0, 0);
+    // 1. 王庭的火光和符文光（固定位置）。
+    this.embers.push({ e: this.spawn([0, y0 + 2.4, 0], EMBER, GLOW_LOOK.emberCore, GLOW_LOOK.emberRange + 6), base: GLOW_LOOK.emberCore, phase: 0 });
+    for (let i = 0; i < EMBER_RING_LIGHTS; i += 1) {
+      const a = (i / EMBER_RING_LIGHTS) * Math.PI * 2 + 0.4, r = BOSS_ARENA_RADIUS * 0.62;
+      const x = Math.sin(a) * r, z = Math.cos(a) * r;
+      this.embers.push({ e: this.spawn([x, field.sample(x, z) + 1.1, z], EMBER, GLOW_LOOK.emberRing, GLOW_LOOK.emberRange), base: GLOW_LOOK.emberRing, phase: 1 + i * 1.7 });
+    }
+    for (let i = 0; i < 4; i += 1) {
+      // 方尖碑的位置和 landmark.ts 的 obelisk() 一致：王庭外沿 2.5 米、四个斜角。
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4, r = BOSS_ARENA_RADIUS + 2.5;
+      const x = Math.sin(a) * r * 0.94, z = Math.cos(a) * r * 0.94;
+      this.spawn([x, y0 + 2.2, z], RUNE, GLOW_LOOK.rune, GLOW_LOOK.runeRange);
+    }
+    // 2～4. 会移动的光源：先建在地底下、强度 0，用的时候再搬上来。
+    for (let i = 0; i < LOOT_LIGHTS; i += 1) this.lootSlots.push(this.spawn(OFF, [1, 1, 1], 0, 1));
+    for (let i = 0; i < FLASH_LIGHTS; i += 1) this.flashSlots.push(this.spawn(OFF, [1, 1, 1], 0, 1));
+    this.hero = this.spawn(OFF, HERO_WARM, 0, GLOW_LOOK.heroRange);
+  }
+
+  /** 光源实体的个数（不带网格，不算进网格预算；给测试核对用）。 */
+  get count(): number {
+    return this.entities.length;
+  }
+
+  private spawn(pos: readonly [number, number, number], color: Rgb, intensity: number, range: number): EntityHandle {
+    const e = this.world
+      .spawn(
+        { component: Transform, data: { pos: [pos[0], pos[1], pos[2]] } },
+        { component: PointLight, data: { color: [color[0], color[1], color[2]], intensity, range } },
+      )
+      .unwrap();
+    this.entities.push(e);
+    return e;
+  }
+
+  private place(e: EntityHandle, x: number, y: number, z: number, color: Rgb, intensity: number, range: number): void {
+    this.world.set(e, Transform, { pos: [x, y, z] }).unwrap();
+    this.world.set(e, PointLight, { color: [color[0], color[1], color[2]], intensity, range }).unwrap();
+  }
+
+  /** 模拟事件：暴击、钢刃回旋、升阶位各闪一下。now = 画面时间（秒）。 */
+  onEvent(event: SimEvent, now: number): void {
+    let flash: Flash | null = null;
+    if (event.type === 'attack' && event.crit && !event.dodged) {
+      flash = { x: event.x, y: 1.2, z: event.z, color: hex(FX.crit), peak: GLOW_LOOK.critFlash, range: 6, start: now, seconds: GLOW_LOOK.flashSeconds };
+    } else if (event.type === 'whirlwind') {
+      flash = { x: event.x, y: 1.4, z: event.z, color: hex(FX.hitHot), peak: GLOW_LOOK.whirlFlash, range: 7, start: now, seconds: GLOW_LOOK.flashSeconds * 1.5 };
+    } else if (event.type === 'realm-up') {
+      flash = { x: event.x, y: 1.8, z: event.z, color: hex(FX.levelUp), peak: GLOW_LOOK.realmFlash * (event.major ? 1.5 : 1), range: 10, start: now, seconds: GLOW_LOOK.realmSeconds };
+    }
+    if (flash === null) return;
+    flash.y += this.field.sample(flash.x, flash.z);
+    // 池子满了就顶掉最老的那一个。
+    if (this.flashes.length >= FLASH_LIGHTS) this.flashes.shift();
+    this.flashes.push(flash);
+  }
+
+  /** 每帧调用。focus = 镜头正在看的人在画面上的位置（已插值）。 */
+  update(loot: readonly Loot[], bags: readonly LootBag[], focusX: number, focusY: number, focusZ: number, elapsed: number): void {
+    const world = this.world;
+    // 余烬的火光轻微闪动（两个不同频率的正弦相乘，不规则但不抖）。
+    for (const ember of this.embers) {
+      const flicker = 0.88 + 0.12 * Math.sin(elapsed * 6.3 + ember.phase) * Math.sin(elapsed * 2.7 + ember.phase * 0.6);
+      world.set(ember.e, PointLight, { intensity: ember.base * flicker }).unwrap();
+    }
+    const picks = pickLootLights(loot, bags, focusX, focusZ);
+    for (let i = 0; i < this.lootSlots.length; i += 1) {
+      const slot = this.lootSlots[i]!;
+      const pick = picks[i];
+      if (pick === undefined) world.set(slot, PointLight, { intensity: 0 }).unwrap();
+      else this.place(slot, pick.x, this.field.sample(pick.x, pick.z) + GLOW_LOOK.lootHeight, pick.z, pick.color, pick.intensity, pick.range);
+    }
+    this.place(this.hero, focusX, focusY + GLOW_LOOK.heroHeight, focusZ - GLOW_LOOK.heroBack, HERO_WARM, GLOW_LOOK.heroIntensity, GLOW_LOOK.heroRange);
+    // 熄掉的闪光先清出去，剩下的按顺序占光源。
+    for (let i = this.flashes.length - 1; i >= 0; i -= 1) if (elapsed - this.flashes[i]!.start >= this.flashes[i]!.seconds) this.flashes.splice(i, 1);
+    for (let i = 0; i < this.flashSlots.length; i += 1) {
+      const slot = this.flashSlots[i]!;
+      const flash = this.flashes[i];
+      if (flash === undefined) world.set(slot, PointLight, { intensity: 0 }).unwrap();
+      else this.place(slot, flash.x, flash.y, flash.z, flash.color, flash.peak * flashCurve((elapsed - flash.start) / flash.seconds), flash.range);
+    }
+  }
+
+  /** 新的一局：熄掉还没放完的闪光（掉落物的光每帧都会重新分配，不用管）。 */
+  reset(): void {
+    this.flashes.length = 0;
+  }
+
+  dispose(): void {
+    for (const e of this.entities.splice(0).reverse()) this.world.despawn(e).unwrap();
+  }
+}

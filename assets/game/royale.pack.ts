@@ -29,8 +29,10 @@ import { ActorView } from './actor-view.ts';
 import { BagView } from './bag-view.ts';
 import { CircleView } from './circle-view.ts';
 import { createCloudSea } from './cloud-sea.ts';
+import { createCloudShadow } from './cloud-shadow.ts';
 import { createEnvironment } from './environment.ts';
 import { FxView } from './fx.ts';
+import { GlowLights } from './glow-lights.ts';
 import { HitCounter } from './hit-counter.ts';
 import { buildHudState, buildLabels, selfLootEvent, toHudEvent } from './hud-bridge.ts';
 import { buildLootLabels } from './hud-loot.ts';
@@ -89,7 +91,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       config?.debugDriver?.(driver);
 
       // ── 场景和画面模块（建的顺序 = 拆的逆序）。
-      const environment = createEnvironment(world);
+      const environment = createEnvironment(world, assets);
       yield () => environment.dispose();
       const materials = createMaterials(assets);
       yield () => materials.dispose();
@@ -120,6 +122,11 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       yield () => circle.dispose();
       const fx = new FxView(world, assets, materials, field);
       yield () => fx.dispose();
+      // 光照气氛：飘过地面的云影、发光体打出来的小光源（都不带网格，不占网格和材质的预算）。
+      const cloudShadow = createCloudShadow(world, assets);
+      yield () => cloudShadow.dispose();
+      const glowLights = new GlowLights(world, field);
+      yield () => glowLights.dispose();
       // 模型登记处（和各画面模块共用同一个）：只为了把美术模型占的实体和材质算进预算。
       const models = acquireModelRegistry(world, assets);
       yield () => models.release();
@@ -189,6 +196,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         hudDirty = false;
         lootReady = false;
         fx.reset();
+        glowLights.reset();
         hits.reset();
         clearMoveGoal(goal);
         holdBlocked = false;
@@ -275,6 +283,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         actors.onEvent(event, now);
         monsters.onEvent(event, now);
         fx.onEvent(event, now, driver.state);
+        glowLights.onEvent(event, now);
         hits.record(event);
         if (selfLootEvent(event)) hudDirty = true;
         if (port === undefined) return;
@@ -394,6 +403,9 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           landmark.update(time.elapsed);
           clouds.update(time.elapsed);
           const target = actors.fighters[rig.targetId] ?? actors.fighters[0]!;
+          environment.update(target.x, target.z, time.delta);
+          cloudShadow.update(time.elapsed);
+          glowLights.update(state.loot, state.bags, target.x, target.y, target.z, time.elapsed);
           stepCamera(rig, target.x, target.y, target.z, time.delta, wheel);
           wheel = 0;
           setTransformLookAt(world, environment.camera, rig.eye, rig.look).unwrap();

@@ -54,14 +54,15 @@ export const STEEL: Rgb = hex('#8a8f96');
 export const GEAR_RARITY_MIX = 0.26;
 export const WEAPON_RARITY_MIX = 0.18;
 /**
- * 金属度。art-direction 第 3 节先试的是 0.8 / 0.9，但这一轮没有截图确认“没有环境贴图时高金属度不发黑”，
- * 所以先取文档给的保守值 0.6（金属感来自较低的粗糙度和钢灰底色）；截图确认不发黑以后再往上调。
+ * 金属度。第 5 轮没有环境图时取了保守的 0.6（高金属度的表面几乎只靠反射环境发亮，环境是纯色就会发闷）。
+ * 第 6 轮天光绑了环境天空图（sky-env.ts），盔甲能照出蓝天和地平线的暗线，可以往上提：试过 art-direction 第 3 节原定的 0.85 / 0.9，
+ * 王座的石地上很好看，但在古林的云影里整件盔甲发黑（金属的亮度几乎全靠反射，而天空比太阳照亮的地面暗得多），所以取中间的 0.75 / 0.8。
  */
-export const GEAR_METALLIC = 0.6;
+export const GEAR_METALLIC = 0.75;
 /** 地上散件的钢里掺几成品质色；品质光的亮度倍数（第 4 轮 2.5，第 5 轮初版 2.1，返修后 1.25）。 */
 export const LOOT_RARITY_MIX = 0.14;
 export const LOOT_BEAM_GAIN = 1.25;
-export const WEAPON_METALLIC = 0.65;
+export const WEAPON_METALLIC = 0.8;
 
 /**
  * 粗铁散件图标的色调：品质色是灰白，直接用的话在浅色石板 / 干草地上会“化”进地面，所以图标压成偏蓝的钢灰（仍然是八档里唯一的无彩色）。

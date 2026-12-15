@@ -1,21 +1,27 @@
 /**
- * 灯光、天空、雾和镜头实体（第 5 轮：西方史诗奇幻 / 手绘写实，数值依据见 docs/art-direction.md 第 7 节的方案 A）。
+ * 灯光、天空、雾和镜头实体（第 6 轮：重调光照；美术方向仍是第 5 轮的西方史诗奇幻 / 手绘写实，见 docs/art-direction.md 第 7、15 节）。
  *
- * 一套固定的“午后斜阳”布光（不用物理大气：第 4 轮试过，Atmosphere 会把地面洗成发白的米色；这一轮没有重新试）：
- *  - 主光：低角度（仰角约 35°）的金色平行光，从镜头身后的左上方照向前方，拉出清楚的长影子；影子比上一轮实；
- *  - 轮廓光：第二盏冷色平行光，不投影，强度只有上一轮的一半，只勾头盔和肩甲的边；
- *  - 天光：上冷下暖的半球环境光，强度压低，让影子里偏冷、偏暗但不死黑（阳光下 : 影子里 ≈ 1 : 0.4）；
- *  - 雾：带一点蓝的灰色线性雾，45 米开外才开始——主角周围通透，画面上沿（约 40 米外）开始有空气感，远处的崖和雾海被压淡；
- *  - 贴地阴影 + 引擎默认开着的屏幕空间环境遮蔽，把人和摆设“踩”在地上；
- *  - 镜头：电影感的 ACES 色调映射、克制的泛光（只有符文、龙焰、品质光、风暴墙起晕）、FXAA。
+ * 一套固定的“午后斜阳”布光（不用物理大气：第 4 轮试过，Atmosphere 会把地面洗成发白的米色）：
+ *  - 主光：低角度（仰角约 35°）的金色平行光，从镜头身后的左上方照向前方，拉出清楚的长影子；
+ *  - 轮廓光：第二盏冷色平行光，不投影，从前方往镜头这边照，勾出头盔、肩甲和怪物背脊的亮边；
+ *  - 天光：上冷下暖的半球环境光，让影子里偏冷、偏暗但不死黑（阳光下 : 影子里 ≈ 1 : 0.35）；
+ *  - 雾：带一点蓝的灰色线性雾，40 米开外才开始——主角周围通透，远处的崖和雾海被压淡；
+ *  - 贴地阴影 + 加强过的屏幕空间环境遮蔽，把人和摆设“踩”在地上；
+ *  - 镜头：电影感的 ACES 色调映射、克制的泛光（只有符文、龙焰、品质光、风暴墙起晕）、FXAA；
+ *  - 曝光按镜头所在的环带分四档（见 LOOK.ringExposure 和 exposureAt）。
+ * 这里只管“全场一样”的光。会动的部分在另外两个文件：飘过地面的云影（cloud-shadow.ts）、
+ * 发光体打出来的小光源和主角补光（glow-lights.ts）。
  *
  * 方向的约定：镜头固定看向 +Z，屏幕右边是世界 -X（见 player-input.ts）。
- * 第 5 轮返修（对着截图调过）：主光更金（暖）、更强，天光更蓝、略强——亮部偏暖、影子里偏冷，这是“史诗奇幻的午后”最主要的气氛来源；
- * 雾从 40 米开始。暗角、画面上沿的远景薄雾和暖 / 冷的角落着色在 HUD 的调色层里（assets/ui/hud.ui.css 的 .vignette，引擎的后期里没有这几样）。
+ * 第 6 轮对着截图改了什么：第 5 轮的画面中间调全挤在一起（截图的亮度中位数 0.34，最亮的 5% 也只有 0.5），看着发闷。
+ * 主光 4.3 → 5.8、轮廓光 0.5 → 1.0、环境遮蔽加浓；HUD 调色层（assets/ui/hud.ui.css 的 .vignette）原来盖在画面上沿的
+ * 一层 30% 的灰蓝薄雾和四角 50% 的压暗减到 10% / 36%——那两层是“发灰”的主要来源之一。
  * 色调映射、曝光、影子浓度都集中在 LOOK 里。
  */
+import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import type { EntityHandle, World } from '@forgeax/engine/ecs';
 import {
+  AmbientOcclusion,
   ANTIALIAS_FXAA,
   BLOOM_ENABLED,
   Camera,
@@ -29,8 +35,11 @@ import {
 } from '@forgeax/engine/render';
 import { Transform } from '@forgeax/engine/scene';
 import { ensureModelComponents } from './model-registry.ts';
+import { MAP_RADIUS } from '../sim/config.ts';
 import { LIGHT } from './palette.ts';
 import { CAMERA_FOV } from './royale-camera.ts';
+import { buildSkyEquirect } from './sky-env.ts';
+import { RING_ARENA, RING_INNER, RING_MID } from './terrain-mesh.ts';
 
 /** 主光的方向（光线前进的方向）：从镜头身后（-Z）的屏幕左上方（+X）射向前方偏右，仰角约 35°，影子落向画面右上、长度约是物体高度的 1.4 倍。 */
 export const SUN_DIRECTION = [-0.62, -0.57, 0.54] as const;
@@ -39,36 +48,81 @@ export const RIM_DIRECTION = [0.3, -0.5, -0.81] as const;
 
 /**
  * 整套布光和后期的数值，集中在这里方便对着截图调。
- * 亮度估算（朝上的面，线性，绿色通道）：主光 4.0 × 0.86 × 0.57 / π ≈ 0.62，天光 0.28 × 0.66 ≈ 0.18，轮廓光 0.5 × 0.8 × 0.5 / π ≈ 0.06，
- * 合计约 0.87：地面的颜色基本就是调色板上的颜色。影子里主光只剩 22%：0.14 + 0.18 + 0.06 ≈ 0.38，是亮部的四成多。
+ * 亮度估算（朝上的面，线性，绿色通道，未乘曝光）：主光 5.8 × 0.82 × 0.57 / π ≈ 0.86，天光 0.33 × 0.58 ≈ 0.19，轮廓光 1.0 × 0.8 × 0.5 / π ≈ 0.13，
+ * 合计约 1.18。影子里主光只剩 14%：0.12 + 0.19 + 0.13 ≈ 0.44，不到亮部的四成。
  */
 export const LOOK = {
-  sunIntensity: 4.3,
+  sunIntensity: 5.8,
   /** 影子的浓度（1 = 全黑的影子）。 */
-  shadowIntensity: 0.82,
+  shadowIntensity: 0.86,
   /** 脚下贴地小影的长度（米）。 */
-  contactShadowLength: 0.3,
-  rimIntensity: 0.5,
-  skyIntensity: 0.34,
+  contactShadowLength: 0.35,
+  rimIntensity: 1.0,
+  skyIntensity: 0.33,
+  /** 用环境天空图时天光的倍数：图的亮度已经对齐到上面那个纯色天光，所以 1 = 和纯色时一样亮。 */
+  skyImageIntensity: 1,
   fogNear: 40,
   fogFar: 220,
   fogMaxOpacity: 0.7,
-  /** ACES 曲线会把中间调压暗一点，曝光略大于 1 补回来。 */
-  exposure: 1.2,
-  /** 比这个亮的才起光晕：受光的地面和角色最亮不到 0.6，都在阈值以下。 */
-  bloomThreshold: 1.1,
-  bloomIntensity: 0.16,
+  /**
+   * 曝光按镜头所在的环带分四档（下标 0 外环古林、1 中环原野、2 内环废堡、3 中心王座），走过去时平滑过渡（见 exposureAt）。
+   * 原因：四环地面的底色深浅差三四倍（古林是深绿，原野是浅金），一个固定曝光要么古林发闷、要么原野发白。
+   * 古林 / 王座的地面暗，曝光高；原野 / 废堡的地面亮，曝光低。引擎的自动曝光试过：会把四环拉成一样亮，王座的压抑气氛没了，所以不用。
+   */
+  ringExposure: [1.25, 0.95, 1.05, 1.4],
+  /** 两个环带交界处，曝光在这么多米里过渡完；镜头换人看（一下跳很远）时每秒最多追上差距的六成。 */
+  exposureBlendMeters: 24,
+  exposureFollow: 0.9,
+  /** 比这个亮的才起光晕（乘过曝光以后比）：受光的地面和角色都在阈值以下。 */
+  bloomThreshold: 1.15,
+  bloomIntensity: 0.2,
+  /** 环境遮蔽：比引擎默认（强度 0.5、半径 2 米）更浓、更贴近物体，专门压出“脚下 / 墙根 / 草丛根部”的暗角。 */
+  aoIntensity: 0.85,
+  aoRadius: 1.1,
+  aoPower: 2.4,
 } as const;
-/** 色调映射：电影感的 ACES。如果截图里队伍色 / 品质色发灰得厉害，换回 TONEMAP_NEUTRAL 并把 LOOK.exposure 调回 1。 */
+/** 色调映射：电影感的 ACES。如果截图里队伍色 / 品质色发灰得厉害，换回 TONEMAP_NEUTRAL 并把 LOOK.ringExposure 四档各降两成。 */
 const TONEMAP = TONEMAP_ACES_FILMIC;
+
+/** 平滑阶梯：x 从 edge - width/2 到 edge + width/2，结果从 0 滑到 1。 */
+function blend(x: number, edge: number, width: number): number {
+  const t = Math.min(1, Math.max(0, (x - edge) / width + 0.5));
+  return t * t * (3 - 2 * t);
+}
+
+/** 离地图中心 distance 米处的曝光倍数（纯函数，可单测）：从中心往外依次是王座、废堡、原野、古林，交界处平滑过渡。 */
+export function exposureAt(distance: number): number {
+  const [forest, plains, ruins, throne] = LOOK.ringExposure;
+  const w = LOOK.exposureBlendMeters;
+  let e = throne;
+  // 王座的焦岩地面比规则上的场地半径再往外铺一段，所以交界放在场地半径外 15 米。
+  e += (ruins - e) * blend(distance, RING_ARENA * MAP_RADIUS + 15, w);
+  e += (plains - e) * blend(distance, RING_INNER * MAP_RADIUS, w);
+  e += (forest - e) * blend(distance, RING_MID * MAP_RADIUS, w);
+  return e;
+}
 
 export interface Environment {
   readonly camera: EntityHandle;
+  /** 每帧调用：按镜头正在看的位置把曝光慢慢调到那一环的档位。dt = 这一帧的秒数。 */
+  update(focusX: number, focusZ: number, dt: number): void;
   dispose(): void;
 }
 
-export function createEnvironment(world: World): Environment {
+/**
+ * assets 可以不给（没有资产注册表的测试）：那样天光退回纯色的“上冷下暖”，画面的整体明暗一样，只是金属照不出天空。
+ */
+export function createEnvironment(world: World, assets?: AssetRegistry): Environment {
   const entities: EntityHandle[] = [];
+  // 环境天空图（sky-env.ts）：亮度对齐到原来纯色天光“朝上的面”的亮度，所以换不换图，地面和影子一样亮。
+  const skyRadiance = [LIGHT.skyColor[0] * LOOK.skyIntensity, LIGHT.skyColor[1] * LOOK.skyIntensity, LIGHT.skyColor[2] * LOOK.skyIntensity] as const;
+  const sky = assets?.createOwned(
+    buildSkyEquirect({
+      toSun: [-SUN_DIRECTION[0], -SUN_DIRECTION[1], -SUN_DIRECTION[2]],
+      sunColor: [...LIGHT.sunColor],
+      upwardLuminance: 0.2126 * skyRadiance[0] + 0.7152 * skyRadiance[1] + 0.0722 * skyRadiance[2],
+    }),
+  ).unwrap();
   // 让这个 World 认识“蒙皮”组件：美术交来的带骨骼模型要用（引擎默认不装）。环境是最先建、最后拆的模块，放这里最稳。
   const releaseModelComponents = ensureModelComponents(world);
   const keep = (e: EntityHandle): EntityHandle => {
@@ -101,7 +155,10 @@ export function createEnvironment(world: World): Environment {
   }).unwrap());
   keep(world.spawn({
     component: Skylight,
-    data: { color: [...LIGHT.skyColor], groundColor: [...LIGHT.bounceColor], intensity: LOOK.skyIntensity },
+    // 有天空图：颜色和明暗都在图里（上蓝下暖），这里不再染色；没有：纯色的半球环境光。
+    data: sky !== undefined
+      ? { equirect: sky, color: [1, 1, 1], intensity: LOOK.skyImageIntensity }
+      : { color: [...LIGHT.skyColor], groundColor: [...LIGHT.bounceColor], intensity: LOOK.skyIntensity },
   }).unwrap());
   keep(world.spawn({
     component: Fog,
@@ -114,7 +171,7 @@ export function createEnvironment(world: World): Environment {
       data: {
         ...perspective({ fov: CAMERA_FOV, aspect: 16 / 9, near: 1, far: 1600 }),
         tonemap: TONEMAP,
-        exposure: LOOK.exposure,
+        exposure: exposureAt(0),
         antialias: ANTIALIAS_FXAA,
         clearColor: [LIGHT.clearColor[0], LIGHT.clearColor[1], LIGHT.clearColor[2], 1],
         bloom: BLOOM_ENABLED,
@@ -122,11 +179,22 @@ export function createEnvironment(world: World): Environment {
         bloomIntensity: LOOK.bloomIntensity,
       },
     },
+    { component: AmbientOcclusion, data: { enabled: true, intensity: LOOK.aoIntensity, radius: LOOK.aoRadius, power: LOOK.aoPower } },
   ).unwrap());
+  // 第一帧直接跳到所在环带的曝光（开局不要有“慢慢变亮”的过程）。
+  let exposure = -1;
   return {
     camera,
+    update(focusX, focusZ, dt) {
+      const goal = exposureAt(Math.hypot(focusX, focusZ));
+      const next = exposure < 0 ? goal : exposure + (goal - exposure) * (1 - Math.exp(-Math.max(0, dt) * LOOK.exposureFollow));
+      if (Math.abs(next - exposure) < 0.0005) return;
+      exposure = next;
+      world.set(camera, Camera, { exposure }).unwrap();
+    },
     dispose() {
       for (const e of entities.splice(0).reverse()) world.despawn(e).unwrap();
+      if (sky !== undefined) assets!.release(sky).unwrap();
       releaseModelComponents();
     },
   };
