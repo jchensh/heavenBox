@@ -10,9 +10,17 @@
  *  - 击杀播报最多留 5 条、装备提示（换上 / 自动分解 / 拾取中断 / 稀有掉落）最多 3 条，过一段时间自动过期。
  *    自动分解的提示很低调，而且连着来的会并进同一条（“自动分解 ×3，余烬 +42”），不刷屏。
  *  - 记录“战力涨了多少”，界面用它闪一下战力数字。
+ *  - 首领（烬冠古龙）会换代：新一代出现（'boss-spawn'）和被打死都进击杀播报，用醒目的“首领”样式。
+ *    “被打死”有三个来源，哪个先到都行，同一代只出一条、后到的把内容补全：
+ *      a) 状态包里 boss.alive 从 true 变 false（一定会有；带“下一代还有多久”）；
+ *      b) 'boss-kill' 事件（带是谁打死的；引擎侧发了才有）；
+ *      c) 自己打死首领时的 'monster-kill'（tier = BOSS_TIER；这时知道是自己打死的）。
  */
 import type { HudEvent, HudMessage, HudState } from '../shared/royale-protocol.ts';
-import { autoDismantleToastText, killFeedText, lootCloseText, rareDropText, rarityColor, replaceToastText } from './hud-format.ts';
+import { BOSS_TIER } from '../sim/config.ts';
+import {
+  autoDismantleToastText, bossKillFeedText, bossSpawnFeedText, killFeedText, lootCloseText, rareDropText, rarityColor, replaceToastText,
+} from './hud-format.ts';
 import { rarityStyle } from './rarity-style.ts';
 
 export const FEED_MAX = 5;
@@ -35,7 +43,21 @@ export interface FeedEntry {
   self: boolean;
   /** 死于凋零风暴。 */
   circle: boolean;
+  /** 首领的消息（新一代出现 / 被打死）：用醒目的样式。 */
+  boss: boolean;
   bornMs: number;
+}
+
+/** 这一局里最近一次“首领被打死”的播报（同一代只出一条，后到的消息往里补）。 */
+export interface BossKillNote {
+  generation: number;
+  /** 谁打死的；还不知道为空串。 */
+  killer: string;
+  self: boolean;
+  /** 下一代还有几秒（-1 = 不会再有）；还不知道为 null。 */
+  secondsToReturn: number | null;
+  /** 对应的那条播报的 id。 */
+  entryId: number;
 }
 
 export interface ToastEntry {
@@ -66,6 +88,8 @@ export interface HudStore {
   /** 正在连续收到的小局号（-1 = 没有）和已经连续收到的状态包条数。 */
   staleId: number;
   staleStates: number;
+  /** 最近一次“首领被打死”的播报；这一局还没有为 null。 */
+  bossKill: BossKillNote | null;
 }
 
 export type StoreResult =
@@ -75,7 +99,7 @@ export type StoreResult =
   | { kind: 'event'; newMatch: boolean; event: HudEvent };
 
 export function createHudStore(): HudStore {
-  return { matchId: -1, hud: null, feed: [], toasts: [], powerPulse: 0, powerGain: 0, nextId: 1, staleId: -1, staleStates: 0 };
+  return { matchId: -1, hud: null, feed: [], toasts: [], powerPulse: 0, powerGain: 0, nextId: 1, staleId: -1, staleStates: 0, bossKill: null };
 }
 
 function beginMatch(store: HudStore, matchId: number): void {
@@ -86,6 +110,45 @@ function beginMatch(store: HudStore, matchId: number): void {
   store.powerGain = 0;
   store.staleId = -1;
   store.staleStates = 0;
+  store.bossKill = null;
+}
+
+function pushFeed(store: HudStore, entry: Omit<FeedEntry, 'id' | 'bornMs'>, nowMs: number): FeedEntry {
+  const row: FeedEntry = { id: store.nextId++, bornMs: nowMs, ...entry };
+  store.feed.push(row);
+  if (store.feed.length > FEED_MAX) store.feed.splice(0, store.feed.length - FEED_MAX);
+  return row;
+}
+
+/**
+ * 记一次“第 generation 代首领被打死”。同一代已经播报过就把新知道的内容（谁打死的 / 下一代还有多久）补进那一条，
+ * 不再出第二条；那一条已经过期被清掉了就算了（不为补一个字段把旧消息再翻出来）。
+ */
+function noteBossKill(
+  store: HudStore,
+  info: { generation: number; killer?: string; self?: boolean; secondsToReturn?: number },
+  nowMs: number,
+): void {
+  const generation = Math.max(1, Math.round(info.generation));
+  const prev = store.bossKill?.generation === generation ? store.bossKill : null;
+  const note: BossKillNote = {
+    generation,
+    killer: info.killer || prev?.killer || '',
+    self: (info.self ?? false) || (prev?.self ?? false),
+    secondsToReturn: info.secondsToReturn ?? prev?.secondsToReturn ?? null,
+    entryId: prev?.entryId ?? -1,
+  };
+  const text = bossKillFeedText(note.generation, note.killer, note.secondsToReturn);
+  if (prev === null) {
+    note.entryId = pushFeed(store, { text, self: note.self, circle: false, boss: true }, nowMs).id;
+  } else {
+    const row = store.feed.find((e) => e.id === prev.entryId);
+    if (row) {
+      row.text = text;
+      row.self = note.self;
+    }
+  }
+  store.bossKill = note;
 }
 
 /** 小局号的消息：是该丢的残留（false），还是引擎重建后的新会话（true）。 */
@@ -132,19 +195,25 @@ export function applyMessage(store: HudStore, message: HudMessage, nowMs: number
       store.powerPulse++;
       store.powerGain = message.self.power - before.self.power;
     }
+    // 同一局里首领从活着变成死了：播报一条（新一局的第一帧不算；generation 这时还是刚死的那一代）。
+    if (before && before.boss?.alive && message.boss && !message.boss.alive) {
+      noteBossKill(store, { generation: message.boss.generation, secondsToReturn: message.boss.secondsToReturn }, nowMs);
+    }
     store.hud = message;
     return { kind: 'state', newMatch, state: message };
   }
 
   if (message.kind === 'kill') {
-    store.feed.push({
-      id: store.nextId++,
-      text: killFeedText(message),
-      self: message.selfInvolved,
-      circle: message.byCircle,
-      bornMs: nowMs,
-    });
-    if (store.feed.length > FEED_MAX) store.feed.splice(0, store.feed.length - FEED_MAX);
+    pushFeed(store, { text: killFeedText(message), self: message.selfInvolved, circle: message.byCircle, boss: false }, nowMs);
+  } else if (message.kind === 'boss-spawn') {
+    pushFeed(store, { text: bossSpawnFeedText(message.generation, message.maxHp, message.atk), self: false, circle: false, boss: true }, nowMs);
+  } else if (message.kind === 'boss-kill') {
+    noteBossKill(store, {
+      generation: message.generation, killer: message.killer, self: message.selfInvolved, secondsToReturn: message.secondsToReturn,
+    }, nowMs);
+  } else if (message.kind === 'monster-kill' && message.tier >= BOSS_TIER) {
+    // 自己打死了首领。第几代看最近的状态包（代数只在下一代出现时才加 1，所以这时一定还是刚死的那一代）。
+    noteBossKill(store, { generation: store.hud?.boss?.generation ?? 1, killer: store.hud?.self.name ?? '', self: true }, nowMs);
   } else if (message.kind === 'loot-replace') {
     const up = message.powerAfter > message.powerBefore;
     pushToast(store, {

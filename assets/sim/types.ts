@@ -226,9 +226,17 @@ export interface BotBrain {
   detourUntilTick: number;
 }
 
+/** 怪物档位：1～5 是普通怪（越大越强、越靠中心），6（config.ts 的 BOSS_TIER）是首领。 */
+export type MonsterTier = 1 | 2 | 3 | 4 | 5 | 6;
+
 export interface Monster {
   id: number;
-  tier: 1 | 2 | 3 | 4;
+  tier: MonsterTier;
+  /**
+   * 第几代（从 1 起）。只有首领会变：每次被打死后等下一次缩圈缩完，同一只怪（同一个 id）作为下一代复活，
+   * 这个数加 1，maxHp / atk 按 config.ts 的 BOSS_GENERATION 变强。普通怪恒为 1（按窝重生不算换代）。
+   */
+  generation: number;
   alive: boolean;
   x: number;
   z: number;
@@ -376,7 +384,14 @@ export type SimEvent =
   | ({ type: 'attack'; attackerKind: 'fighter' | 'monster'; attackerId: number; targetKind: 'fighter' | 'monster'; targetId: number; damage: number; x: number; z: number; skill: boolean } & AttackFlags)
   | { type: 'whirlwind'; fighterId: number; x: number; z: number }
   | { type: 'dash'; fighterId: number; x: number; z: number }
+  /** 死的是首领（tier === BOSS_TIER）时，它是第几代看 state.monsters[monsterId].generation（要到下一代出现时才会加 1）。 */
   | { type: 'monster-death'; monsterId: number; tier: number; killerFighterId: number; x: number; z: number }
+  /**
+   * 新一代首领出现了（上一代被打死后，下一次缩圈缩完的那一步，在一步的最后发）。
+   * monsterId 和上一代相同（首领永远是最后一只怪）；generation ≥ 2；maxHp / atk 是这一代的数值。
+   * 同一步里一定先有一条 circle-shrink-end。
+   */
+  | { type: 'boss-spawn'; monsterId: number; generation: number; x: number; z: number; maxHp: number; atk: number }
   /** bagId = 他掉的遗物（-1 = 身上没装备，没掉包）。 */
   | { type: 'fighter-death'; fighterId: number; killerKind: 'fighter' | 'monster' | 'circle'; killerId: number; killerName: string; rank: number; x: number; z: number; bagId: number }
   /** 怪物掉了一件散装备。killerFighterId = 打死那只怪的人。 */
@@ -502,7 +517,7 @@ export interface RealmProgress {
  *          AI 的输入由模拟自己算（传入的会被忽略）；真人没给输入就当作 NO_INPUT。
  *          一步里的固定顺序（CONTRACT-R3.md 第 2 节）：
  *          冷却和眩晕倒数 → 缩圈 → AI 出输入 → 搜刮（设置、关窗、按 F、选择、被拿走检查）→ 玩家移动 → 怪物行动
- *          → 互相挤开 → 玩家出手 → 凋零风暴掉血 → 脱战回血 → 怪物重生 → 超时判定
+ *          → 互相挤开 → 玩家出手 → 凋零风暴掉血 → 脱战回血 → 怪物重生 → 首领换代（只在缩圈刚缩完的那一步）→ 超时判定
  *   NO_INPUT: FighterInput
  *       —— { moveX: 0, moveZ: 0, dash: false, whirlwind: false, interact: false, lootChoice: 'none' }（冻结的）
  *

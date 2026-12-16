@@ -3,16 +3,18 @@
  * 画面好不好看要靠截图，这里只守“不会悄悄坏掉”的东西。
  */
 import { describe, expect, it } from 'vitest';
-import { MONSTER_TIERS } from '../../sim/config.ts';
+import { BOSS_TIER, MONSTER_TIERS } from '../../sim/config.ts';
 import { buildHumanoid, buildMonsterModels } from '../actor-models.ts';
 import { shape } from '../actor-parts.ts';
 import { deathScale } from '../actor-view.ts';
 import { blobShadowKit, groundTilt } from '../blob-shadow.ts';
 import { HERO_LABEL_HEIGHT } from '../hero-model.ts';
 import type { MeshKit } from '../mesh-kit.ts';
-import { BOSS_TRIANGLE_CAP } from '../monster-boss.ts';
+import { BOSS_TRIANGLE_CAP, buildBoss } from '../monster-boss.ts';
+import { DRAGONKIN_TRIANGLE_CAP } from '../monster-dragonkin.ts';
 import { GOLEM_TRIANGLE_CAP } from '../monster-golem.ts';
-import { buildMergedMonsterModels } from '../monster-models.ts';
+import { GUARD_TRIANGLE_CAP } from '../monster-guard.ts';
+import { buildMergedMonsterModels, mergeModel } from '../monster-models.ts';
 import { SLIME_TRIANGLE_CAP } from '../monster-slime.ts';
 import { WOLF_TRIANGLE_CAP } from '../monster-wolf.ts';
 import { stunStarsKit, lootingMarkKit } from '../status-view.ts';
@@ -84,13 +86,16 @@ describe('玩家模型', () => {
   });
 });
 
-describe('四档怪物模型', () => {
+describe('六种怪物模型（五档普通怪 + 首领）', () => {
   const models = buildMonsterModels();
   const merged = buildMergedMonsterModels();
 
   it('每档都在三角形上限以内，一档比一档高', () => {
-    const caps = [SLIME_TRIANGLE_CAP, WOLF_TRIANGLE_CAP, GOLEM_TRIANGLE_CAP, BOSS_TRIANGLE_CAP];
-    expect(caps).toEqual([640, 1800, 2800, 9000]);
+    const caps = [SLIME_TRIANGLE_CAP, WOLF_TRIANGLE_CAP, GOLEM_TRIANGLE_CAP, DRAGONKIN_TRIANGLE_CAP, GUARD_TRIANGLE_CAP, BOSS_TRIANGLE_CAP];
+    expect(caps).toEqual([640, 1800, 2800, 2400, 2200, 9000]);
+    // 每个档位一个模型，下标 = 档位 - 1，首领在最后。
+    expect(merged).toHaveLength(MONSTER_TIERS.length);
+    expect(merged).toHaveLength(BOSS_TIER);
     merged.forEach((model, i) => {
       expect(model.body.triangleCount).toBeLessThanOrEqual(caps[i]!);
       expect(finite(model.body)).toBe(true);
@@ -107,6 +112,7 @@ describe('四档怪物模型', () => {
 
   it('占位怪物的轮廓和碰撞半径的关系：至少盖住碰撞圆的大半；宽度不超过 1.6 倍；连尾巴 / 钉棒 / 翼算上，最长也不超过 2.4 倍；脚底在地面上', () => {
     merged.forEach((model, i) => {
+      // 模型表和档位表一一对应（下标 = 档位 - 1）：个头按这一档的碰撞半径来。
       const radius = MONSTER_TIERS[i]!.radius;
       const box = bounds(model.body);
       expect(Math.abs(box.min[1]!)).toBeLessThan(0.12);
@@ -123,10 +129,63 @@ describe('四档怪物模型', () => {
   });
 
   it('每档 1 个受光部件（= 1 个网格实体），都用哑光的 actor 材质；只有首领多一个发光部件（龙的火光）', () => {
-    expect(models.map((m) => m.parts.filter((p) => p.material !== 'glow').length)).toEqual([1, 1, 1, 1]);
-    expect(merged.map((m) => m.material)).toEqual(['actor', 'actor', 'actor', 'actor']);
-    expect(merged.map((m) => m.glow !== undefined)).toEqual([false, false, false, true]);
-    expect(models.map((m) => m.rig)).toEqual(['slime', 'quadruped', 'brute', 'brute']);
+    expect(models.map((m) => m.parts.filter((p) => p.material !== 'glow').length)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(merged.map((m) => m.material)).toEqual(['actor', 'actor', 'actor', 'actor', 'actor', 'actor']);
+    expect(merged.map((m) => m.glow !== undefined)).toEqual([false, false, false, false, false, true]);
+    expect(models.map((m) => m.rig)).toEqual(['slime', 'quadruped', 'brute', 'brute', 'brute', 'brute']);
+  });
+
+  it('两档新怪的占位造型一眼分得开：兽人 → 龙裔 → 禁卫一个比一个高，轮廓不一样（龙裔拖尾巴、禁卫最宽），主色也不一样', () => {
+    const [orc, kin, guard] = [merged[2]!, merged[3]!, merged[4]!].map((m) => bounds(m.body));
+    // 一档比一档高。
+    expect(kin!.max[1]!).toBeGreaterThan(orc!.max[1]! + 0.3);
+    expect(guard!.max[1]!).toBeGreaterThan(kin!.max[1]! + 0.15);
+    // 龙裔：身后拖着尾巴（往后伸出去的比兽人、禁卫都长得多），身前没有兽人那根拖在地上的钉棒。
+    expect(-kin!.min[2]!).toBeGreaterThan(-orc!.min[2]! + 1);
+    expect(-kin!.min[2]!).toBeGreaterThan(-guard!.min[2]! + 1);
+    expect(kin!.max[2]!).toBeLessThan(orc!.max[2]! - 0.8);
+    // 禁卫：三个里最宽（两块大肩甲 + 塔盾 + 长戟），左右都宽。
+    const width = (b: ReturnType<typeof bounds>) => b.max[0]! - b.min[0]!;
+    expect(width(guard!)).toBeGreaterThan(width(orc!) + 0.5);
+    expect(width(guard!)).toBeGreaterThan(width(kin!) + 0.8);
+    // 颜色：整只的平均色。兽人偏绿灰，龙裔红得多，禁卫最暗。
+    const mean = (kit: MeshKit) => {
+      const sum = [0, 0, 0];
+      const n = kit.colors.length / 4;
+      for (let i = 0; i < kit.colors.length; i += 4) for (let c = 0; c < 3; c += 1) sum[c] = sum[c]! + kit.colors[i + c]! / n;
+      return sum as [number, number, number];
+    };
+    const [orcColor, kinColor, guardColor] = [merged[2]!, merged[3]!, merged[4]!].map((m) => mean(m.body));
+    expect(kinColor![0] / kinColor![1]).toBeGreaterThan(1.8);
+    expect(orcColor![0] / orcColor![1]).toBeLessThan(1.4);
+    expect(kinColor![0]).toBeGreaterThan(orcColor![0] * 1.5);
+    const luma = (c: [number, number, number]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    expect(luma(guardColor!)).toBeLessThan(luma(kinColor!));
+  });
+
+  it('首领的“热度”造型（给换代用）：轮廓和身体三角形数不变，鳞更红，火光更亮、块更多', () => {
+    const cold = mergeModel(buildBoss(0));
+    const hot = mergeModel(buildBoss(1));
+    expect(mergeModel(buildBoss()).body.colors).toEqual(cold.body.colors);
+    expect(hot.body.triangleCount).toBe(cold.body.triangleCount);
+    expect(hot.body.positions).toEqual(cold.body.positions);
+    expect(hot.height).toBe(cold.height);
+    const sum = (kit: MeshKit, c: number) => {
+      let v = 0;
+      for (let i = c; i < kit.colors.length; i += 4) v += kit.colors[i]!;
+      return v / (kit.colors.length / 4);
+    };
+    // 身体：红色分量明显变多，而且是“变红”不是“整体变亮”。
+    expect(sum(hot.body, 0)).toBeGreaterThan(sum(cold.body, 0) * 1.5);
+    expect(sum(hot.body, 0) / sum(hot.body, 2)).toBeGreaterThan(sum(cold.body, 0) / sum(cold.body, 2));
+    // 火光：更亮，也更多。
+    expect(hot.glow!.kit.triangleCount).toBeGreaterThan(cold.glow!.kit.triangleCount);
+    expect(sum(hot.glow!.kit, 0)).toBeGreaterThan(sum(cold.glow!.kit, 0) * 1.3);
+    expect(hot.body.triangleCount).toBeLessThanOrEqual(BOSS_TRIANGLE_CAP);
+    // 中间的级别夹在两头之间。
+    const mid = mergeModel(buildBoss(0.5));
+    expect(sum(mid.body, 0)).toBeGreaterThan(sum(cold.body, 0));
+    expect(sum(mid.body, 0)).toBeLessThan(sum(hot.body, 0));
   });
 });
 

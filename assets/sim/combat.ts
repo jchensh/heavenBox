@@ -14,6 +14,7 @@ import {
   TICKS_PER_SECOND,
 } from './config.ts';
 import { wasHitBy } from './damage.ts';
+import { isMonsterGridFresh, monsterGridMaxRadius, monsterQuery, queryMonstersNear } from './monster-grid.ts';
 import { nextFloat } from './rng.ts';
 import { fighterHitsFighter, fighterHitsMonster, HIT_BASIC, HIT_CLEAVE, HIT_COMBO, HIT_SKILL } from './strike.ts';
 import type { Fighter, FighterInput, MatchState, Monster } from './types.ts';
@@ -90,7 +91,13 @@ export function selectTarget(state: MatchState, f: Fighter): void {
   const monsters = state.monsters;
   best = -1;
   let bestGap = Infinity;
-  for (let i = 0; i < monsters.length; i++) {
+  // 有这一步的怪物网格就只看附近的怪（id 从小到大，和全表循环的顺序、结果完全一样），没有就全表扫。
+  const useGrid = isMonsterGridFresh(state);
+  const count = useGrid
+    ? queryMonstersNear(f.x, f.z, FIGHTER_RADIUS + monsterGridMaxRadius() + ATTACK_RANGE)
+    : monsters.length;
+  for (let k = 0; k < count; k++) {
+    const i = useGrid ? monsterQuery[k]! : k;
     const m = monsters[i]!;
     if (!m.alive) continue;
     const reach = FIGHTER_RADIUS + m.radius + ATTACK_RANGE;

@@ -1,8 +1,8 @@
 /**
- * 很轻量的合成音效（Web Audio，不用任何音频文件）：命中、受伤、换上装备、升段、连杀、击杀、缩圈警报、技能。
+ * 很轻量的合成音效（Web Audio，不用任何音频文件）：命中、受伤、换上装备、升段、连杀、击杀、缩圈警报、技能、首领降临。
  * 浏览器不允许页面一打开就出声，所以 AudioContext 要等玩家第一次按键 / 点击后才创建；在那之前的音效直接丢弃。
  */
-export type SfxName = 'hit' | 'hurt' | 'upgrade' | 'tierup' | 'streak' | 'kill' | 'circle' | 'dash' | 'whirlwind' | 'win';
+export type SfxName = 'hit' | 'hurt' | 'upgrade' | 'tierup' | 'streak' | 'kill' | 'circle' | 'dash' | 'whirlwind' | 'win' | 'boss';
 
 interface Tone {
   /** 起始 / 结束频率（Hz）。 */
@@ -45,6 +45,13 @@ export const SFX_TONES: Readonly<Record<SfxName, readonly Tone[]>> = {
   ],
   dash: [{ from: 900, to: 240, dur: 0.16, type: 'sine', gain: 0.12 }],
   whirlwind: [{ from: 160, to: 620, dur: 0.3, type: 'sawtooth', gain: 0.09 }],
+  // 新一代首领降临：一声往下沉的低吼，后面跟两记更沉的鼓点（和缩圈警报的上行锯齿音分得开）。
+  boss: [
+    { from: 220, to: 70, dur: 0.55, type: 'sawtooth', gain: 0.16 },
+    { from: 110, to: 55, dur: 0.6, type: 'square', gain: 0.08 },
+    { from: 90, to: 60, dur: 0.18, type: 'triangle', gain: 0.18, at: 0.6 },
+    { from: 90, to: 50, dur: 0.3, type: 'triangle', gain: 0.18, at: 0.82 },
+  ],
   win: [
     { from: 523, to: 523, dur: 0.14, type: 'triangle', gain: 0.16 },
     { from: 659, to: 659, dur: 0.14, type: 'triangle', gain: 0.16, at: 0.14 },

@@ -2,7 +2,7 @@
  * 掉落：怪物掉散件（品质按档位）、玩家死亡掉遗物；以及“没有任何自动拾取”。
  */
 import { describe, expect, it } from 'vitest';
-import { MONSTER_TIERS, RARITY_COUNT, SLOTS, TICKS_PER_SECOND } from '../config.ts';
+import { BOSS_TIER, MONSTER_TIERS, RARITY_COUNT, SLOTS, TICKS_PER_SECOND } from '../config.ts';
 import { killFighter } from '../damage.ts';
 import { baseItem } from '../items.ts';
 import { dropFighterBag, dropItem, dropMonsterLoot } from '../loot.ts';
@@ -65,7 +65,7 @@ describe('怪物掉落', () => {
       const m = state.monsters.find((x) => x.tier === cfg.tier)!;
       const counts = Array.from({ length: RARITY_COUNT }, () => 0);
       let dropped = 0;
-      const kills = cfg.tier === 4 ? 2000 : 5000;
+      const kills = cfg.tier === BOSS_TIER ? 2000 : 5000;
       for (let i = 0; i < kills; i++) {
         const before = state.loot.length;
         dropMonsterLoot(state, m, 2);
@@ -109,14 +109,32 @@ describe('怪物掉落', () => {
       expect(avg).toBeGreaterThan(prevAvg);
       prevAvg = avg;
     }
-    const [slime, wolf, gargoyle, boss] = MONSTER_TIERS.map((c) => c.dropRarityWeights);
-    // 外圈只出低档；中圈最高到辉金；星陨 / 烬冠只有内圈（极小概率）和首领出。
+    expect(MONSTER_TIERS.length).toBe(BOSS_TIER);
+    const [slime, wolf, gargoyle, dragonkin, guard, boss] = MONSTER_TIERS.map((c) => c.dropRarityWeights);
+    // 最外环只出低档；第二环最高到辉金；星陨 / 烬冠只有里面三环（极小概率）和首领出。
     expect(slime!.slice(3).every((w) => w === 0)).toBe(true);
     expect(wolf!.slice(5).every((w) => w === 0)).toBe(true);
     expect(gargoyle![6]! + gargoyle![7]!).toBeLessThan(0.02);
+    // 新的两档：比上一档好一截，但最高两档仍然是“百里挑一”，而且每件的概率不到首领的三分之一（首领才值得打）。
+    expect(dragonkin![6]! + dragonkin![7]!).toBeLessThan(0.02);
+    expect(guard![6]! + guard![7]!).toBeLessThan(0.03);
+    expect(dragonkin![6]! + dragonkin![7]!).toBeGreaterThan(gargoyle![6]! + gargoyle![7]!);
+    expect(guard![6]! + guard![7]!).toBeGreaterThan(dragonkin![6]! + dragonkin![7]!);
+    expect(guard![6]! + guard![7]!).toBeLessThan((boss![6]! + boss![7]!) / 3);
+    // 烬鳞龙裔不出粗铁 / 翠铜，辉金以上超过六成；烬冠禁卫不出霜银以下，龙血以上过半。
+    expect(dragonkin!.slice(0, 2).every((w) => w === 0)).toBe(true);
+    expect(dragonkin!.slice(4).reduce((a, b) => a + b, 0)).toBeGreaterThan(0.6);
+    expect(guard!.slice(0, 3).every((w) => w === 0)).toBe(true);
+    expect(guard!.slice(5).reduce((a, b) => a + b, 0)).toBeGreaterThan(0.5);
     expect(boss![6]! + boss![7]!).toBeLessThan(0.25);
     expect(boss![7]!).toBeLessThanOrEqual(0.05);
     expect(boss!.slice(0, 4).every((w) => w === 0)).toBe(true);
+    // 普通怪越往里掉率越高；原来三档的掉率和权重这一轮没有动（产品要求）。
+    for (let t = 1; t < BOSS_TIER - 1; t++) expect(MONSTER_TIERS[t]!.dropChance).toBeGreaterThan(MONSTER_TIERS[t - 1]!.dropChance);
+    expect(MONSTER_TIERS.slice(0, 3).map((c) => c.dropChance)).toEqual([0.24, 0.28, 0.36]);
+    expect(slime).toEqual([0.7, 0.27, 0.03, 0, 0, 0, 0, 0]);
+    expect(wolf).toEqual([0.1, 0.42, 0.36, 0.11, 0.01, 0, 0, 0]);
+    expect(gargoyle).toEqual([0, 0.04, 0.18, 0.4, 0.2925, 0.083, 0.004, 0.0005]);
   });
 });
 

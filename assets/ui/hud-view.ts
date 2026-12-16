@@ -17,8 +17,12 @@
  *  - 需要逐帧推进的动画（战力数字滚动、连杀倒计时、横幅到点收起）走 env.requestFrame，只在有东西在动时才跑；
  *    没有 requestFrame 的环境（测试）里靠每条状态消息推进，结果一样只是没那么顺。
  *  - 网址参数 ?auto=1 / ?speed=N：每一局收到第一条状态后各发一次调试命令（无界面验收用）。
+ *  - 首领换代：'boss-spawn'（新一代出现在中心）用顶部那条横幅播“烬冠古龙·二代 降临！”（类名 boss：龙焰色、停留更久）并响一声低吼；
+ *    顶部横幅只有一条，谁后来谁顶掉前面的，所以首领横幅亮着的头几秒（BOSS_BANNER_HOLD_MS）里普通横幅
+ *    （击败玩家 / 稀有掉落 / 风暴 / 威名晋升）不顶它——它们各自还有战报、提示条、风暴状态行和声音，不会丢信息。
+ *    首领死着、还会有下一代时，风暴状态行后面接一句“烬冠古龙·三代 02:10 后降临”。战报里的首领消息见 hud-store.ts。
  */
-import { SKILLS } from '../sim/config.ts';
+import { BOSS_TIER, SKILLS } from '../sim/config.ts';
 import { createAttrsView, ATTR_PARTS } from './attrs-view.ts';
 import { clampAutoDismantle, loadAutoDismantle, saveAutoDismantle, type StorageLike } from './auto-dismantle-setting.ts';
 import { isHudMessage, type HudCommand, type HudEvent, type HudState } from '../shared/royale-protocol.ts';
@@ -26,8 +30,8 @@ import { createDamageView } from './damage-view.ts';
 import { replayAnimation, requirePart, setStyle, setText } from './dom-util.ts';
 import { createGearSlotsView, SLOT_PARTS } from './gear-slots-view.ts';
 import {
-  circleBannerText, circleDamageText, circleLine, cooldownFraction, cooldownText, formatAlive, formatClock, formatHp,
-  hpFraction, hpLevel, outsideWarningText, rareDropText, truncateName,
+  bossKillBannerText, bossReturnSuffix, bossSpawnBannerText, circleBannerText, circleDamageText, circleLine, cooldownFraction, cooldownText,
+  formatAlive, formatClock, formatHp, hpFraction, hpLevel, outsideWarningText, rareDropText, truncateName,
 } from './hud-format.ts';
 import { applyMessage, createHudStore, expireEntries } from './hud-store.ts';
 import { createKillPopView } from './kill-pop-view.ts';
@@ -67,6 +71,12 @@ export const HUD_PARTS = [
 export const HINT_SECONDS = 8;
 /** 连点按钮时，两次重开命令之间至少隔这么久（毫秒）。 */
 export const RESTART_GUARD_MS = 1000;
+/** “新一代首领降临”的横幅亮出来后，这么久以内普通横幅不顶掉它（毫秒；横幅本身约 4 秒，后面一秒在淡出）。 */
+export const BOSS_BANNER_HOLD_MS = 3000;
+/** 自己打死首领的横幅保这么久（毫秒）：首领一死紧跟着就是好几条“稀有掉落”，不保的话一眼都看不到。 */
+export const BOSS_KILL_BANNER_HOLD_MS = 1800;
+/** 顶部横幅的样子：plain = 象牙白，gold = 金色（好事），boss = 龙焰色、停留更久（首领的消息）。 */
+export type BannerTone = 'plain' | 'gold' | 'boss';
 
 interface KeyTarget {
   addEventListener(type: string, listener: (event: never) => void, options?: unknown): void;
@@ -178,9 +188,15 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
   let prevCooling = [false, false];
   let wonPlayedFor = -1;
 
-  const showBanner = (text: string, gold: boolean) => {
+  /** 这个时刻之前，不带 holdMs 的横幅不显示（首领横幅正亮着）。 */
+  let bannerHoldUntil = -Infinity;
+  const showBanner = (text: string, tone: BannerTone, holdMs = 0) => {
+    const t = now();
+    if (holdMs <= 0 && t < bannerHoldUntil) return;
+    bannerHoldUntil = holdMs > 0 ? t + holdMs : -Infinity;
     setText(el.banner, text);
-    el.banner.classList.toggle('gold', gold);
+    el.banner.classList.toggle('gold', tone === 'gold');
+    el.banner.classList.toggle('boss', tone === 'boss');
     replayAnimation(el.banner, 'ba', 'bb');
   };
 
@@ -191,7 +207,9 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     setText(el.timer, formatClock(state.timeSec));
     setText(el.circleDmg, circleDamageText(circle.damagePercentPerSecond));
     const line = circleLine(circle);
-    setText(el.circleLine, line.text);
+    // 首领死着、还会有下一代：在同一行后面接“烬冠古龙·三代 02:10 后降临”（下一代就是在缩圈缩完时出现的）。
+    const bossSuffix = state.phase === 'running' ? bossReturnSuffix(state.boss) : '';
+    setText(el.circleLine, bossSuffix ? `${line.text}  ·  ${bossSuffix}` : line.text);
     el.circleLine.classList.toggle('soon', line.mode === 'soon');
     el.circleLine.classList.toggle('shrinking', line.mode === 'shrinking' || line.mode === 'closed');
 
@@ -219,7 +237,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     }
     const promoted = power.update(state, now(), gained);
     if (promoted) {
-      showBanner(tierUpText(promoted), true);
+      showBanner(tierUpText(promoted), 'gold');
       sfx?.play('tierup');
     }
     setText(el.selfName, truncateName(self.name, 10));
@@ -283,7 +301,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
       case 'kill':
         killfeed.render(store, now());
         if (event.selfInvolved && !event.byCircle && !event.byMonster && event.killer === store.hud?.self.name) {
-          showBanner(`击败 ${event.victim}！`, true);
+          showBanner(`击败 ${event.victim}！`, 'gold');
           sfx?.play('kill');
         }
         break;
@@ -319,19 +337,35 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
         break;
       case 'rare-drop':
         killfeed.render(store, now());
-        showBanner(rareDropText(event.slot, event.rarity), true);
+        showBanner(rareDropText(event.slot, event.rarity), 'gold');
         sfx?.play('streak');
         break;
       case 'monster-kill': {
         const s = streak.kill(now());
         if (event.hits === 1) killPops.show(event.sx, event.sy);
         if (isStreakMilestone(s.count)) sfx?.play('streak');
+        if (event.tier >= BOSS_TIER) {
+          // 自己打死了首领：横幅写上是第几代（代数看最近的状态包，下一代出现前不会变），战报在 hud-store 里记。
+          killfeed.render(store, now());
+          showBanner(bossKillBannerText(store.hud?.boss?.generation ?? 1), 'boss', BOSS_KILL_BANNER_HOLD_MS);
+          sfx?.play('kill');
+        }
         scheduleFrame();
         break;
       }
+      case 'boss-spawn':
+        // 新一代首领出现在中心（全场播报）：横幅 + 战报 + 一声低吼。
+        killfeed.render(store, now());
+        showBanner(bossSpawnBannerText(event.generation), 'boss', BOSS_BANNER_HOLD_MS);
+        sfx?.play('boss');
+        break;
+      case 'boss-kill':
+        // 战报在 hud-store 里记（和状态包里“首领死了”合并成一条）；是自己打死的话横幅已经由 'monster-kill' 播过。
+        killfeed.render(store, now());
+        break;
       case 'circle':
         if (event.started) {
-          showBanner(circleBannerText(event.phase, true), false);
+          showBanner(circleBannerText(event.phase, true), 'plain');
           sfx?.play('circle');
         }
         break;
@@ -363,6 +397,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
       result.hide();
       debugSentFor = -1;
       wonPlayedFor = -1;
+      bannerHoldUntil = -Infinity;
       prevCooling = [false, false];
       pointer.leave('restart');
       // 引擎在新开一局时把“指针在界面上”复位成 0：指针其实还压着（比如设置按钮）就补发一条。

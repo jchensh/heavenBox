@@ -3,8 +3,14 @@
  * 检查不报错、实体 / 材质预算、HUD 消息、重开、AI 接管 + 16 倍速打完一整局。
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { MAP_RADIUS } from '../../sim/config.ts';
-import { CAMERA_PITCH, DEFAULT_DISTANCE, MAX_DISTANCE, MIN_DISTANCE } from '../royale-camera.ts';
+import { MODEL_MANIFEST } from '../../models/manifest.ts';
+import { BOSS_TIER, MAP_RADIUS, MONSTER_TIERS, MONSTER_TOTAL_BUDGET, NORMAL_MONSTER_TIER_COUNT } from '../../sim/config.ts';
+import { createMatch } from '../../sim/match.ts';
+import { LABEL_LIMIT } from '../hud-bridge.ts';
+import { MONSTER_TIER_SLOTS } from '../model-slots.ts';
+import { MONSTER_BODY_POOL } from '../monster-view.ts';
+import { MATERIAL_BUDGET, MESH_ENTITY_BUDGET } from '../royale.pack.ts';
+import { CAMERA_PITCH, DEFAULT_DISTANCE, MAX_DISTANCE, MIN_DISTANCE, visibleGroundRadius } from '../royale-camera.ts';
 import { disposeHarnesses, hudEvents, hudStates, install } from './royale-harness.ts';
 
 afterEach(() => disposeHarnesses());
@@ -30,7 +36,7 @@ describe('根插件（无渲染器）', () => {
     expect(first.self.hp).toBe(first.self.maxHp);
     expect(first.result).toBeNull();
     expect(Array.isArray(first.labels)).toBe(true);
-    expect(first.labels.length).toBeLessThanOrEqual(24);
+    expect(first.labels.length).toBeLessThanOrEqual(LABEL_LIMIT);
     // 出生点每点 2 人：开局镜头里应该能看到同点的对手。
     expect(first.minimap.fighters.length).toBe(21);
     const read = h.read();
@@ -39,19 +45,231 @@ describe('根插件（无渲染器）', () => {
     expect(read.circleRadius).toBe(300);
   });
 
-  it('预算：怪物再多，网格实体也 ≤ 900、材质 ≤ 60；每帧只更新镜头附近的怪', async () => {
+  it('预算：怪物再多，网格实体也不超过 MESH_ENTITY_BUDGET、材质不超过 MATERIAL_BUDGET；怪物只占身体池那么多实体；每帧只更新镜头附近的怪', async () => {
     const h = install();
     await h.frame(5);
     const read = h.read();
-    // 怪物数量读这一局的模拟状态（不写死）：每只怪 1 个实体，首领多 1 个光环。
-    expect(read.monsters).toBeGreaterThan(50);
-    expect(read.meshEntities).toBeGreaterThan(read.monsters);
-    expect(read.meshEntities).toBeLessThanOrEqual(900);
+    // 两条预算是帧率的保险：这里把数字钉住，谁想调大都得先改这一行、说清楚理由。
+    expect(MESH_ENTITY_BUDGET).toBe(900);
+    expect(MATERIAL_BUDGET).toBe(60);
+    // 怪物数量读这一局的模拟状态（不写死）：五档普通怪 + 首领一共一千五百多只，比整个实体预算多得多，但不超过规则层声明的总数上限。
+    expect(read.monsters).toBeGreaterThan(MESH_ENTITY_BUDGET);
+    expect(read.monsters).toBe(MONSTER_TIERS.reduce((sum, tier) => sum + tier.count, 0));
+    expect(read.monsters).toBeLessThanOrEqual(MONSTER_TOTAL_BUDGET);
+    expect(read.meshEntities).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
+    expect(read.materials).toBeLessThanOrEqual(MATERIAL_BUDGET);
+    // 怪物占的实体 = 五档身体池 + 首领的 3 个（身体 + 光环 + 软阴影），和怪物总数无关。
+    expect(MONSTER_BODY_POOL).toHaveLength(NORMAL_MONSTER_TIER_COUNT);
+    const pooled = MONSTER_BODY_POOL.reduce((a, b) => a + b, 0);
+    expect(read.monsterBodies.meshEntities).toBe(pooled + 3);
     // 除怪物以外的东西（地形、摆设、玩家、掉落、特效、光环）不随怪物数量涨。
-    expect(read.meshEntities - read.monsters).toBeLessThanOrEqual(520);
-    expect(read.materials).toBeLessThanOrEqual(60);
+    expect(read.meshEntities - read.monsterBodies.meshEntities).toBeLessThanOrEqual(520);
+    // 还要给美术模型留位置：六种怪的模型池全满是 40 + 24 + 12 + 8 + 8 + 1 = 93 个实例（manifest.ts 的 maxInstances，这里直接读清单）。
+    const modelReserve = MONSTER_TIER_SLOTS.reduce((sum, id) => sum + (MODEL_MANIFEST.slots[id].maxInstances ?? 64), 0);
+    expect(modelReserve).toBe(93);
+    expect(read.meshEntities + modelReserve).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
     expect(read.monsterWrites).toBeLessThan(read.monsters / 2);
+    expect(read.monsterBodies.shown).toBeLessThanOrEqual(pooled + 1);
+    expect(read.monsterBodies.overflow).toBe(0);
+    console.log(`[预算] 开局：怪物 ${read.monsters} 只；带网格的实体 ${read.meshEntities} / ${MESH_ENTITY_BUDGET}（其中怪物身体池 ${read.monsterBodies.meshEntities}；再留 ${modelReserve} 个给美术模型后还剩 ${MESH_ENTITY_BUDGET - read.meshEntities - modelReserve}），材质 ${read.materials} / ${MATERIAL_BUDGET}；这一帧画了 ${read.monsterBodies.shown} 只怪`);
   });
+
+  it('预算：把主角放到全图怪最密的地方，镜头拉到最远，实体数量不变，画面里的怪都画得出来（池子没满）', async () => {
+    const h = install();
+    await h.frame(5);
+    const base = h.read();
+    // 滚轮拉到最远，量出这时“画面里”的半径。
+    h.mouse.wheelDelta = 50;
+    await h.frame(60);
+    const range = h.read().viewRange;
+    expect(range).toBeGreaterThan(base.viewRange);
+    // 找最密的地方：以每只怪为圆心，数可见半径里有几只。
+    const state = h.driver.state;
+    const within = (x: number, z: number) => state.monsters.filter((m) => m.alive && (m.x - x) ** 2 + (m.z - z) ** 2 < range * range).length;
+    let best = state.monsters[0]!, bestCount = 0;
+    for (const m of state.monsters) {
+      const n = within(m.x, m.z);
+      if (n > bestCount) {
+        bestCount = n;
+        best = m;
+      }
+    }
+    expect(bestCount).toBeGreaterThan(10);
+    const self = state.fighters[0]!;
+    self.x = best.x;
+    self.z = best.z;
+    await h.frame(2);
+    const read = h.read();
+    const pooled = MONSTER_BODY_POOL.reduce((a, b) => a + b, 0);
+    expect(read.meshEntities).toBe(base.meshEntities);
+    expect(read.meshEntities).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
+    expect(read.materials).toBe(base.materials);
+    expect(read.monsterBodies.meshEntities).toBe(pooled + 3);
+    expect(read.monsterBodies.overflow).toBe(0);
+    // 画出来的只数和画面里的怪大致对得上（怪被惊动后会动，差几只是正常的）。
+    expect(read.monsterBodies.shown).toBeGreaterThanOrEqual(bestCount - 6);
+    expect(read.monsterBodies.shown).toBeLessThanOrEqual(pooled + 1);
+    // 池子留了余量：最密处的静态数量不到五档池子合计的一半。
+    expect(bestCount).toBeLessThan(pooled / 2);
+    console.log(`[预算] 最密处（可见半径 ${range.toFixed(1)} 米内 ${bestCount} 只怪）：带网格的实体 ${read.meshEntities} / ${MESH_ENTITY_BUDGET}，画了 ${read.monsterBodies.shown} 只，池子满了没画的 ${read.monsterBodies.overflow} 只`);
+  });
+
+  it('池子实测：12 个种子、以每只怪为镜头焦点，量 16:9 和 32:9 最远镜头里每档最多同时有几只；每档的池子 ≥ 32:9 峰值的 1.25 倍、≥ 16:9 峰值的 1.8 倍（整档都画得下的除外）', async () => {
+    // 可见半径从真的根插件里读（滚轮拉到最远），两种画面比例各装一次。
+    const ranges: number[] = [];
+    for (const canvas of [{ width: 1600, height: 900 }, { width: 3200, height: 900 }]) {
+      const h = install({ canvas });
+      h.mouse.wheelDelta = 50;
+      await h.frame(60);
+      ranges.push(h.read().viewRange);
+      expect(h.read().viewRange).toBeCloseTo(visibleGroundRadius(MAX_DISTANCE, canvas.width / canvas.height), 6);
+      h.dispose();
+    }
+    expect(ranges[1]!).toBeGreaterThan(ranges[0]! * 1.4);
+    const peaks = ranges.map((range) => {
+      const peak = MONSTER_BODY_POOL.map(() => 0);
+      let all = 0;
+      const cell = 8, span = Math.ceil(range / cell);
+      for (let seed = 1; seed <= 12; seed += 1) {
+        const state = createMatch({ seed });
+        // 按 8 米的格子分桶，省得一千五百只两两比。
+        const grid = new Map<number, typeof state.monsters>();
+        const key = (cx: number, cz: number) => cx * 4096 + cz;
+        for (const m of state.monsters) {
+          const k = key(Math.floor(m.x / cell), Math.floor(m.z / cell));
+          const bucket = grid.get(k);
+          if (bucket === undefined) grid.set(k, [m]);
+          else bucket.push(m);
+        }
+        for (const focus of state.monsters) {
+          const counts = MONSTER_BODY_POOL.map(() => 0);
+          const cx = Math.floor(focus.x / cell), cz = Math.floor(focus.z / cell);
+          for (let i = -span; i <= span; i += 1) {
+            for (let j = -span; j <= span; j += 1) {
+              for (const m of grid.get(key(cx + i, cz + j)) ?? []) {
+                if (m.tier < BOSS_TIER && (m.x - focus.x) ** 2 + (m.z - focus.z) ** 2 < range * range) counts[m.tier - 1]! += 1;
+              }
+            }
+          }
+          let sum = 0;
+          counts.forEach((n, k) => {
+            sum += n;
+            if (n > peak[k]!) peak[k] = n;
+          });
+          if (sum > all) all = sum;
+        }
+      }
+      return { peak, all };
+    });
+    const [normal, wide] = peaks as [typeof peaks[number], typeof peaks[number]];
+    MONSTER_BODY_POOL.forEach((size, k) => {
+      const whole = MONSTER_TIERS[k]!.count;
+      // 池子不小于这一档的总数 = 永远画得下，不用再比倍数。
+      if (size >= whole) return;
+      expect(size).toBeGreaterThanOrEqual(wide.peak[k]! * 1.25);
+      expect(size).toBeGreaterThanOrEqual(normal.peak[k]! * 1.8);
+    });
+    // 烬冠禁卫一共就这么多只，池子给满了。
+    expect(MONSTER_BODY_POOL[4]).toBe(MONSTER_TIERS[4]!.count);
+    // 这些数字写在 monster-view.ts 的注释里：密度或环带一改，这里会先红，提醒重新定池子。
+    expect(normal.peak).toEqual([30, 27, 21, 13, 10]);
+    expect(wide.peak).toEqual([41, 43, 35, 19, 23]);
+    console.log(`[池子实测] 16:9（可见半径 ${ranges[0]!.toFixed(1)} 米）每档峰值 ${normal.peak.join(' / ')}，五档合计最多 ${normal.all}；32:9（${ranges[1]!.toFixed(1)} 米）${wide.peak.join(' / ')}，合计最多 ${wide.all}；池子 ${MONSTER_BODY_POOL.join(' / ')}`);
+  });
+
+  it('首领换代走通：自己打死第 1 代 → 全场播报 + 状态里首领是死的、带倒计时 → 出场前有预兆 → 下一次缩圈缩完第 2 代出场（播报、特效、更大的身体、标签带代数），实体和材质一个不多', async () => {
+    const h = install();
+    await h.frame(5);
+    const base = h.read();
+    expect(base.boss).toMatchObject({ alive: true, generation: 1, omens: 0, spawns: 0 });
+    expect(hudStates(h).at(-1)!.boss).toMatchObject({ alive: true, generation: 1, hpFraction: 1, secondsToReturn: -1 });
+    const state = h.driver.state;
+    const boss = state.monsters.at(-1)!;
+    expect(boss.tier).toBe(BOSS_TIER);
+    const self = state.fighters[0]!;
+    // 把主角放到首领身边，首领只剩一滴血：自动普攻一刀打死（规则层自己结算，这里不改规则）。
+    boss.hp = 1;
+    self.x = boss.x + 3;
+    self.z = boss.z;
+    await h.frame(2);
+    expect(h.read().boss.drawn).toBe(true);
+    for (let i = 0; i < 40 && h.read().boss.alive; i += 1) await h.frame(5);
+    expect(h.read().boss.alive).toBe(false);
+    await h.frame(2);
+    const events = hudEvents(h);
+    const kills = events.filter((e) => e.kind === 'boss-kill');
+    expect(kills.length).toBe(1);
+    const kill = kills[0]!;
+    if (kill.kind !== 'boss-kill') throw new Error('unreachable');
+    expect(kill).toMatchObject({ generation: 1, killer: self.name, selfInvolved: true });
+    expect(kill.secondsToReturn).toBeGreaterThan(100);
+    expect(kill.secondsToReturn).toBeLessThanOrEqual(150);
+    // 自己杀的：连杀计数用的 monster-kill 也照发。
+    expect(events.some((e) => e.kind === 'monster-kill' && e.tier === BOSS_TIER)).toBe(true);
+    // 状态立刻补发了一包：首领是死的，带倒计时。
+    const dead = hudStates(h).at(-1)!.boss;
+    expect(dead).toMatchObject({ alive: false, generation: 1, hpFraction: 0 });
+    expect(dead.secondsToReturn).toBeGreaterThan(100);
+    // 爆开播完：身体藏好，不留在王座上；这段时间没有预兆也没有出场特效。
+    await h.frame(30);
+    expect(h.read().boss).toMatchObject({ alive: false, drawn: false, omens: 0, spawns: 0 });
+    expect(hudStates(h).at(-1)!.labels.some((l) => l.kind === 'monster' && l.power === BOSS_TIER)).toBe(false);
+    // 快进到第一次缩圈缩完（第 150 秒）。
+    h.send({ type: 'br-command', kind: 'timescale', value: 16 });
+    for (let i = 0; i < 700 && !h.read().boss.alive; i += 10) await h.frame(10);
+    h.send({ type: 'br-command', kind: 'timescale', value: 1 });
+    await h.frame(2);
+    const after = h.read();
+    expect(after.phase).toBe('running');
+    expect(after.boss).toMatchObject({ alive: true, generation: 2, spawns: 1 });
+    // 预兆：最后几秒每秒一圈（16 倍速下一个固定步跨 0.27 秒，所以 5 圈都赶得上）。
+    expect(after.boss.omens).toBeGreaterThanOrEqual(3);
+    expect(after.boss.omens).toBeLessThanOrEqual(5);
+    expect(after.tick / 60).toBeGreaterThanOrEqual(150);
+    // 出场在第 150 秒整；这里每 10 帧（16 倍速下约 2.7 秒）才看一眼，所以读到的时间会晚一点。
+    expect(after.tick / 60).toBeLessThan(154);
+    const spawns = hudEvents(h).filter((e) => e.kind === 'boss-spawn');
+    expect(spawns.length).toBe(1);
+    expect(spawns[0]).toMatchObject({ generation: 2, maxHp: boss.maxHp, atk: boss.atk });
+    expect(boss.maxHp).toBeGreaterThan(MONSTER_TIERS[BOSS_TIER - 1]!.maxHp);
+    expect(hudStates(h).at(-1)!.boss).toMatchObject({ alive: true, generation: 2, secondsToReturn: -1 });
+    // 把镜头跟着的人放到新首领旁边：它画出来了，标签带“第 2 代”。
+    const watcher = state.fighters[after.cameraTarget]!;
+    watcher.x = boss.x + 5;
+    watcher.z = boss.z - 5;
+    await h.frame(8);
+    expect(h.read().boss.drawn).toBe(true);
+    const label = hudStates(h).at(-1)!.labels.find((l) => l.kind === 'monster' && l.power === BOSS_TIER);
+    expect(label).toMatchObject({ generation: 2 });
+    // 换代不多占实体和材质（同一套身体换网格，特效借现成的池子）。
+    expect(h.read().meshEntities).toBe(base.meshEntities);
+    expect(h.read().materials).toBe(base.materials);
+    expect(h.read().monsterBodies.meshEntities).toBe(base.monsterBodies.meshEntities);
+    // 拆除时由 harness 核对：换代多建的网格全部释放。
+  }, 60_000);
+
+  it('32:9 超宽屏 + 镜头拉到最远，AI 接管打完一整局：记录每档同一帧最多想画几只、有没有因为池子满了没画上的', async () => {
+    const h = install({ canvas: { width: 3200, height: 900 } });
+    h.send({ type: 'br-command', kind: 'autopilot', value: 1 });
+    h.send({ type: 'br-command', kind: 'timescale', value: 16 });
+    h.mouse.wheelDelta = 50;
+    await h.frame(2);
+    for (let i = 0; i < 3600 && h.read().phase !== 'finished'; i += 120) {
+      h.mouse.wheelDelta = 50;
+      await h.frame(120);
+    }
+    const read = h.read();
+    expect(read.phase).toBe('finished');
+    expect(read.viewRange).toBeGreaterThan(38);
+    expect(read.meshEntities).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
+    expect(read.materials).toBeLessThanOrEqual(MATERIAL_BUDGET);
+    const peak = read.monsterBodies.peakWanted;
+    expect(peak).toHaveLength(BOSS_TIER);
+    console.log(`[池子实测] 32:9 整局（跟着 AI 代打的 0 号玩家，他死后跟着镜头选的人）：每档同一帧最多想画 ${peak.slice(0, 5).join(' / ')} 只（池子 ${MONSTER_BODY_POOL.join(' / ')}），累计没画上 ${read.monsterBodies.totalOverflow} 怪·帧；首领最高第 ${read.boss.generation} 代，出场特效 ${read.boss.spawns} 次，预兆 ${read.boss.omens} 圈`);
+    // 这一局里每档都没有超过池子：一只都没漏画。
+    MONSTER_BODY_POOL.forEach((size, k) => expect(peak[k]!).toBeLessThanOrEqual(size));
+    expect(read.monsterBodies.totalOverflow).toBe(0);
+  }, 120_000);
 
   it('按住 W 会移动；空格冲刺会发技能事件', async () => {
     const h = install();
@@ -172,9 +390,11 @@ describe('根插件（无渲染器）', () => {
     expect(after.tick).toBeLessThan(20);
     expect(after.alive).toBe(8);
     expect(hudStates(h).at(-1)!.matchId).toBe(after.matchId);
-    // 重开后预算不变（旧的摆设已经拆掉，怪物实体按新一局的怪物表复用）。
-    expect(after.meshEntities).toBeLessThanOrEqual(900);
-    expect(after.meshEntities - after.monsters).toBe(before.meshEntities - before.monsters);
+    // 重开后预算不变（旧的摆设已经拆掉，怪物的身体池整个复用）。
+    expect(after.meshEntities).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
+    expect(after.monsters).toBe(before.monsters);
+    expect(after.meshEntities).toBe(before.meshEntities);
+    expect(after.monsterBodies.meshEntities).toBe(before.monsterBodies.meshEntities);
   });
 
   it('活着且比赛没结束时按 R 不会重开', async () => {
@@ -245,8 +465,8 @@ describe('根插件（无渲染器）', () => {
     expect(h.read().fxEmitted.burst).toBeGreaterThan(0);
     expect(h.read().fxEmitted.pillar).toBeGreaterThan(0);
     // 一整局下来预算没破：掉落物 / 遗物都在池子里，实体和材质数量和开局一样。
-    expect(h.read().meshEntities).toBeLessThanOrEqual(900);
-    expect(h.read().materials).toBeLessThanOrEqual(60);
+    expect(h.read().meshEntities).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
+    expect(h.read().materials).toBeLessThanOrEqual(MATERIAL_BUDGET);
     expect(h.read().loot.shown).toBeLessThanOrEqual(48);
     expect(h.read().bags.total).toBeLessThanOrEqual(7);
     expect(h.read().bags.shown).toBeLessThanOrEqual(h.read().bags.alive);
@@ -265,5 +485,6 @@ describe('根插件（无渲染器）', () => {
     expect(h.read().matchId).toBe(2);
     expect(h.read().phase).toBe('running');
     expect(h.read().secondsSinceFinish).toBe(0);
+    // 这条要算完一整局，平时 4 秒多，离 vitest 默认的 5 秒太近；机器忙的时候会更慢，所以单独给足时间。
   }, 120_000);
 });

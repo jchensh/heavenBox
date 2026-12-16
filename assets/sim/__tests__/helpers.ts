@@ -1,7 +1,7 @@
 /**
  * 测试辅助：把一局跑到结束并收集统计数据。
  */
-import { RARITY_COLOR_NAMES, RARITY_COUNT, TICKS_PER_SECOND } from '../config.ts';
+import { BOSS_TIER, RARITY_COLOR_NAMES, RARITY_COUNT, TICKS_PER_SECOND } from '../config.ts';
 import { createMatch, stepMatch } from '../match.ts';
 import type { Affix, Fighter, FighterInput, Gear, Item, Loot, MatchState, Rarity, Slot } from '../types.ts';
 import { baseItem, itemScore } from '../items.ts';
@@ -18,6 +18,8 @@ export interface MatchSummary {
   deathCauses: ('fighter' | 'monster' | 'circle')[];
   /** 每次死亡发生在第几秒。 */
   deathSeconds: number[];
+  /** 每次死亡的细节（和 deathCauses 同下标），用来分清“怪自己打死的”和“被人打残、怪补了最后一下”。 */
+  deathDetails: DeathDetail[];
   fighterDeaths: number;
   monsterDeaths: number;
   circleDeaths: number;
@@ -49,8 +51,39 @@ export interface MatchSummary {
   firstItemSeconds: number[];
   /** 每个人第一次穿上某品质装备是第几秒（下标 = 品质 0～7），没穿过为 -1。下标 = 玩家 id。 */
   firstRaritySeconds: number[][];
-  /** 冠军一整局打死首领了吗。 */
+  /** 这一局有人打死过首领吗。 */
   bossKilled: boolean;
+  /** 这一局一共打死了几只首领（每一代算一只），以及打死过的最高是第几代（没打死过为 0）。 */
+  bossKills: number;
+  bossGenerationKilled: number;
+}
+
+export interface DeathDetail {
+  fighterId: number;
+  /** 精确到小数的秒。 */
+  second: number;
+  killerName: string;
+  /** 死前 DEATH_WINDOW_SECONDS 秒里，被别的玩家 / 被怪打掉的血。 */
+  damageFromFighters: number;
+  damageFromMonsters: number;
+  /** 上面两项里玩家占的比例（0～1；这段时间没挨过打算 0）。 */
+  fighterShare: number;
+  /** 死的地方离自己出生点多远、离地图中心多远（米）。 */
+  spawnDistance: number;
+  centerDistance: number;
+}
+
+/** 死因细节往回看多少秒。 */
+export const DEATH_WINDOW_SECONDS = 10;
+/**
+ * “死于怪”的人里，死前这段时间掉的血至少这么大比例是玩家打掉的，就算“被人打残、怪补了最后一下”（本质是死于玩家）；
+ * 低于它才算怪自己打死的。和 active-human.test.ts 用的是同一条线。
+ */
+export const PVP_ASSIST_SHARE = 0.6;
+
+/** 这次死亡是不是“怪自己打死的”（记在怪头上，而且不是被人打残后补的最后一下）。 */
+export function isPveDeath(s: MatchSummary, i: number): boolean {
+  return s.deathCauses[i] === 'monster' && s.deathDetails[i]!.fighterShare < PVP_ASSIST_SHARE;
 }
 
 /** 成长曲线的采样时刻（秒）：1 / 2 / 3 / 5 / 8 分钟。 */
@@ -141,11 +174,18 @@ export function runMatch(
   const state = createMatch({ seed, humanCount });
   const deathCauses: MatchSummary['deathCauses'] = [];
   const deathSeconds: number[] = [];
+  const deathDetails: DeathDetail[] = [];
+  const spawnX = state.fighters.map((f) => f.x);
+  const spawnZ = state.fighters.map((f) => f.z);
+  // 每个人挨过的打：[第几步, 是不是玩家打的(1/0), 伤害] 连着存，死的时候往回数 DEATH_WINDOW_SECONDS 秒。
+  const hitLog: number[][] = state.fighters.map(() => []);
   let firstPkSecond = -1;
   let avgPowerAt5 = 0;
   let avgPowerAt10 = 0;
   let monstersKilled = 0;
   let bossKilled = false;
+  let bossKills = 0;
+  let bossGenerationKilled = 0;
   const progress: ProgressSample[] = [];
   const firstItemSeconds = state.fighters.map(() => -1);
   const firstRaritySeconds = state.fighters.map(() => Array.from({ length: RARITY_COUNT }, () => -1));
@@ -166,7 +206,9 @@ export function runMatch(
   while (state.phase === 'running' && state.tick < maxTicks) {
     stepMatch(state, inputs);
     for (const e of state.events) {
-      if (e.type === 'fighter-death') {
+      if (e.type === 'attack') {
+        if (e.targetKind === 'fighter') hitLog[e.targetId]!.push(state.tick, e.attackerKind === 'fighter' ? 1 : 0, e.damage);
+      } else if (e.type === 'fighter-death') {
         // 死之前那条 loot-close('dead') 说明他是开着窗口被打死的。
         const prev = state.events[state.events.indexOf(e) - 1];
         if (e.killerKind === 'fighter' && prev !== undefined && prev.type === 'loot-close' && prev.reason === 'dead' && prev.fighterId === e.fighterId) {
@@ -174,10 +216,33 @@ export function runMatch(
         }
         deathCauses.push(e.killerKind);
         deathSeconds.push(Math.round(state.tick / TICKS_PER_SECOND));
+        let fromFighters = 0;
+        let fromMonsters = 0;
+        const log = hitLog[e.fighterId]!;
+        for (let k = log.length - 3; k >= 0 && log[k]! > state.tick - DEATH_WINDOW_SECONDS * TICKS_PER_SECOND; k -= 3) {
+          if (log[k + 1] === 1) fromFighters += log[k + 2]!;
+          else fromMonsters += log[k + 2]!;
+        }
+        const total = fromFighters + fromMonsters;
+        deathDetails.push({
+          fighterId: e.fighterId,
+          second: state.tick / TICKS_PER_SECOND,
+          killerName: e.killerName,
+          damageFromFighters: fromFighters,
+          damageFromMonsters: fromMonsters,
+          fighterShare: total > 0 ? fromFighters / total : 0,
+          spawnDistance: Math.hypot(e.x - spawnX[e.fighterId]!, e.z - spawnZ[e.fighterId]!),
+          centerDistance: Math.hypot(e.x, e.z),
+        });
         if (e.killerKind === 'fighter' && firstPkSecond < 0) firstPkSecond = state.tick / TICKS_PER_SECOND;
       } else if (e.type === 'monster-death') {
         monstersKilled++;
-        if (e.tier === 4) bossKilled = true;
+        if (e.tier === BOSS_TIER) {
+          bossKilled = true;
+          bossKills++;
+          const g = state.monsters[e.monsterId]!.generation;
+          if (g > bossGenerationKilled) bossGenerationKilled = g;
+        }
       } else if (e.type === 'loot-replace') {
         const sec = state.tick / TICKS_PER_SECOND;
         lootCounts.replace++;
@@ -248,6 +313,7 @@ export function runMatch(
     wallMs,
     deathCauses,
     deathSeconds,
+    deathDetails,
     fighterDeaths: deathCauses.filter((c) => c === 'fighter').length,
     monsterDeaths: deathCauses.filter((c) => c === 'monster').length,
     circleDeaths: deathCauses.filter((c) => c === 'circle').length,
@@ -268,6 +334,8 @@ export function runMatch(
     firstItemSeconds,
     firstRaritySeconds,
     bossKilled,
+    bossKills,
+    bossGenerationKilled,
   };
 }
 
@@ -311,7 +379,7 @@ export function formatProgress(s: MatchSummary): string {
   );
   const got = s.firstItemSeconds.filter((t) => t >= 0);
   const avgFirst = got.length > 0 ? got.reduce((a, b) => a + b, 0) / got.length : -1;
-  return `seed ${String(s.seed).padStart(5)} | 首件 ${avgFirst.toFixed(0)}s | ${parts.join(' | ')} | 首领${s.bossKilled ? '已杀' : '没杀'}`;
+  return `seed ${String(s.seed).padStart(5)} | 首件 ${avgFirst.toFixed(0)}s | ${parts.join(' | ')} | 首领${s.bossKilled ? `杀了 ${s.bossKills} 只（到第 ${s.bossGenerationKilled} 代）` : '没杀'}`;
 }
 
 /** 测试用：一件带指定词条的装备（主属性取中心值）。 */

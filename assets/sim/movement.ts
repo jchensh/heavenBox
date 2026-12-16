@@ -7,7 +7,8 @@
  * 障碍物用一张均匀网格加速查询：每个单位只看自己所在格子里登记的障碍物。
  */
 import { DT, FIGHTER_RADIUS, MAP_RADIUS, SKILL_DASH, TICKS_PER_SECOND } from './config.ts';
-import type { FighterInput, GameMap, MatchState, Obstacle } from './types.ts';
+import { isMonsterGridFresh, monsterGridMaxRadius, monsterQuery, queryMonstersNear } from './monster-grid.ts';
+import type { Fighter, FighterInput, GameMap, MatchState, Monster, Obstacle } from './types.ts';
 
 export interface Positioned {
   x: number;
@@ -204,6 +205,62 @@ export function moveFighters(state: MatchState, inputs: readonly (FighterInput |
   }
 }
 
+/** 玩家 a 和怪 m 叠在一起的话，把 a 推到刚好贴着 m 的地方。推了返回 true。 */
+function pushOutOfMonster(a: Fighter, m: Monster): boolean {
+  const dx = a.x - m.x;
+  const dz = a.z - m.z;
+  const min = FIGHTER_RADIUS + m.radius;
+  // 先用便宜的方框判断筛掉绝大多数远处的怪。
+  if (dx > min || dx < -min || dz > min || dz < -min) return false;
+  const d2 = dx * dx + dz * dz;
+  if (d2 >= min * min) return false;
+  if (d2 > 1e-12) {
+    const k = min / Math.sqrt(d2);
+    a.x = m.x + dx * k;
+    a.z = m.z + dz * k;
+  } else {
+    a.x = m.x + min;
+  }
+  return true;
+}
+
+/** 用怪物网格查附近的怪时多看这么远（米）；被推得比这还远就退回全表循环重算（见 monsters.ts 的 SEPARATE_SLACK）。 */
+const PUSH_SLACK = 3;
+
+/** 把玩家 a 从所有怪身上推开（按怪物 id 从小到大逐只处理，顺序是确定性的一部分）。推过返回 true。 */
+function pushOutOfMonsters(state: MatchState, a: Fighter): boolean {
+  const monsters = state.monsters;
+  let moved = false;
+  if (isMonsterGridFresh(state)) {
+    // 快路径：只看网格里附近的怪，结果和下面的全表循环完全一样（见 monster-grid.ts 开头的说明）。
+    const sx = a.x;
+    const sz = a.z;
+    const n = queryMonstersNear(sx, sz, FIGHTER_RADIUS + monsterGridMaxRadius() + PUSH_SLACK);
+    let ok = true;
+    for (let k = 0; k < n; k++) {
+      const m = monsters[monsterQuery[k]!]!;
+      if (!m.alive || !pushOutOfMonster(a, m)) continue;
+      moved = true;
+      const mx = a.x - sx;
+      const mz = a.z - sz;
+      if (mx > PUSH_SLACK || mx < -PUSH_SLACK || mz > PUSH_SLACK || mz < -PUSH_SLACK) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return moved;
+    // 被推得太远，附近的怪可能没看全：回到出发点，用全表循环重算一遍。
+    a.x = sx;
+    a.z = sz;
+    moved = false;
+  }
+  for (let j = 0; j < monsters.length; j++) {
+    const m = monsters[j]!;
+    if (m.alive && pushOutOfMonster(a, m)) moved = true;
+  }
+  return moved;
+}
+
 /**
  * 单位之间互相挤开：
  *  - 玩家和玩家：各让一半
@@ -242,25 +299,7 @@ export function resolveUnitCollisions(state: MatchState): void {
       clampToMap(b, FIGHTER_RADIUS);
       moved = true;
     }
-    for (let j = 0; j < monsters.length; j++) {
-      const m = monsters[j]!;
-      if (!m.alive) continue;
-      const dx = a.x - m.x;
-      const dz = a.z - m.z;
-      const min = FIGHTER_RADIUS + m.radius;
-      // 先用便宜的方框判断筛掉绝大多数远处的怪。
-      if (dx > min || dx < -min || dz > min || dz < -min) continue;
-      const d2 = dx * dx + dz * dz;
-      if (d2 >= min * min) continue;
-      if (d2 > 1e-12) {
-        const k = min / Math.sqrt(d2);
-        a.x = m.x + dx * k;
-        a.z = m.z + dz * k;
-      } else {
-        a.x = m.x + min;
-      }
-      moved = true;
-    }
+    if (pushOutOfMonsters(state, a)) moved = true;
     if (moved) {
       resolveObstacles(state.map, a, FIGHTER_RADIUS);
       clampToMap(a, FIGHTER_RADIUS);

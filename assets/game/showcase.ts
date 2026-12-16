@@ -1,13 +1,13 @@
 /**
  * “展台”调试模式（只为看画面；默认关，网址带 ?showcase=N 才开，正式玩法没有入口）。
- * 把整套美术摆到主角身边，一张截图就能看全：8 档品质的散件各一件、一个遗物、四档怪各一只（含首领）、
+ * 把整套美术摆到主角身边，一张截图就能看全：8 档品质的散件各一件、一个遗物、六种怪（五档普通怪 + 首领）、
  * 几个穿着不同品质装备的角色，再轮流放几种特效。
  *
  * 做法：直接改“当前这一局”的模拟状态（只在画面层、只在这个模式下），不碰 assets/sim 里的任何规则；
  * 之后每个固定步把展品“钉”回原位并回满血，所以它们会原地做待机 / 出手动作，但不会走散、不会死。
  * 开了展台的这一局不能当正常对局看。
  */
-import { CIRCLE_PHASES, MAP_RADIUS, MONSTER_TIERS, SLOTS } from '../sim/config.ts';
+import { BOSS_TIER, CIRCLE_PHASES, MAP_RADIUS, monsterTierSlot, MONSTER_TIERS, SLOTS, TICKS_PER_SECOND } from '../sim/config.ts';
 import { refreshFighterStats } from '../sim/gear.ts';
 import { baseItem } from '../sim/items.ts';
 import type { Fighter, Gear, Item, MatchState, Monster, Rarity, SimEvent } from '../sim/types.ts';
@@ -19,18 +19,31 @@ const STAGE_RING: readonly number[] = [0, 0, (MONSTER_TIERS[1]!.ringInner + MONS
 const FIGHTER_RARITY: readonly number[] = [6, 7, 4, 1, -1];
 /** 角色站位：屏幕坐标（右为正、上为正，米）。 */
 const FIGHTER_SPOT: readonly (readonly [number, number])[] = [[0, 0], [-4.6, -1.4], [-2.3, -1.6], [2.3, -1.6], [4.6, -1.4]];
-/** 四档怪的站位（同一档可以放几只）。 */
-const MONSTER_SPOT: readonly (readonly (readonly [number, number])[])[] = [
+/**
+ * 六种怪的站位（下标 = 档位 - 1，同一档可以放几只）：棘妖三只、狼一只在右边；兽人、烬鳞龙裔、烬冠禁卫在左边并排站
+ *（三个直立的大个子挨着，才比得出轮廓和颜色）；最后一组是首领，趴在它们的左后方（它连翼带尾有 7 × 9 米，往后放才不挡别的展品）。
+ */
+export const MONSTER_SPOT: readonly (readonly (readonly [number, number])[])[] = [
   [[6.4, 1.6], [7.9, 2.6], [8.6, 0.9]],
   [[3.6, 2.6]],
-  [[-4.2, 2.2]],
-  [[-8.8, 1.6]],
+  [[-3.2, 1.6]],
+  [[-5.4, 1.4]],
+  [[-7.6, 1.2]],
+  [[-10.2, 7.6]],
 ];
 /** 散件那一排：最左边那件的屏幕位置和间距。 */
 const LOOT_ROW = { x0: -4.2, z: 5.1, step: 1.9 } as const;
 const BAG_SPOT: readonly [number, number] = [7.2, -1.6];
 /** 放特效的空地。 */
 const FX_SPOT: readonly [number, number] = [0.4, 3.2];
+/** 龙眠王座是第几档；这一档里首领每隔多少秒换一代的样子、一共轮几代。 */
+const BOSS_STAGE = 4;
+export const BOSS_LOOK_SECONDS = 4;
+export const BOSS_LOOK_GENERATIONS = 6;
+/** 王座那一档：第 tick 步时首领显示成第几代。 */
+export function showcaseBossGeneration(tick: number): number {
+  return 1 + (Math.floor(Math.max(0, tick) / (BOSS_LOOK_SECONDS * TICKS_PER_SECOND)) % BOSS_LOOK_GENERATIONS);
+}
 /** 每隔多少步换一种特效。 */
 const FX_PERIOD = 75;
 /** 特效台是第几档，以及它多少步把全部特效放一遍。 */
@@ -55,6 +68,8 @@ export class Showcase {
   /** 0 = 没开。 */
   stage = 0;
   private pins: Pin[] = [];
+  /** 展台上的首领（王座那一档会让它轮流换成各代的样子）。 */
+  private boss: Monster | null = null;
   private cx = 0;
   private cz = 0;
   private fxStep = 0;
@@ -67,6 +82,7 @@ export class Showcase {
   reset(): void {
     this.stage = 0;
     this.pins = [];
+    this.boss = null;
   }
 
   /** 屏幕坐标 → 世界坐标（镜头看向 +Z：屏幕右 = 世界 -X）。 */
@@ -83,6 +99,7 @@ export class Showcase {
     if (hero === undefined) return;
     this.stage = stage;
     this.pins = [];
+    this.boss = null;
     const ring = STAGE_RING[stage] ?? 0;
     if (stage === EDGE_STAGE) {
       // 凋零风暴边：还没开始缩圈时把圈临时收小（只在展台里；开始缩以后规则层会接管半径），站在圈的最北边、圈里 4 米，亮边就在画面上半部。
@@ -117,8 +134,8 @@ export class Showcase {
     } else if (ring > 0) {
       const angle = Math.atan2(hero.x, hero.z);
       // 龙眠王座那一档放在首领的南边，其余放在主角出生方向的那条半径上。
-      this.cx = stage === 4 ? 0 : Math.sin(angle) * ring * MAP_RADIUS;
-      this.cz = stage === 4 ? -ring * MAP_RADIUS : Math.cos(angle) * ring * MAP_RADIUS;
+      this.cx = stage === BOSS_STAGE ? 0 : Math.sin(angle) * ring * MAP_RADIUS;
+      this.cz = stage === BOSS_STAGE ? -ring * MAP_RADIUS : Math.cos(angle) * ring * MAP_RADIUS;
     } else {
       this.cx = hero.x;
       this.cz = hero.z;
@@ -144,8 +161,8 @@ export class Showcase {
       return;
     }
     // 怪物：每档挑还活着的前几只搬过来。
-    for (let tier = 1; tier <= MONSTER_SPOT.length; tier += 1) {
-      const spots = MONSTER_SPOT[tier - 1]!;
+    for (let tier = 1; tier <= BOSS_TIER; tier += 1) {
+      const spots = MONSTER_SPOT[monsterTierSlot(tier, MONSTER_SPOT.length)]!;
       let used = 0;
       for (const m of state.monsters) {
         if (used >= spots.length) break;
@@ -155,6 +172,7 @@ export class Showcase {
         m.homeX = this.wx(spot[0]);
         m.homeZ = this.wz(spot[1]);
         this.pins.push({ body: m, x: m.homeX, z: m.homeZ, yaw: Math.PI - spot[0] * 0.05 });
+        if (tier === BOSS_TIER) this.boss = m;
       }
     }
 
@@ -171,8 +189,13 @@ export class Showcase {
     this.pin();
   }
 
-  /** 每个固定步（模拟走完之后）调一次：把展品钉回原位、回满血。 */
-  pin(): void {
+  /**
+   * 每个固定步（模拟走完之后）调一次：把展品钉回原位、回满血。
+   * 王座那一档（showcase=4）还让首领每 BOSS_LOOK_SECONDS 秒换一代的样子（第 1 代 → 第 BOSS_LOOK_GENERATIONS 代循环），
+   * 隔几秒截一张图就能把各代的大小和“烧得多红”看全。只改 generation 这一个数（画面层按它换外观），血和攻击不动。
+   */
+  pin(tick = 0): void {
+    if (this.stage === BOSS_STAGE && this.boss !== null) this.boss.generation = showcaseBossGeneration(tick);
     for (const p of this.pins) {
       const b = p.body;
       b.x = p.x;
@@ -210,7 +233,7 @@ export class Showcase {
       case 0: return [hit(0, {})];
       case 1: return [hit(1, { crit: true })];
       case 2: return [{ type: 'realm-up', fighterId: 0, level: 3, major: true, powerBefore: hero.power, powerAfter: hero.power, statsBefore: stats, statsAfter: stats, x: hero.x, z: hero.z }];
-      case 3: return [{ type: 'monster-death', monsterId: step, tier: 1 + ((step >> 3) % 4), killerFighterId: 0, x, z }];
+      case 3: return [{ type: 'monster-death', monsterId: step, tier: 1 + ((step >> 3) % BOSS_TIER), killerFighterId: 0, x, z }];
       case 4: return [{ type: 'whirlwind', fighterId: 0, x: hero.x, z: hero.z }];
       case 5: return [hit(2, { lifesteal: 20, stun: true }), hit(0, { dodged: true })];
       case 6: return [{ type: 'realm-up', fighterId: 2, level: 1, major: false, powerBefore: 0, powerAfter: 0, statsBefore: stats, statsAfter: stats, x: 0, z: 0 }];
@@ -240,7 +263,9 @@ export class Showcase {
       { type: 'monster-death', monsterId: 1, tier: 1, killerFighterId: 0, ...at(-8.5, 4.2) },
       { type: 'monster-death', monsterId: 2, tier: 2, killerFighterId: 0, ...at(-5, 4.6) },
       { type: 'monster-death', monsterId: 3, tier: 3, killerFighterId: 0, ...at(4.5, 4.6) },
-      { type: 'monster-death', monsterId: 4, tier: 4, killerFighterId: 0, ...at(0, 6.4) },
+      { type: 'monster-death', monsterId: 4, tier: 4, killerFighterId: 0, ...at(7.4, 5.2) },
+      { type: 'monster-death', monsterId: 5, tier: 5, killerFighterId: 0, ...at(-1.6, 5.4) },
+      { type: 'monster-death', monsterId: 6, tier: BOSS_TIER, killerFighterId: 0, ...at(1.6, 6.6) },
       { type: 'whirlwind', fighterId: 0, x: hero.x, z: hero.z },
       { type: 'realm-up', fighterId: 1, level: 3, major: true, powerBefore: 0, powerAfter: 0, statsBefore: stats, statsAfter: stats, ...spot(1) },
       { type: 'realm-up', fighterId: 2, level: 1, major: false, powerBefore: 0, powerAfter: 0, statsBefore: stats, statsAfter: stats, ...spot(2) },

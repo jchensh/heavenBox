@@ -18,8 +18,11 @@ import { hex, MeshKit, shade, type Rgb, type Vec3 } from './mesh-kit.ts';
 import { FX } from './palette.ts';
 import { flatStar } from './star-shape.ts';
 
-/** 同时最多给多少只怪画眩晕星。 */
-export const MONSTER_STUN_POOL = 10;
+/**
+ * 同时最多给多少只怪画眩晕星（每个占 1 个网格实体）。一屏里同时被晕的怪很多，所以是 16 个；
+ * 满了以后多出来的不画（先扫到的优先），不报错。没有身体的怪（身体池满了没画出来）不画星。
+ */
+export const MONSTER_STUN_POOL = 16;
 /** 搜刮光圈变红时用哪一档的品质色材质（龙血 = 红）。 */
 const ALERT_RARITY = 5;
 
@@ -29,6 +32,8 @@ export interface StatusAnchor {
   readonly y: number;
   readonly z: number;
   readonly model: { readonly height: number };
+  /** 只有怪物的记录带：上一帧有没有被画出来（MonsterPuppet.drawn）。false = 没有身体，不给它画眩晕星。 */
+  readonly drawn?: boolean;
 }
 
 /** 发光的亮度倍数（画面是 HDR 的，超过泛光阈值才有光晕）。 */
@@ -173,7 +178,7 @@ export class StatusView {
           .unwrap();
       }
     }
-    // 怪物：扫一遍（只读两个数，三百多只也很便宜），镜头范围内被晕的才占一个位置。
+    // 怪物：扫一遍（只读两个数，一千多只也很便宜），镜头范围内被晕的才占一个位置。
     let used = 0;
     if (running) {
       const rangeSq = range * range;
@@ -181,7 +186,7 @@ export class StatusView {
         if (used >= this.monsterStun.length) break;
         if (!m.alive || m.stunTicks <= 0) continue;
         const anchor = monsters[m.id];
-        if (anchor === undefined || (m.x - focusX) ** 2 + (m.z - focusZ) ** 2 > rangeSq) continue;
+        if (anchor === undefined || anchor.drawn === false || (m.x - focusX) ** 2 + (m.z - focusZ) ** 2 > rangeSq) continue;
         const mark = this.monsterStun[used]!;
         used += 1;
         this.show(mark, true);

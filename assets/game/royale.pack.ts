@@ -23,10 +23,11 @@ import { PropagateTransforms, setTransformLookAt } from '@forgeax/engine/scene';
 import { ok } from '@forgeax/engine/types';
 import { isHudCommand, type HudCommand } from '../shared/royale-protocol.ts';
 import { isShowcaseMessage } from '../shared/showcase-message.ts';
-import { lootReach } from '../sim/index.ts';
+import { bossMonster, lootReach } from '../sim/index.ts';
 import type { SimEvent } from '../sim/types.ts';
 import { ActorView } from './actor-view.ts';
 import { BagView } from './bag-view.ts';
+import { createBudgetWatch } from './budget-watch.ts';
 import { CircleView } from './circle-view.ts';
 import { createCloudSea } from './cloud-sea.ts';
 import { createCloudShadow } from './cloud-shadow.ts';
@@ -34,7 +35,7 @@ import { createEnvironment } from './environment.ts';
 import { FxView } from './fx.ts';
 import { GlowLights } from './glow-lights.ts';
 import { HitCounter } from './hit-counter.ts';
-import { buildHudState, buildLabels, selfLootEvent, toHudEvent } from './hud-bridge.ts';
+import { bossChangeEvent, bossKillEvent, buildHudState, buildLabels, selfLootEvent, toHudEvent } from './hud-bridge.ts';
 import { buildLootLabels } from './hud-loot.ts';
 import { createLandmark } from './landmark.ts';
 import { LootHighlight, type ReachMark } from './loot-highlight.ts';
@@ -54,7 +55,11 @@ import { createHeightField, createTerrain } from './terrain-mesh.ts';
 
 /** HUD 状态的发送间隔（秒）：约每秒 15 次。 */
 const HUD_INTERVAL = 1 / 15;
-/** 两条硬预算：全场带网格的实体、材质（含美术模型占的）。 */
+/**
+ * 两条硬预算：全场带网格的实体、材质（含美术模型占的）。这是帧率的保险，不要为了“装得下”去调大。
+ * 怪物不按总数占实体：每档一个身体池（monster-view.ts 的 MONSTER_BODY_POOL，五档普通怪），所以怪物数量翻倍也不影响这里。
+ * 首领换代也不多占：还是那 3 个实体换网格，出场特效借用 fx.ts 现成的池子。
+ */
 export const MESH_ENTITY_BUDGET = 900;
 export const MATERIAL_BUDGET = 60;
 
@@ -137,8 +142,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           status.meshEntityCount + circle.meshEntityCount + fx.meshEntityCount + models.registry.meshEntityCount,
         materials: materials.count + models.registry.materialCount,
       });
-      let budgetWarned = false;
-      let budgetFrames = 0;
+      const budgetWatch = createBudgetWatch({ meshEntities: MESH_ENTITY_BUDGET, materials: MATERIAL_BUDGET });
       // 刀光的方向和“跟着人走”的特效要知道角色在画面上的位置。
       fx.setAnchors(actors.fighters);
 
@@ -285,10 +289,14 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         fx.onEvent(event, now, driver.state);
         glowLights.onEvent(event, now);
         hits.record(event);
-        if (selfLootEvent(event)) hudDirty = true;
+        // 首领死了 / 新一代出现了：HudState.boss 变了，也马上补发一包。
+        if (selfLootEvent(event) || bossChangeEvent(event)) hudDirty = true;
         if (port === undefined) return;
         const message = toHudEvent(event, driver.state, driver.matchId, project, field.sample, (id) => hits.take(id));
         if (message !== null) post(message);
+        // 首领被打死：不管谁杀的，再多发一条全场播报（自己杀的那条 monster-kill 照发，连杀计数要用）。
+        const bossKill = bossKillEvent(event, driver.state, driver.matchId);
+        if (bossKill !== null) post(bossKill);
         // 怪物会原地复活并沿用同一个 id：不管是谁杀的，死了就清掉计数，免得复活后“几刀”多算。
         if (event.type === 'monster-death') hits.take(event.monsterId);
       };
@@ -327,8 +335,10 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             },
             onEvent: onSimEvent,
           });
+          // 首领出场前的预兆（地面上一圈圈往外长的红环）：只读模拟状态。
+          fx.bossOmen(driver.state, world.getResource(Time).elapsed);
           if (showcase.active) {
-            showcase.pin();
+            showcase.pin(driver.state.tick);
             const now = world.getResource(Time).elapsed;
             for (const event of showcase.fxEvents(driver.state)) fx.onEvent(event, now, driver.state);
           }
@@ -357,14 +367,12 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           const time = world.getResource(Time);
           const fixed = world.getResource(FixedTime);
           const state = driver.state;
-          // 用上美术模型以后，每隔几秒核一次预算；超了在控制台留一行警告（无界面截图的记录里看得到），只报一次。
-          budgetFrames += 1;
-          if (!budgetWarned && budgetFrames % 300 === 0 && models.registry.instanceCount > 0) {
-            const now = budget();
-            if (now.meshEntities > MESH_ENTITY_BUDGET || now.materials > MATERIAL_BUDGET) {
-              budgetWarned = true;
-              console.warn(`[budget] 超出预算：带网格的实体 ${now.meshEntities} / ${MESH_ENTITY_BUDGET}，材质 ${now.materials} / ${MATERIAL_BUDGET}（其中美术模型占实体 ${models.registry.meshEntityCount}、材质 ${models.registry.materialCount}）。处理办法见 docs/asset-list.md 第 7 节。`);
-            }
+          // 接了美术模型以后，每隔几秒核一次预算；超了在控制台留一行警告（无界面截图的记录里看得到），只报一次。
+          // 材质数现在会上下浮动（品质染色 / 首领热度按使用借还），所以每帧记峰值、核对时比峰值；
+          // “接了美术模型”看槽位而不是此刻场上有没有模型实例：战士槽位失效、实例全拆掉时正是材质最容易超的时候（见 budget-watch.ts）。
+          const over = budgetWatch.frame(materials.count + models.registry.materialCount, () => ({ meshEntities: budget().meshEntities, hasModels: models.registry.hasModelSlots }));
+          if (over !== null) {
+            console.warn(`[budget] 超出预算：带网格的实体 ${over.meshEntities} / ${MESH_ENTITY_BUDGET}，材质（这几秒里的峰值）${over.materials} / ${MATERIAL_BUDGET}（此刻美术模型占实体 ${models.registry.meshEntityCount}、材质 ${models.registry.materialCount}）。处理办法见 docs/asset-list.md 第 7 节。`);
           }
           // 比赛结束后模拟不再走：位置用最后一步的，动作时间改由画面时钟接着往前走。
           const running = state.phase === 'running';
@@ -435,7 +443,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       const unregister = host.gameProjection?.registerRead({
         id: 'royale.match',
         title: '对局状态',
-        description: '当前这一局的摘要：步数、阶段、存活人数、自己的血量 / 战力 / 位置 / 余烬 / 阶位 / 身上四件的品质 / 是否眩晕 / 自动分解门槛 / 对比窗口里正在看哪一件、圈的半径、镜头跟着谁和镜头距离、是否允许锁定鼠标（固定为否）、是否正在朝指针走、开窗时按着的左键是否暂不算移动、指针是否停在 HUD 能点的区域上、地上的散件和遗物（活着几个、画了几个、遗物上几颗宝石）、按 F 会先处理哪一件和提示圈是否显示、画了几个眩晕 / 搜刮标记、各种特效累计放了几次、比赛结束后过了几秒、怪物总数和这一帧更新了几只，以及画面实体和材质的数量。',
+        description: '当前这一局的摘要：步数、阶段、存活人数、自己的血量 / 战力 / 位置 / 余烬 / 阶位 / 身上四件的品质 / 是否眩晕 / 自动分解门槛 / 对比窗口里正在看哪一件、圈的半径、镜头跟着谁和镜头距离、是否允许锁定鼠标（固定为否）、是否正在朝指针走、开窗时按着的左键是否暂不算移动、指针是否停在 HUD 能点的区域上、地上的散件和遗物（活着几个、画了几个、遗物上几颗宝石）、按 F 会先处理哪一件和提示圈是否显示、画了几个眩晕 / 搜刮标记、各种特效累计放了几次、比赛结束后过了几秒、怪物总数和这一帧更新了几只、怪物身体池（占了几个实体、这一帧画了几只、有几只因为池子满了没画、这一局每档同一帧最多想画几只、累计没画上多少“怪 × 帧”）、首领（活没活、第几代、有没有画出来、预兆和出场特效各放了几次），以及画面实体和材质的数量。',
         read: () => {
           const state = driver.state;
           const self = state.fighters[0]!;
@@ -486,10 +494,15 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             selfAuraTier: auras.tierOf(0),
             monsters: state.monsters.length,
             monsterWrites: monsters.lastWrites,
+            monsterBodies: { meshEntities: monsters.meshEntityCount, shown: monsters.lastShown, overflow: monsters.lastOverflow, peakWanted: [...monsters.peakWanted], totalOverflow: monsters.totalOverflow },
+            boss: (() => {
+              const boss = bossMonster(state);
+              return { alive: boss?.alive ?? false, generation: boss?.generation ?? 0, drawn: boss !== undefined && monsters.bodyOf(boss.id) !== null, ...fx.bossFx };
+            })(),
             viewRange,
             fxEmitted: { ...fx.emitted },
             secondsSinceFinish: finishedAt < 0 ? 0 : world.getResource(Time).elapsed - finishedAt,
-            // 含美术模型的实体和材质（占位木偶被模型顶替时只是藏起来，仍然算数）。
+            // 含美术模型的实体和材质（怪物的占位身体是池子，被模型顶替时还回池子，池子本身一直算数）。
             ...budget(),
             modelInstances: models.registry.instanceCount,
           };

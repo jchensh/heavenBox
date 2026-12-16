@@ -14,6 +14,9 @@
  *  - 搜刮中（开着对比窗口）：蹲下、低头、双手往前伸——一眼看得出“这个人现在不能动也不还手”；
  *  - 眩晕中：站不稳地左右摇晃、垂着手（头顶的星星在 status-view.ts）；
  *  - 挨打时身体闪白一下。
+ * 战士有美术模型时（model-hero-layer.ts 接管），占位木偶“退役”：14 个部件实体直接删掉，只留根实体和脚下的软阴影；
+ * 8 个都退役后，只给占位木偶用的 24 个材质也还掉（materials.ts 的 setFighterMaterials）。这样美术模型才装得进“网格实体 ≤ 900、材质 ≤ 60”。
+ * 模型中途用不了了（加载失败不会走到这一步；这里指已经用上之后又失效）就原样建回来。
  * 这里只读模拟，绝不改它。
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
@@ -55,8 +58,13 @@ export function angleDelta(from: number, to: number): number {
 
 interface Puppet {
   readonly model: ActorModel;
+  /** 这个木偶的部件用的网格（和 model.parts 一一对应；退役后重建部件时要用）。 */
+  readonly meshes: readonly AssetHandle<'mesh'>[];
   readonly root: EntityHandle;
+  /** 部件实体，和 model.parts 一一对应。退役（retired）期间是空的。 */
   readonly parts: EntityHandle[];
+  /** 已经由美术模型代替：部件实体删掉了，下面那些摆部件的逻辑全部跳过。 */
+  retired: boolean;
   readonly index: Record<string, number>;
   /** 脚下的软阴影圆片（不挂在根下面）。 */
   readonly shadow: EntityHandle;
@@ -154,9 +162,18 @@ export class ActorView {
     this.heroModels = new HeroModelLayer(world, assets);
   }
 
+  /** 现在有几个占位木偶退役了（部件实体已删，由美术模型代替）。测试 / 调试用。 */
+  get retiredPuppets(): number {
+    let n = 0;
+    for (const p of this.fighters) if (p.retired) n += 1;
+    return n;
+  }
+
   /** 新的一局：按这局的人数补齐木偶，全部回到初始姿势。 */
   beginMatch(state: MatchState): void {
     while (this.fighters.length < state.fighters.length) {
+      // 新木偶要用占位战士的材质：之前因为全员换成美术模型而还掉了的话先建回来（它换上模型后会再还掉）。
+      this.materials.setFighterMaterials(true);
       this.fighters.push(this.spawnPuppet(this.humanoid, this.fighters.length));
     }
     for (const p of this.fighters.splice(state.fighters.length)) this.despawnPuppet(p);
@@ -176,7 +193,8 @@ export class ActorView {
       p.crouch = 0;
       p.daze = 0;
       p.fresh = true;
-      // 上一局可能停在出手 / 半步的姿势上（world.set 只改写到的部件），所以每个部件都摆回原位。
+      // 上一局可能停在出手 / 半步的姿势上（world.set 只改写到的部件），所以每个部件都摆回原位。退役的木偶没有部件。
+      if (p.retired) return;
       p.model.parts.forEach((def, i) => {
         this.world.set(p.parts[i]!, Transform, { pos: [def.pivot[0], def.pivot[1], def.pivot[2]], quat: [0, 0, 0, 1], scale: [1, 1, 1] }).unwrap();
       });
@@ -254,20 +272,6 @@ export class ActorView {
     const parts: EntityHandle[] = [];
     const index: Record<string, number> = {};
     source.model.parts.forEach((def, i) => {
-      const parent = def.parent === '' ? root : parts[index[def.parent]!]!;
-      parts.push(
-        world
-          .spawn(
-            { component: Transform, data: { pos: [def.pivot[0], def.pivot[1], def.pivot[2]] } },
-            { component: ChildOf, data: { parent } },
-            { component: MeshFilter, data: { assetHandle: source.meshes[i]! } },
-            { component: MeshRenderer, data: { materials: [this.materialFor(def, fighterId)] } },
-            // 部件一律写“跟随父级”：写成 visible 会盖过隐藏的根，死人就藏不住了。
-            { component: Visibility, data: { state: VisibilityStateValue.inherited } },
-            { component: ShadowParticipation, data: { cast: def.material !== 'glow', receive: true } },
-          )
-          .unwrap(),
-      );
       index[def.name] = i;
     });
     const shadow = world
@@ -279,13 +283,78 @@ export class ActorView {
         { component: ShadowParticipation, data: { cast: false, receive: false } },
       )
       .unwrap();
-    this.entityCount += 2 + parts.length;
-    this.meshEntityCount += 1 + parts.length;
-    return {
-      model: source.model, root, parts, index, shadow, shown: false, prevX: 0, prevZ: 0, yaw: 0, stride: 0,
+    // 根实体 + 软阴影；部件由 spawnParts 建（并记自己的数）。
+    this.entityCount += 2;
+    this.meshEntityCount += 1;
+    const puppet: Puppet = {
+      model: source.model, meshes: source.meshes, root, parts, retired: false, index, shadow, shown: false, prevX: 0, prevZ: 0, yaw: 0, stride: 0,
       flashUntil: 0, flashing: false, gear: source.model.parts.map(() => 0), tint: source.model.parts.map(() => -9), partScale: source.model.parts.map(() => 1), bumpAt: source.model.parts.map(() => -9),
       hitAt: -9, x: 0, y: 0, z: 0, popAt: -9, popPower: 1, crouch: 0, daze: 0, fresh: true,
     };
+    this.spawnParts(puppet, fighterId);
+    return puppet;
+  }
+
+  /** 建一个木偶的全部部件实体（开场建一次；退役后要退回占位木偶时再建一次）。 */
+  private spawnParts(p: Puppet, fighterId: number): void {
+    const world = this.world;
+    p.model.parts.forEach((def, i) => {
+      const parent = def.parent === '' ? p.root : p.parts[p.index[def.parent]!]!;
+      p.parts.push(
+        world
+          .spawn(
+            { component: Transform, data: { pos: [def.pivot[0], def.pivot[1], def.pivot[2]] } },
+            { component: ChildOf, data: { parent } },
+            { component: MeshFilter, data: { assetHandle: p.meshes[i]! } },
+            { component: MeshRenderer, data: { materials: [this.materialFor(def, fighterId)] } },
+            // 部件一律写“跟随父级”：写成 visible 会盖过隐藏的根，死人就藏不住了。
+            { component: Visibility, data: { state: VisibilityStateValue.inherited } },
+            { component: ShadowParticipation, data: { cast: def.material !== 'glow', receive: true } },
+          )
+          .unwrap(),
+      );
+    });
+    this.entityCount += p.parts.length;
+    this.meshEntityCount += p.parts.length;
+  }
+
+  /**
+   * 退役：这个战士已经由美术模型画了，占位木偶的部件实体删掉（不只是藏起来——藏着的实体照样占“网格实体 ≤ 900”的名额）。
+   * 根实体和脚下的软阴影留着（镜头、标签、特效读的位置都记在木偶上，软阴影美术模型也要用）。
+   * 8 个都退役后，只给占位木偶用的 24 个材质也还掉。
+   */
+  private retirePuppet(p: Puppet): void {
+    if (p.retired) return;
+    // 只删直接挂在根下面的那几个：挂在它们下面的（头、手臂、武器……）会连带删掉。
+    p.model.parts.forEach((def, i) => {
+      if (def.parent === '') this.world.despawn(p.parts[i]!).unwrap();
+    });
+    this.entityCount -= p.parts.length;
+    this.meshEntityCount -= p.parts.length;
+    p.parts.length = 0;
+    p.retired = true;
+    if (this.fighters.every((other) => other.retired)) this.materials.setFighterMaterials(false);
+  }
+
+  /** 退役的反操作：美术模型用不了了，把占位木偶原样建回来（装备外观从头摆一遍）。 */
+  private restorePuppet(p: Puppet, fighterId: number): void {
+    if (!p.retired) return;
+    this.materials.setFighterMaterials(true);
+    p.retired = false;
+    this.spawnParts(p, fighterId);
+    p.gear.fill(0);
+    p.tint.fill(-9);
+    p.partScale.fill(1);
+    p.bumpAt.fill(-9);
+    p.flashing = false;
+    // 根实体被美术模型那一层藏过：按现在该不该显示重新写一遍。
+    this.world.set(p.root, Visibility, { state: p.shown ? VisibilityStateValue.inherited : VisibilityStateValue.hidden }).unwrap();
+  }
+
+  /** 摆脚下的软阴影：贴着坡面，跟着“鼓一下”和死亡缩放。 */
+  private placeShadow(p: Puppet, pop: number): void {
+    const shadow = SHADOW_RADIUS * pop;
+    this.world.set(p.shadow, Transform, { pos: [p.x, p.y + BLOB_SHADOW_LIFT, p.z], quat: groundTilt(this.field, p.x, p.z), scale: [shadow, 1, shadow] }).unwrap();
   }
 
   private despawnPuppet(p: Puppet): void {
@@ -344,9 +413,17 @@ export class ActorView {
 
   private updateFighter(f: Fighter, p: Puppet, alpha: number, dt: number, now: number, simTime: number): void {
     const deadFor = this.place(p, f, alpha, dt, simTime);
-    // 有美术模型时由它来画这个战士（占位木偶被藏起来，下面照常算，只是看不见）；没有时这一行什么也不做。
-    this.heroModels.drive(f, p, dt, now, simTime, this.frozen);
+    // 有美术模型时由它来画这个战士：占位木偶退役（部件实体删掉，只留根和软阴影）；没有时这几行什么也不做。
+    // “变强了”鼓一下的倍数也交给它（占位木偶是在下面写根实体的缩放；模型有自己的根实体）。
+    const modelled = this.heroModels.drive(f, p, dt, now, simTime, this.frozen, powerPopScale(now - p.popAt, p.popPower));
+    if (modelled && !p.retired) this.retirePuppet(p);
+    else if (!modelled && p.retired) this.restorePuppet(p, f.id);
     if (deadFor === -2) return;
+    if (p.retired) {
+      // 身体归美术模型那一层管，这里只剩软阴影要摆。
+      this.placeShadow(p, deadFor >= 0 ? deathScale(deadFor) : powerPopScale(now - p.popAt, p.popPower));
+      return;
+    }
     const world = this.world;
     // 装备：和上次显示的不一样才换（材质 + 是否显示 + 大小）。
     // 死了以后装备进了遗物（gear 全空）：倒地动作期间保持死前的外观，不要一死就变回布衣。
@@ -413,9 +490,7 @@ export class ActorView {
     world
       .set(p.root, Transform, { pos: [p.x, p.y - sink - crouch * 0.27, p.z], quat: eulerQuat(tilt + daze * 0.08, yaw, sway), scale: [pop, pop, pop] })
       .unwrap();
-    // 软阴影：贴着坡面，跟着“鼓一下”和死亡缩放。
-    const shadow = SHADOW_RADIUS * pop;
-    world.set(p.shadow, Transform, { pos: [p.x, p.y + BLOB_SHADOW_LIFT, p.z], quat: groundTilt(this.field, p.x, p.z), scale: [shadow, 1, shadow] }).unwrap();
+    this.placeShadow(p, pop);
     if (deadFor >= 0) return;
 
     // 躯干的竖向拉伸（保持体积）：呼吸、跑步的一弹一弹、挥砍的预备和伸展、挨打、眩晕、蹲下都乘在一起。

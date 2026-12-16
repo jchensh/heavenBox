@@ -9,6 +9,7 @@ import { DISMANTLE_EXP, LOOT_HUMAN_DECISION_GUARD_SECONDS, REALMS, TICKS_PER_SEC
 import { realmLevelForExp } from '../../sim/index.ts';
 import type { HudState } from '../../shared/royale-protocol.ts';
 import { LOOT_POOL } from '../loot-view.ts';
+import { MATERIAL_BUDGET, MESH_ENTITY_BUDGET } from '../royale.pack.ts';
 import { MONSTER_STUN_POOL } from '../status-view.ts';
 import { placeBag, placeLoot, quiet } from './loot-fixtures.ts';
 import { disposeHarnesses, hudEvents, hudStates, install, type Harness } from './royale-harness.ts';
@@ -361,8 +362,8 @@ describe('预算和清理', () => {
     expect(read.bags).toMatchObject({ alive: 7, items: 21, shown: 7, gemsShown: 21 });
     expect(read.meshEntities).toBe(base.meshEntities);
     expect(read.materials).toBe(base.materials);
-    expect(read.meshEntities).toBeLessThanOrEqual(900);
-    expect(read.materials).toBeLessThanOrEqual(60);
+    expect(read.meshEntities).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
+    expect(read.materials).toBeLessThanOrEqual(MATERIAL_BUDGET);
     expect(read.status.stunnedMonsters).toBeLessThanOrEqual(MONSTER_STUN_POOL);
     expect(read.status.stunnedFighters).toBe(1);
     expect(read.self.stunned).toBe(true);

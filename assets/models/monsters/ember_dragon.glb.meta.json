@@ -1,0 +1,237 @@
+{
+  "importSettings": {
+    "defaultSceneIndex": 0,
+    "diagnostics": {
+      "matrixTrsCoexistNodes": [],
+      "nodeNames": [
+        "hindfoot_l",
+        "hindleg_l_3",
+        "hindleg_l_2",
+        "hindleg_l_1",
+        "hindfoot_r",
+        "hindleg_r_3",
+        "hindleg_r_2",
+        "hindleg_r_1",
+        "forefoot_l",
+        "foreleg_l_3",
+        "foreleg_l_2",
+        "foreleg_l_1",
+        "forefoot_r",
+        "foreleg_r_3",
+        "foreleg_r_2",
+        "foreleg_r_1",
+        "head",
+        "neck_4",
+        "neck_3",
+        "neck_2",
+        "neck_1",
+        "neck",
+        "wing_l_a4",
+        "wing_l_a3",
+        "wing_l_a2",
+        "wing_l_a1",
+        "wing_l_b4",
+        "wing_l_b3",
+        "wing_l_b2",
+        "wing_l_b1",
+        "wing_l_claw",
+        "wing_l_4",
+        "wing_l_3",
+        "wing_l_2",
+        "wing_l_1",
+        "wing_r_a4",
+        "wing_r_a3",
+        "wing_r_a2",
+        "wing_r_a1",
+        "wing_r_b2",
+        "wing_r_b1",
+        "wing_r_claw",
+        "wing_r_4",
+        "wing_r_3",
+        "wing_r_2",
+        "wing_r_1",
+        "chest",
+        "spine",
+        "tail_10",
+        "tail_9",
+        "tail_8",
+        "tail_7",
+        "tail_6",
+        "tail_5",
+        "tail_4",
+        "tail_3",
+        "tail_2",
+        "tail_1",
+        "wing_l_rear_2",
+        "wing_l_rear_1",
+        "wing_r_rear_2",
+        "wing_r_rear_1",
+        "root",
+        "ember_dragon",
+        "ember_dragon_rig"
+      ],
+      "unsupportedExtensions": []
+    }
+  },
+  "importer": "gltf",
+  "kind": "external-asset-package",
+  "schemaVersion": 1,
+  "source": "ember_dragon.glb",
+  "sourceOverrideDescriptors": [
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:ember_dragon"
+    }
+  ],
+  "sourceOverrides": {
+    "mesh:ember_dragon": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a27dc8-46df-7926-b7be-3e2b1a9a7a76",
+          "slotName": "ember_dragon",
+          "sourceKey": "material:ember_dragon"
+        }
+      ]
+    }
+  },
+  "subAssets": [
+    {
+      "guid": "01a27dc8-46df-7926-b7be-3e2a72994508",
+      "kind": "mesh",
+      "name": "ember_dragon",
+      "sourceIndex": 0,
+      "sourceKey": "mesh:ember_dragon"
+    },
+    {
+      "guid": "01a27dc8-46df-7926-b7be-3e2b1a9a7a76",
+      "kind": "material",
+      "name": "ember_dragon",
+      "sourceIndex": 0,
+      "sourceKey": "material:ember_dragon"
+    },
+    {
+      "guid": "01a27dc8-46df-7926-b7be-3e2c0fa4df45",
+      "kind": "scene",
+      "name": "Scene",
+      "sourceIndex": 0,
+      "sourceKey": "scene:Scene"
+    },
+    {
+      "guid": "01a27dc8-46df-7926-b7be-3e2d5df5d63d",
+      "kind": "texture",
+      "name": "ember_dragon_emissive",
+      "sourceIndex": 0,
+      "sourceKey": "texture:ember_dragon_emissive"
+    },
+    {
+      "guid": "01a27dc8-46df-7926-b7be-3e2e217f5cd0",
+      "kind": "texture",
+      "name": "ember_dragon_normal",
+      "sourceIndex": 1,
+      "sourceKey": "texture:ember_dragon_normal"
+    },
+    {
+      "guid": "01a27dc8-46df-7926-b7be-3e2f1bc8173a",
+      "kind": "texture",
+      "name": "ember_dragon_orm",
+      "sourceIndex": 2,
+      "sourceKey": "texture:ember_dragon_orm"
+    },
+    {
+      "guid": "01a27dc8-46df-7926-b7be-3e30f0e837d9",
+      "kind": "texture",
+      "name": "ember_dragon_basecolor",
+      "sourceIndex": 3,
+      "sourceKey": "texture:ember_dragon_basecolor"
+    },
+    {
+      "guid": "01a27dc8-46df-7926-b7be-3e3156f7c9fa",
+      "kind": "sampler",
+      "sourceIndex": 0,
+      "sourceKey": "sampler"
+    },
+    {
+      "guid": "01a27dc8-46df-7926-b7be-3e3233ffa150",
+      "kind": "skeleton",
+      "sourceIndex": 0,
+      "sourceKey": "skeleton"
+    },
+    {
+      "guid": "01a27dc8-46df-7926-b7be-3e33b70d0dc3",
+      "kind": "skin",
+      "sourceIndex": 0,
+      "sourceKey": "skin"
+    },
+    {
+      "guid": "01a27dc8-46df-7926-b7be-3e34d866a975",
+      "kind": "animation-clip",
+      "name": "attack_bite",
+      "sourceIndex": 0,
+      "sourceKey": "animation-clip:attack_bite"
+    },
+    {
+      "guid": "01a27dc8-46df-7926-b7be-3e35ee8e4908",
+      "kind": "animation-clip",
+      "name": "death",
+      "sourceIndex": 1,
+      "sourceKey": "animation-clip:death"
+    },
+    {
+      "guid": "01a27dc8-46df-7926-b7be-3e3650b5b865",
+      "kind": "animation-clip",
+      "name": "hit",
+      "sourceIndex": 2,
+      "sourceKey": "animation-clip:hit"
+    },
+    {
+      "guid": "01a27dc8-46df-7926-b7be-3e371aff68ff",
+      "kind": "animation-clip",
+      "name": "idle",
+      "sourceIndex": 3,
+      "sourceKey": "animation-clip:idle"
+    },
+    {
+      "guid": "01a27dc8-46df-7926-b7be-3e387d3c0a1c",
+      "kind": "animation-clip",
+      "name": "run",
+      "sourceIndex": 4,
+      "sourceKey": "animation-clip:run"
+    }
+  ]
+}

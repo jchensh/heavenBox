@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  BOSS_TIER,
   MONSTER_RESPAWN_CLEAR_RADIUS,
   MONSTER_RESPAWN_EDGE_MARGIN,
   MONSTER_TIERS,
@@ -45,12 +46,12 @@ function run(state: MatchState, seconds: number): void {
 }
 
 describe('怪物重生', () => {
-  it('配置：三档小怪都会重生，越往里越慢；首领不重生', () => {
-    const [t1, t2, t3, boss] = MONSTER_TIERS.map((c) => c.respawnSeconds);
-    expect(t1).toBeGreaterThan(0);
-    expect(t2!).toBeGreaterThanOrEqual(t1!);
-    expect(t3!).toBeGreaterThanOrEqual(t2!);
-    expect(boss).toBe(0);
+  it('配置：五档小怪都会重生，越往里越慢；首领不按窝重生（它等缩圈换代，见 boss.test.ts）', () => {
+    const seconds = MONSTER_TIERS.map((c) => c.respawnSeconds);
+    expect(seconds.length).toBe(BOSS_TIER);
+    expect(seconds[0]!).toBeGreaterThan(0);
+    for (let t = 1; t < BOSS_TIER - 1; t++) expect(seconds[t]!, `第 ${t + 1} 档`).toBeGreaterThan(seconds[t - 1]!);
+    expect(seconds[BOSS_TIER - 1]).toBe(0);
     // 重生点要在“看不见”的距离之外（画面层 40 米以内才画怪）。
     expect(MONSTER_RESPAWN_CLEAR_RADIUS).toBeGreaterThan(40);
   });
@@ -123,7 +124,7 @@ describe('怪物重生', () => {
     expect(camp.every((m) => !m.alive)).toBe(true);
   });
 
-  it('首领死了不重生', () => {
+  it('首领不按窝重生：死了以后，缩圈缩完之前一直是死的（110 秒 < 第一轮缩完的 150 秒）', () => {
     const state = createMatch({ seed: 21, humanCount: 8 });
     const boss = state.monsters[state.monsters.length - 1]!;
     run(state, 1);
@@ -134,35 +135,39 @@ describe('怪物重生', () => {
 });
 
 describe('整局都有怪可打', () => {
-  it('全 AI 对局：1～4 分钟每个时刻，圈里活着的小怪都不少于 100 只（不会一分钟就清空）', () => {
+  // 怪物数量 ×3 之后重新量的：20 局全 AI，1～4 分钟圈里活着的小怪最少 527 只（三倍之前最少 86 只，带子是 100）。
+  // 再加一半（1593 只）之后又量了一次：20 局全 AI（种子 1～20），1～4 分钟最少 941 只（带子从 350 提到 650）。
+  // 这条也守着“不用到处找怪”：以后掉回一两百只，说明密度又不够了。
+  it('全 AI 对局：1～4 分钟每个时刻，圈里活着的小怪都不少于 650 只（不会一分钟就清空）', () => {
     const lines: string[] = [];
     for (const seed of [1, 7, 42]) {
       const state = createMatch({ seed, humanCount: 0 });
       const cells: string[] = [];
       for (const sec of [60, 120, 180, 240, 300, 420]) {
         while (state.tick < sec * TICKS_PER_SECOND && state.phase === 'running') stepMatch(state, []);
-        const byTier = [0, 0, 0, 0];
+        const byTier = MONSTER_TIERS.map(() => 0);
         let inCircle = 0;
         for (const m of state.monsters) {
           if (!m.alive) continue;
           byTier[m.tier - 1]!++;
-          if (m.tier < 4 && Math.hypot(m.x, m.z) < state.circle.radius) inCircle++;
+          if (m.tier < BOSS_TIER && Math.hypot(m.x, m.z) < state.circle.radius) inCircle++;
         }
         cells.push(`${sec}s ${byTier.join('/')} 圈内${inCircle}`);
-        if (sec <= 240) expect(inCircle, `seed ${seed} 第 ${sec} 秒`).toBeGreaterThanOrEqual(100);
+        if (sec <= 240) expect(inCircle, `seed ${seed} 第 ${sec} 秒`).toBeGreaterThanOrEqual(650);
         expect(state.monsters.filter((m) => m.alive).length).toBeLessThanOrEqual(MONSTER_TOTAL_BUDGET);
       }
       lines.push(`seed ${seed}: ` + cells.join(' | '));
     }
-    console.log('\n活着的怪（棘妖/狼/灰疤兽人/首领）：\n' + lines.join('\n') + '\n');
+    console.log('\n活着的怪（棘妖/狼/灰疤兽人/烬鳞龙裔/烬冠禁卫/首领）：\n' + lines.join('\n') + '\n');
   });
 
   it('只在外圈转悠的真人：前两分钟每分钟都有怪打，不会打完第一波就没了', () => {
     for (const seed of [5, 23, 61, 87]) {
       const r = runActiveHuman(seed, { seconds: 120, maxTier: 1 });
       expect(r.dead, `seed ${seed}`).toBe(false);
-      expect(r.killsPerMinute[0]!, `seed ${seed} 第 1 分钟`).toBeGreaterThanOrEqual(8);
-      expect(r.killsPerMinute[1]!, `seed ${seed} 第 2 分钟`).toBeGreaterThanOrEqual(4);
+      // 怪物数量 ×3 之后重新量的（30 个种子）：第 1 分钟最少 29 只、第 2 分钟最少 21 只（三倍之前是 11 只和 6 只，带子是 8 和 4）。
+      expect(r.killsPerMinute[0]!, `seed ${seed} 第 1 分钟`).toBeGreaterThanOrEqual(18);
+      expect(r.killsPerMinute[1]!, `seed ${seed} 第 2 分钟`).toBeGreaterThanOrEqual(12);
     }
   });
 });

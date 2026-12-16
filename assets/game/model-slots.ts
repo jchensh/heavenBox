@@ -1,7 +1,7 @@
 /**
  * 模型“槽位”的定义和解析（纯函数，不碰引擎，可单测）。
  *
- * 槽位 = 游戏里一个“要用模型的位置”（战士、四种怪、遗物、散件、五套环境件）。
+ * 槽位 = 游戏里一个“要用模型的位置”（战士、六种怪、遗物、散件、五套环境件）。
  * 每个槽位在 assets/models/manifest.ts 里登记“该用哪个文件、怎么摆、动画叫什么、哪些材质要染色”；
  * 美术把文件放进 assets/models/ 并跑一次 `node tools/models-sync.mjs` 之后，
  * assets/models/imported.generated.ts 里就有了这个文件的资产编号——两边都齐了，这个槽位才算“有模型”，
@@ -15,6 +15,8 @@ export const MODEL_SLOT_IDS = [
   'monster.thornling',
   'monster.fangwolf',
   'monster.orc_brute',
+  'monster.ember_dragonkin',
+  'monster.ember_guard',
   'monster.ember_dragon',
   'prop.relic_pack',
   'prop.loot_gear',
@@ -26,8 +28,14 @@ export const MODEL_SLOT_IDS = [
 ] as const;
 export type ModelSlotId = (typeof MODEL_SLOT_IDS)[number];
 
-/** 怪物档位（1～4）→ 槽位。 */
-export const MONSTER_TIER_SLOTS: readonly ModelSlotId[] = ['monster.thornling', 'monster.fangwolf', 'monster.orc_brute', 'monster.ember_dragon'];
+/**
+ * 怪物档位 → 槽位，下标 = 档位 - 1：五档普通怪 + 首领（永远是最后一个）。
+ * 烬鳞龙裔 / 烬冠禁卫各有自己的槽位：它们的美术还没做，槽位空着就继续用占位造型——
+ * 不能借灰疤兽人的槽位，否则兽人的模型一到货，这两档就会被画成兽人。
+ */
+export const MONSTER_TIER_SLOTS: readonly ModelSlotId[] = [
+  'monster.thornling', 'monster.fangwolf', 'monster.orc_brute', 'monster.ember_dragonkin', 'monster.ember_guard', 'monster.ember_dragon',
+];
 
 /** 装备部位，顺序和规则层的 SLOTS 一致（武器 / 头盔 / 铠甲 / 靴子）。 */
 export const GEAR_SLOT_KEYS = ['weapon', 'helmet', 'armor', 'boots'] as const;
@@ -102,6 +110,11 @@ export interface ModelManifest {
     /** 调试开关（默认关）：打开后 8 个战士改用 probeFile 这个测试模型，用来验证整条模型管线。 */
     readonly probeAsHero: boolean;
     readonly probeFile: string;
+    /**
+     * 调试开关打开时，战士槽位里要换掉的几项。测试小人是按正式约定做的（米、骨骼小写、有 team_cloth、run 按 7 米 / 秒），
+     * 而清单里战士槽位可能带着“迁就现在这版正式文件”的写法（比如慢跑步幅的 runSpeed），那些不能套到测试小人身上。
+     */
+    readonly probeSlot?: Partial<Omit<ModelSlotDef, 'file'>>;
   };
   readonly slots: Readonly<Record<ModelSlotId, ModelSlotDef>>;
 }
@@ -176,10 +189,18 @@ export function slotFile(id: ModelSlotId, manifest: ModelManifest): string {
   return manifest.slots[id].file;
 }
 
+/** 这个槽位现在按哪份登记来摆（调试开关打开时，战士槽位先套上 debug.probeSlot 里的那几项）。 */
+export function slotDef(id: ModelSlotId, manifest: ModelManifest): ModelSlotDef {
+  const def = manifest.slots[id];
+  if (id === 'character.hero' && manifest.debug.probeAsHero && manifest.debug.probeSlot !== undefined) return { ...def, ...manifest.debug.probeSlot };
+  return def;
+}
+
 /** 解析一个槽位；返回 null = 没有可用的模型，用占位模型。 */
 export function resolveSlot(id: ModelSlotId, manifest: ModelManifest, imported: ImportedIndex): ResolvedSlot | null {
-  const def = manifest.slots[id];
-  if (def === undefined || def.enabled === false) return null;
+  if (manifest.slots[id] === undefined) return null;
+  const def = slotDef(id, manifest);
+  if (def.enabled === false) return null;
   const file = slotFile(id, manifest);
   const model = imported[file];
   if (model === undefined || model.scene === '') return null;
@@ -229,11 +250,90 @@ export interface SlotReportRow {
 /** 全部槽位现在的情况（给测试、调试和 tools/models-sync.mjs 的输出对照用）。 */
 export function slotReport(manifest: ModelManifest, imported: ImportedIndex): SlotReportRow[] {
   return MODEL_SLOT_IDS.map((id) => {
-    const def = manifest.slots[id];
+    const def = slotDef(id, manifest);
     const file = slotFile(id, manifest);
     const resolved = resolveSlot(id, manifest, imported);
     if (resolved !== null) return { id, file, use: 'model' as const, reason: '文件已导入', issues: resolved.issues };
     const reason = def.enabled === false ? 'manifest 里 enabled = false' : imported[file] === undefined ? '文件还没放进来（或还没跑 models-sync）' : '文件里没有场景';
     return { id, file, use: 'placeholder' as const, reason, issues: [] };
   });
+}
+
+// ── 入库工具（tools/models-sync.mjs）用的规则：哪些文件该导入、哪些要跳过 ─────────────────────────
+
+/**
+ * 试验区：assets/models/_test/ 下放的是美术原件、返工中间稿、对照件，很多不合规（引擎会拒收），也不该被烘进游戏包。
+ * 入库工具默认不碰这里面的文件，除非它被“点了名”（见 planModelSync）。
+ */
+export const MODEL_TRIAL_DIR = '_test/';
+
+/** 清单里点了名的文件：各槽位的 file，加上调试用的 debug.probeFile（相对 assets/models/）。 */
+export function manifestFiles(manifest: ModelManifest): string[] {
+  const files = new Set<string>([manifest.debug.probeFile]);
+  for (const id of MODEL_SLOT_IDS) {
+    const def = manifest.slots[id];
+    if (def !== undefined) files.add(def.file);
+  }
+  return [...files].sort();
+}
+
+/**
+ * 导入登记文件（.meta.json）里“过期的覆盖项”：sourceOverrides 里有、但 subAssets 里已经没有的那些键。
+ *
+ * 怎么来的：覆盖同名模型重新导入时，引擎把旧登记里的 sourceOverrides 原样带过来，只更新现在还在的网格。
+ * 新文件里网格改了名字（例如战士第 1 版的网格没名字，键是 "mesh"；第 2 版是 "mesh:body" 等 6 个），旧键就成了没人认领的孤儿。
+ * 后果：`forgeax asset import` 照样报成功，但构建时引擎的资源扫描器会把整个登记文件判为不合格
+ *（pack-malformed-meta / unknown-source-key），这个模型的全部资产进不了游戏包。
+ * 入库工具（tools/models-sync.mjs）导入完会用它清掉孤儿键；--check 时有孤儿键就报失败。
+ */
+export function staleSourceOverrideKeys(meta: { readonly sourceOverrides?: Readonly<Record<string, unknown>> | null; readonly subAssets?: readonly { readonly sourceKey?: string }[] | null }): string[] {
+  const overrides = meta.sourceOverrides;
+  if (overrides === undefined || overrides === null || typeof overrides !== 'object') return [];
+  const declared = new Set<string>();
+  for (const sub of meta.subAssets ?? []) if (typeof sub.sourceKey === 'string') declared.add(sub.sourceKey);
+  return Object.keys(overrides).filter((key) => !declared.has(key)).sort();
+}
+
+/** assets/models/ 下的一个模型文件现在的情况（路径相对 assets/models/，用正斜杠）。 */
+export interface ModelSyncCandidate {
+  readonly file: string;
+  /** 旁边有没有 .meta.json（= 以前导入过）。 */
+  readonly hasMeta: boolean;
+  /** 模型文件比 .meta.json 新（= 导入之后又被覆盖过）。没有 meta 时这一项不看。 */
+  readonly newerThanMeta: boolean;
+}
+
+export interface ModelSyncPlan {
+  /** 这一次要（重新）导入的文件。 */
+  readonly toImport: readonly string[];
+  /** 试验区里没被点名、所以不碰的文件（不生成 .meta.json，不进索引）。 */
+  readonly skippedTrial: readonly string[];
+}
+
+/**
+ * 入库工具这一次该导入哪些文件。
+ *
+ * 正式文件夹（characters/ monsters/ props/ env/ …）里的文件：没导入过，或者导入之后又被覆盖过，就导入；all = 不管新旧全部重来。
+ * 试验区（_test/）里的文件只有被点了名才算数，点名有三种：
+ *   ① 清单里写着它（某个槽位的 file，或 debug.probeFile）；
+ *   ② 运行工具时在命令行里写了它（named）；
+ *   ③ 它以前就导入过（旁边已经有 .meta.json）。
+ * 没被点名的试验件一律跳过——否则美术交来一个新模型、照着说明跑一次工具，试验区里十几个原件会被一起入库、烘进游戏包。
+ */
+export function planModelSync(
+  candidates: readonly ModelSyncCandidate[],
+  manifest: ModelManifest,
+  options: { readonly all?: boolean; readonly named?: readonly string[] } = {},
+): ModelSyncPlan {
+  const pinned = new Set<string>([...manifestFiles(manifest), ...(options.named ?? [])]);
+  const toImport: string[] = [];
+  const skippedTrial: string[] = [];
+  for (const c of candidates) {
+    if (c.file.startsWith(MODEL_TRIAL_DIR) && !c.hasMeta && !pinned.has(c.file)) {
+      skippedTrial.push(c.file);
+      continue;
+    }
+    if (options.all === true || !c.hasMeta || c.newerThanMeta) toImport.push(c.file);
+  }
+  return { toImport: toImport.sort(), skippedTrial: skippedTrial.sort() };
 }

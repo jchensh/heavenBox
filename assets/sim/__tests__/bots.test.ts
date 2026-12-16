@@ -8,12 +8,16 @@ import {
   BOT_PROVOKE_HITS,
   BOT_TIER_MIN_POWER,
   FIGHTER_RADIUS,
+  MAP_RADIUS,
+  MONSTER_AGGRO_RADIUS,
+  MONSTER_TIERS,
   SPAWN_PAIR_GAP,
   TICKS_PER_SECOND,
 } from '../config.ts';
+import { botCanKill } from '../bots.ts';
 import { createMatch, NO_INPUT, stepMatch } from '../match.ts';
 import { campRange } from '../monsters.ts';
-import type { EquippedRarity, FighterInput, MatchState } from '../types.ts';
+import type { EquippedRarity, FighterInput, MatchState, Monster } from '../types.ts';
 import { equipFullSet } from './helpers.ts';
 
 const PEACE_TICKS = BOT_PEACE_SECONDS * TICKS_PER_SECOND;
@@ -264,5 +268,267 @@ describe('AI 给真人留怪', () => {
     }
     console.log(`真人走到最近那窝怪时，整窝原封不动的有 ${untouched}/20 局`);
     expect(untouched).toBeGreaterThanOrEqual(16);
+  });
+});
+
+/**
+ * 怪物密度变成三倍以后，两窝之间常常只隔十几米。AI 估“打不打得过”时要把会一起上来的邻窝也算进去，
+ * 逃跑时也不能一头扎进别的怪窝里（以前只算目标自己那一窝、逃跑只看背离威胁的方向）。
+ */
+describe('AI 会把隔壁的怪窝算进危险里', () => {
+  /** 一个 AI（0 号，一身霜银 + 扈从高阶）和两窝灰疤兽人：A 窝摆在 (60, 0) 一带，B 窝摆在 A 窝东边 gap 米处；其余的人和怪都清掉。 */
+  function twoCamps(gap: number): { state: MatchState; campA: Monster[]; campB: Monster[] } {
+    const state = createMatch({ seed: 11, humanCount: 0 });
+    const range = { start: 0, end: 0 };
+    const orcs = state.monsters.filter((m) => m.tier === 3);
+    campRange(orcs[0]!.id, 3, range);
+    const campA = state.monsters.slice(range.start, range.end);
+    campRange(range.end, 3, range);
+    const campB = state.monsters.slice(range.start, range.end);
+    for (const m of state.monsters) if (!campA.includes(m) && !campB.includes(m)) m.alive = false;
+    const place = (camp: Monster[], cx: number): void => {
+      camp.forEach((m, i) => {
+        m.x = cx + (i % 2) * 2;
+        m.z = (i - 1) * 2;
+        m.homeX = m.x;
+        m.homeZ = m.z;
+      });
+    };
+    place(campA, 60);
+    place(campB, 60 + gap);
+    const f = state.fighters[0]!;
+    for (const o of state.fighters) if (o !== f) o.alive = false;
+    equipFullSet(f, 2, 2);
+    // 站在 A 窝西边，够不着也惊动不了任何怪。
+    f.x = 40;
+    f.z = 0;
+    return { state, campA, campB };
+  }
+
+  it('前提：这身装备打一窝灰疤兽人是打得过的', () => {
+    const { state, campA } = twoCamps(200);
+    expect(botCanKill(state, state.fighters[0]!, campA[0]!)).toBe(true);
+  });
+
+  it('邻窝就在警戒距离内（打起来一定会被引来）：算成打不过', () => {
+    // B 窝贴在 A 窝东边 6 米：打 A 窝最东边那只时，B 窝的怪离我不到警戒距离。
+    const { state, campA } = twoCamps(6);
+    const f = state.fighters[0]!;
+    const target = campA.reduce((a, b) => (b.x > a.x ? b : a));
+    expect(botCanKill(state, f, target)).toBe(false);
+  });
+
+  it('邻窝离得够远（打起来惊动不了）：照样打得过', () => {
+    const { state, campA } = twoCamps(MONSTER_AGGRO_RADIUS * 2 + 12);
+    const f = state.fighters[0]!;
+    for (const m of campA) expect(botCanKill(state, f, m)).toBe(true);
+  });
+
+  it('别的窝已经盯上我了（不管它们现在离目标多远）：也算进去', () => {
+    const { state, campA, campB } = twoCamps(200);
+    const f = state.fighters[0]!;
+    // B 窝正从我身后追过来（离 A 窝很远，但已经盯上我）。
+    campB.forEach((m, i) => {
+      m.x = f.x - 8;
+      m.z = (i - 1) * 2;
+      m.targetFighterId = f.id;
+    });
+    expect(botCanKill(state, f, campA[0]!)).toBe(false);
+    // 它们盯的是别人的话，和我无关。
+    for (const m of campB) m.targetFighterId = 3;
+    expect(botCanKill(state, f, campA[0]!)).toBe(true);
+  });
+
+  it('估算只看“这一步”的怪：存档读回来、或者网格没建的时候（直接调用），结果一样', () => {
+    const { state, campA } = twoCamps(6);
+    const f = state.fighters[0]!;
+    const target = campA.reduce((a, b) => (b.x > a.x ? b : a));
+    const before = botCanKill(state, f, target);
+    const copy = JSON.parse(JSON.stringify(state)) as MatchState;
+    expect(botCanKill(copy, copy.fighters[0]!, copy.monsters[target.id]!)).toBe(before);
+  });
+
+  it('残血被怪追着逃跑：不会直直穿过正后方的另一窝怪（绕开它跑）', () => {
+    const state = createMatch({ seed: 11, humanCount: 0 });
+    const range = { start: 0, end: 0 };
+    const wolves = state.monsters.filter((m) => m.tier === 2);
+    campRange(wolves[0]!.id, 2, range);
+    const chasers = state.monsters.slice(range.start, range.end);
+    campRange(range.end, 2, range);
+    const idle = state.monsters.slice(range.start, range.end);
+    for (const m of state.monsters) if (!chasers.includes(m) && !idle.includes(m)) m.alive = false;
+    const f = state.fighters[0]!;
+    for (const o of state.fighters) if (o !== f) o.alive = false;
+    equipFullSet(f, 1, 1);
+    f.x = 100;
+    f.z = 0;
+    // 残血（低于逃跑线），西边贴着一窝正在打我的狼。
+    f.hp = f.stats.maxHp * 0.2;
+    chasers.forEach((m, i) => {
+      m.x = 97;
+      m.z = (i - 2) * 1.5;
+      m.homeX = m.x;
+      m.homeZ = m.z;
+      m.targetFighterId = f.id;
+      // 这个测试只看往哪跑：追我的狼先别出手。
+      m.attackCdTicks = 9999;
+    });
+    // 正东 16 米（背离威胁的方向上）是另一窝还在待机的狼。
+    idle.forEach((m, i) => {
+      m.x = 116 + (i % 2) * 2;
+      m.z = (i - 2) * 1.5;
+      m.homeX = m.x;
+      m.homeZ = m.z;
+    });
+    f.brain.nextThinkTick = 1;
+    let pulled = false;
+    let sawFlee = false;
+    for (let i = 0; i < 4 * TICKS_PER_SECOND; i++) {
+      stepMatch(state, []);
+      if (f.goal === 'flee') sawFlee = true;
+      for (const m of idle) if (m.targetFighterId === f.id) pulled = true;
+    }
+    expect(sawFlee).toBe(true);
+    expect(f.alive).toBe(true);
+    expect(pulled).toBe(false);
+    // 确实跑开了（不是站着没动），而且是往东边那一侧绕过去的（没有回头冲进追兵里）。
+    expect(Math.hypot(f.x - 100, f.z)).toBeGreaterThan(8);
+    expect(f.x).toBeGreaterThan(97);
+  });
+});
+
+/**
+ * 第 5 轮（五档普通怪）以后实测出现过：被怪追着跑的 AI 一路往圆心逃，沿途惹上越来越强的怪，
+ * 最后死在自己根本打不了的环带里（追兵是往里走时惹来的，在身后 = 外侧，“背离追兵”正好指向圆心）。
+ * 现在逃跑挑方向时：被怪追着就不往更里面跑；惊动的怪按“有多疼”算，不是一只算 1；被人追也不越过自己战力够得上的最里一环。
+ */
+describe('AI 逃跑不会越跑越往里', () => {
+  /** 只留 0 号 AI（一身粗铁 + 扈从初阶，残血）站在 (150, 0)，和指定的几窝怪；别的人和怪都清掉。 */
+  function fleeScene(camps: readonly Monster[][]): MatchState {
+    const state = camps[0]![0] !== undefined ? stateOf.get(camps[0]![0])! : createMatch({ seed: 11, humanCount: 0 });
+    const keep = new Set(camps.flat());
+    for (const m of state.monsters) if (!keep.has(m)) m.alive = false;
+    const f = state.fighters[0]!;
+    for (const o of state.fighters) if (o !== f) o.alive = false;
+    equipFullSet(f, 1, 1);
+    f.x = 150;
+    f.z = 0;
+    f.hp = f.stats.maxHp * 0.2;
+    f.brain.nextThinkTick = 1;
+    return state;
+  }
+  const stateOf = new Map<Monster, MatchState>();
+  /** 新开一局，按档位取出前 n 窝怪。 */
+  function takeCamps(tiers: readonly number[]): Monster[][] {
+    const state = createMatch({ seed: 11, humanCount: 0 });
+    const range = { start: 0, end: 0 };
+    const next = new Map<number, number>();
+    return tiers.map((tier) => {
+      const from = next.get(tier) ?? state.monsters.find((m) => m.tier === tier)!.id;
+      campRange(from, tier as Monster['tier'], range);
+      next.set(tier, range.end);
+      const camp = state.monsters.slice(range.start, range.end);
+      for (const m of camp) stateOf.set(m, state);
+      return camp;
+    });
+  }
+  function put(m: Monster, x: number, z: number): void {
+    m.x = x;
+    m.z = z;
+    m.homeX = x;
+    m.homeZ = z;
+  }
+
+  it('追兵在外侧（背离它们 = 朝圆心）：横着甩开，不往里扎', () => {
+    const [chasers] = takeCamps([2]) as [Monster[]];
+    const state = fleeScene([chasers]);
+    const f = state.fighters[0]!;
+    // 东边（外侧）贴着一窝正在追我的狼；这个测试只看往哪跑，先别让它们出手。
+    chasers.forEach((m, i) => {
+      put(m, 153, (i - 2) * 1.5);
+      m.targetFighterId = f.id;
+      m.attackCdTicks = 9999;
+    });
+    let minR = Infinity;
+    let sawFlee = false;
+    for (let i = 0; i < 6 * TICKS_PER_SECOND; i++) {
+      stepMatch(state, []);
+      if (f.goal === 'flee') sawFlee = true;
+      const r = Math.hypot(f.x, f.z);
+      if (r < minR) minR = r;
+    }
+    expect(sawFlee).toBe(true);
+    expect(f.alive).toBe(true);
+    // 确实跑开了，而且全程没有比出发点靠里多少（直直往里跑的话 6 秒能扎进去四十来米）。
+    expect(Math.hypot(f.x - 150, f.z)).toBeGreaterThan(10);
+    expect(minR).toBeGreaterThan(150 - 10);
+  });
+
+  it('每条路都会惊动怪：宁可惊动一大窝棘妖，也不去惊动两只烬鳞龙裔', () => {
+    const [chasers, dragonkin, thornsA, thornsB] = takeCamps([2, 4, 1, 1]) as [Monster[], Monster[], Monster[], Monster[]];
+    const state = fleeScene([chasers, dragonkin, thornsA, thornsB]);
+    const f = state.fighters[0]!;
+    // 西边（里侧）贴着追我的狼，所以“背离威胁”是正东。
+    chasers.forEach((m, i) => {
+      put(m, 147, (i - 2) * 1.5);
+      m.targetFighterId = f.id;
+      m.attackCdTicks = 9999;
+    });
+    // 正东 17 米：两只待机的烬鳞龙裔（只数少，但一只顶一窝）。多出来的不要。
+    dragonkin.forEach((m, i) => {
+      if (i >= 2) m.alive = false;
+      else put(m, 167, i === 0 ? -1.5 : 1.5);
+    });
+    // 东北、东南各一窝待机的棘妖（只数多，但不疼）：往两侧偏的路都会惊动它们。
+    thornsA.forEach((m, i) => put(m, 157 + (i % 2), 12.5 + (i >> 1)));
+    thornsB.forEach((m, i) => put(m, 157 + (i % 2), -12.5 - (i >> 1)));
+    for (const m of [...thornsA, ...thornsB]) m.attackCdTicks = 9999;
+    expect(thornsA.length + thornsB.length).toBeGreaterThan(2 * 2);
+    // 只看刚决定逃跑时挑的方向（之后被惊动的棘妖也成了追兵，“背离威胁”的方向就变了）。
+    stepMatch(state, []);
+    stepMatch(state, []);
+    expect(f.goal).toBe('flee');
+    const gx = f.brain.goalX - f.x;
+    const gz = f.brain.goalZ - f.z;
+    // 逃跑的这一程（我 → 目标点）离两只龙裔都在警戒距离以外：没有照直往东跑。
+    for (const m of dragonkin.slice(0, 2)) {
+      const len = Math.hypot(gx, gz);
+      const along = Math.max(0, Math.min(len, ((m.x - f.x) * gx + (m.z - f.z) * gz) / len));
+      const d = Math.hypot(m.x - f.x - (gx / len) * along, m.z - f.z - (gz / len) * along);
+      expect(d).toBeGreaterThan(MONSTER_AGGRO_RADIUS);
+    }
+    // 是往东边那一侧偏开的（没有回头冲进追兵里）。
+    expect(gx).toBeGreaterThan(0);
+  });
+
+  it('被打不过的人追：也不会越过自己战力够得上的最里一环（光身的人不往狼群里逃）', () => {
+    const state = createMatch({ seed: 11, humanCount: 1 });
+    state.tick = PEACE_TICKS;
+    for (const m of state.monsters) m.alive = false;
+    for (const o of state.fighters) if (o.id > 1) o.alive = false;
+    const human = state.fighters[0]!;
+    const bot = state.fighters[1]!;
+    equipFullSet(human, 5, 4);
+    // 光身（战力不到打荒牙狼的门槛）：最里只该待在棘妖那一环。
+    expect(bot.power).toBeLessThan(BOT_TIER_MIN_POWER[1]!);
+    const ringInner = MONSTER_TIERS[0]!.ringInner * MAP_RADIUS;
+    // AI 站在棘妖环带内沿外 2 米，真人在它外侧 6 米：背离他 = 朝圆心、直接越过内沿。
+    bot.x = ringInner + 2;
+    bot.z = 0;
+    human.x = ringInner + 8;
+    human.z = 0;
+    bot.brain.nextThinkTick = state.tick + 1;
+    let minR = Infinity;
+    let sawFlee = false;
+    for (let i = 0; i < 3 * TICKS_PER_SECOND; i++) {
+      stepMatch(state, [NO_INPUT]);
+      if (bot.goal === 'flee') sawFlee = true;
+      const r = Math.hypot(bot.x, bot.z);
+      if (r < minR) minR = r;
+    }
+    expect(sawFlee).toBe(true);
+    // 跑开了（离真人比开始时远），但没有往里扎（直直往里跑的话会越过内沿十几米）。
+    expect(Math.hypot(bot.x - human.x, bot.z - human.z)).toBeGreaterThan(10);
+    expect(minR).toBeGreaterThan(ringInner - 6);
   });
 });

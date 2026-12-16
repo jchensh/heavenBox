@@ -7,6 +7,7 @@
  */
 import {
   BOSS_STUN_IMMUNE,
+  BOSS_TIER,
   COMBO_DAMAGE_MULTIPLIER,
   COUNTER_DAMAGE_MULTIPLIER,
   CRIT_DAMAGE_MULTIPLIER,
@@ -162,7 +163,7 @@ export function fighterHitsMonster(state: MatchState, a: Fighter, m: Monster, ki
     (kind === HIT_BASIC || kind === HIT_CLEAVE || kind === HIT_COMBO) &&
     a.stats.stun > 0 &&
     m.stunImmuneTicks === 0 &&
-    !(BOSS_STUN_IMMUNE && m.tier === 4) &&
+    !(BOSS_STUN_IMMUNE && m.tier === BOSS_TIER) &&
     nextFloat(state) < a.stats.stun
   ) {
     m.stunTicks = STUN_TICKS;

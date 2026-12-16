@@ -8,6 +8,8 @@ import {
   ATTACK_RANGE,
   BOT_TIER_MIN_POWER,
   FIGHTER_RADIUS,
+  MONSTER_TIERS,
+  NORMAL_MONSTER_TIER_COUNT,
   SKILL_WHIRLWIND,
   TICKS_PER_SECOND,
 } from '../config.ts';
@@ -42,7 +44,13 @@ export interface ActiveHumanResult {
   /** 被别的玩家打掉的血、被怪打掉的血（合计）。 */
   damageFromFighters: number;
   damageFromMonsters: number;
-  /** 各档怪杀了几只：[棘妖, 狼, 灰疤兽人, 首领]。 */
+  /**
+   * 最后 LAST_SECONDS 秒里（死前 / 跑完前）被别的玩家、被怪各打掉多少血。
+   * 用来分清“被怪打死”到底是怪的问题，还是被人打残以后怪补的最后一下。
+   */
+  lastDamageFromFighters: number;
+  lastDamageFromMonsters: number;
+  /** 各档怪杀了几只（下标 = 档位 - 1）：[棘妖, 狼, 灰疤兽人, 烬鳞龙裔, 烬冠禁卫, 首领]。 */
   killsByTier: number[];
   /** 每一分钟里杀了几只怪（下标 = 第几分钟，从 0 开始）。 */
   killsPerMinute: number[];
@@ -64,6 +72,8 @@ export interface ActiveHumanResult {
   realmSeconds: number[];
 }
 
+/** lastDamageFrom* 统计的是最后这么多秒。 */
+export const LAST_SECONDS = 10;
 const STOP_FRACTION = 0.6;
 /** 走到离掉落物这么近就停下按 F。 */
 const LOOT_STOP = 1.2;
@@ -143,7 +153,7 @@ function scriptInput(state: MatchState, options: ActiveHumanOptions, out: Fighte
     let maxTier = options.maxTier ?? 0;
     if (maxTier === 0) {
       maxTier = 1;
-      for (let t = 1; t < 3; t++) if (f.power >= BOT_TIER_MIN_POWER[t]! || c.phase >= t) maxTier = t + 1;
+      for (let t = 1; t < NORMAL_MONSTER_TIER_COUNT; t++) if (f.power >= BOT_TIER_MIN_POWER[t]! || c.phase >= t) maxTier = t + 1;
     }
     bestD = Infinity;
     for (const m of state.monsters) {
@@ -197,7 +207,9 @@ export function runActiveHuman(seed: number, options: ActiveHumanOptions): Activ
     firstHitOnFighterSecond: -1,
     damageFromFighters: 0,
     damageFromMonsters: 0,
-    killsByTier: [0, 0, 0, 0],
+    lastDamageFromFighters: 0,
+    lastDamageFromMonsters: 0,
+    killsByTier: MONSTER_TIERS.map(() => 0),
     killsPerMinute: Array.from({ length: minutes }, () => 0),
     minHpFraction: 1,
     minHpFractionRing1: 1,
@@ -212,6 +224,9 @@ export function runActiveHuman(seed: number, options: ActiveHumanOptions): Activ
     realmSeconds: Array.from({ length: 9 }, () => -1),
   };
   let lastKillTick = 0;
+  // 每秒被人 / 被怪打掉的血（下标 = 第几秒），最后用来算“最后 LAST_SECONDS 秒”。
+  const perSecondFromFighters: number[] = [];
+  const perSecondFromMonsters: number[] = [];
   let lastGear = gearRarities(f.gear);
   const endTick = options.seconds * TICKS_PER_SECOND;
   while (state.phase === 'running' && state.tick < endTick && f.alive) {
@@ -221,11 +236,14 @@ export function runActiveHuman(seed: number, options: ActiveHumanOptions): Activ
     for (const e of state.events) {
       if (e.type === 'attack') {
         if (e.targetKind === 'fighter' && e.targetId === 0) {
+          const bucket = Math.floor(sec);
           if (e.attackerKind === 'fighter') {
             result.damageFromFighters += e.damage;
+            perSecondFromFighters[bucket] = (perSecondFromFighters[bucket] ?? 0) + e.damage;
             if (result.firstHitByFighterSecond < 0) result.firstHitByFighterSecond = sec;
           } else {
             result.damageFromMonsters += e.damage;
+            perSecondFromMonsters[bucket] = (perSecondFromMonsters[bucket] ?? 0) + e.damage;
           }
         } else if (e.attackerKind === 'fighter' && e.attackerId === 0 && e.targetKind === 'fighter') {
           if (result.firstHitOnFighterSecond < 0) result.firstHitOnFighterSecond = sec;
@@ -262,6 +280,11 @@ export function runActiveHuman(seed: number, options: ActiveHumanOptions): Activ
   const dry = (state.tick - lastKillTick) / TICKS_PER_SECOND;
   if (dry > result.longestDrySeconds) result.longestDrySeconds = dry;
   result.survivedSeconds = state.tick / TICKS_PER_SECOND;
+  // 正好 LAST_SECONDS 个“一秒桶”：死的那一秒（或跑完的那一秒）算最后一个，再往前数 LAST_SECONDS - 1 个。
+  for (let sec = Math.max(0, Math.floor(result.survivedSeconds) - LAST_SECONDS + 1); sec <=Math.floor(result.survivedSeconds); sec++) {
+    result.lastDamageFromFighters += perSecondFromFighters[sec] ?? 0;
+    result.lastDamageFromMonsters += perSecondFromMonsters[sec] ?? 0;
+  }
   result.finalPower = f.power;
   result.finalGear = lastGear;
   result.finalRealm = f.realmLevel;

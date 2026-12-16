@@ -7,6 +7,7 @@ import {
   AFFIXES,
   ATTACK_INTERVAL_SECONDS,
   BOSS_STUN_IMMUNE,
+  BOSS_TIER,
   COMBO_DAMAGE_MULTIPLIER,
   COUNTER_DAMAGE_MULTIPLIER,
   CRIT_DAMAGE_MULTIPLIER,
@@ -326,7 +327,7 @@ describe('眩晕', () => {
     // 首领。
     expect(BOSS_STUN_IMMUNE).toBe(true);
     wolf.alive = false;
-    const boss = putMonster(state, 4, a.x + 3.5, a.z);
+    const boss = putMonster(state, BOSS_TIER, a.x + 3.5, a.z);
     a.attackCdTicks = 0;
     const onBoss = step(state);
     expect(onBoss[0]).toMatchObject({ targetId: boss.id, stun: false });
@@ -452,7 +453,7 @@ describe('反击', () => {
     a.stats.counter = 1;
     a.stats.stun = 1;
     a.attackCdTicks = NEVER;
-    const boss = putMonster(state, 4, a.x + 3.5, a.z, true);
+    const boss = putMonster(state, BOSS_TIER, a.x + 3.5, a.z, true);
     const wolf = putMonster(state, 2, a.x - 1.5, a.z, true);
     const attacks = step(state);
     const counters = attacks.filter((e) => e.counter);
@@ -537,7 +538,7 @@ describe('装备差距很大时也不会一下秒人：玩家打玩家的单次�
     const { state, a, b } = duel();
     b.x = a.x + 100;
     a.stats.atk = 3000;
-    const boss = putMonster(state, 4, a.x + 2.5, a.z);
+    const boss = putMonster(state, BOSS_TIER, a.x + 2.5, a.z);
     const [hit] = step(state);
     expect(hit!.targetKind).toBe('monster');
     expect(hit!.damage).toBeGreaterThan(boss.maxHp * PVP_HIT_MAX_HP_FRACTION);

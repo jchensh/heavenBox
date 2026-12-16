@@ -25,6 +25,7 @@ export function makeState(over: DeepPartial<HudState> = {}): HudState {
       cx: 0, cz: 0, radius: 300, toRadius: 240, phase: 0, totalPhases: 7, shrinking: false,
       secondsToNextChange: 90, damagePercentPerSecond: 1,
     },
+    boss: { alive: true, generation: 1, hpFraction: 1, x: 0, z: 0, secondsToReturn: -1 },
     labels: [],
     lootLabels: [],
     minimap: { fighters: [], monsters: [], loot: [], bags: [] },
@@ -36,6 +37,7 @@ export function makeState(over: DeepPartial<HudState> = {}): HudState {
     self: { ...base.self, ...(over.self ?? {}) },
     circle: { ...base.circle, ...(over.circle ?? {}) },
     minimap: { ...base.minimap, ...(over.minimap ?? {}) },
+    boss: { ...base.boss, ...(over.boss ?? {}) },
     labels: (over.labels as HudLabel[] | undefined) ?? base.labels,
     result: over.result === undefined ? base.result : (over.result as HudState['result']),
   } as HudState;

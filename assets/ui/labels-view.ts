@@ -3,15 +3,17 @@
  *  - 节点放在池里反复用（label-pool.ts），不拼 innerHTML；位置用 transform 更新。
  *  - 玩家的战力数字按和我的对比上色：红 = 比我强，绿 = 比我弱，白 = 差不多（10% 以内）；
  *    差距超过 30% 再加一块醒目的牌子：“☠ 危险”（红）或“可击杀”（绿）。
- *  - 俯视镜头下怪很多：小怪只画一条细血条（类名 mini），精英 / 首领 / 当前目标才带名字；
- *    画哪些、最多画几个由 label-priority.ts 决定。
+ *  - 俯视镜头下怪很多：五档普通怪都只画一条细血条（类名 mini），首领 / 当前目标才带名字；
+ *    档位写在类名里（tier-1 ～ tier-5，首领是 boss），血条的样子随档位一点点升级（见 hud.ui.css）；
+ *    首领的名字带代数（“烬冠古龙·二代”）。画哪些、最多画几个由 label-priority.ts 决定。
  *  - 离得越远越小、越淡；近的盖在远的上面。
  *  - 玩家名字下面多一行小字：阶位（颜色跟大阶走）；正在搜刮的加“搜刮中”（站着不动、不还手 = 下手的好机会），
  *    被晕住的加“眩晕”。怪物被晕只是血条变色。
  */
+import { BOSS_TIER, NORMAL_MONSTER_TIER_COUNT } from '../sim/config.ts';
 import type { HudLabel } from '../shared/royale-protocol.ts';
 import { setStyle, setText } from './dom-util.ts';
-import { clamp01, comparePower, formatPower, labelAlpha, labelScale, monsterTierName, truncateName, type PowerRelation } from './hud-format.ts';
+import { bossName, clamp01, comparePower, formatPower, labelAlpha, labelScale, monsterTierName, truncateName, type PowerRelation } from './hud-format.ts';
 import { LabelPool } from './label-pool.ts';
 import { monsterShowsName, selectLabels, THREAT_TEXT, threatOf } from './label-priority.ts';
 import { realmInfo } from './realm-format.ts';
@@ -33,11 +35,24 @@ export function labelKey(label: Pick<HudLabel, 'kind' | 'id'>): string {
   return `${label.kind}:${label.id}`;
 }
 
+/** 怪物标签的档位类名：首领 = "boss"；普通怪 = "tier-1" ～ "tier-5"（越界的档位取边界）。 */
+export function monsterTierClass(tier: number): string {
+  const t = Number.isFinite(tier) ? Math.round(tier) : 1;
+  if (t >= BOSS_TIER) return 'boss';
+  return `tier-${Math.min(NORMAL_MONSTER_TIER_COUNT, Math.max(1, t))}`;
+}
+
+/** 怪物标签上写的名字：首领带代数（“烬冠古龙·二代”）；名字为空时按档位补。 */
+export function monsterLabelName(label: Pick<HudLabel, 'name' | 'power' | 'generation'>): string {
+  const name = label.name || monsterTierName(label.power);
+  return label.power >= BOSS_TIER ? bossName(label.generation, name) : name;
+}
+
 /** 这个标签该用的类名（纯函数）。 */
 export function labelClassName(label: HudLabel, ownPower: number, fresh: boolean): string {
   let cls = 'label';
   if (label.kind === 'monster') {
-    cls += ` monster tier-${Math.min(4, Math.max(1, Math.round(label.power)))}`;
+    cls += ` monster ${monsterTierClass(label.power)}`;
     if (!monsterShowsName(label)) cls += ' mini';
   } else {
     cls += ` fighter ${comparePower(ownPower, label.power) satisfies PowerRelation}`;
@@ -124,7 +139,7 @@ export function createLabelsView(layer: HTMLElement): LabelsView {
           node.root.className = cls;
         }
         if (label.kind === 'monster') {
-          setText(node.name, label.name || monsterTierName(label.power));
+          setText(node.name, monsterLabelName(label));
           setText(node.tag, '');
         } else {
           const threat = threatOf(ownPower, label.power);

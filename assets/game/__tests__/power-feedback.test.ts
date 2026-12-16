@@ -5,10 +5,12 @@
 import { MeshFilter, MeshRenderer, Visibility, VisibilityStateValue } from '@forgeax/engine/render';
 import { Transform } from '@forgeax/engine/scene';
 import { afterEach, describe, expect, it } from 'vitest';
-import { RAINBOW_RARITY, RARITY_COUNT, REALMS } from '../../sim/config.ts';
+import { BOSS_TIER, CIRCLE_PHASES, RAINBOW_RARITY, RARITY_COUNT, REALMS, SHRINK_DURATION_SECONDS, TICKS_PER_SECOND } from '../../sim/config.ts';
 import { computePower, computeStats, createMatch, refreshFighterStats } from '../../sim/index.ts';
 import type { Rarity, SimEvent } from '../../sim/types.ts';
-import { FxView, REALM_FX_RARITY, slashSize, NOVA_RADIUS } from '../fx.ts';
+import {
+  BOSS_FX_RARITY, BOSS_OMEN_SECONDS, BOSS_SPAWN_RADIUS, BOSS_SPAWN_RADIUS_MAX, bossSpawnRadius, FxView, REALM_FX_RARITY, slashSize, NOVA_RADIUS,
+} from '../fx.ts';
 import { createMaterials } from '../materials.ts';
 import { AURA_THRESHOLDS, auraKits, auraRarity, auraRealmScale, auraTier, fullSet, PowerAuraView, powerRange } from '../power-aura.ts';
 import { RAINBOW_CYCLE } from '../rarity-look.ts';
@@ -354,5 +356,114 @@ describe('特效：替换 / 升阶位的光柱、刀光、战斗属性、怪物�
     for (const kind of Object.keys(fx.emitted)) {
       for (const slot of pool(fx, kind)) expect(world.get(slot.entity as never, Visibility).unwrap().state).toBe(VisibilityStateValue.hidden);
     }
+  });
+});
+
+describe('首领换代的特效（借用现成的池子，不多占实体）', () => {
+  type Slots = { entity: number; size: number; x: number; z: number; active: boolean; start: number }[];
+  const slots = (fx: FxView, kind: string) => (fx as unknown as { pools: Record<string, { slots: Slots }> }).pools[kind]!.slots;
+
+  it('出场：中心一根粗光柱 + 红、金两圈冲击环（一先一后）+ 两圈地面光环；代数越高越大，有上限；播完全部收起', () => {
+    const { world, materials, fx } = setup();
+    const entities = fx.meshEntityCount;
+    const spawn = (generation: number, x = 3, z = -2): SimEvent => ({ type: 'boss-spawn', monsterId: 1592, generation, x, z, maxHp: 6300, atk: 234 });
+    fx.onEvent(spawn(2), 10);
+    expect(fx.emitted).toMatchObject({ pillar: 1, nova: 2, halo: 2 });
+    expect(fx.bossFx).toEqual({ omens: 0, spawns: 1 });
+    expect(fx.meshEntityCount).toBe(entities);
+    const novas = slots(fx, 'nova');
+    const materialOf = (kind: string, i: number) => world.get(slots(fx, kind)[i]!.entity as never, MeshRenderer).unwrap().materials[0];
+    expect(materialOf('nova', 0)).toBe(materials.lootBeam[BOSS_FX_RARITY[0]]);
+    expect(materialOf('nova', 1)).toBe(materials.lootBeam[BOSS_FX_RARITY[1]]);
+    expect(materialOf('pillar', 0)).toBe(materials.lootBeam[BOSS_FX_RARITY[0]]);
+    // 都在它出现的那一点。
+    for (const kind of ['pillar', 'nova', 'halo']) expect(slots(fx, kind)[0]).toMatchObject({ x: 3, z: -2, active: true });
+    // 第二圈晚一点才出现。
+    expect(novas[1]!.start).toBeGreaterThan(novas[0]!.start);
+    expect(world.get(novas[1]!.entity as never, Visibility).unwrap().state).toBe(VisibilityStateValue.hidden);
+    // 冲击环放大到这一代的半径：比升阶位的环大得多（要圈住一条龙），但不超过上限。
+    fx.update(10.85);
+    const ring = world.get(novas[0]!.entity as never, Transform).unwrap().scale[0]!;
+    expect(ring).toBeGreaterThan(NOVA_RADIUS * 1.5);
+    expect(ring).toBeLessThanOrEqual(bossSpawnRadius(2) + 1e-4);
+    expect(ring).toBeGreaterThan(bossSpawnRadius(2) * 0.9);
+    expect(world.get(novas[1]!.entity as never, Visibility).unwrap().state).not.toBe(VisibilityStateValue.hidden);
+    // 光柱比人身上的升级光柱粗得多。
+    expect(slots(fx, 'pillar')[0]!.size).toBeGreaterThan(3);
+    // 半径：第 2 代是基准，一代比一代大，到顶为止。
+    expect(bossSpawnRadius(2)).toBe(BOSS_SPAWN_RADIUS);
+    for (let g = 3; g <= 9; g += 1) expect(bossSpawnRadius(g)).toBeGreaterThanOrEqual(bossSpawnRadius(g - 1));
+    expect(bossSpawnRadius(3)).toBeGreaterThan(bossSpawnRadius(2));
+    expect(bossSpawnRadius(9)).toBe(BOSS_SPAWN_RADIUS_MAX);
+    // 播完：全部藏起来，没有留在场上的。
+    fx.update(13);
+    for (const kind of ['pillar', 'nova', 'halo']) {
+      for (const slot of slots(fx, kind)) expect(world.get(slot.entity as never, Visibility).unwrap().state).toBe(VisibilityStateValue.hidden);
+    }
+    // 连着换很多代（一局最多 6 次）也只是循环用那几个格子。
+    for (let g = 3; g <= 8; g += 1) fx.onEvent(spawn(g), 20 + g);
+    expect(fx.bossFx.spawns).toBe(7);
+    expect(fx.meshEntityCount).toBe(entities);
+  });
+
+  it('预兆：首领死着、离下一代出现不到 BOSS_OMEN_SECONDS 秒时，每秒在它要出现的地方放一圈红环，越近越大；活着 / 还早 / 不会再来时不放', () => {
+    const { world, materials, fx } = setup();
+    const state = createMatch({ seed: 21 });
+    const boss = state.monsters.at(-1)!;
+    expect(boss.tier).toBe(BOSS_TIER);
+    const shrinkEnd = (CIRCLE_PHASES[0]!.startSecond + SHRINK_DURATION_SECONDS) * TICKS_PER_SECOND;
+    // 活着：不放。
+    state.tick = shrinkEnd - 2 * TICKS_PER_SECOND;
+    fx.bossOmen(state, 1);
+    expect(fx.bossFx.omens).toBe(0);
+    // 死了但还早（还有 60 秒）：不放。
+    boss.alive = false;
+    boss.deathTick = 10;
+    state.tick = shrinkEnd - 60 * TICKS_PER_SECOND;
+    fx.bossOmen(state, 2);
+    expect(fx.bossFx.omens).toBe(0);
+    // 最后 BOSS_OMEN_SECONDS 秒：每个固定步都调，但每秒只放一圈。
+    const halos = slots(fx, 'halo');
+    const sizes: number[] = [];
+    let now = 3;
+    for (state.tick = shrinkEnd - BOSS_OMEN_SECONDS * TICKS_PER_SECOND; state.tick < shrinkEnd; state.tick += 1) {
+      const before = fx.bossFx.omens;
+      fx.bossOmen(state, now);
+      now += 1 / 60;
+      if (fx.bossFx.omens !== before) sizes.push(halos[(fx.emitted.halo - 1) % halos.length]!.size);
+    }
+    expect(fx.bossFx.omens).toBe(BOSS_OMEN_SECONDS);
+    expect(fx.emitted.halo).toBe(BOSS_OMEN_SECONDS);
+    for (let i = 1; i < sizes.length; i += 1) expect(sizes[i]!).toBeGreaterThan(sizes[i - 1]!);
+    // 在老家（地图中心）放，红色；最后一圈和出场的冲击环一样大（下一代是第 2 代）。
+    const lastHalo = halos[(fx.emitted.halo - 1) % halos.length]!;
+    expect(lastHalo).toMatchObject({ x: boss.homeX, z: boss.homeZ });
+    expect(world.get(lastHalo.entity as never, MeshRenderer).unwrap().materials[0]).toBe(materials.lootBeam[BOSS_FX_RARITY[0]]);
+    // 光环的网格半径 1，播到最后放大到 1.6 × size：最后一圈正好长到出场冲击环的半径，第一圈是它的一半。
+    expect(sizes.at(-1)! * 1.6).toBeCloseTo(bossSpawnRadius(2), 6);
+    expect(sizes[0]! * 1.6).toBeCloseTo(bossSpawnRadius(2) / 2, 6);
+    // 时间加速（一步跨过好几秒）：也只放一圈。新的一局从头数。
+    fx.reset();
+    const start = fx.bossFx.omens;
+    state.tick = shrinkEnd - 3 * TICKS_PER_SECOND;
+    fx.bossOmen(state, 50);
+    fx.bossOmen(state, 50);
+    expect(fx.bossFx.omens).toBe(start + 1);
+    // 老家已经在安全区外：改在安全区的圆心放（和规则层出现的位置一致）。
+    state.circle.cx = 40;
+    state.circle.cz = -30;
+    state.circle.radius = 20;
+    state.tick += TICKS_PER_SECOND;
+    fx.bossOmen(state, 51);
+    expect(halos[(fx.emitted.halo - 1) % halos.length]).toMatchObject({ x: 40, z: -30 });
+    // 最后一轮缩圈（缩到 0）之前才死：不会再有下一代，不放。
+    const late = createMatch({ seed: 21 });
+    const lateBoss = late.monsters.at(-1)!;
+    lateBoss.alive = false;
+    lateBoss.deathTick = 10;
+    late.tick = (CIRCLE_PHASES.at(-1)!.startSecond + SHRINK_DURATION_SECONDS) * TICKS_PER_SECOND - 2 * TICKS_PER_SECOND;
+    const count = fx.bossFx.omens;
+    fx.bossOmen(late, 60);
+    expect(fx.bossFx.omens).toBe(count);
   });
 });

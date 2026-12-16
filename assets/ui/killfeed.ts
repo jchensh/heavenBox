@@ -1,5 +1,5 @@
 /**
- * 右侧的击杀播报（最新 5 条）和装备提示（换上 / 自动分解 / 拾取中断 / 稀有掉落）。
+ * 右侧的击杀播报（最新 5 条；首领出现 / 被打死也在这里，类名 boss）和装备提示（换上 / 自动分解 / 拾取中断 / 稀有掉落）。
  * 数据在 hud-store.ts（纯逻辑）里；这里只负责把列表同步成 DOM：
  * 每条播报一个节点（按 id 对应），新来的追加在下面，过期的移除，快过期的加 fade 类淡出；
  * 文字每次都对一遍（没变不写）：自动分解的提示会原地累加。
@@ -50,7 +50,7 @@ function syncRows<E extends { id: number }>(
 }
 
 export function feedRowClass(entry: FeedEntry, nowMs: number): string {
-  return `feed-row${entry.self ? ' self' : ''}${entry.circle ? ' circle' : ''}${isFading(entry.bornMs, FEED_TTL_MS, nowMs) ? ' fade' : ''}`;
+  return `feed-row${entry.self ? ' self' : ''}${entry.circle ? ' circle' : ''}${entry.boss ? ' boss' : ''}${isFading(entry.bornMs, FEED_TTL_MS, nowMs) ? ' fade' : ''}`;
 }
 
 export function toastClass(entry: ToastEntry, nowMs: number): string {

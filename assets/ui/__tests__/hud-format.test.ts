@@ -119,7 +119,9 @@ describe('播报文字', () => {
 describe('头顶标签', () => {
   it('怪物档位名字', () => {
     expect(monsterTierName(1)).toBe('棘妖');
-    expect(monsterTierName(4)).toBe('烬冠古龙');
+    expect(monsterTierName(4)).toBe('烬鳞龙裔');
+    expect(monsterTierName(5)).toBe('烬冠禁卫');
+    expect(monsterTierName(6)).toBe('烬冠古龙');
     expect(monsterTierName(9)).toBe('怪物');
   });
   it('名字截断', () => {

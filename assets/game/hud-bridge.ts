@@ -2,11 +2,13 @@
  * 引擎 → HUD 的消息组装（按 shared/royale-protocol.ts 的格式）。
  * - buildHudState：每秒约 15 次的整包状态（血量、战力、六个属性、装备、余烬和阶位、对比窗口、拾取提示、圈、小地图、标签、结算）；
  * - toHudEvent：把模拟事件翻译成即时播报（击杀、替换 / 分解 / 被拿走 / 关窗、升阶位、稀有掉落、杀怪、飘字、缩圈、放技能）；
- * - selfLootEvent：这个事件是不是让 0 号玩家的对比窗口 / 阶位变了（是的话画面层要立刻补发一包状态，窗口才跟手）。
+ * - selfLootEvent：这个事件是不是让 0 号玩家的对比窗口 / 阶位变了（是的话画面层要立刻补发一包状态，窗口才跟手）；
+ * - bossKillEvent：首领被打死时【额外】发的一条全场播报（谁杀的、第几代、下一代还有几秒）；
+ * - bossChangeEvent：这个事件是不是让 HudState.boss 变了（首领死了 / 新一代出现了：也要立刻补发一包状态）。
  * 头顶标签的屏幕位置在这里用镜头投影算好，HUD 只管画。搜刮那几块数据的组装在 hud-loot.ts。
  */
-import { CIRCLE_PHASES, MAP_RADIUS, MONSTER_TIERS, RARE_DROP_ANNOUNCE_RARITY, REALMS, TICKS_PER_SECOND } from '../sim/config.ts';
-import { lootReach, realmProgress } from '../sim/index.ts';
+import { BOSS_TIER, CIRCLE_PHASES, MAP_RADIUS, MONSTER_TIERS, RARE_DROP_ANNOUNCE_RARITY, REALMS, TICKS_PER_SECOND } from '../sim/config.ts';
+import { bossMonster, bossRespawnTicks, lootReach, realmProgress } from '../sim/index.ts';
 import type { MatchState, SimEvent } from '../sim/types.ts';
 import type { HudEvent, HudLabel, HudLootLabel, HudState } from '../shared/royale-protocol.ts';
 import { buildLooting, buildLootPrompt, hudAttrs, statDelta } from './hud-loot.ts';
@@ -15,7 +17,7 @@ import type { Projector } from './screen-projection.ts';
 
 /**
  * 头顶标签：画面里看得见的才发，最多这么多个。
- * 镜头是固定俯视的，离跟随目标太远的一定在画面外，先按距离粗筛（省得给三百多只怪逐个投影）。
+ * 镜头是固定俯视的，离跟随目标太远的一定在画面外，先按距离粗筛（省得给一千五百多只怪逐个投影）。
  * LABEL_RANGE 是没传 range 时的默认值；游戏里传的是按当前镜头距离和画面宽高比算出来的可见范围（超宽屏会更大）。
  */
 export const LABEL_RANGE = 40;
@@ -27,6 +29,11 @@ export interface ActorAnchor {
   readonly y: number;
   readonly z: number;
   readonly model: { readonly height: number };
+  /**
+   * 只有怪物的记录带：上一帧这只怪有没有被画出来（见 monster-view.ts 的 MonsterPuppet.drawn）。
+   * false = 身体池满了没轮到它（或已经出了画面）：不给它发标签。不带这个字段 = 一定画了（玩家、单测里手搭的锚点）。
+   */
+  readonly drawn?: boolean;
 }
 
 export interface LabelSources {
@@ -40,8 +47,12 @@ const round3 = (v: number) => Math.round(v * 1000) / 1000;
 /**
  * 画面里的角色标签，最多 LABEL_LIMIT 个。skipFighterId = 镜头正跟着的人（不给他画标签，他也是“离谁近”的基准）；
  * range = 粗筛距离（米）。
- * 怪物成群，标签位有限，所以按“和玩家多相关”排：
- *   其他玩家（由近到远）→ 自己正在打的怪 → 已经受伤的怪 → 其余的怪；同一类里离跟随目标近的在前。
+ * 怪物成群（一屏里的怪经常比标签位多），所以按“和玩家多相关”排：
+ *   其他玩家（由近到远）→ 自己正在打的怪 → 首领 → 已经受伤的怪 → 其余的怪；同一类里离跟随目标近的在前。
+ * 前三类加起来最多 7 + 1 + 首领数，远小于 LABEL_LIMIT，所以正在打的怪和首领只要在画面里就一定发得出去
+ * （HUD 那边还会再裁一次，它的规则是“目标和首领一定留”，这里不能先把它们裁掉）。
+ * 没有身体的怪（这一档的身体池满了没画出来，drawn = false）不发标签：血条不能飘在一只看不见的怪头上。
+ * 这不会裁掉目标和首领——首领不走身体池，正在打的那只在池子里永远排第一（monster-view.ts）。
  */
 export function buildLabels(state: MatchState, anchors: LabelSources, project: Projector, skipFighterId: number, range = LABEL_RANGE): HudLabel[] {
   const self = state.fighters[0];
@@ -55,34 +66,51 @@ export function buildLabels(state: MatchState, anchors: LabelSources, project: P
   const ranked: Ranked[] = [];
   const add = (
     kind: 'fighter' | 'monster', id: number, name: string, anchor: ActorAnchor | undefined, hpFraction: number, power: number,
-    realmLevel: number, looting: boolean, stunned: boolean,
+    realmLevel: number, looting: boolean, stunned: boolean, boss: boolean, generation?: number,
   ) => {
-    if (anchor === undefined) return;
+    if (anchor === undefined || anchor.drawn === false) return;
     const away = Math.hypot(anchor.x - fx, anchor.z - fz);
     if (away > range) return;
     const p = project(anchor.x, anchor.y + anchor.model.height, anchor.z);
     if (!p.onScreen) return;
     const targeted = self !== undefined && self.alive && self.targetKind === kind && self.targetId === id;
     // 每一类占一个 1000 的区间，区间里按距离排。
-    const group = kind === 'fighter' ? 0 : targeted ? 1 : hpFraction < 1 ? 2 : 3;
+    const group = kind === 'fighter' ? 0 : targeted ? 1 : boss ? 2 : hpFraction < 1 ? 3 : 4;
     ranked.push({
       label: {
         kind, id, name, sx: round3(p.sx), sy: round3(p.sy), dist: round1(p.dist), hpFraction: round3(Math.max(0, hpFraction)), power, targeted,
         realmLevel, looting, stunned,
+        // 只有首领带“第几代”（其他标签不带这个字段，包的大小不变）。
+        ...(generation === undefined ? {} : { generation }),
       },
       rank: group * 1000 + away,
     });
   };
   for (const f of state.fighters) {
     if (!f.alive || f.id === skipFighterId) continue;
-    add('fighter', f.id, f.name, anchors.fighters[f.id], f.hp / Math.max(1, f.stats.maxHp), f.power, f.realmLevel, f.looting !== null, f.stunTicks > 0);
+    add('fighter', f.id, f.name, anchors.fighters[f.id], f.hp / Math.max(1, f.stats.maxHp), f.power, f.realmLevel, f.looting !== null, f.stunTicks > 0, false);
   }
   for (const m of state.monsters) {
     if (!m.alive) continue;
-    add('monster', m.id, MONSTER_TIERS[m.tier - 1]?.name ?? '怪物', anchors.monsters[m.id], m.hp / Math.max(1, m.maxHp), m.tier, 0, false, m.stunTicks > 0);
+    add('monster', m.id, MONSTER_TIERS[m.tier - 1]?.name ?? '怪物', anchors.monsters[m.id], m.hp / Math.max(1, m.maxHp), m.tier, 0, false, m.stunTicks > 0, m.tier >= BOSS_TIER, m.tier >= BOSS_TIER ? m.generation : undefined);
   }
   ranked.sort((a, b) => a.rank - b.rank);
   return ranked.slice(0, LABEL_LIMIT).map((r) => r.label);
+}
+
+/** HudState.boss：首领的现状（活没活、第几代、血量、位置、下一代还有几秒）。 */
+function hudBoss(state: MatchState): HudState['boss'] {
+  const boss = bossMonster(state);
+  if (boss === undefined) return { alive: false, generation: 1, hpFraction: 0, x: 0, z: 0, secondsToReturn: -1 };
+  const ticks = bossRespawnTicks(state);
+  return {
+    alive: boss.alive,
+    generation: boss.generation,
+    hpFraction: boss.alive ? round3(Math.max(0, boss.hp / Math.max(1, boss.maxHp))) : 0,
+    x: round1(boss.x),
+    z: round1(boss.z),
+    secondsToReturn: ticks < 0 ? -1 : Math.ceil(ticks / TICKS_PER_SECOND),
+  };
 }
 
 /**
@@ -165,6 +193,7 @@ export function buildHudState(
       secondsToNextChange: Math.ceil(circle.ticksToNextChange / TICKS_PER_SECOND),
       damagePercentPerSecond: circle.damagePercentPerSecond,
     },
+    boss: hudBoss(state),
     labels,
     lootLabels: lootLabels(reach),
     minimap: { fighters, monsters, loot, bags },
@@ -199,10 +228,34 @@ export function selfLootEvent(event: SimEvent): boolean {
   }
 }
 
+/** 这个事件是不是改了 HudState.boss（首领死了 / 新一代出现了）：是的话这个固定步结束时要立刻补发一包 HudState，倒计时和血条才不晚一拍。 */
+export function bossChangeEvent(event: SimEvent): boolean {
+  return event.type === 'boss-spawn' || (event.type === 'monster-death' && event.tier >= BOSS_TIER);
+}
+
+/**
+ * 首领被打死：给全场的一条播报（不管是谁杀的）。toHudEvent 一个事件只出一条，而自己杀的首领已经占了 monster-kill（连杀计数要用），
+ * 所以这一条由画面层额外发。不是首领的死亡返回 null。
+ * generation = 刚被打死的是第几代（这时它还没换代）；secondsToReturn = 下一代还有几秒出现，-1 = 不会再有。
+ * 要在这一步模拟走完之后调（那时首领已经是死的，倒计时才算得出来）。
+ */
+export function bossKillEvent(event: SimEvent, state: MatchState, matchId: number): HudEvent | null {
+  if (event.type !== 'monster-death' || event.tier < BOSS_TIER) return null;
+  const boss = state.monsters[event.monsterId];
+  const ticks = bossRespawnTicks(state);
+  return {
+    type: 'br-event', matchId, kind: 'boss-kill',
+    generation: boss?.generation ?? 1,
+    killer: state.fighters[event.killerFighterId]?.name ?? '',
+    selfInvolved: event.killerFighterId === 0,
+    secondsToReturn: ticks < 0 ? -1 : Math.ceil(ticks / TICKS_PER_SECOND),
+  };
+}
+
 /**
  * 一个模拟事件 → 0 或 1 条 HUD 播报。project 用来给飘字定屏幕位置；groundAt 查地面高度；
  * takeHits(怪物 id) = 自己打了这只怪几下（见 hit-counter.ts），不给就按 1 下算。
- * 除了击杀和缩圈，只转和 0 号玩家有关的；loot-open / bag-drop / exp-gain 不转（HUD 看 HudState）。
+ * 除了击杀、缩圈和首领出场，只转和 0 号玩家有关的（首领被打死的全场播报见 bossKillEvent）；loot-open / bag-drop / exp-gain 不转（HUD 看 HudState）。
  */
 export function toHudEvent(
   event: SimEvent,
@@ -279,6 +332,8 @@ export function toHudEvent(
         heal: dealtBySelf ? Math.round(event.lifesteal) : 0,
       };
     }
+    case 'boss-spawn':
+      return { type: 'br-event', matchId, kind: 'boss-spawn', generation: event.generation, maxHp: event.maxHp, atk: event.atk };
     case 'circle-shrink-start':
       return { type: 'br-event', matchId, kind: 'circle', phase: event.phase, started: true };
     case 'circle-shrink-end':

@@ -26,6 +26,7 @@ export type {
   MainStats,
   MatchState,
   Monster,
+  MonsterTier,
   Obstacle,
   ObstacleKind,
   Rarity,
@@ -46,5 +47,15 @@ export { dropItem, dropMonsterLoot, dropFighterBag } from './loot.ts';
 export { stepLooting, lootReach, currentLootItem, closeLooting } from './looting.ts';
 export { createCircle, stepCircle } from './circle.ts';
 export { expectedDamage, countAlive, CIRCLE_KILLER_NAME } from './damage.ts';
-export { CAMP_SIZES, campMemberCounts, campRange } from './monsters.ts';
+export {
+  CAMP_SIZES,
+  campMemberCounts,
+  campRange,
+  bossMonster,
+  bossRespawnTicks,
+  bossGenerationStats,
+  bossDropCount,
+  bossDropRarityWeights,
+  respawnBossAfterShrink,
+} from './monsters.ts';
 export { seedToState, nextFloat, nextRange, nextInt } from './rng.ts';

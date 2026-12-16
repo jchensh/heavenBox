@@ -52,7 +52,9 @@ npx --no-install forgeax project check --json
 npx --no-install forgeax project build --json
 ```
 
-- 成功标准：`tsc` 无输出；vitest 全部通过（2026-12-11 时是 36 个文件 / 394 个测试）；后两条返回 `"ok":true`，构建产物在 `dist/`。
+- 成功标准：`tsc` 无输出；vitest 全部通过（2026-12-16 时是 66 个文件 / 934 个测试，全量约一分钟）；后两条返回 `"ok":true`，构建产物在 `dist/`。
+- 有几条“全 AI 打完一整局”的规则测试（`assets/sim/__tests__/` 下的 `determinism`、`boss`、`respawn`）单条要跑 5 秒左右，贴着 vitest 默认的 5 秒超时：机器忙的时候会零星报 `Test timed out in 5000ms`。只有这一种报错时，等机器空下来重跑；别的失败照常当失败处理。
+- 美术模型不用另外准备：模型文件、它旁边的 `.meta.json` 和索引 `assets/models/imported.generated.ts` 都在仓库里。想确认它们是配套的，跑 `node tools/models-sync.mjs --check`（只读，不改任何文件），返回 `"ok": true` 且退出码为 0 即可。这个工具要直接读 `manifest.ts`，需要 Node 22.18 以上（比引擎要求的 22.13 略高）。之后美术交来新模型怎么入库，见 `CLAUDE.md` 的“模型入库”和 `assets/models/README.md`。
 - 到这一步为止不需要 forgeax 插件，也不会打开任何窗口。
 
 ## 4. 安装 forgeax 插件（让 agent 能用 `forgeax_run_current_game` 启动预览）

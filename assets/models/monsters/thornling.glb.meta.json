@@ -1,0 +1,192 @@
+{
+  "importSettings": {
+    "defaultSceneIndex": 0,
+    "diagnostics": {
+      "matrixTrsCoexistNodes": [],
+      "nodeNames": [
+        "head",
+        "neck",
+        "hand_l",
+        "forearm_l",
+        "upperarm_l",
+        "hand_r",
+        "forearm_r",
+        "upperarm_r",
+        "chest",
+        "spine",
+        "foot_l",
+        "calf_l",
+        "thigh_l",
+        "foot_r",
+        "calf_r",
+        "thigh_r",
+        "hips",
+        "root",
+        "thornling",
+        "thornling_rig"
+      ],
+      "unsupportedExtensions": []
+    }
+  },
+  "importer": "gltf",
+  "kind": "external-asset-package",
+  "schemaVersion": 1,
+  "source": "thornling.glb",
+  "sourceOverrideDescriptors": [
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:thornling.002"
+    }
+  ],
+  "sourceOverrides": {
+    "mesh:thornling.002": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a279f7-3b73-77e2-9803-2821c3fe383f",
+          "slotName": "thornling",
+          "sourceKey": "material:thornling"
+        }
+      ]
+    }
+  },
+  "subAssets": [
+    {
+      "guid": "01a279f7-3b72-7ea8-b9c9-9a05ffefc4f2",
+      "kind": "mesh",
+      "name": "thornling.002",
+      "sourceIndex": 0,
+      "sourceKey": "mesh:thornling.002"
+    },
+    {
+      "guid": "01a279f7-3b73-77e2-9803-2821c3fe383f",
+      "kind": "material",
+      "name": "thornling",
+      "sourceIndex": 0,
+      "sourceKey": "material:thornling"
+    },
+    {
+      "guid": "01a279f7-3b73-77e2-9803-2822347b78ca",
+      "kind": "scene",
+      "name": "Scene",
+      "sourceIndex": 0,
+      "sourceKey": "scene:Scene"
+    },
+    {
+      "guid": "01a279f7-3b73-77e2-9803-282367d42802",
+      "kind": "texture",
+      "name": "thornling_emissive",
+      "sourceIndex": 0,
+      "sourceKey": "texture:thornling_emissive"
+    },
+    {
+      "guid": "01a279f7-3b73-77e2-9803-282460480fc7",
+      "kind": "texture",
+      "name": "thornling_normal",
+      "sourceIndex": 1,
+      "sourceKey": "texture:thornling_normal"
+    },
+    {
+      "guid": "01a279f7-3b73-77e2-9803-2825caaed0f5",
+      "kind": "texture",
+      "name": "thornling_orm_metal0",
+      "sourceIndex": 2,
+      "sourceKey": "texture:thornling_orm_metal0"
+    },
+    {
+      "guid": "01a279f7-3b73-77e2-9803-2826fcdc1004",
+      "kind": "texture",
+      "name": "thornling_basecolor",
+      "sourceIndex": 3,
+      "sourceKey": "texture:thornling_basecolor"
+    },
+    {
+      "guid": "01a279f7-3b73-77e2-9803-2827fa1895a8",
+      "kind": "sampler",
+      "sourceIndex": 0,
+      "sourceKey": "sampler"
+    },
+    {
+      "guid": "01a279f7-3b73-77e2-9803-2828a017dd28",
+      "kind": "skeleton",
+      "sourceIndex": 0,
+      "sourceKey": "skeleton"
+    },
+    {
+      "guid": "01a279f7-3b73-77e2-9803-2829ae6588e2",
+      "kind": "skin",
+      "sourceIndex": 0,
+      "sourceKey": "skin"
+    },
+    {
+      "guid": "01a279f7-3b73-77e2-9803-282a1999e1eb",
+      "kind": "animation-clip",
+      "name": "attack",
+      "sourceIndex": 0,
+      "sourceKey": "animation-clip:attack"
+    },
+    {
+      "guid": "01a279f7-3b73-77e2-9803-282b9f27d954",
+      "kind": "animation-clip",
+      "name": "death",
+      "sourceIndex": 1,
+      "sourceKey": "animation-clip:death"
+    },
+    {
+      "guid": "01a279f7-3b73-77e2-9803-282c1f30f42f",
+      "kind": "animation-clip",
+      "name": "hit",
+      "sourceIndex": 2,
+      "sourceKey": "animation-clip:hit"
+    },
+    {
+      "guid": "01a279f7-3b73-77e2-9803-282d2628c063",
+      "kind": "animation-clip",
+      "name": "idle",
+      "sourceIndex": 3,
+      "sourceKey": "animation-clip:idle"
+    },
+    {
+      "guid": "01a279f7-3b73-77e2-9803-282e13497fc9",
+      "kind": "animation-clip",
+      "name": "run",
+      "sourceIndex": 4,
+      "sourceKey": "animation-clip:run"
+    }
+  ]
+}

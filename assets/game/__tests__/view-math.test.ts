@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { createCircle } from '../../sim/circle.ts';
 import { createMatch } from '../../sim/match.ts';
 import { terrainHeight } from '../../sim/map.ts';
-import { MAP_RADIUS } from '../../sim/config.ts';
+import { BOSS_TIER, CIRCLE_PHASES, MAP_RADIUS, MONSTER_TIERS, SHRINK_DURATION_SECONDS, TICKS_PER_SECOND } from '../../sim/config.ts';
 import { angleDelta, eulerQuat } from '../actor-view.ts';
 import { circlePresentation } from '../circle-view.ts';
-import { buildHudState, buildLabels, toHudEvent } from '../hud-bridge.ts';
+import { bossChangeEvent, bossKillEvent, buildHudState, buildLabels, LABEL_LIMIT, toHudEvent } from '../hud-bridge.ts';
 import { clampTimescale, MatchDriver, NO_INPUT } from '../match-driver.ts';
 import { attackEvent } from './loot-fixtures.ts';
 import { HitCounter } from '../hit-counter.ts';
@@ -311,7 +311,8 @@ describe('HUD 消息组装', () => {
     self.targetId = 59;
     match.monsters[58]!.hp = match.monsters[58]!.maxHp * 0.5;
     const labels = buildLabels(match, { fighters, monsters }, view, 0);
-    expect(labels.length).toBe(24);
+    expect(LABEL_LIMIT).toBe(24);
+    expect(labels.length).toBe(LABEL_LIMIT);
     expect(labels.filter((l) => l.kind === 'fighter').length).toBe(7);
     expect(labels.slice(0, 7).every((l) => l.kind === 'fighter')).toBe(true);
     expect(labels[7]).toMatchObject({ kind: 'monster', id: 59, targeted: true });
@@ -329,6 +330,135 @@ describe('HUD 消息组装', () => {
       // 远处那些（200 米外）一个都不该出现。
       if (l.kind === 'monster') expect(l.id).toBeLessThan(60);
     }
+  });
+
+  it('标签：一屏的怪比标签位多得多时，首领和自己正在打的怪也一定发出去（排在其他玩家后面、受伤的怪前面）', () => {
+    const rig = createCameraRig();
+    stepCamera(rig, 0, 0, 0, 1 / 60, 0);
+    const view = createProjector({ eye: rig.eye, look: rig.look, fovY: CAMERA_FOV, aspect: 16 / 9 });
+    const match = createMatch({ seed: 11 });
+    const boss = match.monsters.find((m) => m.tier === BOSS_TIER)!;
+    const fighters = match.fighters.map((f, i) => ({ x: i === 0 ? 0 : i - 4, y: 0, z: i === 0 ? 0 : 6, model: { height: 2 } }));
+    // 100 只小怪在主角周围排成密密的方阵，全都受了伤（和首领抢“受伤的怪”那一档）；首领和目标都站在方阵外面、比它们都远。
+    const crowd = 100;
+    const monsters = match.monsters.map((m, i) => {
+      if (m.id === boss.id) return { x: 7.5, y: 0, z: 4, model: { height: 3 } };
+      if (i === crowd) return { x: -7.5, y: 0, z: 4, model: { height: 1 } };
+      if (i < crowd) return { x: (i % 10) * 0.8 - 3.6, y: 0, z: Math.floor(i / 10) * 0.6 - 2.5, model: { height: 1 } };
+      return { x: 400 + i, y: 0, z: 400, model: { height: 1 } };
+    });
+    for (let i = 0; i < crowd; i += 1) match.monsters[i]!.hp = match.monsters[i]!.maxHp * 0.5;
+    const self = match.fighters[0]!;
+    self.targetKind = 'monster';
+    self.targetId = crowd;
+    // 首领满血、没被盯上：旧的排法里它排在“其余的怪”里，会被 100 只受伤的小怪挤出 24 个标签位。
+    expect(boss.hp).toBe(boss.maxHp);
+    const labels = buildLabels(match, { fighters, monsters }, view, 0);
+    expect(labels.length).toBe(LABEL_LIMIT);
+    expect(labels.slice(0, 7).every((l) => l.kind === 'fighter')).toBe(true);
+    expect(labels[7]).toMatchObject({ kind: 'monster', id: crowd, targeted: true });
+    expect(labels[8]).toMatchObject({ kind: 'monster', id: boss.id, power: BOSS_TIER, targeted: false, generation: 1 });
+    // 后面才是受伤的小怪，由近到远。
+    const rest = labels.slice(9);
+    expect(rest.every((l) => l.kind === 'monster' && l.id < crowd && l.hpFraction === 0.5)).toBe(true);
+    // 首领本身就是目标时只占一个位置（不重复）。
+    self.targetId = boss.id;
+    const again = buildLabels(match, { fighters, monsters }, view, 0);
+    expect(again.filter((l) => l.kind === 'monster' && l.id === boss.id).length).toBe(1);
+    expect(again[7]).toMatchObject({ kind: 'monster', id: boss.id, targeted: true });
+    // 首领不在画面里（走远了）就不发。
+    const away = monsters.map((a, i) => (i === boss.id ? { ...a, x: 300 } : a));
+    expect(buildLabels(match, { fighters, monsters: away }, view, 0).some((l) => l.id === boss.id && l.kind === 'monster')).toBe(false);
+  });
+
+  it('标签：没有身体的怪（身体池满了没画上，drawn = false）不发标签；五档普通怪的标签带各自的档位和名字', () => {
+    const rig = createCameraRig();
+    stepCamera(rig, 0, 0, 0, 1 / 60, 0);
+    const view = createProjector({ eye: rig.eye, look: rig.look, fovY: CAMERA_FOV, aspect: 16 / 9 });
+    const match = createMatch({ seed: 11 });
+    const fighters = match.fighters.map((f, i) => ({ x: i === 0 ? 0 : 400 + i, y: 0, z: 0, model: { height: 2 } }));
+    // 每档挑两只放到主角身边：一只画了（drawn = true），一只没画上（drawn = false）；其余的都在很远的地方。
+    const picked = new Map<number, { tier: number; drawn: boolean }>();
+    for (let tier = 1; tier <= 5; tier += 1) {
+      const pair = match.monsters.filter((m) => m.tier === tier).slice(0, 2);
+      picked.set(pair[0]!.id, { tier, drawn: true });
+      picked.set(pair[1]!.id, { tier, drawn: false });
+    }
+    let slot = 0;
+    const monsters = match.monsters.map((m, i) => {
+      const pick = picked.get(m.id);
+      if (pick === undefined) return { x: 400 + i, y: 0, z: 400, model: { height: 1 }, drawn: true };
+      slot += 1;
+      return { x: slot * 0.9 - 5, y: 0, z: 3, model: { height: 1 }, drawn: pick.drawn };
+    });
+    const labels = buildLabels(match, { fighters, monsters }, view, 0);
+    const shown = labels.filter((l) => l.kind === 'monster');
+    expect(shown.length).toBe(5);
+    for (const l of shown) {
+      const pick = picked.get(l.id)!;
+      expect(pick.drawn).toBe(true);
+      expect(l.power).toBe(pick.tier);
+      expect(l.name).toBe(MONSTER_TIERS[pick.tier - 1]!.name);
+      expect(l.generation).toBeUndefined();
+    }
+    expect(new Set(shown.map((l) => l.name)).size).toBe(5);
+    // 不带 drawn 字段的锚点（玩家、手搭的测试数据）照常发。
+    const plain = monsters.map(({ drawn: _drawn, ...rest }) => rest);
+    expect(buildLabels(match, { fighters, monsters: plain }, view, 0).filter((l) => l.kind === 'monster').length).toBe(10);
+  });
+
+  it('首领换代的播报：被打死发一条全场的 boss-kill（第几代、谁杀的、下一代还有几秒），出场发 boss-spawn；两者都要立刻补发一包状态；标签带新的代数', () => {
+    const at = () => 0;
+    const project = () => ({ sx: 0.5, sy: 0.5, dist: 10, front: true, onScreen: true });
+    const state = createMatch({ seed: 13 });
+    const boss = state.monsters.at(-1)!;
+    expect(boss.tier).toBe(BOSS_TIER);
+    // 第 100 秒，3 号玩家打死了第 1 代：下一次缩圈在第 120 秒开始、缩 SHRINK_DURATION_SECONDS 秒。
+    state.tick = 100 * TICKS_PER_SECOND;
+    boss.alive = false;
+    boss.hp = 0;
+    boss.deathTick = state.tick;
+    const death = { type: 'monster-death', monsterId: boss.id, tier: BOSS_TIER, killerFighterId: 3, x: boss.x, z: boss.z } as const;
+    const wait = CIRCLE_PHASES[0]!.startSecond + SHRINK_DURATION_SECONDS - 100;
+    expect(bossKillEvent(death, state, 4)).toEqual({
+      type: 'br-event', matchId: 4, kind: 'boss-kill', generation: 1, killer: state.fighters[3]!.name, selfInvolved: false, secondsToReturn: wait,
+    });
+    expect(bossChangeEvent(death)).toBe(true);
+    // 别人杀的首领不出 monster-kill（那是自己的连杀计数），所以这条全场播报必须另发。
+    expect(toHudEvent(death, state, 4, project, at)).toBeNull();
+    // 自己杀的：两条都有。
+    const mine = { ...death, killerFighterId: 0 };
+    expect(toHudEvent(mine, state, 4, project, at)).toMatchObject({ kind: 'monster-kill', tier: BOSS_TIER });
+    expect(bossKillEvent(mine, state, 4)).toMatchObject({ kind: 'boss-kill', selfInvolved: true, killer: state.fighters[0]!.name });
+    expect(buildHudState(state, 4, 0, []).boss).toMatchObject({ alive: false, generation: 1, hpFraction: 0, secondsToReturn: wait });
+    // 小怪的死不是首领的事。
+    const small = { type: 'monster-death', monsterId: 0, tier: 5, killerFighterId: 0, x: 0, z: 0 } as const;
+    expect(bossKillEvent(small, state, 4)).toBeNull();
+    expect(bossChangeEvent(small)).toBe(false);
+    expect(bossKillEvent({ type: 'whirlwind', fighterId: 0, x: 0, z: 0 }, state, 4)).toBeNull();
+    // 最后一轮缩圈（缩到 0）开始以后才死的：不会再有下一代。
+    const late = createMatch({ seed: 13 });
+    const lateBoss = late.monsters.at(-1)!;
+    late.tick = (CIRCLE_PHASES.at(-2)!.startSecond + SHRINK_DURATION_SECONDS + 1) * TICKS_PER_SECOND;
+    lateBoss.alive = false;
+    lateBoss.deathTick = late.tick;
+    lateBoss.generation = 4;
+    expect(bossKillEvent({ ...death, monsterId: lateBoss.id }, late, 1)).toMatchObject({ generation: 4, secondsToReturn: -1 });
+    // 新一代出场：全场播报，带这一代的血和攻击；HudState.boss 和头顶标签都换成新的代数。
+    boss.alive = true;
+    boss.generation = 2;
+    boss.maxHp = 6300;
+    boss.hp = 6300;
+    boss.deathTick = -1;
+    const spawn = { type: 'boss-spawn', monsterId: boss.id, generation: 2, x: boss.x, z: boss.z, maxHp: 6300, atk: 234 } as const;
+    expect(toHudEvent(spawn, state, 4, project, at)).toEqual({ type: 'br-event', matchId: 4, kind: 'boss-spawn', generation: 2, maxHp: 6300, atk: 234 });
+    expect(bossChangeEvent(spawn)).toBe(true);
+    expect(buildHudState(state, 4, 0, []).boss).toMatchObject({ alive: true, generation: 2, hpFraction: 1, secondsToReturn: -1 });
+    const fighters = state.fighters.map((f) => ({ x: boss.x + 400 + f.id, y: 0, z: boss.z, model: { height: 2 } }));
+    fighters[0] = { x: boss.x, y: 0, z: boss.z - 6, model: { height: 2 } };
+    const monsters = state.monsters.map((m) => ({ x: m.id === boss.id ? boss.x : 900, y: 0, z: m.id === boss.id ? boss.z : 900, model: { height: 4 }, drawn: true }));
+    const labels = buildLabels(state, { fighters, monsters }, project, 0);
+    expect(labels.find((l) => l.kind === 'monster' && l.id === boss.id)).toMatchObject({ power: BOSS_TIER, generation: 2, hpFraction: 1 });
   });
 
   it('事件翻译：击杀、杀怪（带几刀）、飘字（带战斗标记）、缩圈、技能', () => {

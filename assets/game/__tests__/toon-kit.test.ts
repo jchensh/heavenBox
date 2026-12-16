@@ -2,7 +2,7 @@
  * 第 4 轮新增的“圆滑形状”工具（mesh-kit.ts 的 ball / lathe / outlined）和调色板、材质表的基本约束。
  */
 import { describe, expect, it } from 'vitest';
-import { RARITY_COLORS } from '../../sim/config.ts';
+import { BOSS_TIER, MONSTER_TIERS, RARITY_COLORS } from '../../sim/config.ts';
 import { FIGHTER_COLORS, GEAR_GLOW, WEAPON_GLOW } from '../materials.ts';
 import { MeshKit, type Vec3 } from '../mesh-kit.ts';
 import { GROUND, MONSTERS, TEAM_COLORS } from '../palette.ts';
@@ -118,9 +118,11 @@ describe('调色板和材质表', () => {
     for (const c of TEAM_COLORS) expect(RARITY_COLORS as readonly string[]).not.toContain(c);
   });
 
-  it('四环地面、四档怪物都有颜色', () => {
+  it('四环地面、六种怪物（五档普通怪 + 首领，和规则层的档位表一样长）都有颜色，主色互不相同', () => {
     expect(GROUND).toHaveLength(4);
-    expect(MONSTERS).toHaveLength(4);
+    expect(MONSTERS).toHaveLength(MONSTER_TIERS.length);
+    expect(MONSTERS).toHaveLength(BOSS_TIER);
+    expect(new Set(MONSTERS.map((m) => m.body[1])).size).toBe(MONSTERS.length);
   });
 
   it('自发光一档比一档亮，防具不超过 1.5（再亮会被洗成白色）', () => {

@@ -23,7 +23,7 @@ export interface HudLabel {
   /** 离镜头的距离（米），HUD 用来缩放和排序。 */
   dist: number;
   hpFraction: number;
-  /** 玩家的战力；怪物为它的档位（1～4）。 */
+  /** 玩家的战力；怪物为它的档位（1～5 是普通怪，BOSS_TIER = 6 是首领；名字查 MONSTER_TIERS[档位 - 1].name）。 */
   power: number;
   /** 是否是自己当前的普攻目标。 */
   targeted: boolean;
@@ -33,6 +33,8 @@ export interface HudLabel {
   looting: boolean;
   /** 正在眩晕中（玩家和怪物都可能）。 */
   stunned: boolean;
+  /** 首领是第几代（从 1 起，标签上可以写“烬冠古龙·二代”）；玩家和普通怪不带这个字段（当作 1）。 */
+  generation?: number;
 }
 
 /**
@@ -187,13 +189,21 @@ export interface HudState {
     secondsToNextChange: number;
     damagePercentPerSecond: number;
   };
+  /**
+   * 首领（烬冠古龙）的现状。首领每次被打死后，等下一次缩圈缩完才在中心出现更强的下一代（见 config.ts 的 BOSS_GENERATION）。
+   *  - alive：现在有没有活着的首领；
+   *  - generation：活着 = 这一只是第几代；死了 = 刚死的那一只是第几代（下一只是 generation + 1）；
+   *  - hpFraction：血量 0～1（死了为 0）；x / z：它现在的位置（死了 = 死的地方）；
+   *  - secondsToReturn：死着的时候离下一代出现还有几秒（向上取整）；-1 = 活着，或者不会再有下一代了（后面没有缩圈了）。
+   */
+  boss: { alive: boolean; generation: number; hpFraction: number; x: number; z: number; secondsToReturn: number };
   labels: HudLabel[];
   /** 自己附近的掉落物标签（最多 8 个）。 */
   lootLabels: HudLootLabel[];
   minimap: {
     /** 其他存活玩家：[x, z, 战力, ...]（每 3 个一组）。 */
     fighters: number[];
-    /** 存活怪物：[x, z, 档位, ...]。 */
+    /** 存活怪物：[x, z, 档位, ...]（档位 1～5 是普通怪，6 = BOSS_TIER 是首领）。 */
     monsters: number[];
     /** 地上的散件：[x, z, 品质 0～7, ...]。 */
     loot: number[];
@@ -246,8 +256,15 @@ export type HudEvent =
    * sx / sy = 掉落物的屏幕位置（可能在画面外，HUD 自己判断要不要指过去）。
    */
   | { type: 'br-event'; matchId: number; kind: 'rare-drop'; slot: Slot; rarity: Rarity; sx: number; sy: number }
-  /** 自己击杀了怪物：HUD 做连杀计数和“一刀秒”提示。hits = 这只怪吃了自己几次伤害才死。 */
+  /** 自己击杀了怪物：HUD 做连杀计数和“一刀秒”提示。hits = 这只怪吃了自己几次伤害才死。tier = 档位（1～5 普通怪，6 = BOSS_TIER 首领）。 */
   | { type: 'br-event'; matchId: number; kind: 'monster-kill'; tier: number; hits: number; sx: number; sy: number }
+  /**
+   * 首领被打死了（不管是谁打死的，全场播报）。generation = 死的是第几代；killer = 打死它的人的名字；
+   * selfInvolved = 是自己打死的；secondsToReturn = 下一代还有几秒出现（-1 = 不会再有了）。
+   */
+  | { type: 'br-event'; matchId: number; kind: 'boss-kill'; generation: number; killer: string; selfInvolved: boolean; secondsToReturn: number }
+  /** 新一代首领出现在中心了（全场播报）。generation ≥ 2；maxHp / atk 是这一代的数值（可以拿来显示“更强了”）。 */
+  | { type: 'br-event'; matchId: number; kind: 'boss-spawn'; generation: number; maxHp: number; atk: number }
   /**
    * 一次伤害结算的飘字（自己打出的，或者自己挨的）。
    *   dodged = true：这一下被闪避了，amount = 0，飘“闪避”；

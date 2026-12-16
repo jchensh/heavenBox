@@ -7,7 +7,7 @@
  * 只有模型和约定不一样时才来这里改（比如导出时脸朝反了 → yawDeg: 180；做大了一倍 → scale: 0.5；
  * 动画叫别的名字 → clips 里写上）。
  */
-import type { GearRule, ModelManifest } from '../game/model-slots.ts';
+import type { GearRule, ModelManifest, TintRule } from '../game/model-slots.ts';
 
 /** 三套装备造型：品质 0～2 用甲套（a），3～5 用乙套（b），6～7 用丙套（c）。 */
 const GEAR_SETS: GearRule = {
@@ -16,6 +16,12 @@ const GEAR_SETS: GearRule = {
   nodes: { weapon: 'weapon_{set}', helmet: 'helmet_{set}', armor: 'armor_{set}', boots: 'boots_{set}' },
 };
 
+/** 战士按约定要染色的三种材质（队伍布 / 装备金属 / 装备镶边）。 */
+const HERO_TINTS: readonly TintRule[] = [
+  { material: 'team_cloth', by: 'team' },
+  { material: 'gear_metal', by: 'rarity-metal' },
+  { material: 'gear_trim', by: 'rarity-trim' },
+];
 export const MODEL_MANIFEST: ModelManifest = {
   version: 1,
   debug: {
@@ -23,28 +29,49 @@ export const MODEL_MANIFEST: ModelManifest = {
     // 用来在真机上验证“导入 → 加载 → 播动画 → 染队伍色 → 显示 / 隐藏装备”整条路。验证完请改回 false。
     probeAsHero: false,
     probeFile: '_test/pipeline_probe.glb',
+    // 调试开关打开时，战士槽位里只有这一项要换：测试小人的 run 是按约定的 7 米 / 秒做的，而正式文件现在这一版的 run 是慢跑（见下面 runSpeed 的说明）。
+    // 其余各项（米、脸朝 +Z、小写的 spine、三种染色材质）正式文件第 2 版和测试小人已经一样，不用换。等正式文件的 run 重做成 7 米 / 秒，这一行就可以删。
+    probeSlot: { runSpeed: 7 },
   },
   slots: {
-    // ── 人类战士（8 个战士共用）。run 按 7 米 / 秒设计。
+    // ── 人类战士（8 个战士共用）。
+    // 现在用的是 hero_warrior 第 2 版（2026-12-16 接入，就是 _test/hero_warrior_v2.glb 原样拷过来的；怎么做出来的见 README.md 第 8 节）。
+    // 这一版是按约定做的：米、身高 1.80、脸朝 +Z、原点在两脚中间的地面上、骨骼小写——所以不用写 scale / yawDeg / offset。
+    // 文件里有：身体（body）、队伍布（team：裙片 + 左臂的盾，染队伍色）、甲套装备 4 件（weapon_a 短剑 / helmet_a 头盔 / armor_a 铠甲 / boots_a 靴子，
+    // 穿了才显示，金属和镶边按品质染色）、4 根挂点骨骼、6 段动作（idle / run / attack_1 / skill_whirl / hit / death）。
+    // 还缺的：
+    //  - 乙套、丙套装备（*_b / *_c 共 8 个节点）：入库工具会列 8 条“缺装备节点”，只是提示——品质 3 以上的装备先显示甲套的造型、染上自己那一档的颜色
+    //   （规则见 model-slots.ts 的 gearNodeFor：该用的那一套没有就往低一套退）。乙套、丙套做进文件以后自动生效，这里不用改。
+    //  - P1 的 5 段动作（突进 / 搜刮 / 眩晕等）：走退路（突进播 run，搜刮 / 眩晕播 idle）。
+    // runSpeed 为什么不是约定的 7：run 这段动作还是慢跑的步幅（美术没有重做腿的动作）。按原速播，鞋底真正踩在地上的那一块往后蹬的平均速度
+    // 量出来是 4.3 米 / 秒（两个完整循环、两只脚、整个着地段；着地段里速度不匀，从刚落地的 5 米 / 秒掉到快离地的 1 米 / 秒），所以写 4.3。
+    // 战士基础移速 7 米 / 秒 → 腿按 1.63 倍播，脚和地面对得上；穿上加移速的装备（最快约 8.7 米 / 秒）腿被上限 1.8 倍卡住，脚比地面慢一成左右。
+    // （2026-12-16 之前这里写的是 3.7，是只量了着地段中间十来帧得到的；按 3.7，基础移速时腿会被加速到 1.8 倍，脚反而比地面快一成。）
+    // 写 7 的话腿按原速播，脚比地面慢四成。
+    // 等美术把 run 重做成 7 米 / 秒的步幅，把这里改回 7（同时删掉上面 debug.probeSlot 里的那一行）。核对办法见 assets/game/__tests__/hero-warrior.test.ts。
     'character.hero': {
       file: 'characters/hero_warrior.glb',
-      runSpeed: 7,
-      tints: [
-        { material: 'team_cloth', by: 'team' },
-        { material: 'gear_metal', by: 'rarity-metal' },
-        { material: 'gear_trim', by: 'rarity-trim' },
-      ],
+      runSpeed: 4.3,
+      tints: HERO_TINTS,
       gear: GEAR_SETS,
-      // 边跑边砍 / 边跑边挨打：腿继续跑，spine 往上播攻击 / 受击（骨架里必须有一根叫 spine 的骨骼）。
+      // 边跑边砍 / 边跑边挨打：腿继续跑，spine 往上（躯干、头、两臂和挂在上面的剑 / 盾 / 头盔）播攻击 / 受击。
       overlay: { root: 'spine', states: ['attack', 'hit'] },
     },
 
-    // ── 四种怪。maxInstances = 同时最多摆多少个带骨骼的模型，超过的那几只继续用占位模型（帧率保险）。
+    // ── 六种怪（五档普通怪 + 首领）。maxInstances = 同时最多摆多少个带骨骼的模型，超过的那几只继续用占位模型（帧率保险）。
     'monster.thornling': { file: 'monsters/thornling.glb', runSpeed: 4.5, maxInstances: 40, clips: { attack: ['attack'] } },
     'monster.fangwolf': { file: 'monsters/fangwolf.glb', runSpeed: 6, maxInstances: 24, clips: { attack: ['attack'] } },
-    // 棘妖和狼不叠加（扑咬是整身动作）；兽人和战士一样从 spine 往上叠加；古龙只有受击叠加在 neck 往上（咬和甩尾是整身动作）。
+    // 棘妖和狼不叠加（扑咬是整身动作）；兽人和战士一样从 spine 往上叠加。
     'monster.orc_brute': { file: 'monsters/orc_brute.glb', runSpeed: 4.2, maxInstances: 12, clips: { attack: ['attack'] }, overlay: { root: 'spine', states: ['attack', 'hit'] } },
-    'monster.ember_dragon': { file: 'monsters/ember_dragon.glb', runSpeed: 4.8, maxInstances: 1, clips: { attack: ['attack_bite', 'attack_tail'] }, overlay: { root: 'neck', states: ['hit'] } },
+    // 烬鳞龙裔 / 烬冠禁卫：美术还没做（文件名先占着），到货前用占位造型。直立的人形怪，和兽人一样从 spine 往上叠加。
+    'monster.ember_dragonkin': { file: 'monsters/ember_dragonkin.glb', runSpeed: 5.2, maxInstances: 8, clips: { attack: ['attack'] }, overlay: { root: 'spine', states: ['attack', 'hit'] } },
+    'monster.ember_guard': { file: 'monsters/ember_guard.glb', runSpeed: 5, maxInstances: 8, clips: { attack: ['attack'] }, overlay: { root: 'spine', states: ['attack', 'hit'] } },
+    // 烬冠古龙（首领）：现在用的是 ember_dragon 第 2 版（2026-12-16 本机试看，就是 _test/ember_dragon_v2.glb 原样拷过来的）。
+    // 模型已经按真实尺寸（体长 9 米）、脸朝 +Z、原点在四脚中间做好，所以不用写 scale / yawDeg / offset。
+    // 攻击现在只有“咬”这一段（attack_bite）；甩尾（attack_tail，P1）还没做，做好后改成 ['attack_bite', 'attack_tail'] 就会轮换着播。
+    // 受击只叠加在 neck 往上（脖子和头甩一下，身体和腿继续原来的动作）。
+    // 首领换代时“一代比一代大、烧得更旺、头顶标签更高”不在这里配，见 assets/game/monster-view.ts（bossScale / bossLookLevel）和 model-monster-layer.ts（BOSS_HEAT_*）。
+    'monster.ember_dragon': { file: 'monsters/ember_dragon.glb', runSpeed: 4.8, maxInstances: 1, clips: { attack: ['attack_bite'] }, overlay: { root: 'neck', states: ['hit'] } },
 
     // ── 遗物和地上的散件。
     'prop.relic_pack': { file: 'props/relic_pack.glb', tints: [{ material: 'team_cloth', by: 'team' }] },

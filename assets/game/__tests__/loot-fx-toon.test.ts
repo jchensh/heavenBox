@@ -4,7 +4,7 @@
 import { MeshFilter, Visibility, VisibilityStateValue } from '@forgeax/engine/render';
 import { Transform } from '@forgeax/engine/scene';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createMatch } from '../../sim/index.ts';
+import { BOSS_TIER, createMatch } from '../../sim/index.ts';
 import { burstKit, critKit, haloKit, healKit, pillarKit, puffKit, slashKit, sparkKit, whiffKit, whirlKit } from '../fx-meshes.ts';
 import { popIn, popOut } from '../fx-shapes.ts';
 import { FxView, HALO_STRENGTH } from '../fx.ts';
@@ -12,6 +12,7 @@ import { bagGlowKit, bagKit, beamKit, gemKit, iconKits, LOOT_PAD_RADIUS, rainbow
 import { ICON_TILT, LootView } from '../loot-view.ts';
 import { createMaterials } from '../materials.ts';
 import type { MeshKit } from '../mesh-kit.ts';
+import { MONSTERS } from '../palette.ts';
 import { CAMERA_PITCH } from '../royale-camera.ts';
 import { createHeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
@@ -39,7 +40,7 @@ function setup() {
   return { world, materials, fx, loot };
 }
 
-type Slot = { entity: number; x: number; z: number; variant: number };
+type Slot = { entity: number; x: number; z: number; variant: number; size: number };
 const pool = (fx: FxView, kind: string) => (fx as unknown as { pools: Record<string, { slots: Slot[] }> }).pools[kind]!.slots;
 
 /** 用四元数转一个向量。 */
@@ -85,16 +86,17 @@ describe('网格预算', () => {
     expect(bagKit().triangleCount).toBeLessThanOrEqual(1500);
     expect(gemKit().triangleCount).toBeLessThanOrEqual(130);
     for (const kit of [bagKit(), bagGlowKit(), gemKit(), reachRingKit(), beamKit()]) expect(finite(kit)).toBe(true);
-    const fxKits = [sparkKit(), critKit(), whiffKit(), healKit(), whirlKit(), haloKit(HALO_STRENGTH, 8, 0.13), haloKit(HALO_STRENGTH, 12, 0.07), puffKit(), slashKit(), pillarKit(), ...[0, 1, 2, 3].map((t) => burstKit(t))];
+    const fxKits = [sparkKit(), critKit(), whiffKit(), healKit(), whirlKit(), haloKit(HALO_STRENGTH, 8, 0.13), haloKit(HALO_STRENGTH, 12, 0.07), puffKit(), slashKit(), pillarKit(), ...MONSTERS.map((_, t) => burstKit(t))];
     for (const kit of fxKits) {
       expect(finite(kit)).toBe(true);
       expect(kit.triangleCount).toBeGreaterThan(0);
       // 烟团的球分得细（轮廓要圆），是最费的一种。
       expect(kit.triangleCount).toBeLessThanOrEqual(900);
     }
-    // 四档怪的“噗”颜色各不相同。
+    // 六种怪（五档普通怪 + 首领）的“噗”颜色各不相同。
     const tint = (kit: MeshKit) => kit.colors.slice(-4, -1).map((v) => v.toFixed(3)).join(',');
-    expect(new Set([0, 1, 2, 3].map((t) => tint(burstKit(t)))).size).toBe(4);
+    expect(MONSTERS.length).toBe(BOSS_TIER);
+    expect(new Set(MONSTERS.map((_, t) => tint(burstKit(t)))).size).toBe(BOSS_TIER);
   });
 });
 
@@ -199,10 +201,14 @@ describe('冲刺和怪物死亡', () => {
 
   it('怪物死亡：按档位换成那一档配色的网格', () => {
     const { world, fx } = setup();
-    for (let tier = 1; tier <= 4; tier += 1) fx.onEvent({ type: 'monster-death', monsterId: tier, tier, killerFighterId: 0, x: tier, z: 0 }, 1);
+    // 配色表每档一种（五档普通怪 + 首领）：第几档就用第几种，首领用最后一种；个头越大那一“噗”越大。
+    const tiers = [1, 2, 3, 4, 5, BOSS_TIER];
+    for (const tier of tiers) fx.onEvent({ type: 'monster-death', monsterId: tier, tier, killerFighterId: 0, x: tier, z: 0 }, 1);
     const bursts = pool(fx, 'burst');
-    const meshes = new Set([0, 1, 2, 3].map((i) => world.get(bursts[i]!.entity as never, MeshFilter).unwrap().assetHandle));
-    expect(meshes.size).toBe(4);
-    expect(bursts.slice(0, 4).map((s) => s.variant)).toEqual([0, 1, 2, 3]);
+    const meshes = new Set(tiers.map((_, i) => world.get(bursts[i]!.entity as never, MeshFilter).unwrap().assetHandle));
+    expect(meshes.size).toBe(tiers.length);
+    expect(bursts.slice(0, tiers.length).map((s) => s.variant)).toEqual([0, 1, 2, 3, 4, 5]);
+    const sizes = bursts.slice(0, tiers.length).map((s) => s.size);
+    for (let i = 1; i < sizes.length; i += 1) expect(sizes[i]!).toBeGreaterThan(sizes[i - 1]!);
   });
 });

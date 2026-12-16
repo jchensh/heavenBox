@@ -1,7 +1,8 @@
 /**
  * 对局主流程：开一局（createMatch）和推进一步（stepMatch）。
  * 一步里的顺序是固定的（确定性的一部分）：
- *   冷却和眩晕倒数 → 缩圈 → AI 出输入 → 搜刮 → 玩家移动 → 怪物行动 → 互相挤开 → 玩家出手 → 凋零风暴掉血 → 脱战回血 → 怪物重生 → 超时判定
+ *   冷却和眩晕倒数 → 缩圈 → AI 出输入 → 搜刮 → 玩家移动 → 怪物行动 → 互相挤开 → 玩家出手 → 凋零风暴掉血 → 脱战回血 → 怪物重生
+ *   → 首领换代（只在缩圈刚缩完的那一步）→ 超时判定
  *（第 3 轮起没有“自动拾取”这一步；搜刮的规则在 looting.ts）
  */
 import { computeBotInput } from './bots.ts';
@@ -22,7 +23,8 @@ import { finishMatch, killFighter } from './damage.ts';
 import { computePower, computeStats } from './gear.ts';
 import { stepLooting } from './looting.ts';
 import { generateMap } from './map.ts';
-import { spawnMonsters, stepMonsterRespawn, stepMonsters } from './monsters.ts';
+import { invalidateMonsterGrid, rebuildMonsterGrid } from './monster-grid.ts';
+import { respawnBossAfterShrink, spawnMonsters, stepMonsterRespawn, stepMonsters } from './monsters.ts';
 import { moveFighters, resolveUnitCollisions } from './movement.ts';
 import { nextInt, seedToState } from './rng.ts';
 import type { CreateMatchOptions, Fighter, FighterInput, MatchState } from './types.ts';
@@ -250,6 +252,13 @@ export function stepMatch(state: MatchState, inputs: readonly (FighterInput | un
   state.events.length = 0;
   if (state.phase !== 'running') return;
   state.tick++;
+  // 怪物网格（加速用的草稿，见 monster-grid.ts）：每一步开头按当前位置重建，这一步结束就作废。
+  rebuildMonsterGrid(state);
+  stepRunning(state, inputs);
+  invalidateMonsterGrid();
+}
+
+function stepRunning(state: MatchState, inputs: readonly (FighterInput | undefined)[]): void {
   const tick = state.tick;
 
   tickCooldowns(state);
@@ -281,6 +290,8 @@ export function stepMatch(state: MatchState, inputs: readonly (FighterInput | un
   if (state.phase !== 'running') return;
   applyRegen(state);
   stepMonsterRespawn(state);
+  // 首领换代：上一代死了以后，等到某一轮缩圈缩完的这一步才来下一代（放在一步的最后，和小怪重生一样）。
+  if (change === 'shrink-end') respawnBossAfterShrink(state);
 
   if (tick >= HARD_LIMIT_TICKS) resolveHardLimit(state);
 }

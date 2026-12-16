@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { createMatch, stepMatch } from '../match.ts';
+import { setMonsterGridEnabled } from '../monster-grid.ts';
 import type { FighterInput, MatchState } from '../types.ts';
 import { runActiveHuman } from './active-human.ts';
 
@@ -41,6 +42,37 @@ describe('确定性', () => {
     expect(a.phase).toBe('finished');
     expect(a).toEqual(b);
   });
+
+  /**
+   * 怪物空间网格（monster-grid.ts）只是加速：开着和关着（= 原来的“全部怪扫一遍”）必须得到一模一样的对局。
+   * 全 AI 一局跑到结束 + 带真人乱走乱按的一局，逐段比对整份状态。
+   */
+  it('怪物网格开着和关着，结果完全一致（网格只是加速，不改规则）', () => {
+    const run = (grid: boolean, seed: number, humanCount: number, maxSteps: number): string[] => {
+      setMonsterGridEnabled(grid);
+      try {
+        const s = createMatch({ seed, humanCount });
+        const shots: string[] = [];
+        let steps = 0;
+        while (s.phase === 'running' && steps < maxSteps) {
+          steps++;
+          stepMatch(s, humanCount > 0 ? [scriptedInput(steps)] : []);
+          if (steps % 1500 === 0) shots.push(snapshot(s));
+        }
+        shots.push(snapshot(s));
+        return shots;
+      } finally {
+        setMonsterGridEnabled(true);
+      }
+    };
+    // 关掉网格很慢（每个查询都扫一千只怪），所以只跑每局的前几分钟；整局的对比做过离线核对。
+    for (const [seed, humans, maxSteps] of [[77, 0, 12000], [1234, 1, 6000]] as const) {
+      const on = run(true, seed, humans, maxSteps);
+      const off = run(false, seed, humans, maxSteps);
+      expect(on.length).toBe(off.length);
+      for (let i = 0; i < on.length; i++) expect(on[i] === off[i], `seed ${seed} 第 ${i} 段`).toBe(true);
+    }
+    }, 30_000);
 
   it('带真人输入也一样（交替推进两局，互不干扰）', () => {
     const a = createMatch({ seed: 1234, humanCount: 1, humanNames: ['测试员'] });

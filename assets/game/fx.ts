@@ -16,13 +16,19 @@
  *   whiff   闪避：被打的人身上一左一右两道淡蓝的月牙和几团小烟，没有命中星（这一下没打中）
  *   heal    吸血：出手的人身上几颗往上飘的绿色水滴
  * 连击多打的那一下：刀光斜着再来一道，和第一道交叉；反击的那一下：刀光是红色的、更大；打晕：头顶再炸一颗大星。
+ *
+ * 首领换代（不新建池子，借用上面的 pillar / halo / nova，所以不多占实体）：
+ *   预兆  首领死着、离下一代出现还剩 BOSS_OMEN_SECONDS 秒以内：出现的位置每秒一圈往里收的红色地面光环，越近越大越密；
+ *   出场  'boss-spawn' 那一步：一根粗的余烬色光柱 + 两圈冲击环（红、金各一，一先一后）+ 两圈地面光环。代数越高越大（有上限）。
+ *   这是唯一允许超过 NOVA_RADIUS 的环：它要圈住的是一条体长 9 米的龙，而且一局最多放 6 次。
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import type { EntityHandle, World } from '@forgeax/engine/ecs';
 import { MeshFilter, MeshRenderer, ShadowParticipation, Visibility, VisibilityStateValue } from '@forgeax/engine/render';
 import { Transform } from '@forgeax/engine/scene';
 import type { AssetHandle } from '@forgeax/engine/types';
-import { REALMS, SKILL_WHIRLWIND } from '../sim/config.ts';
+import { monsterTierSlot, REALMS, SKILL_WHIRLWIND, TICKS_PER_SECOND } from '../sim/config.ts';
+import { bossMonster, bossRespawnTicks } from '../sim/index.ts';
 import type { MatchState, SimEvent } from '../sim/types.ts';
 import { burstKit, critKit, haloKit, healKit, pillarKit, puffKit, slashKit, sparkKit, whiffKit, whirlKit } from './fx-meshes.ts';
 import { popIn, popOut } from './fx-shapes.ts';
@@ -43,6 +49,22 @@ const KINDS: readonly FxKind[] = ['spark', 'slash', 'burst', 'ring', 'puff', 'pi
 export const REALM_FX_RARITY = [0, 6, 4] as const;
 /** 反击的刀光用哪一档的品质色（龙血 = 红）。 */
 const COUNTER_SLASH_RARITY = 5;
+/** 首领出场 / 预兆用哪两档的品质色材质：龙血红（余烬）和辉金。 */
+export const BOSS_FX_RARITY = [5, 4] as const;
+/** 首领出场前多少秒开始放预兆。 */
+export const BOSS_OMEN_SECONDS = 5;
+/** 首领出场的冲击环半径（米）：第 2 代这么大，之后每代加 BOSS_SPAWN_RADIUS_STEP，最多 BOSS_SPAWN_RADIUS_MAX。 */
+export const BOSS_SPAWN_RADIUS = 6;
+export const BOSS_SPAWN_RADIUS_STEP = 0.5;
+export const BOSS_SPAWN_RADIUS_MAX = 8;
+/** 第几代首领 → 出场冲击环的半径（米）。 */
+export function bossSpawnRadius(generation: number): number {
+  return Math.min(BOSS_SPAWN_RADIUS_MAX, BOSS_SPAWN_RADIUS + BOSS_SPAWN_RADIUS_STEP * Math.max(0, Math.round(generation) - 2));
+}
+/**
+ * 怪物倒下那一“噗”的大小（下标 = 档位 - 1，和个头对应）。首领那一下最大。
+ */
+const BURST_SIZE: readonly number[] = [1.15, 1.55, 1.95, 2.15, 2.4, 3.1];
 
 /**
  * 每种特效的池子大小（和第 3 轮一样，一共 111 个实体）、时长（秒）、大小和上升高度。
@@ -66,16 +88,21 @@ export const SPARK_MAX_SIZE = 1.8;
 /** 跨大阶位时光柱 / 光环比平时大多少。 */
 export const MAJOR_UPLIFT_SIZE = 1.3;
 
+/**
+ * pool = 这种特效同时最多几个（每个占 1 个网格实体，循环复用：满了顶掉最老的）。
+ * 特效是全图的事件都放（不只镜头附近），怪物密度翻三倍后一刀顺劈 / 一圈钢刃回旋打到的怪更多，
+ * 所以命中星 24 → 32、怪物死亡的“噗” 16 → 24、暴击星芒 8 → 12（合计多 20 个实体）；其余和怪物数量无关，不动。
+ */
 const SPECS: Record<FxKind, FxSpec> = {
-  spark: { pool: 24, life: 0.22, scaleFrom: 0, scaleTo: 1, rise: 0 },
+  spark: { pool: 32, life: 0.22, scaleFrom: 0, scaleTo: 1, rise: 0 },
   slash: { pool: 12, life: 0.2, scaleFrom: 0.7, scaleTo: 1.25, rise: 0 },
-  burst: { pool: 16, life: 0.34, scaleFrom: 0, scaleTo: 1.15, rise: 0.4 },
+  burst: { pool: 24, life: 0.34, scaleFrom: 0, scaleTo: 1.15, rise: 0.4 },
   ring: { pool: 8, life: 0.4, scaleFrom: 0.8, scaleTo: SKILL_WHIRLWIND.radius, rise: 0 },
   puff: { pool: 10, life: 0.5, scaleFrom: 0.4, scaleTo: 1.35, rise: 1.0 },
   pillar: { pool: 8, life: 0.9, scaleFrom: 1, scaleTo: 1, rise: 0 },
   halo: { pool: 10, life: 0.6, scaleFrom: 0.5, scaleTo: 1.6, rise: 0 },
   nova: { pool: 3, life: 0.9, scaleFrom: 1, scaleTo: NOVA_RADIUS, rise: 0 },
-  crit: { pool: 8, life: 0.3, scaleFrom: 0, scaleTo: 0.85, rise: 0.2 },
+  crit: { pool: 12, life: 0.3, scaleFrom: 0, scaleTo: 0.85, rise: 0.2 },
   whiff: { pool: 6, life: 0.32, scaleFrom: 0.7, scaleTo: 1.6, rise: 0.25 },
   heal: { pool: 6, life: 0.6, scaleFrom: 0, scaleTo: 1.1, rise: 1.3 },
 };
@@ -148,6 +175,10 @@ export class FxView {
   private anchors: readonly FxAnchor[] = [];
   /** 每种特效累计放了多少次（给测试看）。 */
   readonly emitted: Record<FxKind, number> = { spark: 0, slash: 0, burst: 0, ring: 0, puff: 0, pillar: 0, halo: 0, nova: 0, crit: 0, whiff: 0, heal: 0 };
+  /** 首领换代的两种表现各放了几次（给测试和状态摘要看）。 */
+  readonly bossFx = { omens: 0, spawns: 0 };
+  /** 上一次预兆是“还剩几秒”时放的（每秒只放一圈）；-1 = 现在没有在倒数。 */
+  private omenSecond = -1;
 
   constructor(private readonly world: World, private readonly assets: AssetRegistry, private readonly materials: RoyaleMaterials, private readonly field: HeightField) {
     // kits[0] 是默认网格；多于一个时是同一种特效的不同配色（emit 的 variant 选）。网格一直留到 dispose。
@@ -298,9 +329,26 @@ export class FxView {
         for (const [delay, size] of DASH_TRAIL) this.emit('puff', event.x, event.z, 0.4, now, { size, delay, trail: runner });
         break;
       }
-      case 'monster-death':
-        this.emit('burst', event.x, event.z, 0.5, now, { size: 0.75 + event.tier * 0.4, yaw: event.monsterId * 1.3, variant: event.tier - 1 });
+      case 'monster-death': {
+        const slot = monsterTierSlot(event.tier, MONSTERS.length);
+        this.emit('burst', event.x, event.z, 0.5, now, { size: BURST_SIZE[slot] ?? 1.95, yaw: event.monsterId * 1.3, variant: slot });
         break;
+      }
+      case 'boss-spawn': {
+        // 新一代首领出场：粗光柱 + 红、金两圈冲击环（一先一后）+ 两圈地面光环。都在它出现的那一点，不跟着它走。
+        const [red, gold] = BOSS_FX_RARITY;
+        const radius = bossSpawnRadius(event.generation);
+        const ember = this.materials.lootBeam[red]!;
+        const crown = this.materials.lootBeam[gold]!;
+        this.emit('pillar', event.x, event.z, 0.05, now, { size: radius * 0.6, material: ember });
+        this.emit('nova', event.x, event.z, 0.12, now, { size: radius / NOVA_RADIUS, material: ember });
+        this.emit('nova', event.x, event.z, 0.14, now, { size: (radius * 0.7) / NOVA_RADIUS, material: crown, delay: 0.18 });
+        this.emit('halo', event.x, event.z, 0.1, now, { size: radius / SPECS.halo.scaleTo, material: crown });
+        this.emit('halo', event.x, event.z, 0.1, now, { size: (radius * 0.55) / SPECS.halo.scaleTo, material: ember, delay: 0.12 });
+        this.bossFx.spawns += 1;
+        this.omenSecond = -1;
+        break;
+      }
       case 'fighter-death':
         this.emit('puff', event.x, event.z, 0.9, now, { size: 1.3 });
         break;
@@ -318,6 +366,33 @@ export class FxView {
       default:
         break;
     }
+  }
+
+  /**
+   * 首领出场前的预兆：每个固定步（模拟走完之后）调一次。首领死着、离下一代出现不到 BOSS_OMEN_SECONDS 秒时，
+   * 在它将要出现的位置每秒放一圈红色的地面光环（越近越大），让站在那里的人知道“这里要出东西了”。
+   * 只读模拟状态；时间加速时一步跨过好几秒也只放一圈。
+   */
+  bossOmen(state: MatchState, now: number): void {
+    const ticks = bossRespawnTicks(state);
+    const second = ticks <= 0 ? -1 : Math.ceil(ticks / TICKS_PER_SECOND);
+    if (second < 0 || second > BOSS_OMEN_SECONDS) {
+      this.omenSecond = -1;
+      return;
+    }
+    if (second === this.omenSecond) return;
+    this.omenSecond = second;
+    const boss = bossMonster(state);
+    if (boss === undefined) return;
+    // 出现的位置和规则层一样：老家还在安全区里就在老家（地图中心），否则在安全区的圆心。
+    const circle = state.circle;
+    const inside = (boss.homeX - circle.cx) ** 2 + (boss.homeZ - circle.cz) ** 2 <= circle.radius * circle.radius;
+    const x = inside ? boss.homeX : circle.cx, z = inside ? boss.homeZ : circle.cz;
+    // 还剩 5 秒时是半径一半的小圈，最后 1 秒长到出场冲击环那么大。
+    const grow = 0.5 + 0.5 * (1 - (second - 1) / Math.max(1, BOSS_OMEN_SECONDS - 1));
+    const radius = bossSpawnRadius(boss.generation + 1) * grow;
+    this.emit('halo', x, z, 0.1, now, { size: radius / SPECS.halo.scaleTo, material: this.materials.lootBeam[BOSS_FX_RARITY[0]]!, yaw: second * 0.7 });
+    this.bossFx.omens += 1;
   }
 
   update(now: number): void {
@@ -431,6 +506,7 @@ export class FxView {
 
   /** 新的一局：清掉还在播的特效。 */
   reset(): void {
+    this.omenSecond = -1;
     for (const kind of KINDS) {
       for (const slot of this.pools[kind].slots) {
         slot.follow = null;

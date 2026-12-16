@@ -128,3 +128,20 @@
 - Evidence: `.shots/r4-final-*-run.txt`
 - Status: open — 这一轮只能报告“把装饰关掉做对照，读数没有差别”
 
+### 2026-12-16 — 覆盖同名 glb 重新导入后，`.meta.json` 里留下旧网格的 `sourceOverrides`，引擎自己的资源扫描器会拒收这个文件
+
+- Scope: Engine（glTF 导入器 + 资源包扫描器）
+- Reproduction: 一个已经导入过的 glb（网格没有名字，登记文件里它的键是 `mesh`）被同名的新文件覆盖，新文件里网格有了名字（键变成 `mesh:body` 等 6 个）；再跑 `forgeax asset import <文件> --root . --json`
+- Expected: 重新导入后登记文件是自洽的：`sourceOverrides` 里只留现在还存在的子资产；或者导入命令发现孤儿键时报错 / 给警告
+- Actual: 导入命令返回 `ok: true`，但 `sourceOverrides` 里旧的 `mesh` 键原样留着（`subAssets` 里已经没有它）。之后引擎构建用的扫描器（`scanInventory` → `validateProducerContract`）对这个登记文件报 `pack-malformed-meta` / `unknown-source-key`：严格模式下整个扫描失败，带 `onSourceFailure` 的宽容模式下这个模型的全部资产被丢掉（清单里 0 条）。`asset import`、类型检查、不经过资源包的单元测试都发现不了；每次重新导入孤儿键还会被再带一遍
+- Evidence: `assets/models/characters/hero_warrior.glb.meta.json`（战士第 1 版 → 第 2 版时出现）；`tools/models-sync.mjs` 的 `auditMeta`（导入后自动删掉孤儿键，并用 `@forgeax/engine/pack` 的 `validateProducerContract` 复核）；`assets/game/__tests__/model-pipeline.test.ts` 的“导入登记文件能过引擎构建时的检查”
+- Status: workaround — 只验证到“扫描器不再拒收”，没有跑过 `forgeax project build`
+
+### 2026-12-16 — 一个材质不能既用在蒙皮的网格上、又用在不蒙皮的网格上（补记：接模型管线时踩到的）
+
+- Scope: Engine（glTF 导入器 / 材质）
+- Reproduction: 一个 glb 里，蒙皮的网格（头盔）和挂在骨骼下面的不蒙皮网格（武器）共用同一个材质，导入后实例化
+- Expected: 两种网格都能画出来（同一个材质按网格有没有蒙皮各编一个变体）；或者导入时报错 / 给警告
+- Actual: 导入不报错；运行时不蒙皮的那个网格画不出来，控制台每帧报 `material-skin-attr-missing`。同样的原因，静态网格也不能借用带骨骼的文件里的材质（包括复制它染出来的颜色）：地上的散件、遗物要用自己文件里的材质另染一套，材质预算因此多出一份
+- Evidence: 代码生成的测试小人上一版（武器不蒙皮、和头盔共用 `gear_metal`）：无界面截图里 8 个小人都没有武器，改成“武器 100% 蒙皮到挂点骨骼”后报错消失；`assets/game/model-instance.ts` 建实例时会查这件事并在控制台打一行 `[models] …材质 X 同时用在蒙皮的网格…和不蒙皮的网格…上`；`assets/game/model-loot-kit.ts` 里的注释
+- Status: workaround — 写成了对美术的硬性规则（`docs/asset-list.md` 2.4）：带骨骼的文件里所有网格都蒙皮，静态文件用自己的材质

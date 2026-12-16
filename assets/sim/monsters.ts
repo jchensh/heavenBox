@@ -1,9 +1,13 @@
 /**
- * 怪物：开局按档位环带一窝一窝（每窝 3～7 只）地刷出来，首领在地图正中心。
- * 小怪整窝死光后过一阵会在老地方重生（见 stepMonsterRespawn）；首领不重生。
+ * 怪物：开局按档位环带一窝一窝（每窝 2～7 只）地刷出来，首领在地图正中心。
+ * 小怪整窝死光后过一阵会在老地方重生（见 stepMonsterRespawn）；
+ * 首领不按窝重生：被打死后等下一次缩圈缩完，换成更强的下一代（见 respawnBossAfterShrink）。
  * AI：待机 → 发现玩家就追着打 → 追出太远就放弃、跑回家并回满血。
  */
 import {
+  BOSS_GENERATION,
+  BOSS_TIER,
+  CIRCLE_PHASES,
   DT,
   FIGHTER_RADIUS,
   MAP_RADIUS,
@@ -13,21 +17,120 @@ import {
   MONSTER_RESPAWN_CLEAR_RADIUS,
   MONSTER_RESPAWN_EDGE_MARGIN,
   MONSTER_TIERS,
+  RARITY_COUNT,
+  SHRINK_DURATION_SECONDS,
   TICKS_PER_SECOND,
 } from './config.ts';
+import {
+  invalidateMonsterGrid,
+  isMonsterGridFresh,
+  monsterGridMaxRadius,
+  monsterMayBeNearFighter,
+  markFightersInMonsterGrid,
+  monsterQuery,
+  moveMonsterInGrid,
+  queryMonstersNear,
+  rebuildMonsterGrid,
+} from './monster-grid.ts';
 import { monsterHitsFighter } from './strike.ts';
 import { clampToMap, resolveObstacles } from './movement.ts';
 import { nextFloat, nextRange } from './rng.ts';
 import type { MatchState, Monster } from './types.ts';
 
+// ───────────────────────── 首领的“代” ─────────────────────────
+
+const BOSS_CONFIG = MONSTER_TIERS[BOSS_TIER - 1]!;
+
+/** 把“第几代”规整成 ≥ 1 的整数（存档里缺这个字段、或者传进来奇怪的数时按第 1 代算）。 */
+function generationOf(generation: number): number {
+  return generation >= 1 ? Math.floor(generation) : 1;
+}
+
+/** 纯。第 generation 代首领的最大生命和攻击（第 1 代 = MONSTER_TIERS 里的数值）。规则见 config.ts 的 BOSS_GENERATION。 */
+export function bossGenerationStats(generation: number): { maxHp: number; atk: number } {
+  const steps = generationOf(generation) - 1;
+  return {
+    maxHp: Math.round(BOSS_CONFIG.maxHp * Math.pow(BOSS_GENERATION.hpMultiplier, steps)),
+    atk: Math.round(BOSS_CONFIG.atk * Math.pow(BOSS_GENERATION.atkMultiplier, steps)),
+  };
+}
+
+/** 纯。第 generation 代首领掉几件。 */
+export function bossDropCount(generation: number): number {
+  const n = BOSS_CONFIG.dropCount + (generationOf(generation) - 1) * BOSS_GENERATION.dropCountStep;
+  return n < BOSS_GENERATION.dropCountMax ? n : BOSS_GENERATION.dropCountMax;
+}
+
+/** 每挪一次权重后的品质概率表（下标 = 挪了几次），第一次用到时算好。 */
+const BOSS_RARITY_TABLES: number[][] = [];
+
+/**
+ * 纯。第 generation 代首领每件掉落的品质概率（8 个数，和为 1）。返回的数组是共用的，不要改。
+ * 每一代把每档 rarityShift 比例的权重挪给高一档（同时进行，最高档只进不出），最多挪 rarityShiftMaxSteps 次。
+ */
+export function bossDropRarityWeights(generation: number): readonly number[] {
+  let steps = generationOf(generation) - 1;
+  if (steps > BOSS_GENERATION.rarityShiftMaxSteps) steps = BOSS_GENERATION.rarityShiftMaxSteps;
+  if (BOSS_RARITY_TABLES.length === 0) BOSS_RARITY_TABLES.push([...BOSS_CONFIG.dropRarityWeights]);
+  while (BOSS_RARITY_TABLES.length <= steps) {
+    const prev = BOSS_RARITY_TABLES[BOSS_RARITY_TABLES.length - 1]!;
+    const next: number[] = [];
+    const shift = BOSS_GENERATION.rarityShift;
+    for (let r = 0; r < RARITY_COUNT; r++) {
+      const stay = r === RARITY_COUNT - 1 ? prev[r]! : prev[r]! * (1 - shift);
+      const fromBelow = r > 0 ? prev[r - 1]! * shift : 0;
+      next.push(stay + fromBelow);
+    }
+    BOSS_RARITY_TABLES.push(next);
+  }
+  return BOSS_RARITY_TABLES[steps]!;
+}
+
+/**
+ * 纯。首领死着的时候，离下一代出现还有多少步（= 离“下一次缩圈缩完”还有多少步）。
+ * -1 = 首领活着，或者后面已经没有会生成首领的缩圈了（不会再有下一代）。HUD 的“古龙将在 N 秒后归来”用它。
+ */
+export function bossRespawnTicks(state: MatchState): number {
+  const boss = bossMonster(state);
+  if (boss === undefined || boss.alive) return -1;
+  for (let i = 0; i < CIRCLE_PHASES.length; i++) {
+    const phase = CIRCLE_PHASES[i]!;
+    const end = (phase.startSecond + SHRINK_DURATION_SECONDS) * TICKS_PER_SECOND;
+    // 这一轮已经缩完了（包括“正好是这一步”：首领要是这一步才死的，也赶不上这一轮）。
+    if (end <= state.tick) continue;
+    // 缩完以后没有安全区了：不生成，后面也不会再有。
+    if (phase.radiusFraction <= 0) return -1;
+    return end - state.tick;
+  }
+  return -1;
+}
+
+/** 首领（state.monsters 的最后一只）。不管死活都返回；一只怪都没有（测试里清空了）时为 undefined。 */
+export function bossMonster(state: MatchState): Monster | undefined {
+  const m = state.monsters[state.monsters.length - 1];
+  return m !== undefined && m.tier === BOSS_TIER ? m : undefined;
+}
+
 /**
  * 每档怪物一窝最多几只（下标 = 档位 - 1）。真正每一窝几只看 MONSTER_TIERS[档].campSizes（循环取用）。
  */
 export const CAMP_SIZES: readonly number[] = MONSTER_TIERS.map((cfg) => Math.max(...cfg.campSizes));
-/** 怪物窝离出生点至少这么远（米），避免一出生就被怪围住。 */
-const CAMP_SPAWN_CLEARANCE = 24;
-/** 两个窝的中心至少隔这么远（米）。 */
-const CAMP_MIN_SPACING = 16;
+/** 怪物窝离出生点至少这么远（米），避免一出生就被怪围住。任何情况下都不会放宽。 */
+export const CAMP_SPAWN_CLEARANCE = 24;
+/** 两个窝的中心希望至少隔这么远（米）。环带里摆得下就一定保证。 */
+export const CAMP_MIN_SPACING = 16;
+/**
+ * 窝间距的硬下限（米）：某个环带实在挤不下 CAMP_MIN_SPACING 时，退而求其次取“离别的窝最远”的位置，
+ * 但绝不低于这个数（一窝的怪站在离窝中心最多 4.4 米处，10 米能保证两窝不会混成一堆）。
+ * 连这个数都保证不了说明配置的怪太多了：直接报错，不悄悄叠在一起。
+ * （当前配置 60 个种子实测：五档都摆得下 16 米，从没用到放宽；最近的邻窝中位数：棘妖约 21 米、狼约 19 米、
+ *   灰疤兽人、烬鳞龙裔、烬冠禁卫都是约 18 米（离 16 米的下限已经很近，往里面三环再加窝之前先看间距表）。见 __tests__/monsters.test.ts 打印的间距表。）
+ */
+export const CAMP_SPACING_FLOOR = 10;
+/** 先在“自己那一份扇区”里试这么多次（保证各个方向分布均匀），不行再在整个环带里找。 */
+const CAMP_SLICE_ATTEMPTS = 24;
+/** 每个窝总共最多随机试这么多次；都不满足 CAMP_MIN_SPACING 才走放宽。 */
+const CAMP_TOTAL_ATTEMPTS = 240;
 /** 回家路上的移速倍率和每秒回血比例。 */
 const RETURN_SPEED_MULTIPLIER = 1.6;
 const RETURN_HEAL_PERCENT_PER_SECOND = 25;
@@ -78,10 +181,113 @@ export function campMemberCounts(tier: number): readonly number[] {
 
 const scratch = { x: 0, z: 0 };
 
-/** 开局生成全部怪物（用对局的种子随机数）。 */
-export function spawnMonsters(state: MatchState): void {
-  const monsters = state.monsters;
+/** 一个窝的中心（测试和调试用）。 */
+export interface CampCenter {
+  tier: number;
+  x: number;
+  z: number;
+}
+
+/** (x, z) 离任何出生点都不小于 CAMP_SPAWN_CLEARANCE 吗？ */
+function clearOfSpawnPoints(spawnPoints: MatchState['map']['spawnPoints'], x: number, z: number): boolean {
+  const min2 = CAMP_SPAWN_CLEARANCE * CAMP_SPAWN_CLEARANCE;
+  for (let s = 0; s < spawnPoints.length; s++) {
+    const sp = spawnPoints[s]!;
+    const dx = x - sp.x;
+    const dz = z - sp.z;
+    if (dx * dx + dz * dz < min2) return false;
+  }
+  return true;
+}
+
+/** (x, z) 到已有的窝中心的最近距离的平方（还没有窝时为无穷大）。 */
+function nearestCampD2(campXs: readonly number[], campZs: readonly number[], x: number, z: number): number {
+  let best = Infinity;
+  for (let k = 0; k < campXs.length; k++) {
+    const dx = x - campXs[k]!;
+    const dz = z - campZs[k]!;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < best) best = d2;
+  }
+  return best;
+}
+
+const campPick = { x: 0, z: 0 };
+
+/**
+ * 给一个窝选中心，结果写进 campPick。规则（全部用对局的种子随机数，完全确定）：
+ *  1. 离出生点不足 CAMP_SPAWN_CLEARANCE 的位置永远不要；
+ *  2. 先在自己那份扇区里随机试，再在整个环带里随机试，第一个离所有已有的窝 ≥ CAMP_MIN_SPACING 的位置就用；
+ *  3. 都试完还没有：用试过的位置里“离别的窝最远”的那个（间距逐步放宽，而不是随便叠上去）；
+ *  4. 那个位置连 CAMP_SPACING_FLOOR 都不到：把整个环带按格子扫一遍取最远的；还不到就报错（配置的怪太多了）。
+ */
+function pickCampCenter(
+  state: MatchState,
+  inner: number,
+  outer: number,
+  phase: number,
+  c: number,
+  campCount: number,
+  campXs: readonly number[],
+  campZs: readonly number[],
+): void {
   const spawnPoints = state.map.spawnPoints;
+  const want2 = CAMP_MIN_SPACING * CAMP_MIN_SPACING;
+  let bestD2 = -1;
+  let bestX = 0;
+  let bestZ = 0;
+  for (let attempt = 0; attempt < CAMP_TOTAL_ATTEMPTS; attempt++) {
+    // 角度：前几次按窝数均分再加抖动（分布均匀），之后整圈随便取。半径：在本档环带里按面积均匀取。
+    const turn = attempt < CAMP_SLICE_ATTEMPTS ? (c + nextFloat(state)) / campCount : nextFloat(state);
+    const angle = phase + turn * Math.PI * 2;
+    const dist = Math.sqrt(nextRange(state, inner * inner, outer * outer));
+    const x = Math.sin(angle) * dist;
+    const z = Math.cos(angle) * dist;
+    if (!clearOfSpawnPoints(spawnPoints, x, z)) continue;
+    const d2 = nearestCampD2(campXs, campZs, x, z);
+    if (d2 > bestD2) {
+      bestD2 = d2;
+      bestX = x;
+      bestZ = z;
+    }
+    if (d2 >= want2) break;
+  }
+  if (bestD2 < CAMP_SPACING_FLOOR * CAMP_SPACING_FLOOR) {
+    // 随机没找到够用的位置：按 2 米一格把整个环带扫一遍（不消耗随机数），取离别的窝最远的格子。
+    const step = 2;
+    const rings = Math.max(1, Math.ceil((outer - inner) / step));
+    for (let i = 0; i <= rings; i++) {
+      const r = inner + ((outer - inner) * i) / rings;
+      const n = Math.max(8, Math.ceil((r * Math.PI * 2) / step));
+      for (let k = 0; k < n; k++) {
+        const angle = phase + (k / n) * Math.PI * 2;
+        const x = Math.sin(angle) * r;
+        const z = Math.cos(angle) * r;
+        if (!clearOfSpawnPoints(spawnPoints, x, z)) continue;
+        const d2 = nearestCampD2(campXs, campZs, x, z);
+        if (d2 > bestD2) {
+          bestD2 = d2;
+          bestX = x;
+          bestZ = z;
+        }
+      }
+    }
+    if (bestD2 < CAMP_SPACING_FLOOR * CAMP_SPACING_FLOOR) {
+      throw new Error(
+        `怪物窝摆不下：第 ${c + 1} / ${campCount} 个窝在环带 ${inner.toFixed(0)}～${outer.toFixed(0)} 米里找不到离别的窝 ≥ ${CAMP_SPACING_FLOOR} 米的位置（MONSTER_TIERS 的 count 太大或环带太窄）`,
+      );
+    }
+  }
+  campPick.x = bestX;
+  campPick.z = bestZ;
+}
+
+/**
+ * 开局生成全部怪物（用对局的种子随机数）。
+ * campsOut 传一个数组的话，会把每个窝的中心按 id 顺序写进去（测试和调试用，不影响结果）。
+ */
+export function spawnMonsters(state: MatchState, campsOut?: CampCenter[]): void {
+  const monsters = state.monsters;
   const campXs: number[] = [];
   const campZs: number[] = [];
 
@@ -90,31 +296,20 @@ export function spawnMonsters(state: MatchState): void {
     const campMembers = TIER_CAMP_MEMBERS[t]!;
     const campCount = campMembers.length;
     const phase = nextFloat(state) * Math.PI * 2;
+    const inner = cfg.ringInner * MAP_RADIUS;
+    const outer = Math.min(cfg.ringOuter * MAP_RADIUS, MAP_RADIUS - 8);
     for (let c = 0; c < campCount; c++) {
-      // 选窝的中心：角度按窝数均分再加抖动（分布均匀），半径在本档环带里随机。
+      // 选窝的中心；环带宽度为 0 的档位（首领）固定在地图正中心。
       let cx = 0;
       let cz = 0;
       if (cfg.ringOuter > 0) {
-        for (let attempt = 0; attempt < 40; attempt++) {
-          const angle = phase + ((c + nextFloat(state)) / campCount) * Math.PI * 2;
-          const inner = cfg.ringInner * MAP_RADIUS;
-          const outer = Math.min(cfg.ringOuter * MAP_RADIUS, MAP_RADIUS - 8);
-          const dist = Math.sqrt(nextRange(state, inner * inner, outer * outer));
-          cx = Math.sin(angle) * dist;
-          cz = Math.cos(angle) * dist;
-          let ok = true;
-          for (let s = 0; s < spawnPoints.length && ok; s++) {
-            const sp = spawnPoints[s]!;
-            if (Math.hypot(cx - sp.x, cz - sp.z) < CAMP_SPAWN_CLEARANCE) ok = false;
-          }
-          for (let k = 0; k < campXs.length && ok; k++) {
-            if (Math.hypot(cx - campXs[k]!, cz - campZs[k]!) < CAMP_MIN_SPACING) ok = false;
-          }
-          if (ok) break;
-        }
+        pickCampCenter(state, inner, outer, phase, c, campCount, campXs, campZs);
+        cx = campPick.x;
+        cz = campPick.z;
       }
       campXs.push(cx);
       campZs.push(cz);
+      if (campsOut !== undefined) campsOut.push({ tier: cfg.tier, x: cx, z: cz });
 
       const members = campMembers[c]!;
       const baseAngle = nextFloat(state) * Math.PI * 2;
@@ -134,6 +329,7 @@ export function spawnMonsters(state: MatchState): void {
         monsters.push({
           id: monsters.length,
           tier: cfg.tier,
+          generation: 1,
           alive: true,
           x: scratch.x,
           z: scratch.z,
@@ -168,27 +364,61 @@ function startReturning(m: Monster): void {
   if (!m.returning) m.hp = m.maxHp;
 }
 
-/** 追击中的怪不和别的怪叠在一起（只挪自己）。 */
+/** 把 m 从怪 o 身上挤开一点（只挪 m）。挪了返回 true。 */
+function pushApart(m: Monster, o: Monster): boolean {
+  const min = m.radius + o.radius;
+  const dx = m.x - o.x;
+  const dz = m.z - o.z;
+  if (dx > min || dx < -min || dz > min || dz < -min) return false;
+  const d2 = dx * dx + dz * dz;
+  if (d2 >= min * min) return false;
+  if (d2 > 1e-12) {
+    const d = Math.sqrt(d2);
+    // 只挤开一半，两只怪各自处理时会逐渐分开，不会抖。
+    const k = ((min - d) * 0.5) / d;
+    m.x += dx * k;
+    m.z += dz * k;
+  } else {
+    m.x += min * 0.5;
+  }
+  return true;
+}
+
+/**
+ * 用网格查附近的怪时多看这么远（米）：挤开的过程中 m 自己会被推着走，
+ * 只要它离出发点不超过这个数，“附近的怪”就一定包含了所有可能碰到的；万一超过了就退回全表循环重算。
+ */
+const SEPARATE_SLACK = 3;
+
+/** 追击中的怪不和别的怪叠在一起（只挪自己）。按 id 从小到大逐只处理（顺序是确定性的一部分）。 */
 function separateFromMonsters(state: MatchState, m: Monster): void {
   const monsters = state.monsters;
+  if (isMonsterGridFresh(state)) {
+    // 快路径：只看网格里附近的怪。结果和下面的全表循环完全一样（见 monster-grid.ts 开头的说明）。
+    const sx = m.x;
+    const sz = m.z;
+    const n = queryMonstersNear(sx, sz, m.radius + monsterGridMaxRadius() + SEPARATE_SLACK);
+    let ok = true;
+    for (let k = 0; k < n; k++) {
+      const o = monsters[monsterQuery[k]!]!;
+      if (o === m || !o.alive) continue;
+      if (!pushApart(m, o)) continue;
+      const mx = m.x - sx;
+      const mz = m.z - sz;
+      if (mx > SEPARATE_SLACK || mx < -SEPARATE_SLACK || mz > SEPARATE_SLACK || mz < -SEPARATE_SLACK) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return;
+    // 被推得太远，附近的怪可能没看全：回到出发点，用全表循环重算一遍。
+    m.x = sx;
+    m.z = sz;
+  }
   for (let i = 0; i < monsters.length; i++) {
     const o = monsters[i]!;
     if (o === m || !o.alive) continue;
-    const min = m.radius + o.radius;
-    const dx = m.x - o.x;
-    const dz = m.z - o.z;
-    if (dx > min || dx < -min || dz > min || dz < -min) continue;
-    const d2 = dx * dx + dz * dz;
-    if (d2 >= min * min) continue;
-    if (d2 > 1e-12) {
-      const d = Math.sqrt(d2);
-      // 只挤开一半，两只怪各自处理时会逐渐分开，不会抖。
-      const k = ((min - d) * 0.5) / d;
-      m.x += dx * k;
-      m.z += dz * k;
-    } else {
-      m.x += min * 0.5;
-    }
+    pushApart(m, o);
   }
 }
 
@@ -202,6 +432,8 @@ const RESPAWN_CHECK_TICKS = 30;
  */
 export function stepMonsterRespawn(state: MatchState): void {
   const tick = state.tick;
+  // 重生会让怪活过来、回到原位：这一步的网格到此作废（下一步开头重建）。
+  invalidateMonsterGrid();
   if (tick % RESPAWN_CHECK_TICKS !== 0) return;
   const monsters = state.monsters;
   const fighters = state.fighters;
@@ -269,6 +501,57 @@ export function stepMonsterRespawn(state: MatchState): void {
   }
 }
 
+/**
+ * 首领换代。只在“某一轮缩圈刚缩完”的那一步、一步的最后调用一次（match.ts）：
+ * 首领是死的（而且不是这一步才死的）→ 同一只怪作为下一代满血出现在地图中心，发 'boss-spawn'。返回有没有生成。
+ *  - 地图中心（首领的老家）已经在安全区外 → 改在安全区的圆心（现在的圈固定向地图中心缩，所以实际上总是老家）；
+ *  - 安全区已经缩没了（最后一圈）→ 不再生成；
+ *  - 首领还活着 → 什么都不做（这一轮缩圈不欠账，下次死了要等下一轮）。
+ * 不看附近有没有人：新首领是全场播报的大事，就是要让人看见。站在中心的人下一步会被照常挤开。
+ */
+export function respawnBossAfterShrink(state: MatchState): boolean {
+  const boss = bossMonster(state);
+  if (boss === undefined || boss.alive) return false;
+  if (boss.deathTick < 0 || boss.deathTick >= state.tick) return false;
+  const c = state.circle;
+  if (c.radius <= 0) return false;
+  // 这一步的怪物网格里没有它（重建时它是死的）：作废，之后的查询走全表循环，下一步开头照常重建。
+  invalidateMonsterGrid();
+  let x = boss.homeX;
+  let z = boss.homeZ;
+  const dx = x - c.cx;
+  const dz = z - c.cz;
+  if (dx * dx + dz * dz > c.radius * c.radius) {
+    scratch.x = c.cx;
+    scratch.z = c.cz;
+    resolveObstacles(state.map, scratch, boss.radius + 0.4);
+    clampToMap(scratch, boss.radius + 1);
+    x = scratch.x;
+    z = scratch.z;
+  }
+  const generation = generationOf(boss.generation) + 1;
+  const stats = bossGenerationStats(generation);
+  boss.generation = generation;
+  boss.alive = true;
+  boss.maxHp = stats.maxHp;
+  boss.hp = stats.maxHp;
+  boss.atk = stats.atk;
+  boss.x = x;
+  boss.z = z;
+  boss.homeX = x;
+  boss.homeZ = z;
+  boss.moveSpeed = 0;
+  boss.targetFighterId = -1;
+  boss.returning = false;
+  boss.attackCdTicks = 0;
+  boss.lastAttackTick = -1;
+  boss.deathTick = -1;
+  boss.stunTicks = 0;
+  boss.stunImmuneTicks = 0;
+  state.events.push({ type: 'boss-spawn', monsterId: boss.id, generation, x, z, maxHp: boss.maxHp, atk: boss.atk });
+  return true;
+}
+
 /** 所有怪物走一步：索敌、追击、攻击、脱战回家。 */
 export function stepMonsters(state: MatchState): void {
   const monsters = state.monsters;
@@ -276,6 +559,9 @@ export function stepMonsters(state: MatchState): void {
   const tick = state.tick;
   const aggro2 = MONSTER_AGGRO_RADIUS * MONSTER_AGGRO_RADIUS;
   const leash2 = MONSTER_LEASH_RADIUS * MONSTER_LEASH_RADIUS;
+  // 怪物网格（只是加速，不改结果）：正常由 stepMatch 在这一步开头建好；单独调用本函数时在这里补建。
+  if (!isMonsterGridFresh(state)) rebuildMonsterGrid(state);
+  markFightersInMonsterGrid(state, MONSTER_AGGRO_RADIUS);
 
   for (let i = 0; i < monsters.length; i++) {
     const m = monsters[i]!;
@@ -304,11 +590,13 @@ export function stepMonsters(state: MatchState): void {
         m.yaw = Math.atan2(dx, dz);
         m.moveSpeed = m.speed * RETURN_SPEED_MULTIPLIER;
       }
+      moveMonsterInGrid(i, m.x, m.z);
       continue;
     }
 
     if (m.targetFighterId < 0) {
-      // 待机：找警戒范围内最近的活人。
+      // 待机：找警戒范围内最近的活人。附近的格子里根本没有人的话不用量（待机的怪不会动，网格里的位置是准的）。
+      if (!monsterMayBeNearFighter(i)) continue;
       let best = -1;
       let bestD2 = aggro2;
       for (let j = 0; j < fighters.length; j++) {
@@ -355,6 +643,7 @@ export function stepMonsters(state: MatchState): void {
       separateFromMonsters(state, m);
       resolveObstacles(state.map, m, m.radius);
       clampToMap(m, m.radius);
+      moveMonsterInGrid(i, m.x, m.z);
       m.moveSpeed = Math.hypot(m.x - ox, m.z - oz) * TICKS_PER_SECOND;
     }
     // 目标冲刺免疫时不出手（留着这一下）。

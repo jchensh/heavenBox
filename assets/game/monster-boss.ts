@@ -1,11 +1,15 @@
 /**
- * 四档怪：烬冠古龙「埃兹戈拉」（中心龙眠王座的首领）。原创设计，见 docs/art-direction.md 第 6 节。
+ * 首领（第 6 档，BOSS_TIER）：烬冠古龙「埃兹戈拉」（中心龙眠王座的首领）。原创设计，见 docs/art-direction.md 第 6 节。
  * 四足趴踞的巨龙：体长约 9 米（含尾）、头高约 3.2 米。暗牛血红的鳞（背脊烧成炭黑、肚皮是旧骨色），长颈往前上方探出，
  * 头上一对后掠的骨角和一排眉刺；两扇半张的翼从肩后往两侧和身后展开（从高处看是身体两边两大片带翼骨的暗色翼膜，一眼是龙）；
  * 粗尾在身后甩出一个弯，尾尖一片骨色的尾刃；从后颈到尾巴一排背刺。
  * 第 5 轮返修：颜色从整块番茄红压成暗牛血红 + 炭黑背 + 旧骨色；脖子、腿、尾巴从“一串圆球”改成光滑的锥形管（actor-parts.ts 的 chain）。
  * 喉咙、眼睛、翼根和胸口的鳞缝透出橙色的火光（单独一个不受光的发光实体，跟着身体一起动、明暗呼吸）。
  * 身体是 1 个部件（1 个网格实体）+ 发光 1 个。没有描边。脚印的主体落在规则的碰撞圆（半径 2.2 米）里，尾和翼伸在外面。
+ *
+ * 首领会换代（每次被打死，下一次缩圈缩完来一只更强的）：buildBoss(heat) 的 heat = 0～1 是“烧得多旺”——
+ * 鳞从暗牛血红往烧红的铁色靠、背脊的炭黑里透出暗红，鳞缝的火光更亮更宽，背上多出一排火点。
+ * 只改顶点色和发光部件的大小，轮廓和三角形数基本不变（多出的火点在发光部件里）；不新建材质。第几代用哪个 heat 见 monster-view.ts。
  */
 import { chain, leaf, part, shape, tones, type ActorModel } from './actor-parts.ts';
 import { hex, mix, shade, type MeshKit, type Rgb, type Vec3 } from './mesh-kit.ts';
@@ -22,17 +26,28 @@ function spike(k: MeshKit, at: Vec3, radius: number, height: number, rx: number,
   k.append(shape((b) => b.prism(0, 0, 0, radius, 0, height, 4, color, tip), { rx, rz }), { x: at[0], y: at[1], z: at[2] });
 }
 
-export function buildBoss(): ActorModel {
-  const look = MONSTERS[3];
-  const [dark, main, light] = tones(look.body);
+/** heat = 1 时鳞色往它靠多少（烧红的铁色，sRGB）。 */
+const HOT_SCALE = '#c2401a';
+
+export function buildBoss(heat = 0): ActorModel {
+  const h = Math.min(1, Math.max(0, heat));
+  const look = MONSTERS[MONSTERS.length - 1]!;
+  const hot = hex(HOT_SCALE);
+  const [coldDark, coldMain, coldLight] = tones(look.body);
+  // 越往后的代越“烧红”：暗部只染一点（还要留住体积感），主色和亮部染得多。
+  const dark = mix(coldDark, hot, h * 0.3);
+  const main = mix(coldMain, hot, h * 0.55);
+  const light = mix(coldLight, shade(hot, 1.25), h * 0.6);
   const belly = hex(look.belly);
   const horn = hex(look.accent);
   const hornDark = shade(horn, 0.55);
   const ink = hex(INK);
-  const ember = shade(hex(look.glow), EMBER_GLOW);
-  const membrane = mix(shade(dark, 0.75), hex(look.glow), 0.06);
+  const ember = shade(hex(look.glow), EMBER_GLOW * (1 + h * 0.9));
+  // 鳞缝随热度变宽。
+  const wide = 1 + h * 0.7;
+  const membrane = mix(shade(dark, 0.75), hex(look.glow), 0.06 + h * 0.16);
   // 背脊的炭黑：躯干、脖子、尾巴朝上的一面往它靠（从高处看到的主要是背）。
-  const back = mix(dark, ink, 0.45);
+  const back = mix(dark, ink, 0.45 - h * 0.25);
   const flank = mix(main, dark, 0.35);
   // 脖子和尾巴的走向（都从身体里伸出来）。
   const neck: Vec3[] = [[0, 1.75, 1.45], [0, 2.35, 2.35], [0, 2.75, 3.0]];
@@ -105,18 +120,33 @@ export function buildBoss(): ActorModel {
       // 火光（部件名是旧的）：眼睛、喉咙的鳞缝、胸口和翼根透出来的橙光。只是鳞缝里的一点光，不是一排灯。
       part('halo', 'body', [0, 0, 0], 'glow', (k) => {
         for (const side of [-1, 1]) {
-          k.ball(side * 0.37, 3.02, 3.62, 0.05, 0.045, 0.09, ember, ember, 5, 3);
-          k.ball(side * 0.78, 2.28, 0.72, 0.16, 0.12, 0.2, shade(ember, 0.6), shade(ember, 0.6), 6, 3);
+          k.ball(side * 0.37, 3.02, 3.62, 0.05 * wide, 0.045 * wide, 0.09 * wide, ember, ember, 5, 3);
+          k.ball(side * 0.78, 2.28, 0.72, 0.16 * wide, 0.12 * wide, 0.2 * wide, shade(ember, 0.6), shade(ember, 0.6), 6, 3);
         }
         // 喉咙到胸口：一排越来越大的发光鳞缝。
         const slits: readonly (readonly [number, number, number])[] = [[1.02, 1.92, 0.19], [1.28, 2.22, 0.17], [1.5, 2.5, 0.15], [1.7, 2.76, 0.13], [1.93, 3.0, 0.11]];
-        for (const [y, z, r] of slits) k.ball(0, y, z, r * 1.5, r * 0.45, r, shade(ember, 0.8), ember, 6, 3);
+        for (const [y, z, r] of slits) k.ball(0, y, z, r * 1.5 * wide, r * 0.45 * wide, r * wide, shade(ember, 0.8), ember, 6, 3);
         // 背上鳞缝里的几点火光（从高处看得到）。
         for (const side of [-1, 1]) {
-          for (const [x, y, z] of [[0.3, 2.5, 0.2], [0.32, 2.46, 0.92], [0.3, 2.17, -0.9], [0.26, 2.05, -1.5]] as const) k.ball(side * x, y, z, 0.035, 0.03, 0.13, shade(ember, 0.35), shade(ember, 0.5), 5, 3);
+          for (const [x, y, z] of [[0.3, 2.5, 0.2], [0.32, 2.46, 0.92], [0.3, 2.17, -0.9], [0.26, 2.05, -1.5]] as const) k.ball(side * x, y, z, 0.035 * wide, 0.03, 0.13 * wide, shade(ember, 0.35), shade(ember, 0.5), 5, 3);
+        }
+        // 第 2 代起：沿脊背两侧再多一排火点（热度越高越多、越亮），从高处一眼看得出“这只烧得更旺”。
+        const extra = Math.round(h * 8);
+        // 火点贴在背上：按躯干那两团椭球算出背面的高度。
+        const backY = (x: number, z: number): number => {
+          let y = 0;
+          for (const [cy, cz, rx, ry, rz] of [[1.55, 0.55, 1.12, 1.0, 1.35], [1.35, -0.85, 1.0, 0.88, 1.45]] as const) {
+            y = Math.max(y, cy + ry * Math.sqrt(Math.max(0, 1 - (x / rx) ** 2 - ((z - cz) / rz) ** 2)));
+          }
+          return y;
+        };
+        for (let i = 0; i < extra; i += 1) {
+          const z = 1.3 - i * 0.42;
+          const x = 0.55 + (i % 2) * 0.16;
+          for (const side of [-1, 1]) k.ball(side * x, backY(x, z), z, 0.06 * wide, 0.035, 0.16 * wide, shade(ember, 0.55), shade(ember, 0.8), 5, 3);
         }
         // 嘴缝里的一线火光。
-        k.ball(0, 2.74, 4.0, 0.2, 0.025, 0.42, ember, ember, 6, 3);
+        k.ball(0, 2.74, 4.0, 0.2, 0.025 * wide, 0.42, ember, ember, 6, 3);
       }),
     ],
   };

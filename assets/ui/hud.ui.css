@@ -4,7 +4,9 @@
  *       上亮下暗的金属按钮（按下整体下移 1px，没有弹跳）；标题和数字用衬线字，带“刻进去”的上暗下亮描边；
  *       血条是打铁炉里的量规（方头、古铜框、带刻度）；品质色只出现在边框、名字和底边上，面板底保持深色；
  *       对比窗口 = 金属框里嵌两块羊皮纸；结算 = 一面燕尾旗。
- * 布局（和上一轮一样，没有动）：顶部正中 存活 / 计时 / 风暴伤害；右上小地图，下面击杀播报和装备提示；
+ * 布局（和上一轮一样，没有动）：顶部正中 存活 / 计时 / 风暴伤害，下面依次是风暴状态行（首领死着时后面接“下一代 mm:ss 后降临”）、
+ *       风暴警告、一条横幅（击败玩家 / 稀有掉落 / 风暴 / 威名晋升 / 首领降临：同一时刻只有一条，是顶部这一摞里的一行，不单独定位）；
+ *       右上小地图，下面击杀播报（含首领降临 / 被打死）和装备提示；
  *       底部正中 战力（数字 + 威名 + 排名 + 阶位和余烬条）+ 属性 + 血条 + 装备格 + 技能，它的上方是“按 F 拾取”提示条；
  *       屏幕中间偏上是“战力 +N”升级横幅（跨大阶时换成更隆重的“晋封”样式）；
  *       左边：左上角设置齿轮和它的小面板，往下是连杀计数，左侧上下居中是对比窗口（“搜刮”窗口）——
@@ -199,7 +201,7 @@ kbd {
 .label.prey .label-tag { display: block; background: linear-gradient(180deg, #7fae4a, #4f7f2a); }
 .label-name { font-size: 13px; font-weight: 600; color: #f2e6c9; }
 .label-power { font-family: var(--fx-num); font-size: 15px; font-weight: 700; font-variant-numeric: lining-nums tabular-nums; letter-spacing: 0.03em; }
-/* 头顶血条：方头的小量规，古铜细框；敌人暗红、怪物橙、首领是龙焰的橙红 */
+/* 头顶血条：方头的小量规，古铜细框；敌人暗红、怪物橙（烬鳞龙裔 / 烬冠禁卫偏红、偏金）、首领是龙焰的橙红 */
 .label-bar {
   width: 66px;
   height: 9px;
@@ -221,13 +223,23 @@ kbd {
 .label.monster .label-power { display: none; }
 .label.monster .label-bar { width: 50px; height: 8px; }
 .label.monster .label-fill { background: linear-gradient(180deg, #efb066 0%, #d9862e 45%, #a35f17 100%); }
-/* 小怪：只留一条细血条（数量多，不带投影） */
+/* 五档普通怪：只留一条细血条（数量多，不带投影）。档位越高血条一点点变宽、框换颜色，不看名字也认得出：
+   棘妖 / 荒牙狼 = 最细的古铜框；灰疤兽人 = 亮铜框；烬鳞龙裔 = 余烬红框、血条偏红；烬冠禁卫 = 淡金框外加一圈暗金线、血条是金红色。
+   （选中的目标另有金框 + 光晕，写在最后，会盖过这里的框色。） */
 .label.mini .label-name { display: none; }
 .label.mini .label-bar { width: 36px; height: 6px; box-shadow: 0 0 0 1px #0a0908; }
+.label.mini.tier-3 .label-bar { width: 46px; height: 7px; border-color: #c08a4a; }
+.label.mini.tier-4 .label-bar { width: 50px; height: 7px; border-color: #d9694a; }
+.label.mini.tier-5 .label-bar { width: 54px; height: 8px; border-color: #f0dc9a; box-shadow: 0 0 0 1px #7a5a1e, 0 0 0 2px #0a0908; }
+.label.tier-4 .label-fill { background: linear-gradient(180deg, #f08a5a 0%, #d2552a 45%, #8f2f17 100%); }
+.label.tier-5 .label-fill { background: linear-gradient(180deg, #ffc266 0%, #e2722a 45%, #9a3a14 100%); }
 .label.tier-3 .label-name { color: #e0a060; font-size: 13px; }
-.label.tier-4 .label-name { font-family: var(--fx-title); color: #f0c75e; font-size: 17px; font-weight: 700; letter-spacing: 0.08em; }
-.label.tier-4 .label-bar { width: 120px; height: 12px; border-color: #d9b45a; }
-.label.tier-4 .label-fill { background: linear-gradient(180deg, #ff9a4a 0%, #d8481f 45%, #8e2a1f 100%); }
+.label.tier-4 .label-name { color: #f08a5a; font-size: 13px; font-weight: 700; }
+.label.tier-5 .label-name { color: #f0dc9a; font-size: 14px; font-weight: 700; }
+/* 首领（烬冠古龙，名字带代数）：衬线大字 + 最宽的血条 */
+.label.boss .label-name { font-family: var(--fx-title); color: #f0c75e; font-size: 17px; font-weight: 700; letter-spacing: 0.08em; }
+.label.boss .label-bar { width: 120px; height: 12px; border-color: #d9b45a; }
+.label.boss .label-fill { background: linear-gradient(180deg, #ff9a4a 0%, #d8481f 45%, #8e2a1f 100%); }
 .label.stronger .label-power { color: #e2664f; }
 .label.weaker .label-power { color: #9ccf62; }
 .label.equal .label-power { color: #f2e6c9; }
@@ -356,6 +368,12 @@ kbd {
 .banner.gold { color: #f0c75e; }
 .banner.ba { animation: banner-a 2.8s ease-out forwards; }
 .banner.bb { animation: banner-b 2.8s ease-out forwards; }
+/* 首领的消息（新一代降临 / 自己打死了首领）：龙焰色的字、底带偏暗红、停留更久。
+   只换颜色和时长，不改字号 / 内外边距 / 定位：它还是顶部那一摞里的同一行，那一摞的高度不变，
+   所以和下面的升级横幅（.upgrade，z-index 4，top 190px 起）、左边的连杀（.streak，left 26px）的相对位置跟普通横幅完全一样。 */
+.banner.boss { color: #ff9a4a; background: linear-gradient(90deg, rgb(40 12 8 / 0%), rgb(40 12 8 / 82%) 25%, rgb(40 12 8 / 82%) 75%, rgb(40 12 8 / 0%)); }
+.banner.boss.ba { animation: banner-a 4s ease-out forwards; }
+.banner.boss.bb { animation: banner-b 4s ease-out forwards; }
 
 /* ---------- 右上：小地图 + 战报 ---------- */
 .side {
@@ -419,6 +437,8 @@ kbd {
 }
 .feed-row.self { border-right-color: #e8cf7a; background: linear-gradient(270deg, rgb(122 85 18 / 94%), rgb(58 42 16 / 84%)); color: #f6e7ab; }
 .feed-row.circle { border-right-color: #8f88a6; background: linear-gradient(270deg, rgb(52 44 70 / 94%), rgb(30 26 40 / 84%)); }
+/* 首领的战报（新一代降临 / 被打死）：龙焰色竖线 + 暗红底 */
+.feed-row.boss { border-right-color: #ff8a2a; background: linear-gradient(270deg, rgb(110 36 16 / 94%), rgb(52 22 14 / 84%)); color: #ffd9b0; }
 .feed-row.fade, .toast.fade { opacity: 0; }
 .toast { border-right-color: var(--fx-q, #a89b80); }
 .toast b { color: var(--fx-q, #d9cdb4); }

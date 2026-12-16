@@ -422,6 +422,12 @@ describe('状态标记：眩晕的星星、搜刮的光圈（对所有玩家都�
     for (const m of state.monsters) m.alive = false;
     status.update(state, fighters, monsters, 1.3, 0, 0, 9999);
     expect(status.stunnedMonsters).toBe(0);
+    // 没有身体的怪（身体池满了没画上，MonsterPuppet.drawn = false）不画星：星不能飘在一只看不见的怪头上。
+    for (const m of state.monsters) m.alive = true;
+    const bodiless = monsters.map((a, i) => ({ ...a, drawn: i === 3 }));
+    status.update(state, fighters, bodiless, 1.35, 0, 0, 9999);
+    expect(status.stunnedMonsters).toBe(1);
+    for (const m of state.monsters) m.alive = false;
     for (const m of state.monsters) m.alive = true;
     state.fighters[1]!.stunTicks = 9;
     status.update(state, fighters, monsters, 1.4, 0, 0, 9999);

@@ -49,6 +49,10 @@ export class LootGearKit {
       const rule = slot.tints.find((t) => t.material === name);
       // 染色材质只能用这个文件自己的：引擎里一个材质要么给蒙皮网格用、要么给不蒙皮的用，战士文件里的装备材质是蒙皮的，
       // 套到这里的静态网格上会画不出来（material-skin-attr-missing）。
+      // 这里用的是“常驻”的 tint()，不是战士身上那种按使用借还的 acquireTint：图标是池子里反复换用的实体，
+      // loot-view 把它藏起来 / 换成占位图标时不会通知这里，没法可靠地知道哪一档已经没有图标在用了，还早了会画成粉色。
+      // 所以散件的品质色建了就留到登记处拆除（最多 8 档 × 2 = 16 个）。现在这个槽位还没有模型，不占预算；
+      // 等散件模型到货、要接进来时，先让 loot-view 在换图标 / 藏图标时告诉这里，再改成借还（见 docs/asset-list.md 第 7 节的预算）。
       const handle = rule === undefined ? registry.baseMaterial(SLOT, name) : registry.tint(SLOT, name, rule.by, rarity);
       if (handle === null) return false;
       materials.push(handle);

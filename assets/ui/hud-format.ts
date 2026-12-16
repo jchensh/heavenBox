@@ -2,7 +2,7 @@
  * HUD 的纯文字 / 数值格式化（不碰 DOM，方便单元测试）。
  * 所有给玩家看的字都从这里出。
  */
-import { EXP_NAME, MONSTER_TIERS, RARITY_COLORS, RARITY_NAMES, SLOT_NAMES } from '../sim/config.ts';
+import { BOSS_TIER, EXP_NAME, MONSTER_TIERS, RARITY_COLORS, RARITY_NAMES, SLOT_NAMES } from '../sim/config.ts';
 import type { EquippedRarity, Rarity, Slot } from '../sim/types.ts';
 import type { HudEvent, HudState } from '../shared/royale-protocol.ts';
 
@@ -182,9 +182,73 @@ export function killFeedText(event: Pick<KillEvent, 'killer' | 'victim' | 'byCir
 
 // ───────────────────────── 头顶标签 ─────────────────────────
 
-/** 怪物档位（1～4）→ 名字；不认识的档位返回“怪物”。 */
+/** 怪物档位（1～5 普通怪，BOSS_TIER = 6 首领）→ 名字；不认识的档位返回“怪物”。 */
 export function monsterTierName(tier: number): string {
   return MONSTER_TIERS.find((t) => t.tier === tier)?.name ?? '怪物';
+}
+
+// ───────────────────────── 首领（烬冠古龙）换代 ─────────────────────────
+
+const GENERATION_NUMERALS = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'] as const;
+
+/** 第几代的写法：“二代”“三代”…（超过十就写数字）；不是正整数的当第 1 代。 */
+export function generationText(generation: number): string {
+  const g = Number.isFinite(generation) ? Math.max(1, Math.round(generation)) : 1;
+  return `${GENERATION_NUMERALS[g] ?? String(g)}代`;
+}
+
+/** 首领的名字（配置里写的，现在是“烬冠古龙”）。 */
+export function bossBaseName(): string {
+  return monsterTierName(BOSS_TIER);
+}
+
+/**
+ * 带代数的首领名字：第 1 代就是“烬冠古龙”，之后是“烬冠古龙·二代”“烬冠古龙·三代”…
+ * name 不给（或为空）就用配置里的首领名。
+ */
+export function bossName(generation: number | undefined, name = ''): string {
+  const base = name || bossBaseName();
+  const g = Number.isFinite(generation) ? Math.max(1, Math.round(generation as number)) : 1;
+  return g <= 1 ? base : `${base}·${generationText(g)}`;
+}
+
+/** 新一代首领出现的横幅：“烬冠古龙·二代 降临！”。 */
+export function bossSpawnBannerText(generation: number): string {
+  return `${bossName(generation)} 降临！`;
+}
+
+/** 新一代首领出现的战报：“烬冠古龙·二代 降临王座（生命 6300 · 攻击 234），更强，掉落也更好”。 */
+export function bossSpawnFeedText(generation: number, maxHp: number, atk: number): string {
+  return `${bossName(generation)} 降临王座（生命 ${formatPower(maxHp)} · 攻击 ${formatPower(atk)}），更强，掉落也更好`;
+}
+
+/** “下一代什么时候来”的半句：secondsToReturn ≥ 0 = “下一代 02:15 后降临”；-1 = 不会再有了。 */
+export function bossReturnText(secondsToReturn: number): string {
+  return secondsToReturn >= 0 ? `下一代 ${formatCountdown(secondsToReturn)} 后降临` : '不会再有下一代';
+}
+
+/**
+ * 首领被打死的战报：“布兰德 击败了 烬冠古龙·二代 · 下一代 02:15 后降临”；不知道是谁打死的就写“烬冠古龙·二代 被击败”。
+ * secondsToReturn = null：还不知道下一代什么时候来（状态包还没到），先不写后半句。
+ */
+export function bossKillFeedText(generation: number, killer: string, secondsToReturn: number | null): string {
+  const name = bossName(generation);
+  const head = killer ? `${killer} 击败了 ${name}` : `${name} 被击败`;
+  return secondsToReturn === null ? head : `${head} · ${bossReturnText(secondsToReturn)}`;
+}
+
+/** 自己打死首领的横幅：“击败 烬冠古龙·二代！”。 */
+export function bossKillBannerText(generation: number): string {
+  return `击败 ${bossName(generation)}！`;
+}
+
+/**
+ * 顶部风暴状态行后面接的半句：首领死着、而且还会有下一代时，“烬冠古龙·三代 02:10 后降临”；其余情况为空串。
+ * （下一代是在某一轮缩圈缩完时出现的，和风暴倒计时写在同一行最顺。）
+ */
+export function bossReturnSuffix(boss: Pick<HudState['boss'], 'alive' | 'generation' | 'secondsToReturn'> | undefined): string {
+  if (!boss || boss.alive || !(boss.secondsToReturn >= 0)) return '';
+  return `${bossName(boss.generation + 1)} ${formatCountdown(boss.secondsToReturn)} 后降临`;
 }
 
 /** 名字太长就截断（UI 校验不允许 text-overflow，只能在这里截）。 */

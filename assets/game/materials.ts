@@ -13,7 +13,9 @@
  *
  * 一览（名字 → 个数）：
  *   ground 1 · scenery 1 · actor 1 · toy 1 · trim 1           受光（ground / scenery 另乘一张手绘笔触贴图，见 paint-texture.ts）
- *   gear 8 · weapon 8 · identity 8                           受光，按品质 / 按玩家
+ *   gear 8 · weapon 8 · identity 8                           受光，按品质 / 按玩家。只有占位战士（actor-view.ts 的木偶）在用：
+ *                                                            8 个战士全部换成美术模型以后这 24 个会被还掉（setFighterMaterials(false)），总数变成 28；
+ *                                                            要退回占位木偶时再建回来。这样美术模型自带的材质和染色材质才装得进 60 的上限。
  *   flash 1 · glow 1 · glowSoft 1 · glowAdd 1 · blobShadow 1  不受光
  *   lootGem 8（受光的金属 + 微光）· lootBeam 8 · lootRainbow 1 · wall 1      其余不受光，发光
  */
@@ -117,7 +119,15 @@ export interface RoyaleMaterials {
   readonly lootRainbow: MaterialHandle;
   /** 凋零风暴的雾墙（墙外压暗的地面和下一圈的提示用 glowSoft，不另建材质）。 */
   readonly wall: MaterialHandle;
+  /** 现在一共建着多少个材质（占位战士专用的那 24 个退役后少 24）。 */
   readonly count: number;
+  /** 占位战士专用的 24 个材质（gear / weapon / identity）现在在不在。不在时这三个数组是空的。 */
+  readonly fighterMaterialsLive: boolean;
+  /**
+   * 退役 / 恢复占位战士专用的 24 个材质。只有 actor-view.ts 调：8 个战士全部由美术模型画了就退役（false），
+   * 要重新画占位木偶之前先恢复（true）。恢复出来的是新建的材质，句柄和退役前的不一样。重复调用没有副作用。
+   */
+  setFighterMaterials(live: boolean): void;
   dispose(): void;
 }
 
@@ -159,25 +169,41 @@ export function createMaterials(assets: AssetRegistry): RoyaleMaterials {
         triplanar: { space: 'world', scale: 1 / meters, sharpness: 4 },
       }),
     );
-  const materials: Omit<RoyaleMaterials, 'count' | 'dispose'> = {
+  // 占位战士专用的三组（见文件开头的说明）：单独记账，可以整组还掉再建回来。
+  const fighterOnly: MaterialHandle[] = [];
+  let gear: MaterialHandle[] = [];
+  let weapon: MaterialHandle[] = [];
+  let identity: MaterialHandle[] = [];
+  const buildFighterMaterials = (): void => {
+    const start = all.length;
+    // 防具：钢灰掺 GEAR_RARITY_MIX 品质色的磨旧金属，品质越高越光滑；粗铁再压暗一点（生铁）。
+    gear = [
+      lit(hex(HERO.cloth[1]), 0.85),
+      lit(shade(mix(STEEL, RARITY_LINEAR[0]!, GEAR_RARITY_MIX), 0.8), 0.5, GEAR_METALLIC),
+      ...RARITY_LINEAR.slice(1, RAINBOW_RARITY).map((c, i) => lit(mix(STEEL, c, GEAR_RARITY_MIX), 0.46 - i * 0.015, GEAR_METALLIC, GEAR_GLOW[i + 1]!)),
+    ];
+    // 武器：钢色的刃，品质色只染 WEAPON_RARITY_MIX；比防具更光滑。
+    weapon = [
+      lit(hex(HERO.wood[1]), 0.8),
+      ...RARITY_LINEAR.slice(0, RAINBOW_RARITY).map((c, i) => lit(mix(STEEL, c, WEAPON_RARITY_MIX), 0.34 - i * 0.012, WEAPON_METALLIC, WEAPON_GLOW[i]!)),
+    ];
+    // 队伍色：染布，哑光，不发光。
+    identity = Array.from({ length: FIGHTER_COUNT }, (_, i) => lit(hex(FIGHTER_COLORS[i % FIGHTER_COLORS.length]!), 0.85));
+    // lit() 把新建的句柄记在 all 里：挪到这一组自己的账上。
+    fighterOnly.push(...all.splice(start));
+  };
+  const releaseFighterMaterials = (): void => {
+    for (const handle of fighterOnly.splice(0).reverse()) assets.release(handle).unwrap();
+    gear = [];
+    weapon = [];
+    identity = [];
+  };
+  const materials: Omit<RoyaleMaterials, 'gear' | 'weapon' | 'identity' | 'count' | 'fighterMaterialsLive' | 'setFighterMaterials' | 'dispose'> = {
     ground: painted(0.95, PAINT_GROUND_METERS),
     scenery: painted(0.9, PAINT_PROP_METERS),
     actor: lit(white, 0.75),
     toy: lit(white, 0.45),
     trim: lit(hex(PROPS.gold[1]), 0.4, GEAR_METALLIC),
-    // 防具：钢灰掺 GEAR_RARITY_MIX 品质色的磨旧金属，品质越高越光滑；粗铁再压暗一点（生铁）。
-    gear: [
-      lit(hex(HERO.cloth[1]), 0.85),
-      lit(shade(mix(STEEL, RARITY_LINEAR[0]!, GEAR_RARITY_MIX), 0.8), 0.5, GEAR_METALLIC),
-      ...RARITY_LINEAR.slice(1, RAINBOW_RARITY).map((c, i) => lit(mix(STEEL, c, GEAR_RARITY_MIX), 0.46 - i * 0.015, GEAR_METALLIC, GEAR_GLOW[i + 1]!)),
-    ],
-    // 武器：钢色的刃，品质色只染 WEAPON_RARITY_MIX；比防具更光滑。
-    weapon: [
-      lit(hex(HERO.wood[1]), 0.8),
-      ...RARITY_LINEAR.slice(0, RAINBOW_RARITY).map((c, i) => lit(mix(STEEL, c, WEAPON_RARITY_MIX), 0.34 - i * 0.012, WEAPON_METALLIC, WEAPON_GLOW[i]!)),
-    ],
-    // 队伍色：染布，哑光，不发光。
-    identity: Array.from({ length: FIGHTER_COUNT }, (_, i) => lit(hex(FIGHTER_COLORS[i % FIGHTER_COLORS.length]!), 0.85)),
     flash: make(Materials.unlit([3, 3, 3, 1])),
     glow: make(Materials.unlit([1, 1, 1, 1], { renderState: { cullMode: 'none' } })),
     glowSoft: soft(white, 1),
@@ -194,10 +220,31 @@ export function createMaterials(assets: AssetRegistry): RoyaleMaterials {
     // 风暴的雾墙：灰紫色的雾，不超过泛光阈值（原来 ×1.5 的冷紫会被色调映射成一条霓虹带）。
     wall: soft(hex(CIRCLE.wall), 0.55),
   };
+  buildFighterMaterials();
   return {
     ...materials,
-    count: all.length,
+    get gear() {
+      return gear;
+    },
+    get weapon() {
+      return weapon;
+    },
+    get identity() {
+      return identity;
+    },
+    get count() {
+      return all.length + fighterOnly.length;
+    },
+    get fighterMaterialsLive() {
+      return fighterOnly.length > 0;
+    },
+    setFighterMaterials(live) {
+      if (live === fighterOnly.length > 0) return;
+      if (live) buildFighterMaterials();
+      else releaseFighterMaterials();
+    },
     dispose() {
+      releaseFighterMaterials();
       for (const handle of all.splice(0).reverse()) assets.release(handle).unwrap();
       assets.release(paintSampler).unwrap();
       assets.release(paintTexture).unwrap();

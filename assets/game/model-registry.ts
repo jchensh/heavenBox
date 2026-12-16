@@ -122,6 +122,13 @@ export function setModelRegistryOverride(options: ModelRegistryOptions | null): 
   override = options;
 }
 
+/** 模型自带材质里，做“变体”时会参考的那几个数值（文件里没写的就是 undefined）。 */
+export interface MaterialBaseValues {
+  readonly baseColor?: readonly number[];
+  readonly emissive?: readonly number[];
+  readonly emissiveIntensity?: number;
+}
+
 export interface SlotStatusRow {
   readonly id: ModelSlotId;
   readonly file: string;
@@ -130,10 +137,23 @@ export interface SlotStatusRow {
   readonly issues: readonly string[];
 }
 
+/**
+ * 账本上的一条染色 / 变体材质。
+ * pinned = 常驻（tint() / variant() 建的：队伍色、地上散件的品质色），到登记处拆除时才归还；
+ * refs = 现在有几处“借着用”（acquireTint / acquireVariant 借、releaseTint / releaseVariant 还）。
+ * 不常驻的，借用数回到 0 就立刻归还并从账本上删掉，下次有人要再重新建。
+ * handle 为 null = 建不出来（模型里没有这个材质 / 复制失败），照样记数，免得借和还对不上。
+ */
+interface TintEntry {
+  readonly handle: MaterialHandle | null;
+  refs: number;
+  pinned: boolean;
+}
+
 export class ModelRegistry {
   private readonly slots = new Map<ModelSlotId, SlotState>();
   private readonly instances = new Set<ModelInstance>();
-  private readonly tints = new Map<string, MaterialHandle | null>();
+  private readonly tints = new Map<string, TintEntry>();
   private readonly releaseComponents: () => void;
   private disposed = false;
   /** 全部槽位都有了结果（ready / failed / placeholder）时完成。测试用它等加载。 */
@@ -208,6 +228,16 @@ export class ModelRegistry {
     });
   }
 
+  /**
+   * 有没有接了美术模型的槽位（正在加载 / 已就绪 / 加载或实例化失败都算；全是占位、或登记处已拆除时是 false）。
+   * 根插件用它决定要不要核预算：不能看“此刻场上有没有模型实例”——槽位失效、实例全拆掉时，自带材质和队伍色还留在这里。
+   */
+  get hasModelSlots(): boolean {
+    if (this.disposed) return false;
+    for (const state of this.slots.values()) if (state.status !== 'placeholder') return true;
+    return false;
+  }
+
   /** 摆一个新的模型实例（先是隐藏的）。槽位没准备好、或实例化失败（槽位随即标成 failed）返回 null。 */
   create(id: ModelSlotId): ModelInstance | null {
     const state = this.slots.get(id);
@@ -236,37 +266,148 @@ export class ModelRegistry {
     return this.slots.get(id)?.model?.materials.get(material) ?? null;
   }
 
-  /**
-   * 染过色的材质：复制模型自带的那个材质（贴图照旧），把底色换成要染的颜色（底色会和贴图相乘）。
-   * index = 队伍编号（team）或品质 0～7（rarity-*）。同样的参数只建一次。模型里没有这个材质返回 null。
-   */
-  tint(id: ModelSlotId, material: string, by: TintSource, index: number): MaterialHandle | null {
-    const key = `${id}|${material}|${by}|${index}`;
-    const cached = this.tints.get(key);
-    if (cached !== undefined) return cached;
-    const base = this.slots.get(id)?.model?.materials.get(material);
-    let made: MaterialHandle | null = null;
-    if (base !== undefined && !this.disposed) {
-      const copy = this.assets.copy(base);
-      if (copy.ok) {
-        const color = tintColor(by, index);
-        const values: Record<string, unknown> = { baseColor: [color[0], color[1], color[2], 1] };
-        if (by === 'rarity-trim') {
-          values['emissive'] = [color[0], color[1], color[2]];
-          values['emissiveIntensity'] = WEAPON_GLOW[Math.min(WEAPON_GLOW.length - 1, Math.max(0, index))]!;
-        }
-        const updated = this.assets.update(copy.value, { values } as never);
-        if (updated.ok) made = copy.value;
-        else this.assets.release(copy.value);
-      }
-    }
-    this.tints.set(key, made);
-    return made;
+  private static tintKey(id: ModelSlotId, material: string, by: TintSource, index: number): string {
+    return `${id}|${material}|${by}|${index}`;
+  }
+  private static variantKey(id: ModelSlotId, material: string, key: string): string {
+    return `${id}|${material}|variant|${key}`;
   }
 
-  /** 现在场景里有多少模型实例 / 它们一共多少带网格的实体 / 多少实体 / 建了多少染色材质（预算统计用；根插件的 meshEntities / materials 已经把它们加进去了）。 */
+  /** 真的去建一个染色材质（不记账）。建不出来返回 null。 */
+  private makeTint(id: ModelSlotId, material: string, by: TintSource, index: number): MaterialHandle | null {
+    const base = this.slots.get(id)?.model?.materials.get(material);
+    if (base === undefined || this.disposed) return null;
+    const copy = this.assets.copy(base);
+    if (!copy.ok) return null;
+    const color = tintColor(by, index);
+    const values: Record<string, unknown> = { baseColor: [color[0], color[1], color[2], 1] };
+    if (by === 'rarity-trim') {
+      values['emissive'] = [color[0], color[1], color[2]];
+      values['emissiveIntensity'] = WEAPON_GLOW[Math.min(WEAPON_GLOW.length - 1, Math.max(0, index))]!;
+    }
+    const updated = this.assets.update(copy.value, { values } as never);
+    if (updated.ok) return copy.value;
+    this.assets.release(copy.value);
+    return null;
+  }
+
+  /** 真的去建一个变体材质（不记账）。建不出来返回 null。 */
+  private makeVariant(id: ModelSlotId, material: string, edit: (base: MaterialBaseValues) => Record<string, unknown>): MaterialHandle | null {
+    const base = this.slots.get(id)?.model?.materials.get(material);
+    if (base === undefined || this.disposed) return null;
+    const read = this.assets.read(base as never) as { ok: boolean; value?: { values?: MaterialBaseValues } };
+    const copy = this.assets.copy(base);
+    if (!copy.ok) return null;
+    const updated = this.assets.update(copy.value, { values: edit(read.ok ? (read.value?.values ?? {}) : {}) } as never);
+    if (updated.ok) return copy.value;
+    this.assets.release(copy.value);
+    return null;
+  }
+
+  /** 常驻地拿：账本上没有就建，并标成常驻。 */
+  private pin(key: string, make: () => MaterialHandle | null): MaterialHandle | null {
+    let entry = this.tints.get(key);
+    if (entry === undefined) {
+      entry = { handle: make(), refs: 0, pinned: true };
+      this.tints.set(key, entry);
+    }
+    entry.pinned = true;
+    return entry.handle;
+  }
+
+  /** 借一次：账本上没有就建，借用数 +1。登记处已经拆除时什么也不记，返回 null。 */
+  private borrow(key: string, make: () => MaterialHandle | null): MaterialHandle | null {
+    if (this.disposed) return null;
+    let entry = this.tints.get(key);
+    if (entry === undefined) {
+      entry = { handle: make(), refs: 0, pinned: false };
+      this.tints.set(key, entry);
+    }
+    entry.refs += 1;
+    return entry.handle;
+  }
+
+  /** 还一次：借用数 -1；回到 0 且不是常驻的，材质立刻归还给引擎、从账本上删掉。账本上没有 / 已经是 0 就什么也不做（多还一次不会出事）。 */
+  private giveBack(key: string): void {
+    const entry = this.tints.get(key);
+    if (entry === undefined || entry.refs <= 0) return;
+    entry.refs -= 1;
+    if (entry.refs > 0 || entry.pinned) return;
+    if (entry.handle !== null) this.assets.release(entry.handle);
+    this.tints.delete(key);
+  }
+
+  /**
+   * 染过色的材质（常驻）：复制模型自带的那个材质（贴图照旧），把底色换成要染的颜色（底色会和贴图相乘）。
+   * index = 队伍编号（team）或品质 0～7（rarity-*）。同样的参数只建一次，建了就一直留到登记处拆除。模型里没有这个材质返回 null。
+   * 给“全程都在用”的染色用（8 个队伍色）和没法知道什么时候不用了的地方用（地上的散件）。
+   * 战士身上的品质色不要用这个：用 acquireTint / releaseTint（没人穿的那一档会归还，腾出材质预算）。只想查一下不想建：peekTint。
+   */
+  tint(id: ModelSlotId, material: string, by: TintSource, index: number): MaterialHandle | null {
+    return this.pin(ModelRegistry.tintKey(id, material, by, index), () => this.makeTint(id, material, by, index));
+  }
+
+  /**
+   * 借一个染色材质（按使用计数）：参数和 tint 一样；没有就建，借用数 +1。用完必须调一次 releaseTint（参数相同）。
+   * 最后一个使用者还掉的那一刻，材质立刻归还给引擎（不占材质预算了），下次再有人借时重新建一份——颜色一样，但句柄是新的，
+   * 所以调用方不能把句柄存起来以后再用：要先把网格上的材质换掉 / 换回自带的，再 releaseTint。
+   */
+  acquireTint(id: ModelSlotId, material: string, by: TintSource, index: number): MaterialHandle | null {
+    return this.borrow(ModelRegistry.tintKey(id, material, by, index), () => this.makeTint(id, material, by, index));
+  }
+
+  /** 还一个 acquireTint 借的染色材质（参数相同）。 */
+  releaseTint(id: ModelSlotId, material: string, by: TintSource, index: number): void {
+    this.giveBack(ModelRegistry.tintKey(id, material, by, index));
+  }
+
+  /** 只查不建、不加借用数：这个染色材质现在在不在（不在 / 建不出来都返回 null）。测试和调试用它来核对“网格上挂的是不是这一档”。 */
+  peekTint(id: ModelSlotId, material: string, by: TintSource, index: number): MaterialHandle | null {
+    return this.tints.get(ModelRegistry.tintKey(id, material, by, index))?.handle ?? null;
+  }
+
+  /** 这个染色材质现在被借着几处（常驻的不算在内；测试 / 调试用）。 */
+  tintRefs(id: ModelSlotId, material: string, by: TintSource, index: number): number {
+    return this.tints.get(ModelRegistry.tintKey(id, material, by, index))?.refs ?? 0;
+  }
+
+  /**
+   * 模型自带材质的“变体”（常驻）：复制一份（贴图照旧），在自带数值的基础上改几个数。
+   * edit 拿到的是模型自带的底色 / 自发光数值，返回要改的那几项。key 相同只建一次，建了就一直留到登记处拆除。
+   * 和染色材质记在同一本账上：算进 materialCount（材质预算）。模型里没有这个材质 / 复制失败返回 null。
+   * 首领的热度材质不用这个，用 acquireVariant / releaseVariant（只留正在用的那一级）。
+   */
+  variant(id: ModelSlotId, material: string, key: string, edit: (base: MaterialBaseValues) => Record<string, unknown>): MaterialHandle | null {
+    return this.pin(ModelRegistry.variantKey(id, material, key), () => this.makeVariant(id, material, edit));
+  }
+
+  /**
+   * 借一个变体材质（按使用计数，规矩和 acquireTint 一样）——
+   * 比如首领一代比一代烧得旺（自发光加亮、底色往烧红的铁色靠，见 model-monster-layer.ts 的 bossHeatValues）：
+   * 场上只有一只首领，同一刻只用得到一级热度，换代时借新的一级、还旧的一级，材质预算里只占 1 个而不是 4 个。
+   * 用完必须调一次 releaseVariant（id / material / key 相同）。
+   */
+  acquireVariant(id: ModelSlotId, material: string, key: string, edit: (base: MaterialBaseValues) => Record<string, unknown>): MaterialHandle | null {
+    return this.borrow(ModelRegistry.variantKey(id, material, key), () => this.makeVariant(id, material, edit));
+  }
+
+  /** 还一个 acquireVariant 借的变体材质。 */
+  releaseVariant(id: ModelSlotId, material: string, key: string): void {
+    this.giveBack(ModelRegistry.variantKey(id, material, key));
+  }
+
+  /** 只查不建、不加借用数：这个变体材质现在在不在。 */
+  peekVariant(id: ModelSlotId, material: string, key: string): MaterialHandle | null {
+    return this.tints.get(ModelRegistry.variantKey(id, material, key))?.handle ?? null;
+  }
+
+  /** 现在场景里有多少模型实例 / 它们一共多少带网格的实体 / 多少实体 / 此刻留着多少染色材质（预算统计用；根插件的 meshEntities / materials 已经把它们加进去了）。 */
   get instanceCount(): number {
     return this.instances.size;
+  }
+  /** 某个槽位现在摆在场景里的全部实例，按建的先后（测试 / 调试用）。 */
+  instancesOf(id: ModelSlotId): ModelInstance[] {
+    return [...this.instances].filter((instance) => instance.slot.id === id);
   }
   get meshEntityCount(): number {
     let n = 0;
@@ -278,9 +419,22 @@ export class ModelRegistry {
     for (const i of this.instances) n += i.entityCount;
     return n;
   }
+  /** 此刻账本上的染色 / 变体材质一共几个（常驻的 + 正被借着的；已经归还的不算）。 */
   get tintMaterialCount(): number {
     let n = 0;
-    for (const handle of this.tints.values()) if (handle !== null) n += 1;
+    for (const entry of this.tints.values()) if (entry.handle !== null) n += 1;
+    return n;
+  }
+  /** 上面这个数里，“按使用计数”借出去的占几个（战士身上的品质色、首领的热度材质）；没人用了就会回到 0。 */
+  get borrowedMaterialCount(): number {
+    let n = 0;
+    for (const entry of this.tints.values()) if (entry.handle !== null && !entry.pinned) n += 1;
+    return n;
+  }
+  /** 上面这个数里，“变体”材质（variant()：比如首领一代比一代烧得旺）占几个；剩下的是染色材质（队伍色 + 品质色）。 */
+  get variantMaterialCount(): number {
+    let n = 0;
+    for (const [key, entry] of this.tints) if (entry.handle !== null && key.includes('|variant|')) n += 1;
     return n;
   }
   /** 已加载的模型文件自带的材质一共多少个（每个文件各算各的）。 */
@@ -298,7 +452,8 @@ export class ModelRegistry {
     if (this.disposed) return;
     this.disposed = true;
     for (const instance of [...this.instances]) instance.dispose();
-    for (const handle of this.tints.values()) if (handle !== null) this.assets.release(handle);
+    // 账本上剩下的（常驻的，和还没来得及还的借用）一次全部归还；之后再有人 release 会发现账本上没有，什么也不做。
+    for (const entry of this.tints.values()) if (entry.handle !== null) this.assets.release(entry.handle);
     this.tints.clear();
     for (const state of this.slots.values()) {
       state.template = null;
@@ -312,7 +467,8 @@ export class ModelRegistry {
 
 /** 染色用的颜色（线性）。 */
 export function tintColor(by: TintSource, index: number): Rgb {
-  if (by === 'team') return hex(FIGHTER_COLORS[((index % FIGHTER_COLORS.length) + FIGHTER_COLORS.length) % FIGHTER_COLORS.length]!);
+  const team = hex(FIGHTER_COLORS[((index % FIGHTER_COLORS.length) + FIGHTER_COLORS.length) % FIGHTER_COLORS.length]!);
+  if (by === 'team') return team;
   const rarity = RARITY_LINEAR[Math.min(RARITY_LINEAR.length - 1, Math.max(0, index))]!;
   return by === 'rarity-metal' ? mix(STEEL, rarity, GEAR_RARITY_MIX) : rarity;
 }

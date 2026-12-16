@@ -5,7 +5,7 @@
  *
  * 这不是引擎真正的启动流程，下面这些是“替身”，只有真机运行（forgeax_run_current_game + 无界面截图）才能证明：
  *  - ctx 是手搭的：effect() 是这里自己写的简化版（按相反顺序执行清理函数），没有经过引擎的插件运行时和 inject 解析；
- *  - gameHost 只有 port / gameProjection / setPointerLockAllowed（只记录调用）/ drawingBufferSize（固定 1600×900）；
+ *  - gameHost 只有 port / gameProjection / setPointerLockAllowed（只记录调用）/ drawingBufferSize（默认 1600×900，install 的 canvas 可以换成别的比例，比如 32:9）；
  *  - 输入快照只有假键盘和假鼠标，没有真实的浏览器事件；指针位置直接按画布像素（1600×900）给。
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
@@ -15,7 +15,7 @@ import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { isHudMessage, type HudCommand, type HudEvent, type HudState } from '../../shared/royale-protocol.ts';
 import type { MatchDriver } from '../match-driver.ts';
 import { royale, type RoyaleConfig } from '../royale.pack.ts';
-import { assetWorld } from './asset-world.ts';
+import { assetWorld, type AssetWorld } from './asset-world.ts';
 
 export const DT = 1 / 60;
 
@@ -60,6 +60,12 @@ export interface RoyaleRead {
   selfAuraTier: number;
   monsters: number;
   monsterWrites: number;
+  /** 这一帧“画面里”的半径（米）：怪物更新和头顶标签的范围。 */
+  viewRange: number;
+  /** 怪物身体池：占了几个网格实体、这一帧画了几只、有几只在画面里但池子满了没画；这一局每档同一帧最多想画几只（下标 = 档位 - 1）、累计没画上多少“怪 × 帧”。 */
+  monsterBodies: { meshEntities: number; shown: number; overflow: number; peakWanted: number[]; totalOverflow: number };
+  /** 首领：活没活、第几代、这一帧有没有画出来、出场前的预兆 / 出场特效各放了几次。 */
+  boss: { alive: boolean; generation: number; drawn: boolean; omens: number; spawns: number };
   fxEmitted: Record<string, number>;
   secondsSinceFinish: number;
   meshEntities: number;
@@ -129,8 +135,12 @@ export function disposeHarnesses(): void {
 /** 让 MessageChannel 把排队的消息送到（Node 里是宏任务）。 */
 export const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-export function install(options: { port?: boolean; config?: RoyaleConfig } = {}): Harness {
-  const { world, assets, liveAssets } = assetWorld();
+/**
+ * base：用调用方先准备好的 World（比如先装上引擎的场景 / 动画插件——要在测试里真的加载带骨骼和动画的模型时需要，
+ * 见 hero-session.test.ts）。不传就新建一个空的。
+ */
+export function install(options: { port?: boolean; config?: RoyaleConfig; canvas?: { width: number; height: number }; base?: AssetWorld } = {}): Harness {
+  const { world, assets, liveAssets } = options.base ?? assetWorld();
   const keyboard = new FakeKeyboard();
   const mouse = new FakeMouse();
   const lockCalls: boolean[] = [];
@@ -147,7 +157,7 @@ export function install(options: { port?: boolean; config?: RoyaleConfig } = {})
     gameHost: {
       port: channel?.port1,
       setPointerLockAllowed: (allowed: boolean) => void lockCalls.push(allowed),
-      drawingBufferSize: () => ({ width: 1600, height: 900 }),
+      drawingBufferSize: () => options.canvas ?? { width: 1600, height: 900 },
       gameProjection: {
         registerRead(entry: { read: () => unknown }) {
           reader = entry.read;

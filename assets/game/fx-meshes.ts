@@ -78,7 +78,7 @@ export function healKit(): MeshKit {
 
 /**
  * 怪物倒下扬起的土：三小团贴地的暗土色尘（比第 5 轮初版小四成、暗一半，不再是三颗奶白的大球）+ 七块这只怪主色的碎屑往外崩（整体放大 = 崩开）。
- * tier = 怪物档位的下标 0～3（颜色取 palette 的 MONSTERS）。配不受光的顶点色材质，明暗画在顶点色里。
+ * tier = 怪物档位的下标（档位 - 1：0～4 是五档普通怪，5 是首领；颜色取 palette 的 MONSTERS）。配不受光的顶点色材质，明暗画在顶点色里。
  */
 export function burstKit(tier: number): MeshKit {
   const kit = new MeshKit();

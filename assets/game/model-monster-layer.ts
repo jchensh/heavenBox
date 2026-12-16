@@ -1,36 +1,84 @@
 /**
  * 怪物的美术模型层：某一档怪的槽位有模型时，镜头附近的这一档怪改用美术模型；没有时什么也不做。
- * monster-view.ts 在处理每只怪的最开头调一次 drive：返回 true = 这只怪这一帧由美术模型画（它自己那套占位画法整段跳过）。
+ * monster-view.ts 在处理每只怪的最开头调一次 drive：返回 true = 这只怪这一帧由美术模型画（它自己那套占位画法整段跳过，占位身体还给身体池）。
  *
- * 怪很多（一局三百多只），带骨骼的模型每个都要几十个实体，所以：
+ * 怪很多（一局一千五百多只），带骨骼的模型每个都要几十个实体，所以：
  *  - 只给“镜头看得见的、活着或正在倒下的”怪配模型，走远 / 死透了就把模型收回池子给别的怪用；
  *  - 每一档最多同时摆 maxInstances 个（manifest.ts 里填），超出的那几只继续用占位模型——宁可混着显示，也不掉帧。
+ *  - 档位 → 槽位按 MONSTER_TIER_SLOTS（下标 = 档位 - 1，五档普通怪 + 首领）：每档只认自己的槽位，
+ *    所以棘妖的模型只画棘妖；烬鳞龙裔 / 烬冠禁卫的槽位现在是空的，它们一直走占位画法。
  * 位置插值、朝向追赶和占位画法用同一套算法，头顶标签读的 p.x / p.y / p.z 照常更新。只读规则状态，绝不改它。
+ *
+ * 首领（烬冠古龙）会换代，这一层也要跟上（以前只有占位首领会变，换成美术模型后每一代都长一个样）。
+ * monster-view.ts 按“第几代”算好 BossModelLook 传进来，这里照着做三件事：
+ *  - 整体放大（和占位首领同一个倍数，同样封顶）；
+ *  - 出场：新的一代在画面里出现时，从很小长到这一代的大小（“从地里拔起来”，和占位首领同一条曲线、同样的时长）；
+ *  - 烧得更旺：把模型自带的材质复制一份，自发光调亮、底色往烧红的铁色靠（bossHeatValues）。
+ *    第 1 代用模型原样，不建材质；之后每一级热度是 1 个材质，记在材质预算里。热度材质是向登记处“借”的（按使用计数）：
+ *    换到新的一级时借新的、还旧的，模型收回池子（首领死透了 / 走出镜头 / 新的一局）时也还。
+ *    场上只有一只首领，所以同一刻最多留着 1 个热度材质（以前是建过的全留着，最多 levels - 1 = 4 个）。
+ * 倒地：播完 death 再躺 MONSTER_DEATH_LINGER 秒，模型收回藏好；下一代出现时再拿出来，动作从头播。
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
-import type { EntityHandle, World } from '@forgeax/engine/ecs';
-import { Visibility, VisibilityStateValue } from '@forgeax/engine/render';
-import { TICKS_PER_SECOND } from '../sim/config.ts';
+import type { World } from '@forgeax/engine/ecs';
+import { monsterTierSlot, TICKS_PER_SECOND } from '../sim/config.ts';
 import type { Monster } from '../sim/types.ts';
 import { oneShotSeconds, pickAnimState } from './clip-map.ts';
+import type { Rgb } from './mesh-kit.ts';
 import { turnToward, type ModelInstance } from './model-instance.ts';
-import { acquireModelRegistry, type ModelRegistryLease } from './model-registry.ts';
+import { acquireModelRegistry, type MaterialBaseValues, type ModelRegistryLease } from './model-registry.ts';
 import { MONSTER_TIER_SLOTS, type ModelSlotId } from './model-slots.ts';
 import type { HeightField } from './terrain-mesh.ts';
+import { popIn } from './toon-motion.ts';
 
 /** 倒地动作播完后再躺多久才消失（秒）。 */
 export const MONSTER_DEATH_LINGER = 0.6;
 
-/** monster-view 的木偶里，这一层要用到的那几项。 */
+/**
+ * 首领这一代的外观（monster-view.ts 按 Monster.generation 算好传进来；普通怪不传）。
+ * 倍数和级别的算法只有一份，在 monster-view.ts（bossScale / bossLookLevel），占位首领和美术模型共用。
+ */
+export interface BossModelLook {
+  /** 整体放大多少倍（第 1 代是 1）。 */
+  scale: number;
+  /** 第几级热度（0 = 模型原样）和一共几级。 */
+  level: number;
+  levels: number;
+  /** 出场（从很小长到这一代的大小）要多少秒。 */
+  spawnSeconds: number;
+}
+
+/** 首领最热的那一级：自发光亮度 = 模型自带的 ×(1 + 这个数)。画面是 HDR 的，越亮泛光越明显。 */
+export const BOSS_HEAT_EMISSIVE = 1.5;
+/** 首领最热的那一级：底色（会和贴图相乘）从白色往这个颜色靠 BOSS_HEAT_TINT_MIX 这么多（线性色，偏烧红的铁）。 */
+export const BOSS_HEAT_TINT: Rgb = [1, 0.5, 0.36];
+export const BOSS_HEAT_TINT_MIX = 0.55;
+
+/**
+ * 纯函数：首领某一级热度的材质要改哪几个数。heat = 0～1（0 = 原样）；base = 模型自带的数值。
+ * 只做乘法：贴图、法线、粗糙度都不动，所以鳞片的细节还在，只是整体更红、火光更亮。
+ * 模型没有自发光（文件里没写 emissive）时只改底色。
+ */
+export function bossHeatValues(base: MaterialBaseValues, heat: number): Record<string, unknown> {
+  const h = Math.min(1, Math.max(0, Number.isFinite(heat) ? heat : 0));
+  const k = h * BOSS_HEAT_TINT_MIX;
+  const color = base.baseColor ?? [1, 1, 1, 1];
+  const values: Record<string, unknown> = {
+    baseColor: [0, 1, 2].map((i) => (color[i] ?? 1) * (1 + (BOSS_HEAT_TINT[i]! - 1) * k)).concat(color[3] ?? 1),
+  };
+  if (base.emissive !== undefined) values['emissiveIntensity'] = (base.emissiveIntensity ?? 1) * (1 + BOSS_HEAT_EMISSIVE * h);
+  return values;
+}
+
+/** monster-view 的怪物记录里，这一层要用到的那几项（占位身体由 monster-view 自己收回，这里不碰实体）。 */
 export interface MonsterPuppetLike {
-  readonly root: EntityHandle;
-  readonly shadow: EntityHandle | null;
-  shown: boolean;
   prevX: number;
   prevZ: number;
   yaw: number;
   hitAt: number;
   wasAlive: boolean;
+  /** 最近一次“死了又活过来”的画面时间（秒）：首领的出场动画从这一刻算起。 */
+  bornAt: number;
   x: number;
   y: number;
   z: number;
@@ -42,9 +90,12 @@ interface Entry {
   fresh: boolean;
   attackTick: number;
   attackCount: number;
+  /** 这个实例现在挂着第几级热度的材质（0 = 模型自带的；只有首领会变）。大于 0 = 正借着那一级的变体材质。 */
+  heat: number;
 }
 
 interface Pool {
+  readonly slotId: ModelSlotId;
   readonly free: Entry[];
   readonly used: Map<number, Entry>;
   total: number;
@@ -60,7 +111,7 @@ export class MonsterModelLayer {
   private readonly pools = new Map<ModelSlotId, Pool>();
 
   constructor(
-    private readonly world: World,
+    world: World,
     assets: AssetRegistry,
     private readonly field: HeightField,
   ) {
@@ -75,7 +126,7 @@ export class MonsterModelLayer {
   }
 
   instanceOf(tier: number, monsterId: number): ModelInstance | null {
-    return this.pools.get(MONSTER_TIER_SLOTS[tier - 1]!)?.used.get(monsterId)?.instance ?? null;
+    return this.pools.get(MONSTER_TIER_SLOTS[monsterTierSlot(tier, MONSTER_TIER_SLOTS.length)]!)?.used.get(monsterId)?.instance ?? null;
   }
 
   /** 新的一局：模型全部收回池子（怪的编号和档位会重排）。 */
@@ -88,28 +139,31 @@ export class MonsterModelLayer {
 
   private park(pool: Pool, entry: Entry): void {
     entry.instance.setShown(false);
+    // 藏起来的首领不需要热度材质：换回自带的、把借的还掉；下次拿出来时 heat 是 0，会按那时的级别重新借。
+    this.undressHeat(pool.slotId, entry, true);
     pool.free.push(entry);
   }
 
   /**
    * 每帧每只怪调一次，参数和 monster-view 的 updateOne 一样。
-   * 返回 true = 由美术模型画（占位模型已藏起来）；false = 照旧走占位画法。
+   * 返回 true = 由美术模型画（调用方要把占位身体收回池子）；false = 照旧走占位画法。
+   * boss = 首领这一代的外观（只有首领传；见 BossModelLook）。
    */
-  drive(m: Monster, p: MonsterPuppetLike, alpha: number, dt: number, now: number, simTime: number, frozen: boolean, focusX: number, focusZ: number, range: number): boolean {
-    const slotId = MONSTER_TIER_SLOTS[Math.min(MONSTER_TIER_SLOTS.length, Math.max(1, m.tier)) - 1]!;
+  drive(m: Monster, p: MonsterPuppetLike, alpha: number, dt: number, now: number, simTime: number, frozen: boolean, focusX: number, focusZ: number, range: number, boss?: BossModelLook): boolean {
+    const slotId = MONSTER_TIER_SLOTS[monsterTierSlot(m.tier, MONSTER_TIER_SLOTS.length)]!;
     const registry = this.lease.registry;
     if (!registry.ready(slotId)) return false;
     const slot = registry.resolved(slotId)!;
     const table = registry.clipTable(slotId)!;
     let pool = this.pools.get(slotId);
     if (pool === undefined) {
-      pool = { free: [], used: new Map(), total: 0 };
+      pool = { slotId, free: [], used: new Map(), total: 0 };
       this.pools.set(slotId, pool);
     }
     let entry = pool.used.get(m.id);
     const deadFor = m.alive ? -1 : m.deathTick < 0 ? Infinity : simTime - m.deathTick / TICKS_PER_SECOND;
     const near = Math.hypot(m.x - focusX, m.z - focusZ) < range;
-    // 走远了 / 死透了：模型还给池子，这只怪交回 monster-view（它会按自己的规则把占位模型藏好）。
+    // 走远了 / 死透了：模型还给池子，这只怪交回 monster-view（它会按自己的规则决定画不画占位身体）。
     if (!near || deadFor > oneShotSeconds(table, 'death') + MONSTER_DEATH_LINGER) {
       if (entry !== undefined) {
         pool.used.delete(m.id);
@@ -125,7 +179,7 @@ export class MonsterModelLayer {
         const instance = registry.create(slotId);
         if (instance !== null) {
           pool.total += 1;
-          entry = { instance, fresh: true, attackTick: -1, attackCount: 0 };
+          entry = { instance, fresh: true, attackTick: -1, attackCount: 0, heat: 0 };
         }
       }
       if (entry === undefined) return false;
@@ -133,13 +187,11 @@ export class MonsterModelLayer {
       entry.instance.driver?.reset();
       pool.used.set(m.id, entry);
     }
-    // 占位模型藏起来，并告诉 monster-view“它现在是藏着的、位置是过期的”（以后交还时它会从头摆一遍）。
-    if (p.shown) {
-      this.world.set(p.root, Visibility, { state: VisibilityStateValue.hidden }).unwrap();
-      if (p.shadow !== null) this.world.set(p.shadow, Visibility, { state: VisibilityStateValue.hidden }).unwrap();
-      p.shown = false;
-    }
+    // 告诉 monster-view“占位画法的位置是过期的”（以后交还时它会从头摆一遍）；占位身体由它在 drive 返回 true 后收回。
     p.stale = true;
+    // 死了又活过来（首领的新一代、小怪重生）并且是在画面里：记下时间，首领据此播出场。
+    // 在画面外活过来的由 monster-view 记（那时这里已经提前返回了），等镜头过去时早就过了出场的时间，不会再播。
+    if (m.alive && !p.wasAlive) p.bornAt = now;
     p.wasAlive = m.alive;
 
     const jumped = entry.fresh || Math.hypot(m.x - p.prevX, m.z - p.prevZ) > 12;
@@ -176,15 +228,55 @@ export class MonsterModelLayer {
     } else if (choice.state === 'death') {
       tilt = -smooth(deadFor / 0.3) * 1.5;
     }
+    let size = 1;
+    if (boss !== undefined) {
+      // 首领：这一代的大小；刚出场的那一小会儿从很小长上来（先冲到 1.15 倍再落回，和占位首领同一条曲线）。
+      size = boss.scale;
+      const bornAge = now - p.bornAt;
+      if (m.alive && bornAge >= 0 && bornAge < boss.spawnSeconds) size *= Math.max(0.02, popIn(bornAge / boss.spawnSeconds));
+      if (entry.heat !== boss.level) this.dressHeat(slotId, entry, boss);
+    }
     instance.setShown(true);
-    instance.place(p.x, p.y, p.z, p.yaw, tilt);
+    instance.place(p.x, p.y, p.z, p.yaw, tilt, size);
     return true;
+  }
+
+  /**
+   * 给首领的模型换上这一级热度的材质（0 级 = 换回模型自带的）。只在级别变了的时候调一次。
+   * 材质建不出来（比如文件里的材质读不到）就保持原样，不影响别的。
+   */
+  private dressHeat(slotId: ModelSlotId, entry: Entry, boss: BossModelLook): void {
+    const registry = this.lease.registry;
+    const heat = boss.level / Math.max(1, boss.levels - 1);
+    const old = entry.heat;
+    for (const name of Object.keys(registry.resolved(slotId)?.materials ?? {})) {
+      // 先借新的一级、挂上，再还旧的一级：网格上挂着的始终是还没归还的材质。
+      const handle = boss.level <= 0 ? null : registry.acquireVariant(slotId, name, `boss-heat-${boss.level}`, (base) => bossHeatValues(base, heat));
+      // 留一行日志（每换一次级别走到这里一次）：无界面截图的控制台记录里能看出“首领没有变红”是不是因为材质没建出来。
+      if (boss.level > 0 && handle === null) console.warn(`[models] ${slotId}：第 ${boss.level} 级热度的材质（${name}）没建出来，首领保持模型原来的颜色`);
+      entry.instance.setMaterial(name, handle);
+      if (old > 0) registry.releaseVariant(slotId, name, `boss-heat-${old}`);
+    }
+    entry.heat = boss.level;
+  }
+
+  /** 把借着的热度材质还掉。reset = 同时把网格上的材质换回模型自带的（实例还要继续用时）；实例马上要拆就不用换。 */
+  private undressHeat(slotId: ModelSlotId, entry: Entry, reset: boolean): void {
+    if (entry.heat <= 0) return;
+    const registry = this.lease.registry;
+    for (const name of Object.keys(registry.resolved(slotId)?.materials ?? {})) {
+      if (reset) entry.instance.setMaterial(name, null);
+      registry.releaseVariant(slotId, name, `boss-heat-${entry.heat}`);
+    }
+    entry.heat = 0;
   }
 
   dispose(): void {
     for (const pool of this.pools.values()) {
-      for (const entry of pool.used.values()) entry.instance.dispose();
-      for (const entry of pool.free) entry.instance.dispose();
+      for (const entry of [...pool.used.values(), ...pool.free]) {
+        this.undressHeat(pool.slotId, entry, false);
+        entry.instance.dispose();
+      }
     }
     this.pools.clear();
     this.lease.release();
