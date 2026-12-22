@@ -225,7 +225,7 @@ export interface HudState {
    *  - secondsToReturn：死着的时候离下一代出现还有几秒（向上取整）；-1 = 活着，或者不会再有下一代了（后面没有缩圈了）。
    */
   boss: { alive: boolean; generation: number; hpFraction: number; x: number; z: number; secondsToReturn: number };
-  /** 王冠决战；没到最后两人（或者比赛已经结束）为 null。不带这个字段 = null。 */
+  /** 王冠决战；没到最后两人为 null，不带这个字段 = null。比赛结束以后停在结束那一刻，要看“还在打吗”用 phase。 */
   showdown?: HudShowdown | null;
   labels: HudLabel[];
   /** 自己附近的掉落物标签（最多 8 个）。 */

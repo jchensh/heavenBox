@@ -4,6 +4,7 @@ import type { HudEvent } from '../../shared/royale-protocol.ts';
 import { SHOWDOWN, TICKS_PER_SECOND } from '../../sim/config.ts';
 import { createMatch, stepMatch } from '../../sim/index.ts';
 import type { MatchState } from '../../sim/types.ts';
+import { minimapFocus } from '../../ui/minimap.ts';
 import { buildHudState, toHudEvent } from '../hud-bridge.ts';
 
 const project = () => ({ sx: 0.5, sy: 0.5, dist: 10, front: true, onScreen: true });
@@ -47,11 +48,16 @@ describe('王冠决战的 HUD 数据', () => {
     expect(buildHudState(state, 4, 0, []).showdown!.opponent).toBeNull();
   });
 
-  it('比赛结束后不再有决战状态', () => {
+  it('比赛结束后停在结束那一刻（小地图不会在分出胜负的瞬间突然缩回去）；是不是还在打由 phase 说', () => {
     const state = twoLeft(0, 3);
     step(state);
+    const before = buildHudState(state, 4, 0, []);
+    state.fighters[3]!.alive = false;
     state.phase = 'finished';
     state.winnerId = 0;
-    expect(buildHudState(state, 4, 0, []).showdown).toBeNull();
+    const after = buildHudState(state, 4, 0, []);
+    expect(after.phase).toBe('finished');
+    expect(after.showdown).toEqual(before.showdown);
+    expect(minimapFocus(after)).toEqual(minimapFocus(before));
   });
 });

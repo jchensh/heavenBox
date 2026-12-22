@@ -21,7 +21,7 @@
  *    顶部横幅只有一条，谁后来谁顶掉前面的，所以首领横幅亮着的头几秒（BOSS_BANNER_HOLD_MS）里普通横幅
  *    （击败玩家 / 稀有掉落 / 风暴 / 威名晋升）不顶它——它们各自还有战报、提示条、风暴状态行和声音，不会丢信息。
  *    首领死着、还会有下一代时，风暴状态行后面接一句“烬冠古龙·三代 02:10 后降临”。战报里的首领消息见 hud-store.ts。
- *  - 王冠决战（只剩两人）：状态行改成“王冠决战 00:08 后风暴收拢 · 对手 布兰德 43 米”，每进入新的一步出横幅、响一声（文字见 showdown-format.ts）。
+ *  - 王冠决战（只剩两人）：状态行改成“王冠决战 00:08 后风暴收拢 · 对手 布兰德 43 米”，预告、收拢、合拢开始时出横幅、响一声（停留和合拢完毕只改状态行；文字见 showdown-format.ts）。
  */
 import { BOSS_TIER, SKILLS } from '../sim/config.ts';
 import { createAttrsView, ATTR_PARTS } from './attrs-view.ts';
@@ -281,7 +281,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     // 开局操作说明和对比窗口都在左边：开着窗口时把说明让开。
     el.hint.classList.toggle('on', state.timeSec < HINT_SECONDS && self.alive && state.result === null && looting === null);
 
-    minimap?.draw(state, now());
+    // 比赛结束以后决战的提示停住不闪。
+    minimap?.draw(state, state.phase === 'running' ? now() : null);
     labels.update(state.labels, self.power);
 
     const wasVisible = result.visible;
