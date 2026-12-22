@@ -19,6 +19,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **git 远程是 GitHub `jchensh/heavenBox`（分支 `main`），走代理 `127.0.0.1:7888`**（已写进本仓库的 `http.proxy` / `https.proxy`，只对本仓库生效）。
 - **已知未解决：在本目录直接 `git push` 会报 `fatal: not a git repository (or any of the parent directories): .git`**，而同目录下提交、`fetch`、`status`、`ls-remote` 都正常（2026-12-11，git 2.56.0.windows.2；Git Bash 和 PowerShell、带 `-C` 或 `--git-dir` 都一样，跟踪日志显示在定位仓库这一步就失败）。原因没查明白。
   绕过办法：在临时目录 `git clone --bare <本项目路径> pushclone`，进去后 `git push https://github.com/jchensh/heavenBox.git main`，再回本目录 `git fetch origin` 核对 `main` 和 `origin/main` 是同一个提交，最后删掉临时副本。第一次推送就是这样完成的。
+- **素材由引擎侧自己做，可以花钱**（制作人 2026-12-22 定）：概念图和模型直接在 AI 美术平台下单（MCP `mgap-prod`，用法见 `D:\AIArtPlatformDevelopment\.agents\skills\mgap-agent\SKILL.md`），再用 Blender 加工，一律后台模式、不开窗口。
+  下单前先查在途任务和已有素材，别重做；素材编号和花费记进 `assets/models/_test/*.report.md`。原创是硬标准：提示词不写任何作品名，不要十字、纹章和知名作品的招牌造型。不合规格的先放 `_test/`，上不上正式槽位由制作人定。平台令牌不写进仓库；平台提示“网页不在线”时停下来找制作人。
 - 隔壁的 `D:\天宫引擎\tiangong-demo` 是另一个不相关的游戏：可以读它找写法，**不要改它**。
 - 项目目录名就是项目 ID，只能用小写英文、数字和连字符。
 - 本文件和 `README.md`、`docs/feedback.md` 会随发布包一起发出去，不要写用户名、个人目录路径或密钥。
