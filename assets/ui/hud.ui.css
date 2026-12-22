@@ -757,7 +757,8 @@ kbd {
 .power.rolling { color: #fff0cc; }
 .power.pa { animation: power-a 0.6s ease-out; }
 .power.pb { animation: power-b 0.6s ease-out; }
-.power-delta { grid-row: 1; grid-column: 1; align-self: end; height: 0; margin-left: calc(var(--fx-u) * 5); opacity: 0; font-family: var(--fx-num); font-size: max(12px, calc(var(--fx-u) * 25)); line-height: 1.2; font-weight: 700; color: #8fe07a; text-shadow: var(--fx-st2); transform: translate(0, -12px); }
+/* 冒在“战力”两个字的上面，不压字；height: 0 = 不占行高 */
+.power-delta { position: relative; top: calc(var(--fx-u) * -45); grid-row: 1; grid-column: 1; align-self: end; height: 0; margin-left: calc(var(--fx-u) * 5); opacity: 0; font-family: var(--fx-num); font-size: max(12px, calc(var(--fx-u) * 25)); line-height: 1.2; font-weight: 700; color: #8fe07a; text-shadow: var(--fx-st2); transform: translate(0, -12px); }
 .power-delta.pa { animation: delta-a 1.4s ease-out forwards; }
 .power-delta.pb { animation: delta-b 1.4s ease-out forwards; }
 /* 战力数字右边：威名 + 排名，下面一条到下一段威名的细进度 */
