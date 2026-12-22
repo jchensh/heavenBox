@@ -6,9 +6,17 @@
  *    所以面朝 +Z 时屏幕右边是 -X：右方向量 = (-cos yaw, sin yaw)。
  *  - 小地图“上方”对应 heading 这个朝向（默认 0 = +Z 朝上，固定不转；传 cameraYaw 就是跟着镜头转）。
  *    这样小地图上的左右和玩家在画面里看到的左右一致。
+ *
+ * 怎么让人一眼看清（第 7 轮重做，改前改后对比见 docs/camera-and-minimap.md）：
+ *  - 尺寸跟着窗口走（hud.ui.css 的 .map），标记的大小跟着小地图走（markerScale），所以大屏上不会“图大了、标记还是芝麻点”；
+ *  - 画布按屏幕的真实像素画（refit 每次重新读设备像素比），不发糊；
+ *  - 只有重要的东西才亮：怪物点和风暴都压暗；自己、敌人、首领、稀有掉落、遗物各有自己的形状，外面都有一圈深色描边，压在什么底色上都看得见；
+ *  - 两个圈靠颜色和线型分：当前安全区 = 淡紫色粗实线（和场景里的风暴同一家颜色），下一圈 = 白色虚线，两圈之间蒙一层薄紫 = “马上要被吞掉的地方”；
+ *  - 自己周围的白框 = 镜头现在看得到的那一块。
  */
 import { BOSS_TIER, MONSTER_TIERS, monsterTierSlot, NORMAL_MONSTER_TIER_COUNT, RAINBOW_RARITY, RARITY_COLORS } from '../sim/config.ts';
 import type { HudState } from '../shared/royale-protocol.ts';
+import { setStyle } from './dom-util.ts';
 import { isNotableRarity, isRareDrop } from './rarity-style.ts';
 
 export interface MinimapGeo {
@@ -48,6 +56,15 @@ export function yawToMinimapDir(geo: MinimapGeo, yaw: number): [number, number] 
   return [-Math.sin(a), -Math.cos(a)];
 }
 
+/** 标记（箭头、红点、圈线……）按多大的小地图设计的（CSS 像素）；比它小也不再缩，比它大就等比放大，最多 MARKER_SCALE_MAX 倍。 */
+const MARKER_BASE_SIZE = 208;
+const MARKER_SCALE_MAX = 1.8;
+
+/** 小地图边长（CSS 像素）→ 标记放大多少倍。 */
+export function markerScale(cssSize: number): number {
+  return Math.min(MARKER_SCALE_MAX, Math.max(1, cssSize / MARKER_BASE_SIZE));
+}
+
 /** 自己的箭头：尖头朝 yaw 的三角形，返回 3 个顶点 [尖, 左后, 右后]。 */
 export function arrowPoints(geo: MinimapGeo, x: number, z: number, yaw: number, length: number): [number, number][] {
   const [px, py] = worldToMinimap(geo, x, z);
@@ -81,14 +98,16 @@ export interface MonsterDotStyle {
  *   （烬鳞龙裔的橙和首领的橙是一家，但首领是大得多的白边菱形，不会混。）
  *   颜色是对着各自环带的地面色挑的（深绿 / 橄榄 / 灰 / 暗红褐 / 近黑），也避开了玩家的正红、自己的青色和风暴的紫。
  * 半径是按“每个环带里点的总面积不超过环带面积的四分之一”定的（有测试看着），改怪物数量或环带时要回来看一眼。
+ * 第 7 轮：外面三档又调淡了一截（原来 0.6 / 0.7 / 0.8）：它们占了一千五百只，以前比掉落物和敌人还显眼；
+ * 小地图放大时点只跟着放大一半（见 drawMinimap 的 dot），所以图越大、点之间越疏。
  */
 export const MONSTER_DOT_STYLE: readonly MonsterDotStyle[] = [
-  { radius: 0.9, color: '#c49a63', alpha: 0.6 },
-  { radius: 0.95, color: '#9fb4c8', alpha: 0.7 },
-  { radius: 1, color: '#8aa658', alpha: 0.8 },
-  { radius: 1.1, color: '#ff9440', alpha: 0.88 },
-  { radius: 1.2, color: '#f6e08a', alpha: 0.94 },
-  { radius: 5, color: '#ff8a2a', alpha: 1 },
+  { radius: 0.9, color: '#c49a63', alpha: 0.4 },
+  { radius: 0.95, color: '#9fb4c8', alpha: 0.42 },
+  { radius: 1, color: '#8aa658', alpha: 0.55 },
+  { radius: 1.1, color: '#ff9440', alpha: 0.75 },
+  { radius: 1.2, color: '#f6e08a', alpha: 0.85 },
+  { radius: 5.4, color: '#ff8a2a', alpha: 1 },
 ];
 
 /** 这个档位及以上是首领：不画点，画一个盖在上层的菱形标记。 */
@@ -110,14 +129,23 @@ export interface LootDotStyle {
 
 /**
  * 地上散件的点（8 档品质）：粗铁～紫晶只是很小、偏淡的点；辉金 / 龙血大一圈带黑边；
- * 星陨 / 烬冠（稀有掉落）最大、带白边，一眼能看到。
+ * 星陨 / 烬冠（稀有掉落）最大、带白边，而且不是方块，是四角星（rareStarPoints），一眼能看到。
  */
 export function lootDotStyle(rarity: number): LootDotStyle {
   const r = Math.min(RARITY_COLORS.length - 1, Math.max(0, Math.round(Number.isFinite(rarity) ? rarity : 0)));
   const color = RARITY_COLORS[r]!;
   if (isRareDrop(r)) return { half: r === RAINBOW_RARITY ? 3.4 : 3, color, alpha: 1, ring: '#ffffff' };
-  if (isNotableRarity(r)) return { half: 2.2, color, alpha: 1, ring: 'rgba(0, 0, 0, 0.85)' };
+  if (isNotableRarity(r)) return { half: 2.5, color, alpha: 1, ring: 'rgba(0, 0, 0, 0.85)' };
   return { half: r >= 2 ? 1.3 : 1, color, alpha: r >= 2 ? 0.8 : 0.55, ring: null };
+}
+
+/** 稀有掉落（星陨 / 烬冠）的标记：四角星，8 个顶点（尖、凹、尖、凹……，从正上方起顺时针）。 */
+export function rareStarPoints(px: number, py: number, size: number): [number, number][] {
+  return Array.from({ length: 8 }, (_, i) => {
+    const a = (i * Math.PI) / 4;
+    const r = i % 2 === 0 ? size : size * 0.42;
+    return [px + Math.sin(a) * r, py - Math.cos(a) * r] as [number, number];
+  });
 }
 
 /** 遗物的标记：一个尖朝上的小三角（和怪物的圆点、首领的菱形、散件的方块都不一样），返回 3 个顶点。 */
@@ -145,7 +173,37 @@ export const GROUND_BANDS: readonly { outer: number; color: string }[] = BAND_CO
   color,
 }));
 
-/** 把一帧状态画到 canvas 上。dpr = 设备像素比（只影响线宽和点的大小）。 */
+/** 标记外面那圈深色描边：让标记压在任何底色上都看得见。 */
+const HALO = 'rgba(8, 6, 14, 0.85)';
+/** 当前安全区的边（= 风暴墙现在的位置）：淡紫，和场景里的风暴同一家颜色。 */
+export const SAFE_RING_COLOR = '#d3b4ff';
+/** 下一圈：白色虚线（场景里的提示也是白色小圆点）。 */
+export const NEXT_RING_COLOR = '#ffffff';
+/** 风暴里（压得很暗，但还看得出地形）和“两圈之间、马上要被吞掉”的那一条（很薄的一层）。 */
+const STORM_FILL = 'rgba(50, 26, 88, 0.68)';
+const DOOMED_FILL = 'rgba(150, 100, 235, 0.2)';
+
+/** 自己的箭头从中心到尖有多长：要比视野框小一圈，不然默认镜头下整个框都被箭头盖住。 */
+const SELF_ARROW = 5;
+
+/** 把几个顶点连成一条闭合路径（只建路径，不填不描）。 */
+function tracePolygon(ctx: CanvasRenderingContext2D, points: readonly (readonly [number, number])[]): void {
+  ctx.beginPath();
+  points.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+  ctx.closePath();
+}
+
+/** 把当前路径描两遍：先描一圈宽的深色，再描细的本色。 */
+function strokeWithHalo(ctx: CanvasRenderingContext2D, color: string, width: number, halo: number): void {
+  ctx.lineWidth = width + halo * 2;
+  ctx.strokeStyle = HALO;
+  ctx.stroke();
+  ctx.lineWidth = width;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+}
+
+/** 把一帧状态画到 canvas 上。dpr = 设备像素比（画布边长 ÷ dpr = 小地图在屏幕上的大小；线宽和标记按它们一起放大）。 */
 export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data: MinimapData, dpr = 1): void {
   const { size } = geo;
   const s = minimapScale(geo);
@@ -153,6 +211,10 @@ export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data
   const mapR = geo.mapRadius * s;
   const circle = data.circle;
   const [ccx, ccy] = worldToMinimap(geo, circle.cx, circle.cz);
+  // unit = 重要标记和线条的“1 像素”；dot = 怪物点的“1 像素”，只跟着小地图放大一半（图越大，点越疏）。
+  const grow = markerScale(size / dpr);
+  const unit = dpr * grow;
+  const dot = dpr * (1 + (grow - 1) / 2);
 
   ctx.clearRect(0, 0, size, size);
 
@@ -172,7 +234,7 @@ export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data
   const cosH = Math.cos(geo.heading);
   for (let t = 1; t < BOSS_MARKER_MIN_TIER; t++) {
     const style = monsterDotStyle(t);
-    const r = style.radius * dpr;
+    const r = style.radius * dot;
     let any = false;
     for (let i = 0; i + 2 < monsters.length; i += 3) {
       const tier = Math.max(1, Math.round(monsters[i + 2]!));
@@ -196,83 +258,91 @@ export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data
   }
   ctx.globalAlpha = 1;
 
-  // 凋零风暴区域：地图圆减去安全区（evenodd 挖洞）。盖在怪物点上面：风暴里的怪跟着变暗，风暴的范围不会被点糊掉
+  // 凋零风暴区域：地图圆减去安全区（evenodd 挖洞）。盖在怪物点上面：风暴里整片压暗，亮着的就是还能待的地方
   const safeR = Math.max(0, Math.min(geo.mapRadius, circle.radius)) * s;
+  const nextR = circle.toRadius < circle.radius - 0.01 ? Math.max(0, circle.toRadius) * s : 0;
   ctx.beginPath();
   ctx.arc(c, c, mapR, 0, TAU);
   if (safeR > 0.5) ctx.arc(ccx, ccy, safeR, 0, TAU);
-  ctx.fillStyle = 'rgba(110, 60, 200, 0.5)';
+  ctx.fillStyle = STORM_FILL;
   ctx.fill('evenodd');
+  // 两圈之间：下一次缩圈会被吞掉的地方，蒙一层薄紫
+  if (nextR > 0 && safeR > 0.5) {
+    ctx.beginPath();
+    ctx.arc(ccx, ccy, safeR, 0, TAU);
+    ctx.arc(ccx, ccy, nextR, 0, TAU);
+    ctx.fillStyle = DOOMED_FILL;
+    ctx.fill('evenodd');
+  }
 
-  // 掉落物：品质色小方块，画在怪物点上面。先画不值钱的小点，值得注意的（辉金及以上）后画，不会被前者盖住。
+  // 掉落物：品质色小方块，画在怪物点上面。先画不值钱的小点，值得注意的（辉金及以上）后画，不会被前者盖住；
+  // 稀有的（星陨 / 烬冠）画成四角星，最后画。
   const loot = data.minimap.loot ?? [];
-  const drawLoot = (notable: boolean) => {
+  const drawLoot = (level: 0 | 1 | 2) => {
     for (let i = 0; i + 2 < loot.length; i += 3) {
       const rarity = loot[i + 2]!;
-      if (isNotableRarity(rarity) !== notable) continue;
+      if ((isRareDrop(rarity) ? 2 : isNotableRarity(rarity) ? 1 : 0) !== level) continue;
       const [px, py] = worldToMinimap(geo, loot[i]!, loot[i + 1]!);
       const style = lootDotStyle(rarity);
-      const h = style.half * dpr;
+      const h = style.half * unit;
       ctx.globalAlpha = style.alpha;
       ctx.fillStyle = style.color;
+      if (level === 2) {
+        tracePolygon(ctx, rareStarPoints(px, py, h * 2.1));
+        strokeWithHalo(ctx, style.ring ?? '#ffffff', 1.6 * unit, unit);
+        ctx.fill();
+        continue;
+      }
       ctx.fillRect(px - h, py - h, h * 2, h * 2);
       if (style.ring !== null) {
-        ctx.lineWidth = 1 * dpr;
+        ctx.lineWidth = unit;
         ctx.strokeStyle = style.ring;
         ctx.strokeRect(px - h, py - h, h * 2, h * 2);
       }
     }
     ctx.globalAlpha = 1;
   };
-  drawLoot(false);
-  drawLoot(true);
+  drawLoot(0);
+  drawLoot(1);
+  drawLoot(2);
 
   // 遗物（玩家死后掉的包）：小三角，颜色 = 包里最高的品质，白边
   const bags = data.minimap.bags ?? [];
   for (let i = 0; i + 2 < bags.length; i += 3) {
     const [px, py] = worldToMinimap(geo, bags[i]!, bags[i + 1]!);
-    const pts = bagMarkerPoints(px, py, 4.2 * dpr);
-    ctx.beginPath();
-    ctx.moveTo(pts[0]![0], pts[0]![1]);
-    ctx.lineTo(pts[1]![0], pts[1]![1]);
-    ctx.lineTo(pts[2]![0], pts[2]![1]);
-    ctx.closePath();
+    tracePolygon(ctx, bagMarkerPoints(px, py, 4.4 * unit));
+    strokeWithHalo(ctx, '#ffffff', 1.6 * unit, unit);
     ctx.fillStyle = RARITY_COLORS[bags[i + 2]!] ?? RARITY_COLORS[0];
     ctx.fill();
-    ctx.lineWidth = 1.2 * dpr;
-    ctx.strokeStyle = '#ffffff';
-    ctx.stroke();
   }
 
-  // 下一圈（虚线）
-  if (circle.toRadius < circle.radius - 0.01 && circle.toRadius > 0) {
+  // 下一圈（白色虚线）
+  if (nextR > 0) {
     ctx.beginPath();
-    ctx.arc(ccx, ccy, circle.toRadius * s, 0, TAU);
-    ctx.setLineDash([4 * dpr, 4 * dpr]);
-    ctx.lineWidth = 1.2 * dpr;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.arc(ccx, ccy, nextR, 0, TAU);
+    ctx.setLineDash([5 * unit, 3.5 * unit]);
+    ctx.lineWidth = 1.5 * unit;
+    ctx.strokeStyle = NEXT_RING_COLOR;
     ctx.stroke();
     ctx.setLineDash([]);
   } else if (circle.toRadius <= 0 && circle.radius > 0.01) {
     // 最后一圈缩到 0：在圆心画个小叉
-    const k = 3 * dpr;
+    const k = 3 * unit;
     ctx.beginPath();
     ctx.moveTo(ccx - k, ccy - k);
     ctx.lineTo(ccx + k, ccy + k);
     ctx.moveTo(ccx + k, ccy - k);
     ctx.lineTo(ccx - k, ccy + k);
-    ctx.lineWidth = 1.2 * dpr;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 1.5 * unit;
+    ctx.strokeStyle = NEXT_RING_COLOR;
     ctx.stroke();
   }
 
-  // 当前安全区（白色实线）
+  // 当前安全区（淡紫色粗实线）
   if (safeR > 0.5) {
     ctx.beginPath();
     ctx.arc(ccx, ccy, safeR, 0, TAU);
-    ctx.lineWidth = 2 * dpr;
-    ctx.strokeStyle = '#ffffff';
-    ctx.stroke();
+    strokeWithHalo(ctx, SAFE_RING_COLOR, 2 * unit, 0.8 * unit);
   }
 
   // 地图边界
@@ -282,51 +352,45 @@ export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data
   ctx.strokeStyle = 'rgba(20, 26, 40, 0.95)';
   ctx.stroke();
 
+  // 镜头现在看得到的那一块：白色细框（上宽下窄的梯形）
+  const view = data.minimap.view;
+  if (view !== undefined && view.length >= 8) {
+    tracePolygon(ctx, [0, 2, 4, 6].map((i) => worldToMinimap(geo, view[i]!, view[i + 1]!)));
+    strokeWithHalo(ctx, '#ffffff', unit, 0.7 * unit);
+  }
+
   // 首领：橙色菱形 + 白边。画在圈线之后（不会被圈线和怪物点压住），玩家之前（玩家永远在最上面）
   for (let i = 0; i + 2 < monsters.length; i += 3) {
     const tier = monsters[i + 2]!;
     if (Math.round(tier) < BOSS_MARKER_MIN_TIER) continue;
     const [px, py] = worldToMinimap(geo, monsters[i]!, monsters[i + 1]!);
     const style = monsterDotStyle(tier);
-    const r = style.radius * dpr;
-    ctx.beginPath();
-    ctx.moveTo(px, py - r * 1.3);
-    ctx.lineTo(px + r, py);
-    ctx.lineTo(px, py + r * 1.3);
-    ctx.lineTo(px - r, py);
-    ctx.closePath();
+    const r = style.radius * unit;
+    tracePolygon(ctx, [[px, py - r * 1.3], [px + r, py], [px, py + r * 1.3], [px - r, py]]);
+    strokeWithHalo(ctx, '#ffffff', 2 * unit, unit);
     ctx.fillStyle = style.color;
     ctx.fill();
-    ctx.lineWidth = 1.2 * dpr;
-    ctx.strokeStyle = '#ffffff';
-    ctx.stroke();
   }
 
-  // 其他玩家：红点
+  // 其他玩家：红点，白边 + 深色外圈
   const fighters = data.minimap.fighters;
   for (let i = 0; i + 2 < fighters.length; i += 3) {
     const [px, py] = worldToMinimap(geo, fighters[i]!, fighters[i + 1]!);
     ctx.beginPath();
-    ctx.arc(px, py, 3 * dpr, 0, TAU);
+    ctx.arc(px, py, 3.2 * unit, 0, TAU);
+    strokeWithHalo(ctx, '#ffffff', 1.6 * unit, unit);
     ctx.fillStyle = '#ff3b3b';
     ctx.fill();
-    ctx.lineWidth = 1 * dpr;
-    ctx.strokeStyle = '#2a0000';
-    ctx.stroke();
   }
 
   // 自己：带朝向的箭头（死了画灰色）
-  const pts = arrowPoints(geo, data.self.x, data.self.z, data.self.yaw, 7 * dpr);
-  ctx.beginPath();
-  ctx.moveTo(pts[0]![0], pts[0]![1]);
-  ctx.lineTo(pts[1]![0], pts[1]![1]);
-  ctx.lineTo(pts[2]![0], pts[2]![1]);
-  ctx.closePath();
+  tracePolygon(ctx, arrowPoints(geo, data.self.x, data.self.z, data.self.yaw, SELF_ARROW * unit));
+  // 只描深色边、不描白边：周围那个视野框是白的，两样都白就糊在一起了
+  ctx.lineWidth = 2.4 * unit;
+  ctx.strokeStyle = HALO;
+  ctx.stroke();
   ctx.fillStyle = data.self.alive ? '#4de1ff' : '#8a93a6';
   ctx.fill();
-  ctx.lineWidth = 1.4 * dpr;
-  ctx.strokeStyle = '#ffffff';
-  ctx.stroke();
 }
 
 export interface MinimapView {
@@ -335,7 +399,15 @@ export interface MinimapView {
   refit(): void;
 }
 
-/** 在占位元素里创建 canvas 并返回绘制句柄；拿不到 2D 上下文时返回 null（小地图不画，其余 HUD 照常）。 */
+/** 设备像素比最多按 3 算（再高肉眼分不出，白白多画）。 */
+const MAX_PIXEL_RATIO = 3;
+
+/**
+ * 在占位元素里创建 canvas 并返回绘制句柄；拿不到 2D 上下文时返回 null（小地图不画，其余 HUD 照常）。
+ * 画布的像素数 = 屏幕上的真实像素数，所以不会被浏览器拉伸、不发糊：
+ *  - 设备像素比每次 refit 都从窗口重新读（换显示器、按 Ctrl + 加减号缩放网页都会变），读不到才用传进来的 devicePixelRatio；
+ *  - Windows 常见的 125% / 150% 缩放下，“边长 × 像素比”不是整数：取整以后反过来定 canvas 的 CSS 大小，保证一个画布像素正好对一个屏幕像素。
+ */
 export function createMinimapView(host: HTMLElement, devicePixelRatio = 1): MinimapView | null {
   const doc = host.ownerDocument;
   if (!doc) return null;
@@ -344,19 +416,24 @@ export function createMinimapView(host: HTMLElement, devicePixelRatio = 1): Mini
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   host.replaceChildren(canvas);
-  const dpr = Math.min(2, Math.max(1, devicePixelRatio));
+  let dpr = 1;
   let size = 0;
+  const currentRatio = () => Math.min(MAX_PIXEL_RATIO, Math.max(1, doc.defaultView?.devicePixelRatio || devicePixelRatio));
   const refit = () => {
+    dpr = currentRatio();
     const css = Math.min(host.clientWidth, host.clientHeight) || 196;
     size = Math.round(css * dpr);
     if (canvas.width !== size) canvas.width = size;
     if (canvas.height !== size) canvas.height = size;
+    setStyle(canvas, 'width', `${size / dpr}px`);
+    setStyle(canvas, 'height', `${size / dpr}px`);
   };
   refit();
   return {
     refit,
     draw(data) {
-      if (size <= 0) refit();
+      // 窗口被拖到另一台缩放比例不同的显示器上时，不一定有 resize 事件，这里顺手核一下（只读一个数，很便宜）。
+      if (size <= 0 || dpr !== currentRatio()) refit();
       drawMinimap(ctx, createGeo(size, data.mapRadius, 0, 3 * dpr), data, dpr);
     },
   };

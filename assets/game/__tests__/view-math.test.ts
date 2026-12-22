@@ -14,7 +14,7 @@ import {
   CAMERA_FOV, CAMERA_PITCH, CAMERA_YAW_SIM, chooseCameraTarget, createCameraRig, DEFAULT_DISTANCE, inGroundView, MAX_DISTANCE, MIN_DISTANCE,
   resetCamera, SCREEN_RIGHT, SCREEN_UP, SPECTATE_DELAY_TICKS, stepCamera, visibleGroundRadius,
 } from '../royale-camera.ts';
-import { cameraBasis, createProjector, screenToGround } from '../screen-projection.ts';
+import { cameraBasis, createProjector, screenToGround, viewGroundCorners } from '../screen-projection.ts';
 import { createHeightField } from '../terrain-mesh.ts';
 
 describe('地形高度场', () => {
@@ -346,6 +346,41 @@ describe('对局驱动', () => {
 });
 
 describe('HUD 消息组装', () => {
+  it('小地图的视野框：四个角 = 画面四角落在主角脚下那个高度的地面上，上宽下窄；拉远就变大；没有镜头时不带这个字段', () => {
+    const state = createMatch({ seed: 7 });
+    const self = state.fighters[0]!;
+    const ground = 3;
+    const anchors = {
+      fighters: state.fighters.map((f) => ({ x: f.x, y: ground, z: f.z, model: { height: 1.9 } })),
+      monsters: state.monsters.map((m) => ({ x: m.x, y: ground, z: m.z, model: { height: 1 } })),
+    };
+    const viewAt = (distance: number) => {
+      const rig = createCameraRig();
+      rig.distance = distance;
+      rig.distanceGoal = distance;
+      stepCamera(rig, self.x, ground, self.z, 1 / 60, 0);
+      const pose = { eye: rig.eye, look: rig.look, fovY: CAMERA_FOV, aspect: 16 / 9 };
+      const view = buildHudState(state, 1, 0, buildLabels(state, anchors, createProjector(pose), 0)).minimap.view!;
+      expect(view).toHaveLength(8);
+      viewGroundCorners(pose, ground)!.forEach((v, i) => expect(view[i]!).toBeCloseTo(v, 0));
+      const [lx, lz, rx, rz, brx, brz, blx, blz] = view as [number, number, number, number, number, number, number, number];
+      // 上边在北（+Z）、下边在南；屏幕右边是世界 -X；上宽下窄；主角在框里。
+      expect(lz).toBeCloseTo(rz, 1);
+      expect(blz).toBeCloseTo(brz, 1);
+      expect(lz).toBeGreaterThan(self.z);
+      expect(blz).toBeLessThan(self.z);
+      expect(rx).toBeLessThan(self.x);
+      expect(lx).toBeGreaterThan(self.x);
+      expect(lx - rx).toBeGreaterThan(blx - brx);
+      return lx - rx;
+    };
+    expect(viewAt(MAX_DISTANCE)).toBeGreaterThan(viewAt(DEFAULT_DISTANCE) * 1.25);
+    // 没有镜头（手搭的标签、单测）：不带 view，小地图就不画框。
+    expect(buildHudState(state, 1, 0, []).minimap.view).toBeUndefined();
+    // 镜头太平、看不到地面：也不带。
+    expect(viewGroundCorners({ eye: [0, 5, 0], look: [0, 5, 10], fovY: 1, aspect: 1 }, 0)).toBeNull();
+  });
+
   const state = createMatch({ seed: 11 });
   const project = createProjector({ eye: [0, 5, 0], look: [0, 0, -10], fovY: 1, aspect: 16 / 9 });
 

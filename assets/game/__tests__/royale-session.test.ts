@@ -315,6 +315,8 @@ describe('根插件（无渲染器）', () => {
     expect(pitchOf()).toBeCloseTo(CAMERA_PITCH, 6);
     expect(h.read().cameraDistance).toBeCloseTo(DEFAULT_DISTANCE, 6);
     expect(hudStates(h).at(-1)!.self.cameraYaw).toBe(0);
+    // 真的根插件也会把镜头视野的四个角送给小地图（royale.pack.ts 不用改，见 hud-bridge.ts 的 labelViews）。
+    expect(hudStates(h).at(-1)!.minimap.view).toHaveLength(8);
     // 就算（假装）锁了指针并大幅移动鼠标，镜头也不转。
     h.mouse.pointerLocked = true;
     h.mouse.movementDelta.x = 300;

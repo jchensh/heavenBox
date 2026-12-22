@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { BOSS_TIER, MONSTER_TIERS, MONSTER_TOTAL_BUDGET, NORMAL_MONSTER_TIER_COUNT, RARITY_COLORS } from '../../sim/config.ts';
 import {
-  arrowPoints, BOSS_MARKER_MIN_TIER, createGeo, createMinimapView, drawMinimap, GROUND_BANDS, minimapScale, MONSTER_DOT_STYLE, monsterDotStyle,
-  worldToMinimap, yawToMinimapDir,
+  arrowPoints, BOSS_MARKER_MIN_TIER, createGeo, createMinimapView, drawMinimap, GROUND_BANDS, markerScale, minimapScale, MONSTER_DOT_STYLE, monsterDotStyle,
+  NEXT_RING_COLOR, rareStarPoints, SAFE_RING_COLOR, worldToMinimap, yawToMinimapDir,
 } from '../minimap.ts';
 import { asEl, createFakeContext, FakeElement } from './fake-dom.ts';
 import { makeState } from './fixtures.ts';
@@ -11,6 +11,10 @@ const near = (a: readonly number[], b: readonly number[]) => {
   expect(a.length).toBe(b.length);
   a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, 6));
 };
+
+/** "#rrggbb" → [r, g, b]。 */
+const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const colorDistance = (a: string, b: string) => Math.hypot(...rgb(a).map((v, i) => v - rgb(b)[i]!));
 
 describe('小地图坐标换算', () => {
   const geo = createGeo(208, 300, 0, 4); // 可用半径 100 像素 → 每 3 米 1 像素
@@ -51,9 +55,6 @@ describe('小地图坐标换算', () => {
     expect(pts[1]![0] + pts[2]![0]).toBeCloseTo(208, 6);
   });
   const NORMAL_TIERS = Array.from({ length: NORMAL_MONSTER_TIER_COUNT }, (_, i) => i + 1);
-  /** "#rrggbb" → [r, g, b]。 */
-  const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-  const colorDistance = (a: string, b: string) => Math.hypot(...rgb(a).map((v, i) => v - rgb(b)[i]!));
 
   it('怪物点：五档普通怪都很小、大小几乎一样（不靠大小分档）；首领的标记大得多；越界的档位取边界', () => {
     expect(NORMAL_TIERS).toEqual([1, 2, 3, 4, 5]);
@@ -139,7 +140,7 @@ describe('小地图坐标换算', () => {
 });
 
 describe('小地图绘制', () => {
-  it('画出安全区（白实线）、下一圈（虚线）、凋零风暴挖洞、红点、品质色掉落、首领菱形和自己的箭头', () => {
+  it('画出安全区（淡紫实线）、下一圈（白虚线）、凋零风暴挖洞、红点、品质色掉落、首领菱形和自己的箭头', () => {
     const { ctx, calls } = createFakeContext();
     const geo = createGeo(208, 300, 0, 4);
     const state = makeState({
@@ -292,5 +293,106 @@ describe('小地图绘制', () => {
     expect([canvas.width, canvas.height]).toEqual([392, 392]);
     view!.draw(makeState());
     expect(canvas.drawing.calls.length).toBeGreaterThan(10);
+  });
+  it('不发糊：像素比每次从窗口重新读；边长 × 像素比不是整数时，反过来定 canvas 的 CSS 大小，一个画布像素正好对一个屏幕像素', () => {
+    const host = new FakeElement();
+    const win = { devicePixelRatio: 1.25 };
+    Object.assign(host, { clientWidth: 226, clientHeight: 226 });
+    Object.assign(host, { ownerDocument: { ...host.ownerDocument, defaultView: win } });
+    // 传进来的 1 是开局时的旧值，应该以窗口现在的为准。
+    const view = createMinimapView(asEl(host), 1)!;
+    const canvas = host.children[0]!;
+    const cssWidth = () => Number.parseFloat(canvas.style.getPropertyValue('width'));
+    expect(canvas.width).toBe(Math.round(226 * 1.25));
+    expect(cssWidth() * 1.25).toBeCloseTo(canvas.width, 6);
+    // 窗口被拖到 200% 缩放的显示器上：下一次重画自动换成新的分辨率。
+    win.devicePixelRatio = 2;
+    view.draw(makeState());
+    expect(canvas.width).toBe(452);
+    expect(cssWidth()).toBeCloseTo(226, 6);
+    // 窗口变大：refit 重新量。
+    Object.assign(host, { clientWidth: 339, clientHeight: 339 });
+    view.refit();
+    expect(canvas.width).toBe(678);
+  });
+  it('两个圈一眼能分：当前安全区是淡紫实线，下一圈是白色虚线；两圈之间蒙一层薄紫，没有下一圈时不蒙', () => {
+    expect(colorDistance(SAFE_RING_COLOR, NEXT_RING_COLOR)).toBeGreaterThan(75);
+    const { ctx, calls } = createFakeContext();
+    drawMinimap(ctx, createGeo(208, 300, 0, 4), makeState({ circle: { radius: 240, toRadius: 186 } }), 1);
+    /** 半径为 r 的那个圆最后一次描边用的颜色，和描边时是不是虚线。 */
+    const ringStroke = (r: number) => {
+      let radius = -1, color = '', dash = false, found: { color: string; dash: boolean } | null = null;
+      for (const c of calls) {
+        if (c.name === 'arc') radius = c.args[2] as number;
+        else if (c.name === 'setLineDash') dash = (c.args[0] as number[]).length > 0;
+        else if (c.name === 'set:strokeStyle') color = c.args[0] as string;
+        else if (c.name === 'stroke' && Math.abs(radius - r) < 1e-6) found = { color, dash };
+      }
+      return found;
+    };
+    expect(ringStroke(80)).toEqual({ color: SAFE_RING_COLOR, dash: false });
+    expect(ringStroke(62)).toEqual({ color: NEXT_RING_COLOR, dash: true });
+    const evenodd = (list: typeof calls) => list.filter((c) => c.name === 'fill' && c.args[0] === 'evenodd').length;
+    expect(evenodd(calls)).toBe(2);
+    const last = createFakeContext();
+    drawMinimap(last.ctx, createGeo(208, 300, 0, 4), makeState({ circle: { radius: 20, toRadius: 0 } }), 1);
+    expect(evenodd(last.calls)).toBe(1);
+  });
+  it('视野框：有镜头数据时按四个角画一个白框，压在圈线上、但不盖住敌人和自己；没有数据就不画', () => {
+    const geo = createGeo(208, 300, 0, 4);
+    const view = [40, 60, 0, 60, 6, 30, 34, 30];
+    const draw = (withView: boolean) => {
+      const { ctx, calls } = createFakeContext();
+      drawMinimap(ctx, geo, makeState({ minimap: { fighters: [30, 60, 500], ...(withView ? { view } : {}) } }), 1);
+      return calls;
+    };
+    const calls = draw(true);
+    const at = (name: string, x: number, z: number) => {
+      const [px, py] = worldToMinimap(geo, x, z);
+      return calls.findIndex((c) => c.name === name && Math.abs((c.args[0] as number) - px) < 1e-6 && Math.abs((c.args[1] as number) - py) < 1e-6);
+    };
+    const corners = [at('moveTo', 40, 60), at('lineTo', 0, 60), at('lineTo', 6, 30), at('lineTo', 34, 30)];
+    expect(corners.every((i) => i >= 0)).toBe(true);
+    expect([...corners].sort((a, b) => a - b)).toEqual(corners);
+    const border = calls.findIndex((c) => c.name === 'set:strokeStyle' && c.args[0] === 'rgba(20, 26, 40, 0.95)');
+    expect(corners[0]!).toBeGreaterThan(border);
+    expect(corners[3]!).toBeLessThan(fillStyleAt(calls, '#ff3b3b')[0]!);
+    // 少画的正好是这一个框（一条路径、描两遍）。
+    const strokes = (list: typeof calls) => list.filter((c) => c.name === 'stroke').length;
+    expect(strokes(calls) - strokes(draw(false))).toBe(2);
+  });
+  it('大屏上标记跟着小地图放大（有上限），怪物点只放大一半：图越大，点之间越疏', () => {
+    expect(markerScale(150)).toBe(1);
+    expect(markerScale(208)).toBe(1);
+    expect(markerScale(312)).toBeCloseTo(1.5, 9);
+    expect(markerScale(2000)).toBeLessThanOrEqual(2);
+    const radii = (size: number, dpr: number) => {
+      const { ctx, calls } = createFakeContext();
+      // 圆心在地图正中的都是地面和圈，所以怪和敌人放在别处来认。
+      drawMinimap(ctx, createGeo(size, 300, 0, 4), makeState({ minimap: { monsters: [120, 0, 1], fighters: [0, 120, 500] } }), dpr);
+      const off = calls.filter((c) => c.name === 'arc' && Math.hypot((c.args[0] as number) - size / 2, (c.args[1] as number) - size / 2) > 5);
+      return { monster: off[0]!.args[2] as number, enemy: off[1]!.args[2] as number };
+    };
+    const base = radii(208, 1), big = radii(312, 1);
+    expect(big.enemy / base.enemy).toBeCloseTo(1.5, 6);
+    expect(big.monster / base.monster).toBeCloseTo(1.25, 6);
+    // 同样大的小地图，高分屏只是像素更密，比例不变。
+    expect(radii(416, 2).enemy / base.enemy).toBeCloseTo(2, 6);
+    // 最大的怪物点也远小于敌人的红点。
+    expect(base.enemy).toBeGreaterThan(monsterDotStyle(NORMAL_MONSTER_TIER_COUNT).radius * 2);
+  });
+  it('稀有掉落（星陨 / 烬冠）画成四角星，和散件的方块、遗物的三角、首领的菱形都不一样；画在普通散件之上', () => {
+    const star = rareStarPoints(50, 50, 10);
+    expect(star).toHaveLength(8);
+    near(star[0]!, [50, 40]);
+    near(star[2]!, [60, 50]);
+    // 凹进去的四个点离中心不到尖的一半。
+    for (const i of [1, 3, 5, 7]) expect(Math.hypot(star[i]![0] - 50, star[i]![1] - 50)).toBeLessThan(5);
+    const { ctx, calls } = createFakeContext();
+    drawMinimap(ctx, createGeo(208, 300, 0, 4), makeState({ minimap: { loot: [60, 60, 7, 30, 30, 1, 0, 30, 4] } }), 1);
+    // 稀有的不走方块；方块只有另外两件，而且都先画。
+    const rects = calls.flatMap((c, i) => (c.name === 'fillRect' ? [i] : []));
+    expect(rects).toHaveLength(2);
+    expect(fillStyleAt(calls, RARITY_COLORS[7]!)[0]!).toBeGreaterThan(rects.at(-1)!);
   });
 });
