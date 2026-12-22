@@ -1,5 +1,5 @@
 /**
- * 全场共用的材质（一共 52 个，上限 60，留 8 个备用；数量由 loot-views.test 守着）。
+ * 全场共用的材质（一共 42 个，其中 24 个只给占位战士用、战士换成美术模型后会还掉，剩 18 个；上限 60；数量由 loot-views.test 守着）。
  * 第 5 轮（西方史诗奇幻 / 手绘写实）：个数和名字不变，只把参数从“玩具”改成“写实”——
  * 石头、树皮、布和皮都是哑光的；金属是磨旧的钢（钢灰和品质色混合，不再是整块品质色的亮塑料）；
  * 镶边是不发光的旧金；队伍色是不发光的染布。发光只留给品质光、风暴墙、符文和特效。
@@ -11,13 +11,22 @@
  * 最高档（烬冠）不另建材质：光柱和散件图标用顶点色做成“余烬红 → 金”的网格（配白色的 lootRainbow / glowSoft），
  * 身上穿的烬冠装备是“每个部件各取一个品质色、一起轮换”（一身同时有好几种颜色，见 actor-view.ts），光环在品质色之间轮换。
  *
+ * 品质光（散件光柱、遗物光环、战力光环、升级光柱 / 光环 / 冲击环、带色的刀光、变红的搜刮圈）只有 1 个材质 beam（白色半透明）：
+ * 品质色和 0.46 的透明度烘在网格的顶点色里（beam-tint.ts），每种形状按 7 档颜色各有一张网格，换色 = 换网格。
+ * 以前是 lootBeam 8 个材质、换色 = 换材质；乘出来的颜色逐位相同（look-parity.test 守着），省 7 个材质。
+ *
  * 一览（名字 → 个数）：
- *   ground 1 · scenery 1 · actor 1 · toy 1 · trim 1           受光（ground / scenery 另乘一张手绘笔触贴图，见 paint-texture.ts）
+ *   ground 1 · scenery 1 · actor 1                            受光（ground / scenery 另乘一张手绘笔触贴图，见 paint-texture.ts）
+ *   toy 0（有人用到才建，建了 +1；现在没有任何部件在用）
  *   gear 8 · weapon 8 · identity 8                           受光，按品质 / 按玩家。只有占位战士（actor-view.ts 的木偶）在用：
- *                                                            8 个战士全部换成美术模型以后这 24 个会被还掉（setFighterMaterials(false)），总数变成 28；
+ *                                                            8 个战士全部换成美术模型以后这 24 个会被还掉（setFighterMaterials(false)），总数变成 18；
  *                                                            要退回占位木偶时再建回来。这样美术模型自带的材质和染色材质才装得进 60 的上限。
  *   flash 1 · glow 1 · glowSoft 1 · glowAdd 1 · blobShadow 1  不受光
- *   lootGem 8（受光的金属 + 微光）· lootBeam 8 · lootRainbow 1 · wall 1      其余不受光，发光
+ *   lootGem 7（受光的金属 + 微光；没有烬冠那一个）· beam 1 · lootRainbow 1 · wall 1      其余不受光，发光
+ *
+ * 建的先后不能随便调换：半透明的东西叠在同一个位置（世界 Z 完全相等）时，引擎按材质句柄的大小决定谁先画，
+ * 而句柄是按建的先后发号的。现在的先后是 glowSoft < glowAdd < blobShadow < beam < wall——
+ * 脚下的软阴影先画、光环盖在上面；风暴的压暗带先画、品质光其次、雾墙最后（loot-views.test 守着这个顺序）。
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import { Materials } from '@forgeax/engine/render';
@@ -26,7 +35,7 @@ import { RenderQueue } from '@forgeax/engine/types';
 import { FIGHTER_COUNT, RAINBOW_RARITY, RARITY_COLORS } from '../sim/config.ts';
 import { hex, mix, shade, type Rgb } from './mesh-kit.ts';
 import { buildPaintTexture, PAINT_GROUND_METERS, PAINT_PROP_METERS, PAINT_SAMPLER } from './paint-texture.ts';
-import { CIRCLE, HERO, INK, PROPS, TEAM_COLORS } from './palette.ts';
+import { CIRCLE, HERO, INK, TEAM_COLORS } from './palette.ts';
 
 export type MaterialHandle = AssetHandle<'material'>;
 
@@ -64,6 +73,8 @@ export const GEAR_METALLIC = 0.75;
 /** 地上散件的钢里掺几成品质色；品质光的亮度倍数（第 4 轮 2.5，第 5 轮初版 2.1，返修后 1.25）。 */
 export const LOOT_RARITY_MIX = 0.14;
 export const LOOT_BEAM_GAIN = 1.25;
+/** 品质光的透明度（以前写在 8 个 lootBeam 材质的底色里，现在和品质色一起烘进网格的顶点色，见 beam-tint.ts）。 */
+export const LOOT_BEAM_ALPHA = 0.46;
 export const WEAPON_METALLIC = 0.8;
 
 /**
@@ -83,10 +94,12 @@ export interface RoyaleMaterials {
   readonly scenery: MaterialHandle;
   /** 白色受光材质 × 顶点色：角色和怪物的身体（布、皮、毛，哑光）。 */
   readonly actor: MaterialHandle;
-  /** 白色受光材质 × 顶点色、半光滑（键名是旧的）：湿润的 / 带鳞的东西——龙鳞、眼睛、宝石、水晶。 */
+  /**
+   * 白色受光材质 × 顶点色、半光滑（键名是旧的）：湿润的 / 带鳞的东西——龙鳞、眼睛、宝石、水晶。
+   * 现在没有任何部件声明用它，所以不预先建：第一次读到这个成员时才建（之后算进 count，拆除时一起还）。
+   * 也就是说，谁要是启用了它，材质总数会 +1——用之前先看材质预算（assets/models/README.md 第 6 节）。
+   */
   readonly toy: MaterialHandle;
-  /** 不发光的旧金（不吃顶点色的色相，顶点色只调明暗）：王座和古龙的饰边、遗物的扣件。 */
-  readonly trim: MaterialHandle;
   /**
    * 装备材质（头盔 / 铠甲 / 靴子）：下标 = 品质 + 1（0 = 没穿，亚麻衬甲色；1～7 = 粗铁～星陨）。底色是钢灰掺品质色，品质越高越光滑、略带微光。
    * 没有“烬冠”这一个：烬冠装备是每个部件各取 1～7 里的一个颜色、一起轮换（rarity-look.ts 的 wornRarity），不用单独的材质。
@@ -107,11 +120,15 @@ export interface RoyaleMaterials {
   /** 脚下的软阴影圆片：暗褐（INK）半透明 × 顶点色的透明度（网格中心不透明、边缘透明）。只给玩家和 Boss 用，小怪靠真实阴影。 */
   readonly blobShadow: MaterialHandle;
   /**
-   * 掉落物宝石 / 光柱：下标 = 品质 0～7。
-   * lootBeam 是“品质色的半透明发光”，战力光环、换装 / 升阶位光柱、刀光也共用这 8 个（不为每个角色单独建材质）。
+   * 掉落物图标 / 遗物上的小宝石：下标 = 品质 0～6（7 个）。没有烬冠那一个：烬冠档的图标和宝石一律用 lootRainbow。
    */
   readonly lootGem: readonly MaterialHandle[];
-  readonly lootBeam: readonly MaterialHandle[];
+  /**
+   * 品质光：白色半透明 × 顶点色（参数和 glowSoft 完全一样，但必须是单独的一个材质，见文件开头“建的先后”）。
+   * 颜色和透明度在网格里（beam-tint.ts 的 beamTintKits），所以散件光柱、遗物光环、战力光环、升级光柱 / 光环 / 冲击环、带色的刀光共用这 1 个。
+   * 规矩：以前挂 lootBeam[r] 的地方现在挂它 + 第 r 档颜色的网格；以前挂 glowSoft 的地方仍然挂 glowSoft。
+   */
+  readonly beam: MaterialHandle;
   /**
    * 烬冠档“余烬红 → 金”的图标 / 宝石（键名是旧的）：白色不受光 × 顶点色，单面（和 lootGem 一样）。
    * 不能用 glow：glow 是双面的，“鼓出一圈翻面”的描边壳会把里面的图标整个盖成黑的。
@@ -198,12 +215,13 @@ export function createMaterials(assets: AssetRegistry): RoyaleMaterials {
     weapon = [];
     identity = [];
   };
-  const materials: Omit<RoyaleMaterials, 'gear' | 'weapon' | 'identity' | 'count' | 'fighterMaterialsLive' | 'setFighterMaterials' | 'dispose'> = {
+  // toy 不在这里建（见接口上的说明）：访问器写在最后返回的那个对象上——写在这个字面量里的话，下面的 ...materials 展开时就会读它一次，等于马上建了。
+  let toy: MaterialHandle | null = null;
+  // 下面这一串的先后不能调换（见文件开头“建的先后”）。
+  const materials: Omit<RoyaleMaterials, 'toy' | 'gear' | 'weapon' | 'identity' | 'count' | 'fighterMaterialsLive' | 'setFighterMaterials' | 'dispose'> = {
     ground: painted(0.95, PAINT_GROUND_METERS),
     scenery: painted(0.9, PAINT_PROP_METERS),
     actor: lit(white, 0.75),
-    toy: lit(white, 0.45),
-    trim: lit(hex(PROPS.gold[1]), 0.4, GEAR_METALLIC),
     flash: make(Materials.unlit([3, 3, 3, 1])),
     glow: make(Materials.unlit([1, 1, 1, 1], { renderState: { cullMode: 'none' } })),
     glowSoft: soft(white, 1),
@@ -211,11 +229,13 @@ export function createMaterials(assets: AssetRegistry): RoyaleMaterials {
     blobShadow: soft(ink, 0.5),
     // 地上的散件和遗物上的小宝石：不透明的磨旧钢，只掺 LOOT_RARITY_MIX 的品质色、几乎不自发光——像一件真东西摆在地上；
     // “这是哪一档”交给身后的细光柱、脚下的细环和 HUD 标签（第 5 轮返修：原来掺 34% + 罩在前面的光柱，看着是一块品质色的果冻）。
-    lootGem: RARITY_LINEAR.map((c, i) => (i === 0 ? mulRgb(c, STEEL_TINT) : c)).map((c) =>
+    // 只建 0～6 档：烬冠档的图标 / 宝石用 lootRainbow，轮不到这里。
+    lootGem: RARITY_LINEAR.slice(0, RAINBOW_RARITY).map((c, i) => (i === 0 ? mulRgb(c, STEEL_TINT) : c)).map((c) =>
       make(Materials.standard({ baseColor: [...mix(STEEL, c, LOOT_RARITY_MIX), 1], roughness: 0.42, metallic: GEAR_METALLIC, emissive: c, emissiveIntensity: 0.03 })),
     ),
-    // 品质光（光柱、脚下的环、战力光环、换装光柱共用）：刚到泛光阈值（1.1）上下，颜色还在，不再是荧光棒。
-    lootBeam: RARITY_LINEAR.map((c) => soft(shade(c, LOOT_BEAM_GAIN), 0.46)),
+    // 品质光（光柱、脚下的环、战力光环、换装光柱共用）：1 个白色半透明材质，颜色（品质色 × LOOT_BEAM_GAIN，刚到泛光阈值 1.1 上下）和透明度在网格里。
+    // 必须建在这个位置（原来 8 个 lootBeam 的位置：blobShadow 之后、wall 之前），不能直接借用 glowSoft——见文件开头“建的先后”。
+    beam: soft(white, 1),
     lootRainbow: make(Materials.unlit([1, 1, 1, 1])),
     // 风暴的雾墙：灰紫色的雾，不超过泛光阈值（原来 ×1.5 的冷紫会被色调映射成一条霓虹带）。
     wall: soft(hex(CIRCLE.wall), 0.55),
@@ -223,6 +243,10 @@ export function createMaterials(assets: AssetRegistry): RoyaleMaterials {
   buildFighterMaterials();
   return {
     ...materials,
+    get toy() {
+      toy ??= lit(white, 0.45);
+      return toy;
+    },
     get gear() {
       return gear;
     },
@@ -246,6 +270,7 @@ export function createMaterials(assets: AssetRegistry): RoyaleMaterials {
     dispose() {
       releaseFighterMaterials();
       for (const handle of all.splice(0).reverse()) assets.release(handle).unwrap();
+      toy = null;
       assets.release(paintSampler).unwrap();
       assets.release(paintTexture).unwrap();
     },

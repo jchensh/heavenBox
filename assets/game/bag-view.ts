@@ -13,6 +13,7 @@ import { Transform } from '@forgeax/engine/scene';
 import type { AssetHandle } from '@forgeax/engine/types';
 import { FIGHTER_COUNT, RAINBOW_RARITY, SLOTS } from '../sim/config.ts';
 import type { LootBag } from '../sim/types.ts';
+import { beamTint, beamTintKits } from './beam-tint.ts';
 import { BAG_GLOW_HEIGHT, bagGlowKit, bagKit, gemKit, rainbowGemKit } from './loot-meshes.ts';
 import { NO_LOOT_FOCUS, type LootFocus } from './loot-view.ts';
 import type { RoyaleMaterials } from './materials.ts';
@@ -34,7 +35,7 @@ interface BagSlot {
   readonly glow: EntityHandle;
   readonly gems: EntityHandle[];
   bagId: number;
-  /** 光幕正用着哪一档的品质色；-1 = 还没设过。 */
+  /** 光幕正用着哪一档品质色的网格；-1 = 还没设过。 */
   glowRarity: number;
   /** 每颗宝石正显示的品质；-1 = 这颗藏着。 */
   gemRarity: number[];
@@ -50,7 +51,10 @@ interface BagSlot {
 
 export class BagView {
   private readonly slots: BagSlot[] = [];
+  /** 袋子、宝石、烬冠档宝石的网格。 */
   private readonly meshes: AssetHandle<'mesh'>[];
+  /** 光环：7 张带品质色的网格（下标 = 第几档颜色；配白色的 beam 材质，见 beam-tint.ts）。 */
+  private readonly glowMeshes: AssetHandle<'mesh'>[];
   readonly meshEntityCount = BAG_POOL * (2 + BAG_GEMS);
   /** 这一帧正在画的遗物数、宝石数（给测试和状态摘要用）。 */
   shown = 0;
@@ -62,8 +66,9 @@ export class BagView {
     private readonly materials: RoyaleMaterials,
     private readonly field: HeightField,
   ) {
-    const [body, glow, gem, rainbowGem] = [bagKit(), bagGlowKit(), gemKit(), rainbowGemKit()].map((kit) => assets.createOwned(kit.toMeshAsset()).unwrap()) as [AssetHandle<'mesh'>, AssetHandle<'mesh'>, AssetHandle<'mesh'>, AssetHandle<'mesh'>];
-    this.meshes = [body, glow, gem, rainbowGem];
+    const [body, gem, rainbowGem] = [bagKit(), gemKit(), rainbowGemKit()].map((kit) => assets.createOwned(kit.toMeshAsset()).unwrap()) as [AssetHandle<'mesh'>, AssetHandle<'mesh'>, AssetHandle<'mesh'>];
+    this.meshes = [body, gem, rainbowGem];
+    this.glowMeshes = beamTintKits(bagGlowKit).map((kit) => assets.createOwned(kit.toMeshAsset()).unwrap());
     const spawn = (mesh: AssetHandle<'mesh'>, material: AssetHandle<'material'>, cast: boolean) =>
       world
         .spawn(
@@ -77,7 +82,7 @@ export class BagView {
     for (let i = 0; i < BAG_POOL; i += 1) {
       this.slots.push({
         body: spawn(body, materials.actor, true),
-        glow: spawn(glow, materials.lootBeam[0]!, false),
+        glow: spawn(this.glowMeshes[0]!, materials.beam, false),
         gems: Array.from({ length: BAG_GEMS }, () => spawn(gem, materials.lootGem[0]!, false)),
         bagId: -1, glowRarity: -1, gemRarity: Array.from({ length: BAG_GEMS }, () => -1), puffed: false, born: -1, landed: true, x: 0, y: 0, z: 0,
       });
@@ -125,7 +130,8 @@ export class BagView {
       const tint = colorRarity(best, now, slot.bagId);
       if (tint !== slot.glowRarity) {
         slot.glowRarity = tint;
-        world.set(slot.glow, MeshRenderer, { materials: [this.materials.lootBeam[tint]!] }).unwrap();
+        // 换色 = 换成那一档颜色的网格（材质一直是 beam）。
+        world.set(slot.glow, MeshFilter, { assetHandle: this.glowMeshes[beamTint(tint)]! }).unwrap();
       }
       const radius = (0.85 + BEAM_WIDTH[best]! * 0.25) * (1 + Math.sin(now * 2.4 + slot.bagId) * 0.06);
       const spin = now * 0.5 + slot.bagId;
@@ -160,7 +166,7 @@ export class BagView {
           if (rarity >= 0) {
             // 烬冠档的宝石是“余烬红 → 金”的网格（白色材质 × 顶点色）；其他档是只有明暗的网格 × 品质色材质。
             const rainbow = rarity === RAINBOW_RARITY;
-            world.set(entity, MeshFilter, { assetHandle: this.meshes[rainbow ? 3 : 2]! }).unwrap();
+            world.set(entity, MeshFilter, { assetHandle: this.meshes[rainbow ? 2 : 1]! }).unwrap();
             world.set(entity, MeshRenderer, { materials: [rainbow ? this.materials.lootRainbow : this.materials.lootGem[rarity]!] }).unwrap();
           }
           slot.gemRarity[i] = rarity;
@@ -189,6 +195,7 @@ export class BagView {
       for (const gem of slot.gems) this.world.despawn(gem).unwrap();
     }
     for (const mesh of this.meshes.splice(0)) this.assets.release(mesh).unwrap();
+    for (const mesh of this.glowMeshes.splice(0)) this.assets.release(mesh).unwrap();
   }
 
   private claim(slot: BagSlot, bag: LootBag): void {

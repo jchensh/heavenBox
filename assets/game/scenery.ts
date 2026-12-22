@@ -23,15 +23,17 @@ import { MeshFilter, MeshRenderer, ShadowParticipation } from '@forgeax/engine/r
 import { Mobility, MobilityKindValue, Transform } from '@forgeax/engine/scene';
 import { MAP_RADIUS } from '../sim/config.ts';
 import type { Obstacle } from '../sim/types.ts';
-import { buildDecorKits } from './ground-decor.ts';
+import type { SceneryClaims } from './env-plan-obstacles.ts';
+import { PROP_MAX_HEIGHT, RUIN_FLOOR, RUIN_SMALL_RADIUS, ruinSectionBit } from './env-rules.ts';
+import { decorCells, drawDecor, drawDecorCell, planDecor, type DecorItem } from './ground-decor.ts';
 import type { MaterialHandle } from './materials.ts';
 import { hex, MeshKit, mix, shade, type Rgb } from './mesh-kit.ts';
 import { CREAM, GROUND, PROPS } from './palette.ts';
 import { groundRing, hash2, type HeightField } from './terrain-mesh.ts';
 
 const GRID = 4;
-/** 所有摆设的最高点都不超过这个高度（米）。 */
-export const SCENERY_MAX_HEIGHT = 5;
+/** 所有摆设的最高点都不超过这个高度（米）。占位模型和美术套件（env-rules.ts）是同一个数。 */
+export const SCENERY_MAX_HEIGHT = PROP_MAX_HEIGHT;
 
 type Tone = readonly [Rgb, Rgb, Rgb];
 const tone = (t: readonly [string, string, string]): Tone => [hex(t[0]), hex(t[1]), hex(t[2])];
@@ -148,8 +150,13 @@ export function addRock(kit: MeshKit, o: Obstacle, y: number): void {
   kit.append(rock, { x: o.x, y, z: o.z, yaw: rnd * Math.PI * 2 });
 }
 
-/** 废墟地基的顶面高度（米）。 */
-const RUIN_FLOOR = 0.28;
+/** 废墟六个段落在接管表位掩码里各占的那一位（env-rules.ts 的 RUIN_SECTIONS）。 */
+const SKIP_WALL = ruinSectionBit('wall');
+const SKIP_CORNER = ruinSectionBit('corner');
+const SKIP_ARCH = ruinSectionBit('arch');
+const SKIP_PILLAR = ruinSectionBit('pillar');
+const SKIP_RUBBLE = ruinSectionBit('rubble');
+const SKIP_BANNER = ruinSectionBit('banner');
 
 /** 一块石灰岩方料：k（0～1）决定它偏暗还是偏亮，越高的地方越亮一点（风吹日晒的顶面）。 */
 function block(ruin: MeshKit, x: number, bottom: number, z: number, sx: number, sy: number, sz: number, k: number, yaw = 0): void {
@@ -157,8 +164,14 @@ function block(ruin: MeshKit, x: number, bottom: number, z: number, sx: number, 
   ruin.box(x, bottom + sy / 2, z, sx, sy, sz, mix(mix(STONE[0], STONE[1], k), STONE[2], lift * 0.45), 1, yaw);
 }
 
-/** 一处废墟（占位模型）：旧地基（占地 = 碰撞圆）+ 断墙、半塌的石拱、断柱、碎石、破旗。全部在碰撞圆以内、5 米以下。 */
-export function addRuin(kit: MeshKit, o: Obstacle, y: number): void {
+/**
+ * 一处废墟（占位模型）：旧地基（占地 = 碰撞圆）+ 断墙、半塌的石拱、断柱、碎石、破旗。全部在碰撞圆以内、5 米以下。
+ *
+ * 画的顺序是“地基 → 断墙 → 转角 → 石拱 → 断柱 → 碎石 → 铜绿屋面板 → 破旗”。skip 是位掩码（env-rules.ts 的 ruinSectionBit）：
+ * 哪几个段落已经由美术模型画了（废墟配方，env-plan-ruins.ts），这里就不画那几段；不传 = 全画，输出和接美术套件之前逐顶点相同（金样测试守着）。
+ * 地基和屋面板不在掩码里，永远由程序画——地基是“占地 = 碰撞圆”的依据。小废墟（半径不到 RUIN_SMALL_RADIUS）不分段，skip 对它不起作用。
+ */
+export function addRuin(kit: MeshKit, o: Obstacle, y: number, skip = 0): void {
   const rnd = hash2(Math.round(o.x * 3), Math.round(o.z * 3));
   const rand = (n: number) => hash2(Math.round(o.x * 3) + n * 17, Math.round(o.z * 3) - n * 5);
   const r = o.r;
@@ -166,7 +179,7 @@ export function addRuin(kit: MeshKit, o: Obstacle, y: number): void {
   // 地基：一圈磨圆了边的旧石板台，埋进土里半米。
   ruin.lathe(0, 0, 0, [[r, -0.5], [r, 0.14], [r * 0.985, 0.24], [r * 0.93, RUIN_FLOOR], [0, RUIN_FLOOR]], STONE[0], mix(STONE[0], STONE[1], 0.7), 28);
   const column = Math.min(0.45, Math.max(0.2, r * 0.12));
-  if (r < 1.6) {
+  if (r < RUIN_SMALL_RADIUS) {
     // 小废墟：一根断柱、一块方料、两块碎石。
     ruin.lathe(0, 0, 0, [[column * 1.4, RUIN_FLOOR], [column * 1.4, RUIN_FLOOR + 0.18], [column, RUIN_FLOOR + 0.3], [column * 0.94, 1.5 + o.variant], [column * 0.5, 1.6 + o.variant], [0, 1.6 + o.variant]], STONE[0], STONE[2], 10);
     block(ruin, r * 0.45, RUIN_FLOOR, -r * 0.3, r * 0.4, 0.3, r * 0.3, rand(1), rnd * 3);
@@ -182,14 +195,14 @@ export function addRuin(kit: MeshKit, o: Obstacle, y: number): void {
   const wallZ = -r * 0.42;
   const span = (r * 1.24) / 5;
   const steps = [1, 0.82, 0.55, 0.3, 0.12] as const;
-  for (let i = 0; i < 5; i += 1) {
+  for (let i = 0; i < 5 && (skip & SKIP_WALL) === 0; i += 1) {
     const x = dir * (r * 0.62 - span * (i + 0.5));
     const hgt = wallHeight * steps[i]! * (0.92 + rand(i) * 0.12) - 0.3;
     block(ruin, x, RUIN_FLOOR, wallZ, span, hgt, thick * (0.9 + rand(i + 9) * 0.1), rand(i + 20));
     if (i < 4) block(ruin, x + dir * span * 0.12, RUIN_FLOOR + hgt, wallZ, span * 0.62, 0.3, thick * 0.85, rand(i + 30));
   }
   // 转角：高的那一头往里拐出两段。
-  for (let i = 0; i < 2; i += 1) {
+  for (let i = 0; i < 2 && (skip & SKIP_CORNER) === 0; i += 1) {
     const hgt = wallHeight * (i === 0 ? 0.86 : 0.42);
     block(ruin, dir * (r * 0.62 - thick / 2), RUIN_FLOOR, wallZ + thick / 2 + r * 0.15 * (i + 0.5), thick, hgt, r * 0.15, rand(i + 40));
   }
@@ -199,7 +212,7 @@ export function addRuin(kit: MeshKit, o: Obstacle, y: number): void {
   const archZ = r * 0.38;
   const spring = RUIN_FLOOR + 2.3 + o.variant * 0.5;
   const whole = rand(50) > 0.5;
-  for (const side of [-1, 1]) {
+  for (const side of (skip & SKIP_ARCH) === 0 ? [-1, 1] : []) {
     const standing = whole || side === dir;
     block(ruin, side * half, RUIN_FLOOR, archZ, pier, (standing ? spring : spring * (0.3 + rand(51) * 0.25)) - RUIN_FLOOR, pier, rand(side + 52));
     if (!standing) continue;
@@ -211,23 +224,25 @@ export function addRuin(kit: MeshKit, o: Obstacle, y: number): void {
     }
   }
   // 拱心石（只有整拱才有）。
-  if (whole) block(ruin, 0, spring + half - 0.1, archZ, half * 0.5, 0.45, pier, 0.8);
+  if (whole && (skip & SKIP_ARCH) === 0) block(ruin, 0, spring + half - 0.1, archZ, half * 0.5, 0.45, pier, 0.8);
   // 一根断柱，和倒在地基上的一截柱鼓。
-  const stump = 0.9 + rand(70) * 1.1;
-  ruin.lathe(-dir * r * 0.34, 0, -r * 0.02, [[column * 1.4, RUIN_FLOOR], [column * 1.4, RUIN_FLOOR + 0.2], [column, RUIN_FLOOR + 0.34], [column * 0.94, RUIN_FLOOR + stump], [column * 0.6, RUIN_FLOOR + stump + 0.1], [0, RUIN_FLOOR + stump + 0.1]], STONE[0], STONE[2], 10);
-  const drum = new MeshKit();
-  drum.lathe(0, 0, 0, [[0, -r * 0.2], [column * 0.94, -r * 0.2], [column, r * 0.2], [0, r * 0.2]], STONE[1], STONE[2], 10, 'z');
-  ruin.append(drum, { x: dir * r * 0.18, y: RUIN_FLOOR + column, z: r * 0.02, yaw: 0.6 + rnd * 2 });
+  if ((skip & SKIP_PILLAR) === 0) {
+    const stump = 0.9 + rand(70) * 1.1;
+    ruin.lathe(-dir * r * 0.34, 0, -r * 0.02, [[column * 1.4, RUIN_FLOOR], [column * 1.4, RUIN_FLOOR + 0.2], [column, RUIN_FLOOR + 0.34], [column * 0.94, RUIN_FLOOR + stump], [column * 0.6, RUIN_FLOOR + stump + 0.1], [0, RUIN_FLOOR + stump + 0.1]], STONE[0], STONE[2], 10);
+    const drum = new MeshKit();
+    drum.lathe(0, 0, 0, [[0, -r * 0.2], [column * 0.94, -r * 0.2], [column, r * 0.2], [0, r * 0.2]], STONE[1], STONE[2], 10, 'z');
+    ruin.append(drum, { x: dir * r * 0.18, y: RUIN_FLOOR + column, z: r * 0.02, yaw: 0.6 + rnd * 2 });
+  }
   // 碎石：墙脚和拱下散着几块。
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < 4 && (skip & SKIP_RUBBLE) === 0; i += 1) {
     const a = rand(80 + i) * Math.PI * 2, d = r * (0.2 + rand(84 + i) * 0.5);
     const size = 0.22 + rand(88 + i) * 0.25;
     ruin.blob(Math.sin(a) * d, RUIN_FLOOR + size * 0.25, Math.cos(a) * d, size, size * 0.6, size * 0.8, 5, 3, STONE[0], STONE[1]);
   }
-  // 一块掉下来的铜绿屋面板（平放在地基上）。
+  // 一块掉下来的铜绿屋面板（平放在地基上）。它和地基一样永远由程序画。
   block(ruin, -dir * r * 0.5, RUIN_FLOOR, r * 0.3, r * 0.2, 0.07, r * 0.13, 0, rnd * 2);
   ruin.box(-dir * r * 0.5, RUIN_FLOOR + 0.1, r * 0.3, r * 0.18, 0.05, r * 0.11, COPPER[1], 1, rnd * 2);
-  if (r >= 2.4) {
+  if (r >= 2.4 && (skip & SKIP_BANNER) === 0) {
     // 破旗：一根木旗杆+ 横杆 + 两条长短不一的褪色绯红布。
     const px = -dir * r * 0.62, pz = -r * 0.1;
     const pole = Math.min(4.3, wallHeight + 0.5);
@@ -240,31 +255,66 @@ export function addRuin(kit: MeshKit, o: Obstacle, y: number): void {
 }
 
 export interface SceneryView {
+  /** 全部实体：摆设块在前，装饰块在后。 */
   readonly entities: readonly EntityHandle[];
+  /** 还有几块装饰等着重画（见 setClaims 的 spread）。 */
+  readonly pending: number;
+  /**
+   * 换一张接管表（哪些占位已经由美术模型画了，见 env-plan-obstacles.ts 的 SceneryClaims；null = 都不接管）。
+   * 只重建变了的部分：障碍那一栏变了重建摆设块；装饰那一栏变了，只重画里面有装饰换了主的那几块（装饰的位置不用重算，只是少画被接管的那几件）。
+   * spread = true：装饰块不在这一下里重画，而是排队——之后每调一次 step() 重画一块。环境套件加载完成的那一帧用它：
+   * 十几块装饰一口气重画要三四百毫秒，摊开以后每帧只多十几二十毫秒；那零点几秒里个别灌木会“模型和占位叠在一起”，看不出来。
+   */
+  setClaims(claims: SceneryClaims | null, spread?: boolean): void;
+  /** 重画排着队的装饰块里的下一块（没有排队的就什么都不做）。返回还剩几块。 */
+  step(): number;
   dispose(): void;
 }
 
+/**
+ * 占位摆设按 4×4 块拼好的网格（纯拼装，不碰引擎）。claims = 接管表，不传 = 全部都画：
+ * 树 / 石头那一格是 1 的整个跳过；废墟那一格是“哪几个段落由模型画”的位掩码，只少画那几段（地基和屋面板照画）。
+ */
+export function buildSceneryKits(field: HeightField, obstacles: readonly Obstacle[], claims: SceneryClaims | null = null): MeshKit[] {
+  const kits: MeshKit[] = Array.from({ length: GRID * GRID }, () => new MeshKit());
+  const cellOf = (v: number) => Math.min(GRID - 1, Math.max(0, Math.floor(((v + MAP_RADIUS) / (MAP_RADIUS * 2)) * GRID)));
+  for (let i = 0; i < obstacles.length; i += 1) {
+    const o = obstacles[i]!;
+    const claim = claims === null ? 0 : (claims.obstacles[i] ?? 0);
+    if (o.kind !== 'ruin' && claim === 1) continue;
+    const kit = kits[cellOf(o.z) * GRID + cellOf(o.x)]!;
+    const y = field.sample(o.x, o.z);
+    if (o.kind === 'tree') addTree(kit, o, y);
+    else if (o.kind === 'rock') addRock(kit, o, y);
+    else addRuin(kit, o, y, claim);
+  }
+  return kits;
+}
+
+/** 两张接管表（某一栏）是不是一样：null 和“全是 0”算一样。 */
+function sameMask(a: Uint8Array | null | undefined, b: Uint8Array | null | undefined): boolean {
+  const n = Math.max(a?.length ?? 0, b?.length ?? 0);
+  for (let i = 0; i < n; i += 1) if ((a?.[i] ?? 0) !== (b?.[i] ?? 0)) return false;
+  return true;
+}
+
+/**
+ * claims = 开局就已经由美术模型接管的占位（不传 = 没有，和接美术套件之前完全一样）。
+ * decorItems = 这张地图的装饰规划（ground-decor.ts 的 planDecor）；调用方已经算过的话传进来，省得再算一遍；不传就在这里算。
+ */
 export function createScenery(
   world: World,
   assets: AssetRegistry,
   material: MaterialHandle,
   field: HeightField,
   obstacles: readonly Obstacle[],
+  claims: SceneryClaims | null = null,
+  decorItems: readonly DecorItem[] | null = null,
 ): SceneryView {
-  const kits: MeshKit[] = Array.from({ length: GRID * GRID }, () => new MeshKit());
-  const cellOf = (v: number) => Math.min(GRID - 1, Math.max(0, Math.floor(((v + MAP_RADIUS) / (MAP_RADIUS * 2)) * GRID)));
-  for (const o of obstacles) {
-    const kit = kits[cellOf(o.z) * GRID + cellOf(o.x)]!;
-    const y = field.sample(o.x, o.z);
-    if (o.kind === 'tree') addTree(kit, o, y);
-    else if (o.kind === 'rock') addRock(kit, o, y);
-    else addRuin(kit, o, y);
-  }
-  const entities: EntityHandle[] = [];
-  const spawn = (kit: MeshKit, cast: boolean) => {
+  const spawn = (into: EntityHandle[], kit: MeshKit, cast: boolean) => {
     if (kit.triangleCount === 0) return;
     const mesh = assets.createOwned(kit.toMeshAsset()).unwrap();
-    entities.push(
+    into.push(
       world
         .spawn(
           { component: Transform, data: { pos: [0, 0, 0] } },
@@ -277,13 +327,71 @@ export function createScenery(
     );
     assets.release(mesh).unwrap();
   };
-  for (const kit of kits) spawn(kit, true);
+  /** 建一个块实体（空的块不建，返回 null）。 */
+  const spawnOne = (kit: MeshKit, cast: boolean): EntityHandle | null => {
+    const made: EntityHandle[] = [];
+    spawn(made, kit, cast);
+    return made[0] ?? null;
+  };
+  const props: EntityHandle[] = [];
+  /** 装饰块：下标 = 块号，空的块是 null（entities 里跳过）。 */
+  let decor: (EntityHandle | null)[] = [];
+  const items = decorItems ?? planDecor(field, obstacles);
+  /** 每一块里有哪些装饰：第一次要“只重画几块”时才算。 */
+  let cells: number[][] | null = null;
+  /** 排队等着重画的装饰块（块号）。 */
+  let queue: number[] = [];
+  let current = claims;
+  let disposed = false;
+  const buildProps = (now: SceneryClaims | null) => {
+    for (const kit of buildSceneryKits(field, obstacles, now)) spawn(props, kit, true);
+  };
   // 草丛 / 野花 / 碎石：太小，影子只会在地上变成噪点，所以不投影子（也省掉三级阴影里的重复绘制）。
-  for (const kit of buildDecorKits(field, obstacles)) spawn(kit, false);
+  const rebuildCell = (cell: number) => {
+    cells ??= decorCells(items);
+    // 先建新的、再拆旧的：同一帧里换完，画面不会空一帧。
+    const old = decor[cell] ?? null;
+    decor[cell] = spawnOne(drawDecorCell(field, items, cells[cell]!, current?.decor ?? null), false);
+    if (old !== null) world.despawn(old).unwrap();
+  };
+  buildProps(claims);
+  decor = drawDecor(field, items, claims?.decor ?? null).map((kit) => spawnOne(kit, false));
   return {
-    entities,
+    get entities() {
+      return [...props, ...decor.filter((e): e is EntityHandle => e !== null)];
+    },
+    get pending() {
+      return queue.length;
+    },
+    setClaims(next, spread = false) {
+      if (disposed) return;
+      if (!sameMask(current?.obstacles, next?.obstacles)) {
+        // 先建新的、再拆旧的。
+        const old = props.splice(0);
+        buildProps(next);
+        for (const e of old) world.despawn(e).unwrap();
+      }
+      const before = current?.decor ?? null, after = next?.decor ?? null;
+      current = next;
+      if (!sameMask(before, after)) {
+        cells ??= decorCells(items);
+        // 只有“里面有装饰换了主”的块要重画；已经在排队的块留在队里（轮到它时按最新的表画）。
+        for (let cell = 0; cell < cells.length; cell += 1) {
+          if (queue.includes(cell)) continue;
+          if (cells[cell]!.some((i) => (before?.[i] ?? 0) !== (after?.[i] ?? 0))) queue.push(cell);
+        }
+      }
+      if (!spread) while (queue.length > 0) rebuildCell(queue.shift()!);
+    },
+    step() {
+      if (disposed || queue.length === 0) return 0;
+      rebuildCell(queue.shift()!);
+      return queue.length;
+    },
     dispose() {
-      for (const e of entities.splice(0)) world.despawn(e).unwrap();
+      disposed = true;
+      queue = [];
+      for (const e of [...props.splice(0), ...decor.splice(0)]) if (e !== null) world.despawn(e).unwrap();
     },
   };
 }

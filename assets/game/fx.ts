@@ -30,6 +30,7 @@ import type { AssetHandle } from '@forgeax/engine/types';
 import { monsterTierSlot, REALMS, SKILL_WHIRLWIND, TICKS_PER_SECOND } from '../sim/config.ts';
 import { bossMonster, bossRespawnTicks } from '../sim/index.ts';
 import type { MatchState, SimEvent } from '../sim/types.ts';
+import { beamTint, beamTintKits } from './beam-tint.ts';
 import { burstKit, critKit, haloKit, healKit, pillarKit, puffKit, slashKit, sparkKit, whiffKit, whirlKit } from './fx-meshes.ts';
 import { popIn, popOut } from './fx-shapes.ts';
 import type { MaterialHandle, RoyaleMaterials } from './materials.ts';
@@ -43,13 +44,13 @@ export type FxKind = 'spark' | 'slash' | 'burst' | 'ring' | 'puff' | 'pillar' | 
 const KINDS: readonly FxKind[] = ['spark', 'slash', 'burst', 'ring', 'puff', 'pillar', 'halo', 'nova', 'crit', 'whiff', 'heal'];
 
 /**
- * 三个大阶位（扈从 / 骑士 / 领主）的升级特效用哪一档的品质色材质：白、青、金，
- * 和 config 的 REALM_MAJOR_COLORS（灰白 / 天青 / 金）对得上，不用为阶位另建材质。
+ * 三个大阶位（扈从 / 骑士 / 领主）的升级特效用哪一档的品质色：白、青、金，
+ * 和 config 的 REALM_MAJOR_COLORS（灰白 / 天青 / 金）对得上，不用为阶位另建材质或网格。
  */
 export const REALM_FX_RARITY = [0, 6, 4] as const;
 /** 反击的刀光用哪一档的品质色（龙血 = 红）。 */
 const COUNTER_SLASH_RARITY = 5;
-/** 首领出场 / 预兆用哪两档的品质色材质：龙血红（余烬）和辉金。 */
+/** 首领出场 / 预兆用哪两档的品质色：龙血红（余烬）和辉金。 */
 export const BOSS_FX_RARITY = [5, 4] as const;
 /** 首领出场前多少秒开始放预兆。 */
 export const BOSS_OMEN_SECONDS = 5;
@@ -107,7 +108,7 @@ const SPECS: Record<FxKind, FxSpec> = {
   heal: { pool: 6, life: 0.6, scaleFrom: 0, scaleTo: 1.1, rise: 1.3 },
 };
 
-/** 地面光环 / 冲击环的亮度（乘在品质色材质上；1 以下不会泛光发白）。 */
+/** 地面光环 / 冲击环的亮度（乘在品质色上；1 以下不会泛光发白）。 */
 export const HALO_STRENGTH = 0.85;
 
 /** 整体朝镜头立起来的特效（网格是躺平画的薄片）。 */
@@ -157,14 +158,17 @@ export interface EmitOptions {
   readonly size?: number;
   /** 朝向（弧度，同模拟：0 = 朝 +Z）。 */
   readonly yaw?: number;
-  /** 换成这个材质（品质色）；不给就用这种特效的默认材质。 */
+  /** 换成这个材质；不给就用这种特效的默认材质。（品质色不靠换材质：用 variant 选带色的网格。） */
   readonly material?: MaterialHandle;
   readonly follow?: FxAnchor;
   /** 晚这么多秒再出现。 */
   readonly delay?: number;
   /** 出现的那一刻落在谁的位置上（配合 delay）。 */
   readonly trail?: FxAnchor;
-  /** 用第几种网格（只有怪物死亡的“噗”有多种：按档位配色）。 */
+  /**
+   * 用第几种网格（同一种特效的不同配色）：怪物死亡的“噗”按档位；光柱 / 地面光环 / 冲击环 = 第几档品质色（0～6）；
+   * 刀光 0 = 没武器的白色（配 glowSoft），1～7 = 第 0～6 档品质色（配 beam）。
+   */
   readonly variant?: number;
 }
 
@@ -204,13 +208,15 @@ export class FxView {
     this.pools = {
       // 命中星、暴击星芒、吸血水滴：叠加发光（越叠越亮）。
       spark: build('spark', [sparkKit()], materials.glowAdd),
-      slash: build('slash', [slashKit()], materials.glowSoft),
+      // 刀光：第 0 张是没武器时的白色刀光（配 glowSoft）；后 7 张是 7 档品质色（emit 时换成 beam）。
+      slash: build('slash', [slashKit(), ...beamTintKits(slashKit)], materials.glowSoft),
       burst: build('burst', MONSTERS.map((_, tier) => burstKit(tier)), materials.glow),
       ring: build('ring', [whirlKit()], materials.glowSoft),
       puff: build('puff', [puffKit()], materials.glowSoft),
-      pillar: build('pillar', [pillarKit()], materials.lootBeam[0]!),
-      halo: build('halo', [haloKit(HALO_STRENGTH, 8, 0.13)], materials.lootBeam[0]!),
-      nova: build('nova', [haloKit(HALO_STRENGTH, 12, 0.07)], materials.lootBeam[0]!),
+      // 光柱 / 地面光环 / 冲击环：各 7 张带品质色的网格（variant 选），材质都是 beam。
+      pillar: build('pillar', beamTintKits(pillarKit), materials.beam),
+      halo: build('halo', beamTintKits(() => haloKit(HALO_STRENGTH, 8, 0.13)), materials.beam),
+      nova: build('nova', beamTintKits(() => haloKit(HALO_STRENGTH, 12, 0.07)), materials.beam),
       crit: build('crit', [critKit()], materials.glowAdd),
       whiff: build('whiff', [whiffKit()], materials.glowSoft),
       heal: build('heal', [healKit()], materials.glowAdd),
@@ -261,19 +267,19 @@ export class FxView {
 
   /**
    * “变强了”的一套：光柱 + 地面光环，跟着这个人走。grand = 跨大阶位：光柱更粗更高，多一圈光环，再加一圈大冲击环。
-   * rarity = 用哪一档的品质色材质。
+   * rarity = 用哪一档的品质色（0～6）。
    */
   private uplift(fighterId: number, rarity: number, size: number, grand: boolean, now: number, state?: MatchState): void {
     const follow = this.anchors[fighterId];
-    const material = this.materials.lootBeam[rarity] ?? this.materials.lootBeam[0]!;
+    const variant = beamTint(rarity);
     const x = follow?.x ?? state?.fighters[fighterId]?.x ?? 0;
     const z = follow?.z ?? state?.fighters[fighterId]?.z ?? 0;
-    const options = follow === undefined ? { size, material } : { size, material, follow };
+    const options = follow === undefined ? { size, variant } : { size, variant, follow };
     this.emit('pillar', x, z, 0.05, now, options);
     this.emit('halo', x, z, 0.1, now, options);
     if (!grand) return;
     this.emit('halo', x, z, 0.1, now, { ...options, size: size * 1.3 });
-    this.emit('nova', x, z, 0.12, now, { material });
+    this.emit('nova', x, z, 0.12, now, { variant });
   }
 
   /** 把模拟事件翻译成特效。state 用来查出手的人拿着什么品质的武器。 */
@@ -299,7 +305,7 @@ export class FxView {
             this.emit('slash', from.x + Math.sin(aim) * reach * 0.35, from.z + Math.cos(aim) * reach * 0.35, event.combo ? 1.5 : 1.15, now, {
               size: size * 1.15 * (event.crit ? 1.25 : 1) * (event.counter ? 1.15 : 1),
               yaw,
-              material: tint >= 0 ? this.materials.lootBeam[tint]! : this.materials.glowSoft,
+              ...(tint >= 0 ? { material: this.materials.beam, variant: 1 + beamTint(tint) } : {}),
             });
           }
           if (event.lifesteal > 0) {
@@ -338,13 +344,13 @@ export class FxView {
         // 新一代首领出场：粗光柱 + 红、金两圈冲击环（一先一后）+ 两圈地面光环。都在它出现的那一点，不跟着它走。
         const [red, gold] = BOSS_FX_RARITY;
         const radius = bossSpawnRadius(event.generation);
-        const ember = this.materials.lootBeam[red]!;
-        const crown = this.materials.lootBeam[gold]!;
-        this.emit('pillar', event.x, event.z, 0.05, now, { size: radius * 0.6, material: ember });
-        this.emit('nova', event.x, event.z, 0.12, now, { size: radius / NOVA_RADIUS, material: ember });
-        this.emit('nova', event.x, event.z, 0.14, now, { size: (radius * 0.7) / NOVA_RADIUS, material: crown, delay: 0.18 });
-        this.emit('halo', event.x, event.z, 0.1, now, { size: radius / SPECS.halo.scaleTo, material: crown });
-        this.emit('halo', event.x, event.z, 0.1, now, { size: (radius * 0.55) / SPECS.halo.scaleTo, material: ember, delay: 0.12 });
+        const ember = beamTint(red);
+        const crown = beamTint(gold);
+        this.emit('pillar', event.x, event.z, 0.05, now, { size: radius * 0.6, variant: ember });
+        this.emit('nova', event.x, event.z, 0.12, now, { size: radius / NOVA_RADIUS, variant: ember });
+        this.emit('nova', event.x, event.z, 0.14, now, { size: (radius * 0.7) / NOVA_RADIUS, variant: crown, delay: 0.18 });
+        this.emit('halo', event.x, event.z, 0.1, now, { size: radius / SPECS.halo.scaleTo, variant: crown });
+        this.emit('halo', event.x, event.z, 0.1, now, { size: (radius * 0.55) / SPECS.halo.scaleTo, variant: ember, delay: 0.12 });
         this.bossFx.spawns += 1;
         this.omenSecond = -1;
         break;
@@ -391,7 +397,7 @@ export class FxView {
     // 还剩 5 秒时是半径一半的小圈，最后 1 秒长到出场冲击环那么大。
     const grow = 0.5 + 0.5 * (1 - (second - 1) / Math.max(1, BOSS_OMEN_SECONDS - 1));
     const radius = bossSpawnRadius(boss.generation + 1) * grow;
-    this.emit('halo', x, z, 0.1, now, { size: radius / SPECS.halo.scaleTo, material: this.materials.lootBeam[BOSS_FX_RARITY[0]]!, yaw: second * 0.7 });
+    this.emit('halo', x, z, 0.1, now, { size: radius / SPECS.halo.scaleTo, variant: beamTint(BOSS_FX_RARITY[0]), yaw: second * 0.7 });
     this.bossFx.omens += 1;
   }
 

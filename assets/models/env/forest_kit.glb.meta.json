@@ -1,0 +1,710 @@
+{
+  "importSettings": {
+    "defaultSceneIndex": 0,
+    "diagnostics": {
+      "matrixTrsCoexistNodes": [],
+      "nodeNames": [
+        "oak_a",
+        "oak_b",
+        "oak_c",
+        "fern_a",
+        "fern_b",
+        "bush_a",
+        "mossrock_a",
+        "mossrock_b",
+        "log_a",
+        "mushrooms_a",
+        "waystone_a"
+      ],
+      "unsupportedExtensions": []
+    }
+  },
+  "importer": "gltf",
+  "kind": "external-asset-package",
+  "schemaVersion": 1,
+  "source": "forest_kit.glb",
+  "sourceOverrideDescriptors": [
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:oak_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:oak_b"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:oak_c"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:fern_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:fern_b"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:bush_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:mossrock_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:mossrock_b"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:log_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:mushrooms_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:waystone_a"
+    }
+  ],
+  "sourceOverrides": {
+    "mesh:bush_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29baa-9f85-7b49-a566-b77847d4f795",
+          "slotName": "forest_leaf",
+          "sourceKey": "material:forest_leaf"
+        }
+      ]
+    },
+    "mesh:fern_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29baa-9f85-7b49-a566-b77847d4f795",
+          "slotName": "forest_leaf",
+          "sourceKey": "material:forest_leaf"
+        }
+      ]
+    },
+    "mesh:fern_b": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29baa-9f85-7b49-a566-b77847d4f795",
+          "slotName": "forest_leaf",
+          "sourceKey": "material:forest_leaf"
+        }
+      ]
+    },
+    "mesh:log_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29baa-9f85-7b49-a566-b7775dc9fe87",
+          "slotName": "forest",
+          "sourceKey": "material:forest"
+        }
+      ]
+    },
+    "mesh:mossrock_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29baa-9f85-7b49-a566-b7775dc9fe87",
+          "slotName": "forest",
+          "sourceKey": "material:forest"
+        }
+      ]
+    },
+    "mesh:mossrock_b": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29baa-9f85-7b49-a566-b7775dc9fe87",
+          "slotName": "forest",
+          "sourceKey": "material:forest"
+        }
+      ]
+    },
+    "mesh:mushrooms_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29baa-9f85-7b49-a566-b7775dc9fe87",
+          "slotName": "forest",
+          "sourceKey": "material:forest"
+        }
+      ]
+    },
+    "mesh:oak_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29baa-9f85-7b49-a566-b7775dc9fe87",
+          "slotName": "forest",
+          "sourceKey": "material:forest"
+        },
+        {
+          "defaultMaterialGuid": "01a29baa-9f85-7b49-a566-b77847d4f795",
+          "slotName": "forest_leaf",
+          "sourceKey": "material:forest_leaf"
+        }
+      ]
+    },
+    "mesh:oak_b": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29baa-9f85-7b49-a566-b7775dc9fe87",
+          "slotName": "forest",
+          "sourceKey": "material:forest"
+        },
+        {
+          "defaultMaterialGuid": "01a29baa-9f85-7b49-a566-b77847d4f795",
+          "slotName": "forest_leaf",
+          "sourceKey": "material:forest_leaf"
+        }
+      ]
+    },
+    "mesh:oak_c": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29baa-9f85-7b49-a566-b7775dc9fe87",
+          "slotName": "forest",
+          "sourceKey": "material:forest"
+        },
+        {
+          "defaultMaterialGuid": "01a29baa-9f85-7b49-a566-b77847d4f795",
+          "slotName": "forest_leaf",
+          "sourceKey": "material:forest_leaf"
+        }
+      ]
+    },
+    "mesh:waystone_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29baa-9f85-7b49-a566-b7775dc9fe87",
+          "slotName": "forest",
+          "sourceKey": "material:forest"
+        }
+      ]
+    }
+  },
+  "subAssets": [
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b76ccf7dfdff",
+      "kind": "mesh",
+      "name": "oak_a",
+      "sourceIndex": 0,
+      "sourceKey": "mesh:oak_a"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b76dce85c9e9",
+      "kind": "mesh",
+      "name": "oak_b",
+      "sourceIndex": 1,
+      "sourceKey": "mesh:oak_b"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b76eacbbcf65",
+      "kind": "mesh",
+      "name": "oak_c",
+      "sourceIndex": 2,
+      "sourceKey": "mesh:oak_c"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b76fc90c022d",
+      "kind": "mesh",
+      "name": "fern_a",
+      "sourceIndex": 3,
+      "sourceKey": "mesh:fern_a"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b7709e5ee76b",
+      "kind": "mesh",
+      "name": "fern_b",
+      "sourceIndex": 4,
+      "sourceKey": "mesh:fern_b"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b7714dbb2016",
+      "kind": "mesh",
+      "name": "bush_a",
+      "sourceIndex": 5,
+      "sourceKey": "mesh:bush_a"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b772d03bcbe3",
+      "kind": "mesh",
+      "name": "mossrock_a",
+      "sourceIndex": 6,
+      "sourceKey": "mesh:mossrock_a"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b773e02ddcd9",
+      "kind": "mesh",
+      "name": "mossrock_b",
+      "sourceIndex": 7,
+      "sourceKey": "mesh:mossrock_b"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b7747321aa3c",
+      "kind": "mesh",
+      "name": "log_a",
+      "sourceIndex": 8,
+      "sourceKey": "mesh:log_a"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b775aaf1055a",
+      "kind": "mesh",
+      "name": "mushrooms_a",
+      "sourceIndex": 9,
+      "sourceKey": "mesh:mushrooms_a"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b776676c85e7",
+      "kind": "mesh",
+      "name": "waystone_a",
+      "sourceIndex": 10,
+      "sourceKey": "mesh:waystone_a"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b7775dc9fe87",
+      "kind": "material",
+      "name": "forest",
+      "sourceIndex": 0,
+      "sourceKey": "material:forest"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b77847d4f795",
+      "kind": "material",
+      "name": "forest_leaf",
+      "sourceIndex": 1,
+      "sourceKey": "material:forest_leaf"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b779712cc8ce",
+      "kind": "scene",
+      "sourceIndex": 0,
+      "sourceKey": "scene"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b77a0f4f3d25",
+      "kind": "texture",
+      "name": "forest_basecolor",
+      "sourceIndex": 0,
+      "sourceKey": "texture:forest_basecolor"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b77b28c6a0b0",
+      "kind": "texture",
+      "name": "forest_normal",
+      "sourceIndex": 1,
+      "sourceKey": "texture:forest_normal"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b77c62a06d97",
+      "kind": "texture",
+      "name": "forest_orm",
+      "sourceIndex": 2,
+      "sourceKey": "texture:forest_orm"
+    },
+    {
+      "guid": "01a29baa-9f85-7b49-a566-b77dfcc208ba",
+      "kind": "sampler",
+      "sourceIndex": 0,
+      "sourceKey": "sampler"
+    }
+  ]
+}

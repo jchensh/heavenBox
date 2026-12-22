@@ -327,6 +327,17 @@ export class MeshKit {
     return this;
   }
 
+  /**
+   * 所有顶点色连同透明度一起乘一组数（把“原来写在材质底色里的颜色和透明度”烘进网格，材质就能换成白色的、大家共用一个）。
+   * 按 float32 相乘：先把两边各取成 float32 再乘、结果再取一次 float32——和显卡上“材质底色 × 顶点色”算出来的逐位相同
+   *（上面的 tint() 是按双精度乘的，转成 float32 后大约三分之一的数会差最后一位，所以不能拿它来做这件事）。
+   */
+  tintRgba(color: Rgb, alpha = 1): this {
+    const by = [Math.fround(color[0]), Math.fround(color[1]), Math.fround(color[2]), Math.fround(alpha)];
+    for (let i = 0; i < this.colors.length; i += 1) this.colors[i] = Math.fround(Math.fround(this.colors[i]!) * by[i % 4]!);
+    return this;
+  }
+
   /** 整体平移（把关节点挪到原点，方便绕关节转）。 */
   translate(dx: number, dy: number, dz: number): this {
     for (let i = 0; i < this.positions.length; i += 3) {

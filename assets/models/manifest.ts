@@ -25,13 +25,39 @@ const HERO_TINTS: readonly TintRule[] = [
 export const MODEL_MANIFEST: ModelManifest = {
   version: 1,
   debug: {
-    // 调试开关，默认关。改成 true 后 8 个战士会改用下面这个代码生成的测试小人（带骨骼、3 个动画、3 个材质），
-    // 用来在真机上验证“导入 → 加载 → 播动画 → 染队伍色 → 显示 / 隐藏装备”整条路。验证完请改回 false。
+    // 调试开关，默认关。打开后 8 个战士会改用下面这个代码生成的测试小人（tools/make-probe-glb.mjs 生成：带骨骼、3 个动画、4 个材质，其中 3 个要染色），
+    // 用来在真机上验证“导入 → 加载 → 播动画 → 染队伍色 → 显示 / 隐藏装备”整条路。
+    // 测试小人平时不入库（和下面的环境试验套件一样）：只有这个开关打开时，probeFile 才算“清单点了名”、入库工具才会导入它。
+    // 关着的时候磁盘上只有 _test/pipeline_probe.glb 这个文件本身，没有它的 .meta.json，索引（imported.generated.ts）和游戏包里也没有它。
+    // 打开（要按顺序做）：① 改成 probeAsHero: true；② 跑 node tools/models-sync.mjs（这时才把测试小人入库）；③ 重新构建。
+    //   只做 ① 不做 ②：战士槽位指向一个没入库的文件，8 个战士都退回占位木偶（入库工具的槽位表里会写“文件还没放进来（或还没跑 models-sync）”）。
+    // 关掉（看完一定要做）：① 改回 probeAsHero: false；② 删掉 assets/models/_test/pipeline_probe.glb.meta.json（glb 本身留着）；③ 再跑一次 node tools/models-sync.mjs。
+    // 关掉的第 ② 步不能省：入库工具把“旁边有 .meta.json”当成“以前导入过”，留着它测试小人就一直在索引和游戏包里；
+    // 入了库的模型每次构建都会被烘进游戏包，测试小人会让构建多花约 18 秒（2026-12-22 实测，主要是多编一种蒙皮材质的着色器），
+    // 而预览工具“构建 + 起预览”一共只给 150 秒（有测试守着“关着的时候磁盘上没有那个 .meta.json、索引里没有它”，见 model-pipeline.test.ts）。
+    // 测试不受开关影响：它们用的是存下来的一份“测试小人已入库”的索引（assets/game/__tests__/pipeline-probe-fixture.ts），字节从 glb 现读。
     probeAsHero: false,
+    // 开关打开时用哪个文件。写在这里不等于入库（见上）。
     probeFile: '_test/pipeline_probe.glb',
     // 调试开关打开时，战士槽位里只有这一项要换：测试小人的 run 是按约定的 7 米 / 秒做的，而正式文件现在这一版的 run 是慢跑（见下面 runSpeed 的说明）。
     // 其余各项（米、脸朝 +Z、小写的 spine、三种染色材质）正式文件第 2 版和测试小人已经一样，不用换。等正式文件的 run 重做成 7 米 / 秒，这一行就可以删。
     probeSlot: { runSpeed: 7 },
+    // 环境套件的调试开关，默认空 = 关。用来在正式套件到货之前看“场景摆设读美术模型”：
+    // 试验套件是 tools/make-env-probe-glb.mjs 用代码生成的方块假套件（故意带着几种不规范），做了古林、原野、废堡、王座四个（断崖这一块推迟了，没有）。
+    // 打开（要按顺序做）：① 把槽位写进来，例如 envProbe: ['env.ruins_kit']；② 跑 node tools/models-sync.mjs（这时才把试验套件入库）；③ 重新构建。
+    // 关掉（看完一定要做）：① 改回 envProbe: []；② 删掉 assets/models/_test/env_probe_*.glb.meta.json；③ 再跑一次 node tools/models-sync.mjs。
+    // 关掉的第 ② 步不能省：入了库的模型每次构建都会被烘进游戏包，一个试验套件会让构建多花约 30 秒（实测），
+    // 而预览工具“构建 + 起预览”一共只给 150 秒，超了预览就起不来（有测试守着“关着的时候磁盘上没有那些 .meta.json”）。
+    // 所以一次只开一两个槽位。
+    //（2026-12-22 第一次上屏时，为了腾时间还把当时常驻入库的 _test/pipeline_probe.glb.meta.json 临时挪到项目外面、截完图再放回来；
+    //   现在测试小人平时就不入库了（见上面 probeAsHero 的说明），这一步不需要了。）
+    envProbe: [],
+    envProbeFiles: {
+      'env.forest_kit': '_test/env_probe_forest.glb',
+      'env.plains_kit': '_test/env_probe_plains.glb',
+      'env.ruins_kit': '_test/env_probe_ruins.glb',
+      'env.throne_landmark': '_test/env_probe_throne.glb',
+    },
   },
   slots: {
     // ── 人类战士（8 个战士共用）。
@@ -86,7 +112,12 @@ export const MODEL_MANIFEST: ModelManifest = {
       castShadow: false,
     },
 
-    // ── 环境套件（每个文件里一个顶层节点 = 一种摆设）。
+    // ── 环境套件（每个文件里一个顶层节点 = 一种摆设）。哪个节点顶替哪种障碍 / 废墟的哪一段 / 地标的哪个构件 / 哪种小件、怎么对齐，在 assets/game/env-rules.ts。
+    // 这里能写的只有 scale / yawDeg（整个文件做大了 / 转了时用，会乘到每一处摆放上）；offset 不起作用（节点在文件里摆在哪本来就不看），
+    // castShadow 也不起作用（影子按摆设的种类定，写在 env-rules.ts 的节点登记上）。
+    // 古林：现在用的是 forest_kit 第 1 版（2026-12-22 接入，就是 _test/forest_kit_v1.glb 原样拷过来的）。11 个顶层节点都不带位移、原点在底部、按米建模，
+    // 所以不用写 scale / yawDeg。规则表用了其中 9 个（橡树 3、苔石 2、灌木 1、蕨 2、蘑菇 1），倒木和界碑先关着。逐个节点量到的尺寸和摆放倍数钉在
+    // assets/game/__tests__/forest-kit.test.ts，接上以后两条预算的数钉在 forest-session.test.ts。
     'env.forest_kit': { file: 'env/forest_kit.glb' },
     'env.plains_kit': { file: 'env/plains_kit.glb' },
     'env.ruins_kit': { file: 'env/ruins_kit.glb' },

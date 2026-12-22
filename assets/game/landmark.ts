@@ -1,6 +1,8 @@
 /**
  * 地图中心的地标「龙眠王座」（每局都一样，只建一次）。原创设计：一座被龙焰烧黑的露天王庭，烬冠古龙睡在正中。
- * **占位模型**：正式的王座套件由美术团队提供（docs/asset-list.md），到时换掉 buildThrone / buildDais 这两个入口。
+ * **占位模型**：正式的王座套件（env.throne_landmark）由美术团队提供（docs/asset-list.md）。套件到货后，场地外的立体构件
+ *（王座、宝藏堆、断拱、方尖碑）一座一座换成美术模型（env-plan-landmark.ts 摆，位置常量在 landmark-layout.ts，两边共用）；
+ * 哪一座换了，这里就不再画哪一座（buildThrone / buildThroneGlow 的 skip，LandmarkView.applyClaims）。王庭地面和贴地的发光图案一直由这里画。
  * 这里的东西都没有碰撞（规则层不知道它们），所以分两类摆：
  *  - 首领场地以内（半径 30 米）只有贴地的东西，不挡路、不挡视线：
  *    · 王庭的地面（buildDais）：一圈圈错缝的焦黑石板（缺了几块，露出底下的黑土），越靠中心烧得越黑；
@@ -19,13 +21,21 @@ import type { EntityHandle, World } from '@forgeax/engine/ecs';
 import { MeshFilter, MeshRenderer, ShadowParticipation } from '@forgeax/engine/render';
 import { Transform } from '@forgeax/engine/scene';
 import { MAP_RADIUS } from '../sim/config.ts';
+import {
+  ARCH_COUNT, ARCH_HALF, ARCH_RADIUS, ARENA, archAngle, OBELISK, obelisk, OBELISK_COUNT, SINK, southern, THRONE_BACK, THRONE_FLOOR, THRONE_RADIUS, THRONE_STEPS,
+  type LandmarkPartId,
+} from './landmark-layout.ts';
 import type { MaterialHandle, RoyaleMaterials } from './materials.ts';
 import { hex, MeshKit, mix, shade, type Rgb, type Vec3 } from './mesh-kit.ts';
 import { GROUND, PROPS } from './palette.ts';
-import { hash2, RING_ARENA, RING_INNER, type HeightField } from './terrain-mesh.ts';
+import { hash2, RING_INNER, type HeightField } from './terrain-mesh.ts';
 
-/** 王庭的半径（米）= 规则层的首领场地半径。 */
-const ARENA = RING_ARENA * MAP_RADIUS;
+// 净空线和王座限高搬到了 landmark-layout.ts（占位和美术模型共用），这里照旧转出去。
+export { THRONE_CLEARANCE, THRONE_MAX_HEIGHT } from './landmark-layout.ts';
+
+/** 哪些构件不画（已经由美术模型接管）；不传 / 空 = 全画。 */
+export type LandmarkSkip = ReadonlySet<LandmarkPartId>;
+const NO_SKIP: LandmarkSkip = new Set<LandmarkPartId>();
 /** 发光体的亮度倍数（泛光阈值 1.1）：裂纹和符文只要“亮一点、带一圈淡淡的光晕”，不能亮到发白丢掉颜色。 */
 const EMBER: Rgb = shade(hex(GROUND[3].accent), 0.8);
 const RUNE: Rgb = shade(hex(PROPS.crystal[1]), 0.9);
@@ -55,10 +65,6 @@ export const DAIS_INLAY_Y = 0.036;
 export const DAIS_TOP = 0.06;
 /** 发光的贴地线条抬高这么多，避免和地面抢深度。 */
 const GLOW_LIFT = 0.14;
-/** 场地外的立体构件离圆心最近也有这么远（米）：都在首领的活动范围之外。 */
-export const THRONE_CLEARANCE = ARENA + 0.5;
-/** 王座（正北）最高点的上限（米）。它在场地北边，只会挡住更北的一小条地面。 */
-export const THRONE_MAX_HEIGHT = 10;
 
 /** 一段贴地的圆环（法线朝上）：半径 r0～r1、角度 a0～a1，切成 steps 段。 */
 function arcBand(kit: MeshKit, r0: number, r1: number, a0: number, a1: number, y: number, color: Rgb, steps: number): void {
@@ -257,21 +263,6 @@ export function buildGroundGlow(field: HeightField): MeshKit {
   return kit;
 }
 
-/** 六座断拱离圆心的距离、两根拱墩的间距（米）。 */
-const ARCH_RADIUS = ARENA + 5;
-const ARCH_HALF = 3.4;
-/** 四座方尖碑离圆心的距离、碑身的高度和上下半径（米）。 */
-const OBELISK_RADIUS = ARENA + 2.5;
-const OBELISK = { height: 5.4, base: 0.9, top: 0.45 } as const;
-/** 王座台基正中离圆心的距离（米）；三级台基各自的（宽, 深）；靠背正中离圆心的距离。 */
-const THRONE_RADIUS = ARENA + 6.5;
-const THRONE_STEPS: readonly (readonly [number, number])[] = [[12, 5], [9.4, 3.8], [7, 2.6]];
-const THRONE_BACK = THRONE_RADIUS + THRONE_STEPS[0]![1] / 2 - 0.7;
-/** 三级台基垒完以后的高度（米）。 */
-const THRONE_FLOOR = 1.5;
-/** 构件往地下埋这么深（米）：场地外的地面开始有一点起伏，埋一截才不会悬空。 */
-const SINK = 0.6;
-
 /** 摆一块方料：a 是它所在的方位角（0 = 正北 +Z），radial / along 是沿半径 / 沿切线的位置，尺寸是（切向宽, 高, 径向深）。 */
 function slab(kit: MeshKit, a: number, radial: number, along: number, bottom: number, wide: number, tall: number, deep: number, color: Rgb, taper = 1): void {
   const x = Math.sin(a) * radial + Math.cos(a) * along, z = Math.cos(a) * radial - Math.sin(a) * along;
@@ -279,54 +270,49 @@ function slab(kit: MeshKit, a: number, radial: number, along: number, bottom: nu
 }
 
 /**
- * 方位角 a 的构件是不是在南半圈（镜头这一侧）。镜头从南往北俯视，高 h 的东西会挡住它北边约 0.65 × h 米的地面，
- * 所以南半圈的构件都做矮（断的），保证被挡住的那一条地面仍然在首领场地以外（world-look.test 守着）。
+ * 场地外的立体构件：破碎的石王座、宝藏堆、六座断拱、四座方尖碑。坐标相对王庭中心的地面。
+ * skip = 不画哪些构件（已经由美术模型接管，见 landmark-layout.ts 的 LandmarkPartId）；不传 = 全画，输出和接美术套件之前逐顶点相同（金样测试守着）。
  */
-const southern = (a: number) => Math.cos(a) < -0.1;
-/** 第 i 座方尖碑的方位角和碑身高度（南边两座是断的）。 */
-function obelisk(i: number): { height: number; x: number; z: number } {
-  const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-  return { height: southern(a) ? OBELISK.height * 0.5 : OBELISK.height, x: Math.sin(a) * OBELISK_RADIUS, z: Math.cos(a) * OBELISK_RADIUS };
-}
-
-/** 场地外的立体构件：破碎的石王座、宝藏堆、六座断拱、四座方尖碑。坐标相对王庭中心的地面。 */
-export function buildThrone(): MeshKit {
+export function buildThrone(skip: LandmarkSkip = NO_SKIP): MeshKit {
   const kit = new MeshKit();
   const stone = (k: number, lift: number) => mix(mix(LIME[0]!, LIME[1]!, k), LIME[2]!, Math.min(1, lift) * 0.5);
-  // —— 王座（正北）：三级台基 → 座 → 高靠背 → 三根冠齿。
   const steps = THRONE_STEPS;
-  let top = -SINK;
-  steps.forEach(([wide, deep], i) => {
-    const tall = i === 0 ? SINK + 0.5 : 0.5;
-    // 每一级都靠北对齐，南边露出台阶。
-    slab(kit, 0, THRONE_RADIUS + (steps[0]![1] - deep) / 2, 0, top, wide, tall, deep, stone(0.2 + i * 0.25, 0.1 + i * 0.1));
-    top += tall;
-  });
-  const back = THRONE_BACK;
-  slab(kit, 0, back - 1.1, 0, top, 3.2, 1.1, 1.6, stone(0.6, 0.3));
-  for (const side of [-1, 1]) slab(kit, 0, back - 1.1, side * 2, top, 0.8, 1.9, 1.6, stone(0.4, 0.35));
-  // 靠背：下宽上窄的一整块，左上角崩掉了一块（右半边比左半边高）。
-  slab(kit, 0, back, 0, top, 3.8, 4.6, 1, stone(0.5, 0.6), 0.86);
-  slab(kit, 0, back, 0.75, top + 4.6, 1.75, 1.3, 0.8, stone(0.7, 0.9), 0.9);
-  slab(kit, 0, back, -0.95, top + 4.6, 1.2, 0.5, 0.8, stone(0.3, 0.8));
-  // 冠齿：中间和右边的还在，左边的断了，只剩一个桩。
-  const crown = top + 5.9;
-  kit.prism(0.3, crown, back, 0.32, 0, 1.9, 4, stone(0.8, 1), LIME[2]!);
-  kit.prism(1.2, crown, back, 0.28, 0, 1.3, 4, stone(0.7, 1), LIME[2]!);
-  kit.prism(-0.95, top + 5.1, back, 0.3, 0.2, 0.4, 4, stone(0.4, 0.9));
-  // 两侧的方尖石柱（一高一矮）。
-  kit.prism(5.2, -SINK, back - 0.6, 0.75, 0.3, SINK + 6.2, 4, LIME[0]!, LIME[2]!);
-  kit.prism(-5.2, -SINK, back - 0.6, 0.75, 0.42, SINK + 3.6, 4, LIME[0]!, LIME[1]!);
+  if (!skip.has('throne')) {
+    // —— 王座（正北）：三级台基 → 座 → 高靠背 → 三根冠齿。
+    let top = -SINK;
+    steps.forEach(([wide, deep], i) => {
+      const tall = i === 0 ? SINK + 0.5 : 0.5;
+      // 每一级都靠北对齐，南边露出台阶。
+      slab(kit, 0, THRONE_RADIUS + (steps[0]![1] - deep) / 2, 0, top, wide, tall, deep, stone(0.2 + i * 0.25, 0.1 + i * 0.1));
+      top += tall;
+    });
+    const back = THRONE_BACK;
+    slab(kit, 0, back - 1.1, 0, top, 3.2, 1.1, 1.6, stone(0.6, 0.3));
+    for (const side of [-1, 1]) slab(kit, 0, back - 1.1, side * 2, top, 0.8, 1.9, 1.6, stone(0.4, 0.35));
+    // 靠背：下宽上窄的一整块，左上角崩掉了一块（右半边比左半边高）。
+    slab(kit, 0, back, 0, top, 3.8, 4.6, 1, stone(0.5, 0.6), 0.86);
+    slab(kit, 0, back, 0.75, top + 4.6, 1.75, 1.3, 0.8, stone(0.7, 0.9), 0.9);
+    slab(kit, 0, back, -0.95, top + 4.6, 1.2, 0.5, 0.8, stone(0.3, 0.8));
+    // 冠齿：中间和右边的还在，左边的断了，只剩一个桩。
+    const crown = top + 5.9;
+    kit.prism(0.3, crown, back, 0.32, 0, 1.9, 4, stone(0.8, 1), LIME[2]!);
+    kit.prism(1.2, crown, back, 0.28, 0, 1.3, 4, stone(0.7, 1), LIME[2]!);
+    kit.prism(-0.95, top + 5.1, back, 0.3, 0.2, 0.4, 4, stone(0.4, 0.9));
+    // 两侧的方尖石柱（一高一矮）。
+    kit.prism(5.2, -SINK, back - 0.6, 0.75, 0.3, SINK + 6.2, 4, LIME[0]!, LIME[2]!);
+    kit.prism(-5.2, -SINK, back - 0.6, 0.75, 0.42, SINK + 3.6, 4, LIME[0]!, LIME[1]!);
+  }
   // 宝藏堆：台基脚下左右各一堆旧金（不发光），旁边一口倒扣的箱子。
-  for (const side of [-1, 1]) {
+  for (const side of skip.has('hoard') ? [] : [-1, 1]) {
     const cx = side * 4.4, cz = THRONE_RADIUS - steps[0]![1] / 2 - 1.5;
     kit.blob(cx, 0.05, cz, 1.3, 0.55, 1.1, 8, 4, BRONZE[0]!, BRONZE[2]!);
     kit.blob(cx + side * 1.1, 0.02, cz + 0.5, 0.6, 0.3, 0.55, 6, 3, BRONZE[0]!, BRONZE[1]!);
     kit.box(cx - side * 1.2, 0.3, cz + 0.6, 0.9, 0.6, 0.6, hex(PROPS.trunk[1]), 0.9, side * 0.5);
   }
   // —— 六座断拱：靠北的两座还架着半边 / 整个拱，东西两座只剩高墩，南边两座只剩矮墩。
-  for (let i = 0; i < 6; i += 1) {
-    const a = ((i + 0.5) / 6) * Math.PI * 2;
+  for (let i = 0; i < ARCH_COUNT; i += 1) {
+    if (skip.has(`arch${i}`)) continue;
+    const a = archAngle(i);
     const south = southern(a), north = Math.cos(a) > 0.5;
     for (const side of [-1, 1]) {
       const k = hash2(i * 7 + side, 41);
@@ -346,7 +332,8 @@ export function buildThrone(): MeshKit {
     }
   }
   // —— 四座方尖碑：玄武岩的方锥，碑顶一个小尖（断的那两座没有）。
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < OBELISK_COUNT; i += 1) {
+    if (skip.has(`obelisk${i}`)) continue;
     const o = obelisk(i);
     const whole = o.height === OBELISK.height;
     const topR = OBELISK.base + (OBELISK.top - OBELISK.base) * (o.height / OBELISK.height);
@@ -357,10 +344,11 @@ export function buildThrone(): MeshKit {
   return kit;
 }
 
-/** 场地外的发光件：方尖碑身上的符文带（青蓝）和王座靠背上的余烬宝石（橙）。 */
-export function buildThroneGlow(): MeshKit {
+/** 场地外的发光件：方尖碑身上的符文带（青蓝）和王座靠背上的余烬宝石（橙）。skip 同 buildThrone：哪座碑 / 王座不画了，它身上的发光件也不画。 */
+export function buildThroneGlow(skip: LandmarkSkip = NO_SKIP): MeshKit {
   const kit = new MeshKit();
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < OBELISK_COUNT; i += 1) {
+    if (skip.has(`obelisk${i}`)) continue;
     const o = obelisk(i);
     for (const h of [1.2, 2.0, 3.6, 4.4]) {
       if (h + 0.2 > o.height) continue;
@@ -369,7 +357,7 @@ export function buildThroneGlow(): MeshKit {
     }
   }
   // 余烬宝石：嵌在靠背朝南的一面、离座面约 2.8 米。
-  kit.octa(0, THRONE_FLOOR + 2.8, THRONE_BACK - 0.55, 0.34, 0.5, 0.12, EMBER, shade(EMBER, 1.2));
+  if (!skip.has('throne')) kit.octa(0, THRONE_FLOOR + 2.8, THRONE_BACK - 0.55, 0.34, 0.5, 0.12, EMBER, shade(EMBER, 1.2));
   return kit;
 }
 
@@ -394,16 +382,24 @@ function buildBeacon(): MeshKit {
 }
 
 export interface LandmarkView {
+  /** 现在的全部实体（最多 5 个：王庭地面、贴地发光图案、立体构件、立体构件上的发光件、热气柱；立体构件全被接管时没有中间那两个）。 */
   readonly entities: readonly EntityHandle[];
   /** 每帧调用。占位期的王座是静止的，这里什么都不做（留着接口：正式模型到位后放火盆 / 旗帜的动画）。 */
   update(elapsed: number): void;
+  /**
+   * 换一张“哪些立体构件已经由美术模型画了”的表（env-props.ts 在环境套件到货 / 失效时调）：只重建立体构件和它上面的发光件这两个实体，
+   * 王庭地面、贴地图案、热气柱不动。空表 = 全部由这里画（和接美术套件之前一样）。
+   */
+  applyClaims(skip: LandmarkSkip): void;
   dispose(): void;
 }
 
 export function createLandmark(world: World, assets: AssetRegistry, materials: RoyaleMaterials, field: HeightField): LandmarkView {
-  const entities: EntityHandle[] = [];
   const y0 = field.sample(0, 0);
-  const spawn = (kit: MeshKit, material: MaterialHandle, pos: Vec3, cast: boolean, receive = false): EntityHandle => {
+  let disposed = false;
+  /** 一个网格是空的（构件全被接管）就不建实体。 */
+  const spawn = (kit: MeshKit, material: MaterialHandle, pos: Vec3, cast: boolean, receive = false): EntityHandle | null => {
+    if (kit.triangleCount === 0) return null;
     const mesh = assets.createOwned(kit.toMeshAsset()).unwrap();
     const e = world
       .spawn(
@@ -414,19 +410,36 @@ export function createLandmark(world: World, assets: AssetRegistry, materials: R
       )
       .unwrap();
     assets.release(mesh).unwrap();
-    entities.push(e);
     return e;
   };
-  spawn(buildDais(), materials.ground, [0, y0, 0], false, true);
-  spawn(buildGroundGlow(field), materials.glow, [0, 0, 0], false);
-  spawn(buildThrone(), materials.scenery, [0, y0, 0], true, true);
-  spawn(buildThroneGlow(), materials.glow, [0, y0, 0], false);
-  spawn(buildBeacon(), materials.glowSoft, [0, y0, 0], false);
+  const dais = spawn(buildDais(), materials.ground, [0, y0, 0], false, true);
+  const groundGlow = spawn(buildGroundGlow(field), materials.glow, [0, 0, 0], false);
+  let throne = spawn(buildThrone(), materials.scenery, [0, y0, 0], true, true);
+  let throneGlow = spawn(buildThroneGlow(), materials.glow, [0, y0, 0], false);
+  const beacon = spawn(buildBeacon(), materials.glowSoft, [0, y0, 0], false);
+  let skipKey = '';
   return {
-    entities,
+    get entities() {
+      return disposed ? [] : [dais, groundGlow, throne, throneGlow, beacon].filter((e): e is EntityHandle => e !== null);
+    },
     update() {},
+    applyClaims(skip) {
+      if (disposed) return;
+      const key = [...skip].sort().join(',');
+      if (key === skipKey) return;
+      skipKey = key;
+      // 先建新的、再拆旧的：同一帧里换完，画面不会空一帧。
+      const old = [throne, throneGlow];
+      throne = spawn(buildThrone(skip), materials.scenery, [0, y0, 0], true, true);
+      throneGlow = spawn(buildThroneGlow(skip), materials.glow, [0, y0, 0], false);
+      for (const e of old) if (e !== null) world.despawn(e).unwrap();
+    },
     dispose() {
-      for (const e of entities.splice(0)) world.despawn(e).unwrap();
+      if (disposed) return;
+      disposed = true;
+      for (const e of [dais, groundGlow, throne, throneGlow, beacon]) if (e !== null) world.despawn(e).unwrap();
+      throne = null;
+      throneGlow = null;
     },
   };
 }

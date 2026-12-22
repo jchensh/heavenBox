@@ -35,15 +35,17 @@ npx --no-install forgeax project check --json               # 环境与依赖检
 npx --no-install forgeax project build --json               # 正式构建（输出 dist/）
 npx --no-install forgeax help --tree --json                 # 查看全部 CLI 命令
 node tools/models-sync.mjs                                  # 模型入库：美术交来 / 覆盖了模型后跑（见下）
-node tools/models-sync.mjs --check                          # 只检查不改文件（索引过期或有模型过不了检查时退出码 1）
+node tools/models-sync.mjs --check                          # 只检查不改文件（索引过期、有模型过不了检查、或有该入库却从没入库的文件时退出码 1）
+node tools/make-env-probe-glb.mjs                           # 重新生成 4 个环境试验套件 _test/env_probe_*.glb（代码生成的方块假套件；平时不入库）
+node tools/make-env-probe-glb.mjs --check                   # 只核对磁盘上的试验套件和生成器是不是同样的字节（不一样时退出码 1）
 node tools/headless-shot.mjs <输出目录> --url <preview_url>  # 无界面截图（见下）
 ```
 
 ### 模型入库（`tools/models-sync.mjs`）
 
 - 作用：对 `assets/models/` 下新的 / 改过的模型调引擎的 `forgeax asset import`（在模型旁边生成 `.meta.json`，要和模型一起提交，不要手改），重新生成索引 `assets/models/imported.generated.ts`，并打印每个槽位现在用的是美术模型还是占位模型、缺什么。不开窗口、不启动预览、不构建。
-- `--check` 什么都不写（输出里的 `wouldImport` = 真跑的话会导入哪些文件）；`--all` 不管新旧全部重新导入。
-- **试验区 `assets/models/_test/` 里的文件默认不入库**（不生成 `.meta.json`、不进索引、不进游戏包）：只有清单 `manifest.ts` 里写着的、或写在命令后面点了名的（如 `node tools/models-sync.mjs _test/rig_test.glb`）、或以前导入过的才会导入。试验件定稿后要进游戏，是把它拷到正式文件夹（`characters/` `monsters/` `props/` `env/`）并改成约定的名字，不是让游戏直接用 `_test/` 里那一份。
+- `--check` 什么都不写（输出里的 `wouldImport` = 真跑的话会导入哪些文件；`notImportedYet` = 该入库却从没入库过的文件，有就算不通过，例如打开了调试开关却没跑本工具；只是“模型比 `.meta.json` 新”的不算不通过）；`--all` 不管新旧全部重新导入。
+- **试验区 `assets/models/_test/` 里的文件默认不入库**（不生成 `.meta.json`、不进索引、不进游戏包）：只有清单 `manifest.ts` 里写着的（槽位的 `file`、`debug.probeAsHero` 打开时的 `debug.probeFile`、`debug.envProbe` 里列着的槽位配的环境试验套件）、或写在命令后面点了名的（如 `node tools/models-sync.mjs _test/rig_test.glb`）、或以前导入过的才会导入。试验件定稿后要进游戏，是把它拷到正式文件夹（`characters/` `monsters/` `props/` `env/`）并改成约定的名字，不是让游戏直接用 `_test/` 里那一份。
 - 每次都会用引擎构建时的同一个检查函数核每个 `.meta.json`，输出里 `failures` 为空才算入库成功。覆盖同名模型时引擎会在 `.meta.json` 的 `sourceOverrides` 里留下孤儿键（导入照样报成功，但构建会整个拒收这个模型），工具导入后会自动清掉（`cleanedOverrides`）；`--check` 只报不清。
 - 槽位怎么配、动画和染色的约定、验证到哪一步，见 `assets/models/README.md`。
 
@@ -58,7 +60,7 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
 - 等到"Preparing scene"消失且 HUD 挂上（最多 `--ready-timeout` 秒，默认 90；等不到就直接按时间截），然后在加载完成后的第 N 秒截图。
 - 输出：`<label>-t<秒>.png`、`<label>-console.txt`（控制台 + 页面报错）、`<label>-run.txt`（时间线和每张截图时的 HUD 文字）。
 - `--query` 原样拼到地址后面。`auto=1`（AI 接管 0 号玩家）和 `speed=8`（时间加速）是约定给 HUD 解析的调试参数，对应 `royale-protocol.ts` 的 `autopilot` / `timescale` 命令；是否已实现要看 `assets/ui`。
-- 看全套美术用 `--query "showcase=N"`（1 古林 / 2 原野 / 3 废堡 / 4 王座 / 5 特效台 / 6 凋零风暴边 / 7 地图边 / 8 废墟旁 / 9 树林里）：1～4 把 8 档散件、遗物、六种怪（五档普通怪 + 首领）和穿着不同品质的角色摆到主角身边，其中 4 的首领每隔几秒换一代的样子（看各代的大小和热度）；5～9 只站角色。只是调试入口，默认关，见 `assets/game/showcase.ts`。
+- 看全套美术用 `--query "showcase=N"`（1 古林 / 2 原野 / 3 废堡 / 4 王座 / 5 特效台 / 6 凋零风暴边 / 7 地图边 / 8 废墟旁 / 9 树林里，固定落在古林环带里最密的树丛）：1～4 把 8 档散件、遗物、六种怪（五档普通怪 + 首领）和穿着不同品质的角色摆到主角身边，其中 4 的首领每隔几秒换一代的样子（看各代的大小和热度）；5～9 只站角色。只是调试入口，默认关，见 `assets/game/showcase.ts`。
 - 截完一定要打开 PNG 看（确认是游戏画面，不是黑屏或报错页）；一次只跑一个。声音和手感仍要真人确认。
 
 ## 架构
@@ -74,9 +76,24 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
 - **怪物档位**：普通怪 1～5 档（棘妖 / 荒牙狼 / 灰疤兽人 / 烬鳞龙裔 / 烬冠禁卫），首领烬冠古龙是 `BOSS_TIER`，全图只有 1 只、永远是 `state.monsters` 的最后一只。三层判断“是不是首领”一律用 `m.tier === BOSS_TIER`，按档位查表一律用 `monsterTierSlot`，不要写死数字、不要自己写 `tier - 1`。
 - **首领换代**：首领被击败后，下一轮缩圈缩完的那一步在中心生成更强的下一代（沿用同一只怪、同一个 id，`Monster.generation` 加 1，发 `boss-spawn` 事件）；倍数和掉落规则在 `config.ts` 的 `BOSS_GENERATION`，纯函数在 `monsters.ts`。画面层按代数放大、换“热度”外观（`monster-view.ts` 的 `bossScale` / `bossLookLevel`），HUD 的名字、横幅、播报、倒计时在 `assets/ui/hud-format.ts`。
 - **怪物很多（总数上限 `MONSTER_TOTAL_BUDGET`）**：`assets/sim/monster-grid.ts` 是每步整张重建的空间网格，只用来加速“找附近的怪”，不是对局状态，结果必须和全表循环完全一样（有开关和对照测试）。画面层不按怪物总数建实体：每档一个身体池，只给镜头附近的怪用。
-- **美术模型**：槽位清单 `assets/models/manifest.ts`（手改）→ 入库工具生成索引 `imported.generated.ts`（不手改）→ `assets/game/model-registry.ts` 加载；用法在 `model-hero-layer.ts` / `model-monster-layer.ts` / `model-loot-kit.ts`。槽位没文件、加载失败都退回代码拼的占位模型。现在接了 `character.hero`、`monster.thornling`、`monster.ember_dragon` 三个，其余是占位。战士槽位就绪后，占位木偶的部件实体和只给它用的材质会真的删掉（`actor-view.ts` 的 `retirePuppet`），槽位失效时再建回来。
-- **两条硬预算**（`royale.pack.ts`）：带网格的实体 `MESH_ENTITY_BUDGET`、材质 `MATERIAL_BUDGET`，含美术模型占的；是帧率保险，**不要调大**。超了只在控制台打一行 `[budget] 超出预算…`。材质现在最坏情况离上限只差 3 个，接带材质的新模型前先看 `assets/models/README.md` 第 6 节。
-- **按使用借还的材质**：战士装备的品质染色和首领的热度材质用 `acquireTint` / `releaseTint`、`acquireVariant` / `releaseVariant` 借还，没人用就当场归还、再用时重建，所以**归还后旧句柄就作废了、再借拿到的是新句柄，不要把借来的句柄存起来以后再用或跨帧比较**；只查不建用 `peekTint` / `peekVariant`。顺序一律是先借新的挂上、再还旧的。队伍色和地上散件的品质色仍是常驻的 `tint()`。
+- **美术模型**：槽位清单 `assets/models/manifest.ts`（手改）→ 入库工具生成索引 `imported.generated.ts`（不手改）→ `assets/game/model-registry.ts` 加载；用法在 `model-hero-layer.ts` / `model-monster-layer.ts` / `model-loot-kit.ts`。槽位没文件、加载失败都退回代码拼的占位模型。现在接了 `character.hero`、`monster.thornling`、`monster.ember_dragon` 和环境槽位 `env.forest_kit`（古林套件第 1 版）四个，其余是占位。战士槽位就绪后，占位木偶的部件实体和只给它用的材质会真的删掉（`actor-view.ts` 的 `retirePuppet`），槽位失效时再建回来。
+- **两条硬预算**（`royale.pack.ts`）：带网格的实体 `MESH_ENTITY_BUDGET`（900）、材质 `MATERIAL_BUDGET`（60），含美术模型占的；是帧率保险，**不要调大**。超了只在控制台打一行 `[budget] 超出预算…`。
+  现在的余量有两本账（整机测试实测）：**不算环境套件**（`hero-session.test.ts`）材质开局 24、最坏 31 / 60，带网格的实体开局 666、最坏 757 / 900；**现状，接了古林**（`forest-session.test.ts`）材质开局 26、最坏 33 / 60，实体开局 672、最坏 763 / 900。最坏值和材质数有断言钉着，开局实体数只是测试打印的数（取决于模型加载完那一步镜头里有几只怪）。按现规格把清单上的模型全部接完，**推算**（不是实测）是材质 56（余 4）、实体不超过 877（`env-rules.ts` 的 `ENV_ENTITY_CAP` 那条等式）。
+  这笔余量有两个前提：① 要染色的材质（`team_cloth` / `gear_metal` / `gear_trim`）自带底色是纯白、镶边不带自发光——不满足的那个材质会自动退回“每种颜色一个材质”，控制台有 `[models] … 不能用顶点色染色` 的警告；② 每个环境套件只用 `docs/asset-list.md` 3.5 规定的 1～3 个材质。接带材质的新模型前先看 `assets/models/README.md` 第 6 节。
+- **染色分两条路**（`model-registry.ts` 的 `tintPlan` 定，判定和账本在 `model-vertex-tint.ts`）：
+  - **顶点色（不占材质）**：队伍色、装备金属色、不发光的镶边色（品质 0）写在网格副本的顶点色里（`tintedMesh`），材质用模型自带的。网格副本建了就留到登记处拆除，句柄一直有效，可以存、可以跨帧比较。地上散件的金属色、所有品质光（光柱 / 光环 / 刀光，1 个 `materials.beam` + 每档颜色一张网格，`beam-tint.ts`）也是这条路。
+  - **材质（占预算）**：会发光的镶边（品质 1 以上）和首领的热度。战士身上的用 `acquireTint` / `releaseTint`、首领的用 `acquireVariant` / `releaseVariant` **按使用借还**，没人用就当场归还、再用时重建，所以**归还后旧句柄就作废了、再借拿到的是新句柄，不要把借来的句柄存起来以后再用或跨帧比较**；只查不建用 `peekTint` / `peekVariant`。顺序一律是先借新的挂上、再还旧的。地上散件的发光镶边是常驻的 `tint()`（槽位现在没有模型）。
+  - 验收看控制台那一行 `[models] 顶点色染色：网格 N 份，退回 M 处`：`退回` 必须是 0，后面不能跟“不合规格…的材质”（对应 `registry.vertexTintFallbacks` / `vertexTintBlocked`）。要染色的槽位加载时不要加 `usage: 'render'`（读不出网格数据，会整条退回材质染色）。
+  - `materials.ts` 里公共材质**建的先后不能调换**（`glowSoft < glowAdd < blobShadow < beam < wall`）：半透明的东西叠在同一个世界 Z 上时，引擎按材质句柄大小决定谁先画（`loot-views.test.ts` 守着）。
+- **场景摆设读美术模型（环境套件 `env.*`）**：
+  - **规则表** `assets/game/env-rules.ts`（纯数据，Node 能直接读，不要引入引擎）：哪个节点顶替哪种树 / 石头、废墟的哪一段、地标的哪个构件、哪种小件，占地 / 限高 / 影子。加一种摆设先在这里登记。
+  - **总管** `env-props.ts`：根插件只和它打交道（`beginMatch` / 每帧 `refresh` / `meshEntityCount`）。四个规划器（`env-plan-obstacles / ruins / landmark / decor.ts`，纯函数）出“每种节点一批矩阵 + 接管表”，占位那一头（`scenery.ts` / `landmark.ts` / `ground-decor.ts`）照接管表少画。
+  - **后端** `env-instances.ts`：一种摆设一个实体（引擎的 `Instances`），矩阵写之前自己核一遍（引擎的 ECS 不核）。同一种节点只能有一批。
+  - **现在只接了古林**（`env.forest_kit` → `env/forest_kit.glb`，2026-12-22）：用上 9 种节点（三棵橡树、两块苔石、灌木、两种蕨、蘑菇），倒木 `log_a` 和界碑 `waystone_a` 关着；量数和预算钉在 `forest-kit.test.ts` / `forest-session.test.ts`。另外四个环境槽位没有文件，全是占位。原野 / 废堡 / 王座的合成稿在 `_test/*_v1.glb`，**什么时候接由制作人定，不要自己接**。古林第 1 版在画面上还有几件事等制作人和美术定（树冠盖住角色、两棵橡树太扁、板根伸到碰撞圆外、蘑菇偏大），记在 `assets/models/README.md` 第 6 节“古林套件第 1 版”，没定之前不要自己改规则表去“修”。
+  - **没到货的槽位零影响**：拿掉环境套件时全部是占位，实体 / 材质数和接这条线之前完全一样（`scenery-golden.test.ts` 逐顶点对着改前样本；`env-session.test.ts` 守着两条预算）。要量“没有套件”的测试一律用 `env-probe-tools.ts` 的 `importedWithoutEnvKits()` 当对照，不要拿默认装机当对照（默认装机现在带着古林）。套件到货后，缺节点 / 太高 / 原点不对 / 放不进碰撞圆 / 会挡首领场地的，只有那一处（废墟是那一组部件）退回占位，控制台留一行 `[env]`。
+  - **调试开关用完改回**：清单的 `debug.envProbe`（默认 `[]`）列上槽位，就改用 `_test/env_probe_*.glb`（古林 / 原野 / 废堡 / 王座四个，断崖没有）。开：写槽位 → `node tools/models-sync.mjs` → 构建；关：改回 `[]` → 删 `_test/env_probe_*.glb.meta.json` → 再跑一次 `models-sync`（有测试守着“关着时磁盘上没有那些 `.meta.json`”）。细节在清单 `debug.envProbe` 旁边的注释里。测试小人 `debug.probeAsHero`（默认 `false`）现在也是同样的三步：开：改 `true` → `models-sync` → 构建（只改开关不入库，战士会退回占位木偶，`--check` 也会报不通过）；关：改回 `false` → 删 `_test/pipeline_probe.glb.meta.json` → 再跑一次 `models-sync`（同样有看门测试；测试里用的是存档 `__tests__/pipeline-probe.import-record.json`，不依赖磁盘上有没有入库）。还有 `model-hero-layer.ts` 的 `tintCompare`（顶点色 / 材质染色同屏对照）。都是看完改回默认。
+  - **构建时间已经顶到预览工具的上限**：预览工具“构建 + 起预览”只给 150 秒，接了古林后默认构建实测 135～144 秒（2026-12-22 量了四次；没有古林也没有测试小人时量过一次约 91 秒）。一个试验套件再多约 30 秒，所以**现在基本没有余量再开试验套件，再接一个正式环境套件大概率会 `engine_build_timeout`**（推算，没试过）。接下一个套件之前先解决这件事（提速构建或放宽上限，制作人还没定）；临时要看试验套件，只能先想办法让古林那一会儿不进构建，这条路没人试过。
+  - 没做的：断崖套件（`env.cliff_kit`，没有任何节点登记）、沿路小件的摆放、立石和高草（节点登记了但关着）。标准的 `showcase=1～9` 拍不清废墟全貌、地标、苔石和小件（`showcase=9` 能拍到橡树），验这几样时要临时改 `showcase.ts` 的站位、拍完还原。
 
 契约文件（改之前要想清楚，三层都依赖它们；不要改已导出的名字和结构）：
 
@@ -85,7 +102,7 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
 | `assets/sim/config.ts` | **全部玩法数值的唯一来源**（人数、缩圈时间表、属性、技能、装备表、怪物档位和数量、首领换代 `BOSS_GENERATION`、AI 参数）。改数值只改这里 |
 | `assets/sim/types.ts` | 模拟状态的类型，以及各 sim 模块必须导出的接口（见文件末尾的注释块） |
 | `assets/shared/royale-protocol.ts` | 引擎 ↔ HUD 的消息格式：`HudState`（`br-hud`，含首领状态 `boss`）、`HudEvent`（`br-event`，含 `boss-spawn` / `boss-kill`）、`HudCommand`（`br-command`：`restart` / `autopilot` / `timescale`） |
-| `assets/models/manifest.ts` | 模型槽位清单：每个槽位用哪个文件、怎么摆、动画叫什么、哪些材质要染色。槽位名（如 `character.hero`、`monster.thornling`）被画面层和测试引用 |
+| `assets/models/manifest.ts` | 模型槽位清单：每个槽位用哪个文件、怎么摆、动画叫什么、哪些材质要染色，以及几个调试开关（`debug.*`，默认都是关）。槽位名（如 `character.hero`、`monster.thornling`）被画面层和测试引用 |
 
 `forge.json#roots` 的 GUID 由各根 Pack 的 packageId 和输出键派生，不是手写的；改了 Pack 的 packageId 就要同步 `forge.json`。
 

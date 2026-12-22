@@ -1,0 +1,1146 @@
+{
+ "note": "改前样本：在“再省一批材质”重构之前的代码（HEAD 84cca2b）上录的，不要手改、不要重录。",
+ "effects": {
+  "looks": {
+   "loot/weapon/r0/beam": [
+    "Default look=889b2a90852e material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.009540736675262451,0.00780605711042881,0.006071378476917744,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/weapon/r0/icon": [
+    "Default look=fbe711737674 material=7e74a09343fc geometry=484dc7bc3d08 indices=540 first=0.13357090950012207,0.14531101286411285,0.16514426469802856,1 emissive=0.010408075526356697,0.011657045222818851,0.01457130629569292"
+   ],
+   "loot/helmet/r0/beam": [
+    "Default look=889b2a90852e material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.009540736675262451,0.00780605711042881,0.006071378476917744,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/helmet/r0/icon": [
+    "Default look=79e6dd7881d1 material=7e74a09343fc geometry=c9b0e8123d89 indices=822 first=0.13357090950012207,0.14531101286411285,0.16514426469802856,1 emissive=0.010408075526356697,0.011657045222818851,0.01457130629569292"
+   ],
+   "loot/armor/r0/beam": [
+    "Default look=889b2a90852e material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.009540736675262451,0.00780605711042881,0.006071378476917744,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/armor/r0/icon": [
+    "Default look=0f8ab4088f9d material=7e74a09343fc geometry=f06dc8940f54 indices=1164 first=0.13357090950012207,0.14531101286411285,0.16514426469802856,1 emissive=0.010408075526356697,0.011657045222818851,0.01457130629569292"
+   ],
+   "loot/boots/r0/beam": [
+    "Default look=889b2a90852e material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.009540736675262451,0.00780605711042881,0.006071378476917744,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/boots/r0/icon": [
+    "Default look=5c1d79504661 material=7e74a09343fc geometry=80791017dc1a indices=948 first=0.13357090950012207,0.14531101286411285,0.16514426469802856,1 emissive=0.010408075526356697,0.011657045222818851,0.01457130629569292"
+   ],
+   "loot/weapon/r1/beam": [
+    "Default look=451c1be00911 material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.0006416449323296547,0.008051551878452301,0.0008946151938289404,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/weapon/r1/icon": [
+    "Default look=fe6e5bac6af8 material=7e74a09343fc geometry=484dc7bc3d08 indices=540 first=0.11255195736885071,0.16820979118347168,0.13830146193504333,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "loot/helmet/r1/beam": [
+    "Default look=451c1be00911 material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.0006416449323296547,0.008051551878452301,0.0008946151938289404,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/helmet/r1/icon": [
+    "Default look=a40ae9626614 material=7e74a09343fc geometry=c9b0e8123d89 indices=822 first=0.11255195736885071,0.16820979118347168,0.13830146193504333,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "loot/armor/r1/beam": [
+    "Default look=451c1be00911 material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.0006416449323296547,0.008051551878452301,0.0008946151938289404,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/armor/r1/icon": [
+    "Default look=e5b81e983b31 material=7e74a09343fc geometry=f06dc8940f54 indices=1164 first=0.11255195736885071,0.16820979118347168,0.13830146193504333,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "loot/boots/r1/beam": [
+    "Default look=451c1be00911 material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.0006416449323296547,0.008051551878452301,0.0008946151938289404,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/boots/r1/icon": [
+    "Default look=c6d79fd37241 material=7e74a09343fc geometry=80791017dc1a indices=948 first=0.11255195736885071,0.16820979118347168,0.13830146193504333,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "loot/weapon/r2/beam": [
+    "Default look=2fddf5fff12d material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.0006416449323296547,0.0029045571573078632,0.008750000037252903,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/weapon/r2/icon": [
+    "Default look=3fa34a414135 material=7e74a09343fc geometry=484dc7bc3d08 indices=540 first=0.11255195736885071,0.13618403673171997,0.20114454627037048,1 emissive=0.0013999525690451264,0.007745485287159681,0.029999999329447746"
+   ],
+   "loot/helmet/r2/beam": [
+    "Default look=2fddf5fff12d material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.0006416449323296547,0.0029045571573078632,0.008750000037252903,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/helmet/r2/icon": [
+    "Default look=b3f52329c87f material=7e74a09343fc geometry=c9b0e8123d89 indices=822 first=0.11255195736885071,0.13618403673171997,0.20114454627037048,1 emissive=0.0013999525690451264,0.007745485287159681,0.029999999329447746"
+   ],
+   "loot/armor/r2/beam": [
+    "Default look=2fddf5fff12d material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.0006416449323296547,0.0029045571573078632,0.008750000037252903,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/armor/r2/icon": [
+    "Default look=f73cde96f957 material=7e74a09343fc geometry=f06dc8940f54 indices=1164 first=0.11255195736885071,0.13618403673171997,0.20114454627037048,1 emissive=0.0013999525690451264,0.007745485287159681,0.029999999329447746"
+   ],
+   "loot/boots/r2/beam": [
+    "Default look=2fddf5fff12d material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.0006416449323296547,0.0029045571573078632,0.008750000037252903,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/boots/r2/icon": [
+    "Default look=0a1eb9ff72e4 material=7e74a09343fc geometry=80791017dc1a indices=948 first=0.11255195736885071,0.13618403673171997,0.20114454627037048,1 emissive=0.0013999525690451264,0.007745485287159681,0.029999999329447746"
+   ],
+   "loot/weapon/r3/beam": [
+    "Default look=1caffd8b9b12 material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.006275651510804892,0.0010219692485406995,0.008750000037252903,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/weapon/r3/icon": [
+    "Default look=ce7f2ff45002 material=7e74a09343fc geometry=484dc7bc3d08 indices=540 first=0.14123417437076569,0.12447016686201096,0.20114454627037048,1 emissive=0.013692330569028854,0.0027252512518316507,0.029999999329447746"
+   ],
+   "loot/helmet/r3/beam": [
+    "Default look=1caffd8b9b12 material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.006275651510804892,0.0010219692485406995,0.008750000037252903,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/helmet/r3/icon": [
+    "Default look=ef688a00f402 material=7e74a09343fc geometry=c9b0e8123d89 indices=822 first=0.14123417437076569,0.12447016686201096,0.20114454627037048,1 emissive=0.013692330569028854,0.0027252512518316507,0.029999999329447746"
+   ],
+   "loot/armor/r3/beam": [
+    "Default look=1caffd8b9b12 material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.006275651510804892,0.0010219692485406995,0.008750000037252903,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/armor/r3/icon": [
+    "Default look=3adddcc90329 material=7e74a09343fc geometry=f06dc8940f54 indices=1164 first=0.14123417437076569,0.12447016686201096,0.20114454627037048,1 emissive=0.013692330569028854,0.0027252512518316507,0.029999999329447746"
+   ],
+   "loot/boots/r3/beam": [
+    "Default look=1caffd8b9b12 material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.006275651510804892,0.0010219692485406995,0.008750000037252903,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/boots/r3/icon": [
+    "Default look=071cd5201ddd material=7e74a09343fc geometry=80791017dc1a indices=948 first=0.14123417437076569,0.12447016686201096,0.20114454627037048,1 emissive=0.013692330569028854,0.0027252512518316507,0.029999999329447746"
+   ],
+   "loot/weapon/r4/beam": [
+    "Default look=4101eca15a37 material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.013749999925494194,0.006281329318881035,0.00025862231268547475,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/weapon/r4/icon": [
+    "Default look=625d49e8320d material=7e74a09343fc geometry=484dc7bc3d08 indices=540 first=0.17928540706634521,0.1571950763463974,0.13321352005004883,1 emissive=0.029999999329447746,0.016750210896134377,0.0008867050055414438"
+   ],
+   "loot/helmet/r4/beam": [
+    "Default look=4101eca15a37 material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.013749999925494194,0.006281329318881035,0.00025862231268547475,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/helmet/r4/icon": [
+    "Default look=5e0cb2fc2c9f material=7e74a09343fc geometry=c9b0e8123d89 indices=822 first=0.17928540706634521,0.1571950763463974,0.13321352005004883,1 emissive=0.029999999329447746,0.016750210896134377,0.0008867050055414438"
+   ],
+   "loot/armor/r4/beam": [
+    "Default look=4101eca15a37 material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.013749999925494194,0.006281329318881035,0.00025862231268547475,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/armor/r4/icon": [
+    "Default look=17d531b6455e material=7e74a09343fc geometry=f06dc8940f54 indices=1164 first=0.17928540706634521,0.1571950763463974,0.13321352005004883,1 emissive=0.029999999329447746,0.016750210896134377,0.0008867050055414438"
+   ],
+   "loot/boots/r4/beam": [
+    "Default look=4101eca15a37 material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.013749999925494194,0.006281329318881035,0.00025862231268547475,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/boots/r4/icon": [
+    "Default look=2cada6b20e3b material=7e74a09343fc geometry=80791017dc1a indices=948 first=0.17928540706634521,0.1571950763463974,0.13321352005004883,1 emissive=0.029999999329447746,0.016750210896134377,0.0008867050055414438"
+   ],
+   "loot/weapon/r5/beam": [
+    "Default look=2857eeb24a5c material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.013749999925494194,0.0007915510213933885,0.0004215034714434296,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/weapon/r5/icon": [
+    "Default look=403b0f0c4e63 material=7e74a09343fc geometry=484dc7bc3d08 indices=540 first=0.17928540706634521,0.1230364516377449,0.13451656699180603,1 emissive=0.029999999329447746,0.0021108028013259172,0.001445154775865376"
+   ],
+   "loot/helmet/r5/beam": [
+    "Default look=2857eeb24a5c material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.013749999925494194,0.0007915510213933885,0.0004215034714434296,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/helmet/r5/icon": [
+    "Default look=084b5b03650b material=7e74a09343fc geometry=c9b0e8123d89 indices=822 first=0.17928540706634521,0.1230364516377449,0.13451656699180603,1 emissive=0.029999999329447746,0.0021108028013259172,0.001445154775865376"
+   ],
+   "loot/armor/r5/beam": [
+    "Default look=2857eeb24a5c material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.013749999925494194,0.0007915510213933885,0.0004215034714434296,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/armor/r5/icon": [
+    "Default look=2e36639a3afe material=7e74a09343fc geometry=f06dc8940f54 indices=1164 first=0.17928540706634521,0.1230364516377449,0.13451656699180603,1 emissive=0.029999999329447746,0.0021108028013259172,0.001445154775865376"
+   ],
+   "loot/boots/r5/beam": [
+    "Default look=2857eeb24a5c material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.013749999925494194,0.0007915510213933885,0.0004215034714434296,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/boots/r5/icon": [
+    "Default look=a8bbe85a8837 material=7e74a09343fc geometry=80791017dc1a indices=948 first=0.17928540706634521,0.1230364516377449,0.13451656699180603,1 emissive=0.029999999329447746,0.0021108028013259172,0.001445154775865376"
+   ],
+   "loot/weapon/r6/beam": [
+    "Default look=2e741a36a3b0 material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.0004895181045867503,0.008385797031223774,0.006522286683320999,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/weapon/r6/icon": [
+    "Default look=ab318fb535c0 material=7e74a09343fc geometry=484dc7bc3d08 indices=540 first=0.11177749186754227,0.170289546251297,0.18332284688949585,1 emissive=0.0010680394480004907,0.022362124174833298,0.022362124174833298"
+   ],
+   "loot/helmet/r6/beam": [
+    "Default look=2e741a36a3b0 material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.0004895181045867503,0.008385797031223774,0.006522286683320999,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/helmet/r6/icon": [
+    "Default look=d985ca115fe5 material=7e74a09343fc geometry=c9b0e8123d89 indices=822 first=0.11177749186754227,0.170289546251297,0.18332284688949585,1 emissive=0.0010680394480004907,0.022362124174833298,0.022362124174833298"
+   ],
+   "loot/armor/r6/beam": [
+    "Default look=2e741a36a3b0 material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.0004895181045867503,0.008385797031223774,0.006522286683320999,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/armor/r6/icon": [
+    "Default look=064e2c6306fb material=7e74a09343fc geometry=f06dc8940f54 indices=1164 first=0.11177749186754227,0.170289546251297,0.18332284688949585,1 emissive=0.0010680394480004907,0.022362124174833298,0.022362124174833298"
+   ],
+   "loot/boots/r6/beam": [
+    "Default look=2e741a36a3b0 material=4ebeac831e83 geometry=e471d1ddd583 indices=432 first=0.0004895181045867503,0.008385797031223774,0.006522286683320999,0.23000000417232513 emissive=0,0,0"
+   ],
+   "loot/boots/r6/icon": [
+    "Default look=5b405a9c7a90 material=7e74a09343fc geometry=80791017dc1a indices=948 first=0.11177749186754227,0.170289546251297,0.18332284688949585,1 emissive=0.0010680394480004907,0.022362124174833298,0.022362124174833298"
+   ],
+   "loot/weapon/r7/beam": [
+    "Default look=1b7fe92d115e material=4ebeac831e83 geometry=01c8b63a97c5 indices=456 first=0.010999999940395355,0.008999999612569809,0.007000000216066837,0.5 emissive=0,0,0"
+   ],
+   "loot/weapon/r7/icon": [
+    "Default look=be2f39b4c2dd material=8d221a41115f geometry=484dc7bc3d08 indices=540 first=0.2057235687971115,0.019488021731376648,0.0037388650234788656,1 emissive=0,0,0"
+   ],
+   "loot/helmet/r7/beam": [
+    "Default look=1b7fe92d115e material=4ebeac831e83 geometry=01c8b63a97c5 indices=456 first=0.010999999940395355,0.008999999612569809,0.007000000216066837,0.5 emissive=0,0,0"
+   ],
+   "loot/helmet/r7/icon": [
+    "Default look=ca83e60473a4 material=8d221a41115f geometry=c9b0e8123d89 indices=822 first=0.27921971678733826,0.056270696222782135,0.005704627837985754,1 emissive=0,0,0"
+   ],
+   "loot/armor/r7/beam": [
+    "Default look=1b7fe92d115e material=4ebeac831e83 geometry=01c8b63a97c5 indices=456 first=0.010999999940395355,0.008999999612569809,0.007000000216066837,0.5 emissive=0,0,0"
+   ],
+   "loot/armor/r7/icon": [
+    "Default look=5e3fe75b5025 material=8d221a41115f geometry=f06dc8940f54 indices=1164 first=0.07406506687402725,0.005515816621482372,0.0020859348587691784,1 emissive=0,0,0"
+   ],
+   "loot/boots/r7/beam": [
+    "Default look=1b7fe92d115e material=4ebeac831e83 geometry=01c8b63a97c5 indices=456 first=0.010999999940395355,0.008999999612569809,0.007000000216066837,0.5 emissive=0,0,0"
+   ],
+   "loot/boots/r7/icon": [
+    "Default look=7f0d2adf0429 material=8d221a41115f geometry=80791017dc1a indices=948 first=0.17613773047924042,0.016348237171769142,0.0033674242440611124,1 emissive=0,0,0"
+   ],
+   "bag/best0/glow": [
+    "Default look=88227d6f3d41 material=4ebeac831e83 geometry=d54762e717d8 indices=576 first=0.7806057333946228,0.7806057333946228,0.7806057333946228,0 emissive=0,0,0"
+   ],
+   "bag/best0/gem0": [
+    "Default look=f09ee8a23070 material=7e74a09343fc geometry=cfe004f43525 indices=204 first=0.13357090950012207,0.14531101286411285,0.16514426469802856,1 emissive=0.010408075526356697,0.011657045222818851,0.01457130629569292"
+   ],
+   "bag/body": [
+    "Default look=34d8a9109a95 material=38f0d168637e geometry=7d174329a460 indices=1584 first=0.06847816705703735,0.03433980792760849,0.017641954123973846,1 emissive=0,0,0"
+   ],
+   "bag/best1/glow": [
+    "Default look=f9e8dd07f168 material=4ebeac831e83 geometry=d54762e717d8 indices=576 first=0.0524982213973999,0.8051552176475525,0.11502194404602051,0 emissive=0,0,0"
+   ],
+   "bag/best1/gem0": [
+    "Default look=91842ffdeba5 material=7e74a09343fc geometry=cfe004f43525 indices=204 first=0.11255195736885071,0.16820979118347168,0.13830146193504333,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "bag/best2/glow": [
+    "Default look=e319d7e8c347 material=4ebeac831e83 geometry=d54762e717d8 indices=576 first=0.0524982213973999,0.29045569896698,1.125,0 emissive=0,0,0"
+   ],
+   "bag/best2/gem0": [
+    "Default look=ad5d0d693823 material=7e74a09343fc geometry=cfe004f43525 indices=204 first=0.11255195736885071,0.13618403673171997,0.20114454627037048,1 emissive=0.0013999525690451264,0.007745485287159681,0.029999999329447746"
+   ],
+   "bag/best3/glow": [
+    "Default look=7c76ed097a47 material=4ebeac831e83 geometry=d54762e717d8 indices=576 first=0.5134623646736145,0.10219692438840866,1.125,0 emissive=0,0,0"
+   ],
+   "bag/best3/gem0": [
+    "Default look=e97e0144bc5b material=7e74a09343fc geometry=cfe004f43525 indices=204 first=0.14123417437076569,0.12447016686201096,0.20114454627037048,1 emissive=0.013692330569028854,0.0027252512518316507,0.029999999329447746"
+   ],
+   "bag/best4/glow": [
+    "Default look=af3c747baf5b material=4ebeac831e83 geometry=d54762e717d8 indices=576 first=1.125,0.6281329393386841,0.03325143828988075,0 emissive=0,0,0"
+   ],
+   "bag/best4/gem0": [
+    "Default look=d81d8ed65a0b material=7e74a09343fc geometry=cfe004f43525 indices=204 first=0.17928540706634521,0.1571950763463974,0.13321352005004883,1 emissive=0.029999999329447746,0.016750210896134377,0.0008867050055414438"
+   ],
+   "bag/best5/glow": [
+    "Default look=7eb36733a706 material=4ebeac831e83 geometry=d54762e717d8 indices=576 first=1.125,0.0791551023721695,0.054193299263715744,0 emissive=0,0,0"
+   ],
+   "bag/best5/gem0": [
+    "Default look=7ca718d805ac material=7e74a09343fc geometry=cfe004f43525 indices=204 first=0.17928540706634521,0.1230364516377449,0.13451656699180603,1 emissive=0.029999999329447746,0.0021108028013259172,0.001445154775865376"
+   ],
+   "bag/best6/glow": [
+    "Default look=fb34b3ece97b material=4ebeac831e83 geometry=d54762e717d8 indices=576 first=0.040051478892564774,0.8385797142982483,0.8385797142982483,0 emissive=0,0,0"
+   ],
+   "bag/best6/gem0": [
+    "Default look=a93bb999b63f material=7e74a09343fc geometry=cfe004f43525 indices=204 first=0.11177749186754227,0.170289546251297,0.18332284688949585,1 emissive=0.0010680394480004907,0.022362124174833298,0.022362124174833298"
+   ],
+   "bag/best7/gem0": [
+    "Default look=623753119b2b material=8d221a41115f geometry=cfe004f43525 indices=204 first=0.07406506687402725,0.005515816621482372,0.0020859348587691784,1 emissive=0,0,0"
+   ],
+   "bag/best7/glow@0": [
+    "Default look=fb34b3ece97b material=4ebeac831e83 geometry=d54762e717d8 indices=576 first=0.040051478892564774,0.8385797142982483,0.8385797142982483,0 emissive=0,0,0"
+   ],
+   "bag/best7/glow@1": [
+    "Default look=e319d7e8c347 material=4ebeac831e83 geometry=d54762e717d8 indices=576 first=0.0524982213973999,0.29045569896698,1.125,0 emissive=0,0,0"
+   ],
+   "bag/best7/glow@2": [
+    "Default look=7c76ed097a47 material=4ebeac831e83 geometry=d54762e717d8 indices=576 first=0.5134623646736145,0.10219692438840866,1.125,0 emissive=0,0,0"
+   ],
+   "bag/best7/glow@3": [
+    "Default look=7eb36733a706 material=4ebeac831e83 geometry=d54762e717d8 indices=576 first=1.125,0.0791551023721695,0.054193299263715744,0 emissive=0,0,0"
+   ],
+   "bag/best7/glow@4": [
+    "Default look=af3c747baf5b material=4ebeac831e83 geometry=d54762e717d8 indices=576 first=1.125,0.6281329393386841,0.03325143828988075,0 emissive=0,0,0"
+   ],
+   "bag/best7/glow@5": [
+    "Default look=f9e8dd07f168 material=4ebeac831e83 geometry=d54762e717d8 indices=576 first=0.0524982213973999,0.8051552176475525,0.11502194404602051,0 emissive=0,0,0"
+   ],
+   "aura/tier1/r0": [
+    "Default look=0ce1e7f9a3a2 material=4ebeac831e83 geometry=ef1ea2b52396 indices=288 first=0.5204038619995117,0.5204038619995117,0.5204038619995117,0 emissive=0,0,0"
+   ],
+   "aura/tier1/r1": [
+    "Default look=8f1026919408 material=4ebeac831e83 geometry=ef1ea2b52396 indices=288 first=0.0349988155066967,0.5367701649665833,0.07668130099773407,0 emissive=0,0,0"
+   ],
+   "aura/tier1/r2": [
+    "Default look=2f7e15fff18c material=4ebeac831e83 geometry=ef1ea2b52396 indices=288 first=0.0349988155066967,0.19363714754581451,0.75,0 emissive=0,0,0"
+   ],
+   "aura/tier1/r3": [
+    "Default look=8f4f7ead84c4 material=4ebeac831e83 geometry=ef1ea2b52396 indices=288 first=0.34230828285217285,0.06813128292560577,0.75,0 emissive=0,0,0"
+   ],
+   "aura/tier1/r4": [
+    "Default look=0419d129b0fa material=4ebeac831e83 geometry=ef1ea2b52396 indices=288 first=0.75,0.41875532269477844,0.0221676267683506,0 emissive=0,0,0"
+   ],
+   "aura/tier1/r5": [
+    "Default look=037e8dcbfbb1 material=4ebeac831e83 geometry=ef1ea2b52396 indices=288 first=0.75,0.05277007445693016,0.03612887114286423,0 emissive=0,0,0"
+   ],
+   "aura/tier1/r6": [
+    "Default look=45e3be2b0d19 material=4ebeac831e83 geometry=ef1ea2b52396 indices=288 first=0.026700986549258232,0.5590531826019287,0.5590531826019287,0 emissive=0,0,0"
+   ],
+   "aura/tier1/r7@0": [
+    "Default look=8f1026919408 material=4ebeac831e83 geometry=ef1ea2b52396 indices=288 first=0.0349988155066967,0.5367701649665833,0.07668130099773407,0 emissive=0,0,0"
+   ],
+   "aura/tier1/r7@1": [
+    "Default look=45e3be2b0d19 material=4ebeac831e83 geometry=ef1ea2b52396 indices=288 first=0.026700986549258232,0.5590531826019287,0.5590531826019287,0 emissive=0,0,0"
+   ],
+   "aura/tier1/r7@2": [
+    "Default look=2f7e15fff18c material=4ebeac831e83 geometry=ef1ea2b52396 indices=288 first=0.0349988155066967,0.19363714754581451,0.75,0 emissive=0,0,0"
+   ],
+   "aura/tier1/r7@3": [
+    "Default look=8f4f7ead84c4 material=4ebeac831e83 geometry=ef1ea2b52396 indices=288 first=0.34230828285217285,0.06813128292560577,0.75,0 emissive=0,0,0"
+   ],
+   "aura/tier1/r7@4": [
+    "Default look=037e8dcbfbb1 material=4ebeac831e83 geometry=ef1ea2b52396 indices=288 first=0.75,0.05277007445693016,0.03612887114286423,0 emissive=0,0,0"
+   ],
+   "aura/tier1/r7@5": [
+    "Default look=0419d129b0fa material=4ebeac831e83 geometry=ef1ea2b52396 indices=288 first=0.75,0.41875532269477844,0.0221676267683506,0 emissive=0,0,0"
+   ],
+   "aura/tier2/r0": [
+    "Default look=3a587a5ae10c material=4ebeac831e83 geometry=4085b48835b8 indices=504 first=0.5204038619995117,0.5204038619995117,0.5204038619995117,0 emissive=0,0,0"
+   ],
+   "aura/tier2/r1": [
+    "Default look=3b74f7f4d49d material=4ebeac831e83 geometry=4085b48835b8 indices=504 first=0.0349988155066967,0.5367701649665833,0.07668130099773407,0 emissive=0,0,0"
+   ],
+   "aura/tier2/r2": [
+    "Default look=d0ba31028b70 material=4ebeac831e83 geometry=4085b48835b8 indices=504 first=0.0349988155066967,0.19363714754581451,0.75,0 emissive=0,0,0"
+   ],
+   "aura/tier2/r3": [
+    "Default look=078033d33f09 material=4ebeac831e83 geometry=4085b48835b8 indices=504 first=0.34230828285217285,0.06813128292560577,0.75,0 emissive=0,0,0"
+   ],
+   "aura/tier2/r4": [
+    "Default look=3e72af356e85 material=4ebeac831e83 geometry=4085b48835b8 indices=504 first=0.75,0.41875532269477844,0.0221676267683506,0 emissive=0,0,0"
+   ],
+   "aura/tier2/r5": [
+    "Default look=04a9aed6a727 material=4ebeac831e83 geometry=4085b48835b8 indices=504 first=0.75,0.05277007445693016,0.03612887114286423,0 emissive=0,0,0"
+   ],
+   "aura/tier2/r6": [
+    "Default look=349e3b67a728 material=4ebeac831e83 geometry=4085b48835b8 indices=504 first=0.026700986549258232,0.5590531826019287,0.5590531826019287,0 emissive=0,0,0"
+   ],
+   "aura/tier2/r7@0": [
+    "Default look=3b74f7f4d49d material=4ebeac831e83 geometry=4085b48835b8 indices=504 first=0.0349988155066967,0.5367701649665833,0.07668130099773407,0 emissive=0,0,0"
+   ],
+   "aura/tier2/r7@1": [
+    "Default look=349e3b67a728 material=4ebeac831e83 geometry=4085b48835b8 indices=504 first=0.026700986549258232,0.5590531826019287,0.5590531826019287,0 emissive=0,0,0"
+   ],
+   "aura/tier2/r7@2": [
+    "Default look=d0ba31028b70 material=4ebeac831e83 geometry=4085b48835b8 indices=504 first=0.0349988155066967,0.19363714754581451,0.75,0 emissive=0,0,0"
+   ],
+   "aura/tier2/r7@3": [
+    "Default look=078033d33f09 material=4ebeac831e83 geometry=4085b48835b8 indices=504 first=0.34230828285217285,0.06813128292560577,0.75,0 emissive=0,0,0"
+   ],
+   "aura/tier2/r7@4": [
+    "Default look=04a9aed6a727 material=4ebeac831e83 geometry=4085b48835b8 indices=504 first=0.75,0.05277007445693016,0.03612887114286423,0 emissive=0,0,0"
+   ],
+   "aura/tier2/r7@5": [
+    "Default look=3e72af356e85 material=4ebeac831e83 geometry=4085b48835b8 indices=504 first=0.75,0.41875532269477844,0.0221676267683506,0 emissive=0,0,0"
+   ],
+   "aura/tier3/r0": [
+    "Default look=1773ddd748cf material=4ebeac831e83 geometry=768ae87406f2 indices=672 first=0.6071377992630005,0.6071377992630005,0.6071377992630005,0 emissive=0,0,0"
+   ],
+   "aura/tier3/r1": [
+    "Default look=36494c959b3a material=4ebeac831e83 geometry=768ae87406f2 indices=672 first=0.040831949561834335,0.626231849193573,0.08946151286363602,0 emissive=0,0,0"
+   ],
+   "aura/tier3/r2": [
+    "Default look=643071648e14 material=4ebeac831e83 geometry=768ae87406f2 indices=672 first=0.040831949561834335,0.2259099930524826,0.875,0 emissive=0,0,0"
+   ],
+   "aura/tier3/r3": [
+    "Default look=4620586da214 material=4ebeac831e83 geometry=768ae87406f2 indices=672 first=0.39935964345932007,0.07948649674654007,0.875,0 emissive=0,0,0"
+   ],
+   "aura/tier3/r4": [
+    "Default look=5a9b22adf819 material=4ebeac831e83 geometry=768ae87406f2 indices=672 first=0.875,0.4885478615760803,0.025862229987978935,0 emissive=0,0,0"
+   ],
+   "aura/tier3/r5": [
+    "Default look=271b3028858c material=4ebeac831e83 geometry=768ae87406f2 indices=672 first=0.875,0.061565082520246506,0.0421503446996212,0 emissive=0,0,0"
+   ],
+   "aura/tier3/r6": [
+    "Default look=fdef446f1515 material=4ebeac831e83 geometry=768ae87406f2 indices=672 first=0.031151149421930313,0.6522286534309387,0.6522286534309387,0 emissive=0,0,0"
+   ],
+   "aura/tier3/r7@0": [
+    "Default look=36494c959b3a material=4ebeac831e83 geometry=768ae87406f2 indices=672 first=0.040831949561834335,0.626231849193573,0.08946151286363602,0 emissive=0,0,0"
+   ],
+   "aura/tier3/r7@1": [
+    "Default look=fdef446f1515 material=4ebeac831e83 geometry=768ae87406f2 indices=672 first=0.031151149421930313,0.6522286534309387,0.6522286534309387,0 emissive=0,0,0"
+   ],
+   "aura/tier3/r7@2": [
+    "Default look=643071648e14 material=4ebeac831e83 geometry=768ae87406f2 indices=672 first=0.040831949561834335,0.2259099930524826,0.875,0 emissive=0,0,0"
+   ],
+   "aura/tier3/r7@3": [
+    "Default look=4620586da214 material=4ebeac831e83 geometry=768ae87406f2 indices=672 first=0.39935964345932007,0.07948649674654007,0.875,0 emissive=0,0,0"
+   ],
+   "aura/tier3/r7@4": [
+    "Default look=271b3028858c material=4ebeac831e83 geometry=768ae87406f2 indices=672 first=0.875,0.061565082520246506,0.0421503446996212,0 emissive=0,0,0"
+   ],
+   "aura/tier3/r7@5": [
+    "Default look=5a9b22adf819 material=4ebeac831e83 geometry=768ae87406f2 indices=672 first=0.875,0.4885478615760803,0.025862229987978935,0 emissive=0,0,0"
+   ],
+   "fx/replace/r0/pillar": [
+    "Default look=94a62a751633 material=4ebeac831e83 geometry=570509daeceb indices=351 first=0.8673397302627563,0.8673397302627563,0.8673397302627563,0 emissive=0,0,0"
+   ],
+   "fx/replace/r0/halo": [
+    "Default look=43deff15f924 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=0.7372387647628784,0.7372387647628784,0.7372387647628784,0 emissive=0,0,0"
+   ],
+   "fx/replace/r1/pillar": [
+    "Default look=0bc4d2acedaa material=4ebeac831e83 geometry=570509daeceb indices=351 first=0.058331359177827835,0.8946169018745422,0.12780216336250305,0 emissive=0,0,0"
+   ],
+   "fx/replace/r1/halo": [
+    "Default look=f1c8ceb24418 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=0.049581658095121384,0.7604243755340576,0.10863184183835983,0 emissive=0,0,0"
+   ],
+   "fx/replace/r2/pillar": [
+    "Default look=e049989aa55e material=4ebeac831e83 geometry=570509daeceb indices=351 first=0.058331359177827835,0.32272857427597046,1.25,0 emissive=0,0,0"
+   ],
+   "fx/replace/r2/halo": [
+    "Default look=e09983aa557f material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=0.049581658095121384,0.27431929111480713,1.0625,0 emissive=0,0,0"
+   ],
+   "fx/replace/r3/pillar": [
+    "Default look=3130c8c721e3 material=4ebeac831e83 geometry=570509daeceb indices=351 first=0.5705137848854065,0.11355213820934296,1.25,0 emissive=0,0,0"
+   ],
+   "fx/replace/r3/halo": [
+    "Default look=9144e9382a4d material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=0.48493674397468567,0.09651932120323181,1.0625,0 emissive=0,0,0"
+   ],
+   "fx/replace/r4/pillar": [
+    "Default look=ea1ea8021498 material=4ebeac831e83 geometry=570509daeceb indices=351 first=1.25,0.6979255080223083,0.036946043372154236,0 emissive=0,0,0"
+   ],
+   "fx/replace/r4/halo": [
+    "Default look=4780b6e9e347 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=1.0625,0.5932366847991943,0.03140413761138916,0 emissive=0,0,0"
+   ],
+   "fx/replace/r5/pillar": [
+    "Default look=77e2541a55c4 material=4ebeac831e83 geometry=570509daeceb indices=351 first=1.25,0.08795011788606644,0.060214780271053314,0 emissive=0,0,0"
+   ],
+   "fx/replace/r5/halo": [
+    "Default look=98097a362b94 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=1.0625,0.07475760579109192,0.05118256434798241,0 emissive=0,0,0"
+   ],
+   "fx/replace/r6/pillar": [
+    "Default look=dfab9f89a6a6 material=4ebeac831e83 geometry=570509daeceb indices=351 first=0.044501643627882004,0.9317552447319031,0.9317552447319031,0 emissive=0,0,0"
+   ],
+   "fx/replace/r6/halo": [
+    "Default look=db1b55428b69 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=0.03782639652490616,0.7919920086860657,0.7919920086860657,0 emissive=0,0,0"
+   ],
+   "fx/replace/r7@0/pillar": [
+    "Default look=0bc4d2acedaa material=4ebeac831e83 geometry=570509daeceb indices=351 first=0.058331359177827835,0.8946169018745422,0.12780216336250305,0 emissive=0,0,0"
+   ],
+   "fx/replace/r7@0/halo": [
+    "Default look=f1c8ceb24418 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=0.049581658095121384,0.7604243755340576,0.10863184183835983,0 emissive=0,0,0"
+   ],
+   "fx/replace/r7@1/pillar": [
+    "Default look=dfab9f89a6a6 material=4ebeac831e83 geometry=570509daeceb indices=351 first=0.044501643627882004,0.9317552447319031,0.9317552447319031,0 emissive=0,0,0"
+   ],
+   "fx/replace/r7@1/halo": [
+    "Default look=db1b55428b69 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=0.03782639652490616,0.7919920086860657,0.7919920086860657,0 emissive=0,0,0"
+   ],
+   "fx/replace/r7@2/pillar": [
+    "Default look=e049989aa55e material=4ebeac831e83 geometry=570509daeceb indices=351 first=0.058331359177827835,0.32272857427597046,1.25,0 emissive=0,0,0"
+   ],
+   "fx/replace/r7@2/halo": [
+    "Default look=e09983aa557f material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=0.049581658095121384,0.27431929111480713,1.0625,0 emissive=0,0,0"
+   ],
+   "fx/replace/r7@3/pillar": [
+    "Default look=3130c8c721e3 material=4ebeac831e83 geometry=570509daeceb indices=351 first=0.5705137848854065,0.11355213820934296,1.25,0 emissive=0,0,0"
+   ],
+   "fx/replace/r7@3/halo": [
+    "Default look=9144e9382a4d material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=0.48493674397468567,0.09651932120323181,1.0625,0 emissive=0,0,0"
+   ],
+   "fx/replace/r7@4/pillar": [
+    "Default look=77e2541a55c4 material=4ebeac831e83 geometry=570509daeceb indices=351 first=1.25,0.08795011788606644,0.060214780271053314,0 emissive=0,0,0"
+   ],
+   "fx/replace/r7@4/halo": [
+    "Default look=98097a362b94 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=1.0625,0.07475760579109192,0.05118256434798241,0 emissive=0,0,0"
+   ],
+   "fx/replace/r7@5/pillar": [
+    "Default look=ea1ea8021498 material=4ebeac831e83 geometry=570509daeceb indices=351 first=1.25,0.6979255080223083,0.036946043372154236,0 emissive=0,0,0"
+   ],
+   "fx/replace/r7@5/halo": [
+    "Default look=4780b6e9e347 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=1.0625,0.5932366847991943,0.03140413761138916,0 emissive=0,0,0"
+   ],
+   "fx/realm1/pillar": [
+    "Default look=94a62a751633 material=4ebeac831e83 geometry=570509daeceb indices=351 first=0.8673397302627563,0.8673397302627563,0.8673397302627563,0 emissive=0,0,0"
+   ],
+   "fx/realm1/halo": [
+    "Default look=43deff15f924 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=0.7372387647628784,0.7372387647628784,0.7372387647628784,0 emissive=0,0,0"
+   ],
+   "fx/realm1/halo2": [
+    "Default look=43deff15f924 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=0.7372387647628784,0.7372387647628784,0.7372387647628784,0 emissive=0,0,0"
+   ],
+   "fx/realm1/nova": [
+    "Default look=f30264623c10 material=4ebeac831e83 geometry=c0ad472241df indices=864 first=0.7372387647628784,0.7372387647628784,0.7372387647628784,0 emissive=0,0,0"
+   ],
+   "fx/realm3/pillar": [
+    "Default look=dfab9f89a6a6 material=4ebeac831e83 geometry=570509daeceb indices=351 first=0.044501643627882004,0.9317552447319031,0.9317552447319031,0 emissive=0,0,0"
+   ],
+   "fx/realm3/halo": [
+    "Default look=db1b55428b69 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=0.03782639652490616,0.7919920086860657,0.7919920086860657,0 emissive=0,0,0"
+   ],
+   "fx/realm3/halo2": [
+    "Default look=db1b55428b69 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=0.03782639652490616,0.7919920086860657,0.7919920086860657,0 emissive=0,0,0"
+   ],
+   "fx/realm3/nova": [
+    "Default look=f265719687ff material=4ebeac831e83 geometry=c0ad472241df indices=864 first=0.03782639652490616,0.7919920086860657,0.7919920086860657,0 emissive=0,0,0"
+   ],
+   "fx/realm6/pillar": [
+    "Default look=ea1ea8021498 material=4ebeac831e83 geometry=570509daeceb indices=351 first=1.25,0.6979255080223083,0.036946043372154236,0 emissive=0,0,0"
+   ],
+   "fx/realm6/halo": [
+    "Default look=4780b6e9e347 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=1.0625,0.5932366847991943,0.03140413761138916,0 emissive=0,0,0"
+   ],
+   "fx/realm6/halo2": [
+    "Default look=4780b6e9e347 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=1.0625,0.5932366847991943,0.03140413761138916,0 emissive=0,0,0"
+   ],
+   "fx/realm6/nova": [
+    "Default look=835b9a3caf9d material=4ebeac831e83 geometry=c0ad472241df indices=864 first=1.0625,0.5932366847991943,0.03140413761138916,0 emissive=0,0,0"
+   ],
+   "fx/slash/bare": [
+    "Default look=a785841b6fea material=4ebeac831e83 geometry=01faf70138d8 indices=252 first=0.699999988079071,0.699999988079071,0.699999988079071,0 emissive=0,0,0"
+   ],
+   "fx/spark": [
+    "Default look=a22626b8f8fc material=68887bfc4510 geometry=3458ef974c38 indices=144 first=1.5982615947723389,0.6327586770057678,0.07616054266691208,1 emissive=0,0,0"
+   ],
+   "fx/slash/r0": [
+    "Default look=3ba68e930404 material=4ebeac831e83 geometry=01faf70138d8 indices=252 first=0.6071377992630005,0.6071377992630005,0.6071377992630005,0 emissive=0,0,0"
+   ],
+   "fx/slash/r1": [
+    "Default look=1219372f0a57 material=4ebeac831e83 geometry=01faf70138d8 indices=252 first=0.040831949561834335,0.626231849193573,0.08946151286363602,0 emissive=0,0,0"
+   ],
+   "fx/slash/r2": [
+    "Default look=986beec4655d material=4ebeac831e83 geometry=01faf70138d8 indices=252 first=0.040831949561834335,0.2259099930524826,0.875,0 emissive=0,0,0"
+   ],
+   "fx/slash/r3": [
+    "Default look=c30f0a62113c material=4ebeac831e83 geometry=01faf70138d8 indices=252 first=0.39935964345932007,0.07948649674654007,0.875,0 emissive=0,0,0"
+   ],
+   "fx/slash/r4": [
+    "Default look=b417c5796620 material=4ebeac831e83 geometry=01faf70138d8 indices=252 first=0.875,0.4885478615760803,0.025862229987978935,0 emissive=0,0,0"
+   ],
+   "fx/slash/r5": [
+    "Default look=353be21fadf8 material=4ebeac831e83 geometry=01faf70138d8 indices=252 first=0.875,0.061565082520246506,0.0421503446996212,0 emissive=0,0,0"
+   ],
+   "fx/slash/r6": [
+    "Default look=c26d1d3764f8 material=4ebeac831e83 geometry=01faf70138d8 indices=252 first=0.031151149421930313,0.6522286534309387,0.6522286534309387,0 emissive=0,0,0"
+   ],
+   "fx/slash/r7@0": [
+    "Default look=1219372f0a57 material=4ebeac831e83 geometry=01faf70138d8 indices=252 first=0.040831949561834335,0.626231849193573,0.08946151286363602,0 emissive=0,0,0"
+   ],
+   "fx/slash/r7@1": [
+    "Default look=c26d1d3764f8 material=4ebeac831e83 geometry=01faf70138d8 indices=252 first=0.031151149421930313,0.6522286534309387,0.6522286534309387,0 emissive=0,0,0"
+   ],
+   "fx/slash/r7@2": [
+    "Default look=986beec4655d material=4ebeac831e83 geometry=01faf70138d8 indices=252 first=0.040831949561834335,0.2259099930524826,0.875,0 emissive=0,0,0"
+   ],
+   "fx/slash/r7@3": [
+    "Default look=c30f0a62113c material=4ebeac831e83 geometry=01faf70138d8 indices=252 first=0.39935964345932007,0.07948649674654007,0.875,0 emissive=0,0,0"
+   ],
+   "fx/slash/r7@4": [
+    "Default look=353be21fadf8 material=4ebeac831e83 geometry=01faf70138d8 indices=252 first=0.875,0.061565082520246506,0.0421503446996212,0 emissive=0,0,0"
+   ],
+   "fx/slash/r7@5": [
+    "Default look=b417c5796620 material=4ebeac831e83 geometry=01faf70138d8 indices=252 first=0.875,0.4885478615760803,0.025862229987978935,0 emissive=0,0,0"
+   ],
+   "fx/slash/counter": [
+    "Default look=353be21fadf8 material=4ebeac831e83 geometry=01faf70138d8 indices=252 first=0.875,0.061565082520246506,0.0421503446996212,0 emissive=0,0,0"
+   ],
+   "fx/boss-spawn/pillar": [
+    "Default look=77e2541a55c4 material=4ebeac831e83 geometry=570509daeceb indices=351 first=1.25,0.08795011788606644,0.060214780271053314,0 emissive=0,0,0"
+   ],
+   "fx/boss-spawn/nova-red": [
+    "Default look=0e04aa961a88 material=4ebeac831e83 geometry=c0ad472241df indices=864 first=1.0625,0.07475760579109192,0.05118256434798241,0 emissive=0,0,0"
+   ],
+   "fx/boss-spawn/nova-gold": [
+    "Default look=835b9a3caf9d material=4ebeac831e83 geometry=c0ad472241df indices=864 first=1.0625,0.5932366847991943,0.03140413761138916,0 emissive=0,0,0"
+   ],
+   "fx/boss-spawn/halo-gold": [
+    "Default look=4780b6e9e347 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=1.0625,0.5932366847991943,0.03140413761138916,0 emissive=0,0,0"
+   ],
+   "fx/boss-spawn/halo-red": [
+    "Default look=98097a362b94 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=1.0625,0.07475760579109192,0.05118256434798241,0 emissive=0,0,0"
+   ],
+   "fx/boss-omen/halo": [
+    "Default look=98097a362b94 material=4ebeac831e83 geometry=82d38dd1c862 indices=816 first=1.0625,0.07475760579109192,0.05118256434798241,0 emissive=0,0,0"
+   ],
+   "fx/crit": [
+    "Default look=19d09069430f material=68887bfc4510 geometry=86f186ff337b indices=360 first=2.0999999046325684,1.3679518699645996,0.2147076427936554,1 emissive=0,0,0"
+   ],
+   "fx/heal": [
+    "Default look=07f60b84f0b9 material=68887bfc4510 geometry=8ceb3174d534 indices=72 first=1.315144658088684,1.7980341911315918,0.9026945233345032,0.8999999761581421 emissive=0,0,0"
+   ],
+   "fx/whiff": [
+    "Default look=376940744055 material=4ebeac831e83 geometry=c703a7a896f6 indices=186 first=1.0673298835754395,1.4949934482574463,1.7752950191497803,0 emissive=0,0,0"
+   ],
+   "fx/ring": [
+    "Default look=99dcef304b63 material=4ebeac831e83 geometry=5aa3d75d8306 indices=864 first=0.31325799226760864,0.265961229801178,0.2033216804265976,0 emissive=0,0,0"
+   ],
+   "fx/puff": [
+    "Default look=44011bfb6e92 material=4ebeac831e83 geometry=7017d13bdf97 indices=2376 first=0.21569408476352692,0.1715967059135437,0.11079059541225433,0.30000001192092896 emissive=0,0,0"
+   ],
+   "fx/burst/tier1": [
+    "Default look=a3f57b267d25 material=5e61db17a3c0 geometry=59cf4a952318 indices=888 first=0.06710482388734818,0.05338564142584801,0.034468185156583786,1 emissive=0,0,0"
+   ],
+   "fx/burst/tier2": [
+    "Default look=139d966aab73 material=5e61db17a3c0 geometry=59cf4a952318 indices=888 first=0.06710482388734818,0.05338564142584801,0.034468185156583786,1 emissive=0,0,0"
+   ],
+   "fx/burst/tier3": [
+    "Default look=5242ea9a2e69 material=5e61db17a3c0 geometry=59cf4a952318 indices=888 first=0.06710482388734818,0.05338564142584801,0.034468185156583786,1 emissive=0,0,0"
+   ],
+   "fx/burst/tier4": [
+    "Default look=1f5c06fccd45 material=5e61db17a3c0 geometry=59cf4a952318 indices=888 first=0.06710482388734818,0.05338564142584801,0.034468185156583786,1 emissive=0,0,0"
+   ],
+   "fx/burst/tier5": [
+    "Default look=58a10401a35e material=5e61db17a3c0 geometry=59cf4a952318 indices=888 first=0.06710482388734818,0.05338564142584801,0.034468185156583786,1 emissive=0,0,0"
+   ],
+   "fx/burst/tier6": [
+    "Default look=27ff644aa090 material=5e61db17a3c0 geometry=59cf4a952318 indices=888 first=0.06710482388734818,0.05338564142584801,0.034468185156583786,1 emissive=0,0,0"
+   ],
+   "status/looting/calm": [
+    "Default look=a81804919662 material=4ebeac831e83 geometry=e94fb77745bc indices=552 first=1.9170076847076416,1.2564746141433716,0.24625134468078613,0.8999999761581421 emissive=0,0,0"
+   ],
+   "status/stun": [
+    "Default look=c7e2e52898ba material=5e61db17a3c0 geometry=021a3ee945f4 indices=144 first=1.5627447366714478,1.1101325750350952,0.2587679922580719,1 emissive=0,0,0"
+   ],
+   "status/looting/alert": [
+    "Default look=64e8fea4fc6a material=4ebeac831e83 geometry=e94fb77745bc indices=552 first=2.3962595462799072,0.11050709336996078,0.014827970415353775,0.414000004529953 emissive=0,0,0"
+   ]
+  },
+  "materials": {
+   "4ebeac831e83": {
+    "module": "forgeax_material::unlit",
+    "queue": 3000,
+    "cullMode": "none",
+    "blend": "{\"color\":{\"srcFactor\":\"src-alpha\",\"dstFactor\":\"one-minus-src-alpha\",\"operation\":\"add\"},\"alpha\":{\"srcFactor\":\"one\",\"dstFactor\":\"one-minus-src-alpha\",\"operation\":\"add\"}}",
+    "roughness": null,
+    "metallic": null
+   },
+   "7e74a09343fc": {
+    "module": "forgeax_material::standard",
+    "queue": null,
+    "cullMode": "default",
+    "blend": "none",
+    "roughness": 0.42,
+    "metallic": 0.75
+   },
+   "8d221a41115f": {
+    "module": "forgeax_material::unlit",
+    "queue": null,
+    "cullMode": "default",
+    "blend": "none",
+    "roughness": null,
+    "metallic": null
+   },
+   "38f0d168637e": {
+    "module": "forgeax_material::standard",
+    "queue": null,
+    "cullMode": "default",
+    "blend": "none",
+    "roughness": 0.75,
+    "metallic": 0
+   },
+   "68887bfc4510": {
+    "module": "forgeax_material::unlit",
+    "queue": 3000,
+    "cullMode": "none",
+    "blend": "{\"color\":{\"srcFactor\":\"one\",\"dstFactor\":\"one\",\"operation\":\"add\"},\"alpha\":{\"srcFactor\":\"zero\",\"dstFactor\":\"one\",\"operation\":\"add\"}}",
+    "roughness": null,
+    "metallic": null
+   },
+   "5e61db17a3c0": {
+    "module": "forgeax_material::unlit",
+    "queue": null,
+    "cullMode": "none",
+    "blend": "none",
+    "roughness": null,
+    "metallic": null
+   }
+  }
+ },
+ "hero": {
+  "looks": {
+   "hero/f0/team": [
+    "team_cloth look=f18accec732d material=26715a31baee geometry=e6931294b534 indices=1704 first=0.6583748459815979,0.3762621283531189,0.023153366521000862,1 emissive=0,0,0"
+   ],
+   "hero/f0/body": [
+    "body look=a592d58a8d1c material=5e585dcd8836 geometry=b8f7d4f67939 indices=13728 first=1,1,1,1 emissive=0,0,0"
+   ],
+   "hero/f1/team": [
+    "team_cloth look=1905abe6d4e2 material=26715a31baee geometry=e6931294b534 indices=1704 first=0.3915724754333496,0.03189603239297867,0.026241222396492958,1 emissive=0,0,0"
+   ],
+   "hero/f1/body": [
+    "body look=a592d58a8d1c material=5e585dcd8836 geometry=b8f7d4f67939 indices=13728 first=1,1,1,1 emissive=0,0,0"
+   ],
+   "hero/f2/team": [
+    "team_cloth look=33507172dd42 material=26715a31baee geometry=e6931294b534 indices=1704 first=0.028426039963960648,0.11443537473678589,0.3915724754333496,1 emissive=0,0,0"
+   ],
+   "hero/f2/body": [
+    "body look=a592d58a8d1c material=5e585dcd8836 geometry=b8f7d4f67939 indices=13728 first=1,1,1,1 emissive=0,0,0"
+   ],
+   "hero/f3/team": [
+    "team_cloth look=fa312d2e2ec9 material=26715a31baee geometry=e6931294b534 indices=1704 first=0.04970656707882881,0.20507873594760895,0.0423114113509655,1 emissive=0,0,0"
+   ],
+   "hero/f3/body": [
+    "body look=a592d58a8d1c material=5e585dcd8836 geometry=b8f7d4f67939 indices=13728 first=1,1,1,1 emissive=0,0,0"
+   ],
+   "hero/f4/team": [
+    "team_cloth look=8820c6f4be30 material=26715a31baee geometry=e6931294b534 indices=1704 first=0.5520114302635193,0.1441284716129303,0.021219009533524513,1 emissive=0,0,0"
+   ],
+   "hero/f4/body": [
+    "body look=a592d58a8d1c material=5e585dcd8836 geometry=b8f7d4f67939 indices=13728 first=1,1,1,1 emissive=0,0,0"
+   ],
+   "hero/f5/team": [
+    "team_cloth look=b912a5da7ed2 material=26715a31baee geometry=e6931294b534 indices=1704 first=0.14702726900577545,0.04970656707882881,0.3049873113632202,1 emissive=0,0,0"
+   ],
+   "hero/f5/body": [
+    "body look=a592d58a8d1c material=5e585dcd8836 geometry=b8f7d4f67939 indices=13728 first=1,1,1,1 emissive=0,0,0"
+   ],
+   "hero/f6/team": [
+    "team_cloth look=76824c4edf2b material=26715a31baee geometry=e6931294b534 indices=1704 first=0.023153366521000862,0.2622506618499756,0.23839756846427917,1 emissive=0,0,0"
+   ],
+   "hero/f6/body": [
+    "body look=a592d58a8d1c material=5e585dcd8836 geometry=b8f7d4f67939 indices=13728 first=1,1,1,1 emissive=0,0,0"
+   ],
+   "hero/f7/team": [
+    "team_cloth look=746cc4c37b8a material=26715a31baee geometry=e6931294b534 indices=1704 first=0.3915724754333496,0.0802198201417923,0.1946178376674652,1 emissive=0,0,0"
+   ],
+   "hero/f7/body": [
+    "body look=a592d58a8d1c material=5e585dcd8836 geometry=b8f7d4f67939 indices=13728 first=1,1,1,1 emissive=0,0,0"
+   ],
+   "hero/f0/r0/weapon_a": [
+    "gear_metal look=a6ca0d29ed4d material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.3684792220592499,0.38366785645484924,0.40609726309776306,1 emissive=0,0,0",
+    "gear_trim look=d5c100965c48 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.6938717365264893,0.6938717365264893,0.6938717365264893,1 emissive=0,0,0"
+   ],
+   "hero/f0/r0/helmet_a": [
+    "gear_metal look=ecdeb2b37841 material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.3684792220592499,0.38366785645484924,0.40609726309776306,1 emissive=0,0,0",
+    "gear_trim look=f949041506f6 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.6938717365264893,0.6938717365264893,0.6938717365264893,1 emissive=0,0,0"
+   ],
+   "hero/f0/r0/armor_a": [
+    "gear_metal look=7020b515153e material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.3684792220592499,0.38366785645484924,0.40609726309776306,1 emissive=0,0,0",
+    "gear_trim look=4e891d6f5a04 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.6938717365264893,0.6938717365264893,0.6938717365264893,1 emissive=0,0,0"
+   ],
+   "hero/f0/r0/boots_a": [
+    "gear_metal look=444c61df7095 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.3684792220592499,0.38366785645484924,0.40609726309776306,1 emissive=0,0,0",
+    "gear_trim look=f9a0967d17d2 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.6938717365264893,0.6938717365264893,0.6938717365264893,1 emissive=0,0,0"
+   ],
+   "hero/f5/r0/weapon_a": [
+    "gear_metal look=a6ca0d29ed4d material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.3684792220592499,0.38366785645484924,0.40609726309776306,1 emissive=0,0,0",
+    "gear_trim look=d5c100965c48 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.6938717365264893,0.6938717365264893,0.6938717365264893,1 emissive=0,0,0"
+   ],
+   "hero/f5/r0/helmet_a": [
+    "gear_metal look=ecdeb2b37841 material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.3684792220592499,0.38366785645484924,0.40609726309776306,1 emissive=0,0,0",
+    "gear_trim look=f949041506f6 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.6938717365264893,0.6938717365264893,0.6938717365264893,1 emissive=0,0,0"
+   ],
+   "hero/f5/r0/armor_a": [
+    "gear_metal look=7020b515153e material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.3684792220592499,0.38366785645484924,0.40609726309776306,1 emissive=0,0,0",
+    "gear_trim look=4e891d6f5a04 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.6938717365264893,0.6938717365264893,0.6938717365264893,1 emissive=0,0,0"
+   ],
+   "hero/f5/r0/boots_a": [
+    "gear_metal look=444c61df7095 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.3684792220592499,0.38366785645484924,0.40609726309776306,1 emissive=0,0,0",
+    "gear_trim look=f9a0967d17d2 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.6938717365264893,0.6938717365264893,0.6938717365264893,1 emissive=0,0,0"
+   ],
+   "hero/f0/r1/weapon_a": [
+    "gear_metal look=9c4495b57145 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.2002054750919342,0.3893415331840515,0.25227347016334534,1 emissive=0,0,0",
+    "gear_trim look=b36ea45f1e52 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.04666508734226227,0.715693473815918,0.10224173218011856,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "hero/f0/r1/helmet_a": [
+    "gear_metal look=65fa0c6a5ab4 material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.2002054750919342,0.3893415331840515,0.25227347016334534,1 emissive=0,0,0",
+    "gear_trim look=3fe1e5a717a7 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.04666508734226227,0.715693473815918,0.10224173218011856,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "hero/f0/r1/armor_a": [
+    "gear_metal look=23ab717b1f73 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.2002054750919342,0.3893415331840515,0.25227347016334534,1 emissive=0,0,0",
+    "gear_trim look=98cd690a49b8 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.04666508734226227,0.715693473815918,0.10224173218011856,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "hero/f0/r1/boots_a": [
+    "gear_metal look=72afce71c5d1 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.2002054750919342,0.3893415331840515,0.25227347016334534,1 emissive=0,0,0",
+    "gear_trim look=3ec97937be8a material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.04666508734226227,0.715693473815918,0.10224173218011856,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "hero/f5/r1/weapon_a": [
+    "gear_metal look=9c4495b57145 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.2002054750919342,0.3893415331840515,0.25227347016334534,1 emissive=0,0,0",
+    "gear_trim look=b36ea45f1e52 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.04666508734226227,0.715693473815918,0.10224173218011856,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "hero/f5/r1/helmet_a": [
+    "gear_metal look=65fa0c6a5ab4 material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.2002054750919342,0.3893415331840515,0.25227347016334534,1 emissive=0,0,0",
+    "gear_trim look=3fe1e5a717a7 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.04666508734226227,0.715693473815918,0.10224173218011856,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "hero/f5/r1/armor_a": [
+    "gear_metal look=23ab717b1f73 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.2002054750919342,0.3893415331840515,0.25227347016334534,1 emissive=0,0,0",
+    "gear_trim look=98cd690a49b8 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.04666508734226227,0.715693473815918,0.10224173218011856,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "hero/f5/r1/boots_a": [
+    "gear_metal look=72afce71c5d1 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.2002054750919342,0.3893415331840515,0.25227347016334534,1 emissive=0,0,0",
+    "gear_trim look=3ec97937be8a material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.04666508734226227,0.715693473815918,0.10224173218011856,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "hero/f0/r2/weapon_a": [
+    "gear_metal look=8844c602d147 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.2002054750919342,0.27038875222206116,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=145a3de00550 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.04666508734226227,0.2581828534603119,1,1 emissive=0.0032665561884641647,0.01807280071079731,0.07000000029802322"
+   ],
+   "hero/f0/r2/helmet_a": [
+    "gear_metal look=efde470a4e3e material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.2002054750919342,0.27038875222206116,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=2352fe13df44 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.04666508734226227,0.2581828534603119,1,1 emissive=0.0032665561884641647,0.01807280071079731,0.07000000029802322"
+   ],
+   "hero/f0/r2/armor_a": [
+    "gear_metal look=8b33f288c564 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.2002054750919342,0.27038875222206116,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=dcd4a068aaaf material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.04666508734226227,0.2581828534603119,1,1 emissive=0.0032665561884641647,0.01807280071079731,0.07000000029802322"
+   ],
+   "hero/f0/r2/boots_a": [
+    "gear_metal look=bc70c787dcb8 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.2002054750919342,0.27038875222206116,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=91bc29a7beb8 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.04666508734226227,0.2581828534603119,1,1 emissive=0.0032665561884641647,0.01807280071079731,0.07000000029802322"
+   ],
+   "hero/f5/r2/weapon_a": [
+    "gear_metal look=8844c602d147 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.2002054750919342,0.27038875222206116,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=145a3de00550 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.04666508734226227,0.2581828534603119,1,1 emissive=0.0032665561884641647,0.01807280071079731,0.07000000029802322"
+   ],
+   "hero/f5/r2/helmet_a": [
+    "gear_metal look=efde470a4e3e material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.2002054750919342,0.27038875222206116,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=2352fe13df44 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.04666508734226227,0.2581828534603119,1,1 emissive=0.0032665561884641647,0.01807280071079731,0.07000000029802322"
+   ],
+   "hero/f5/r2/armor_a": [
+    "gear_metal look=8b33f288c564 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.2002054750919342,0.27038875222206116,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=dcd4a068aaaf material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.04666508734226227,0.2581828534603119,1,1 emissive=0.0032665561884641647,0.01807280071079731,0.07000000029802322"
+   ],
+   "hero/f5/r2/boots_a": [
+    "gear_metal look=bc70c787dcb8 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.2002054750919342,0.27038875222206116,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=91bc29a7beb8 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.04666508734226227,0.2581828534603119,1,1 emissive=0.0032665561884641647,0.01807280071079731,0.07000000029802322"
+   ],
+   "hero/f0/r3/weapon_a": [
+    "gear_metal look=a5a601c7f040 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.3067394196987152,0.2268800586462021,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=7feb38c2f433 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.4564110338687897,0.09084171056747437,1,1 emissive=0.05476932227611542,0.010901005007326603,0.11999999731779099"
+   ],
+   "hero/f0/r3/helmet_a": [
+    "gear_metal look=4631b624ca3f material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.3067394196987152,0.2268800586462021,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=cfc242374b57 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.4564110338687897,0.09084171056747437,1,1 emissive=0.05476932227611542,0.010901005007326603,0.11999999731779099"
+   ],
+   "hero/f0/r3/armor_a": [
+    "gear_metal look=48f9b6687436 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.3067394196987152,0.2268800586462021,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=78e9a22082ca material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.4564110338687897,0.09084171056747437,1,1 emissive=0.05476932227611542,0.010901005007326603,0.11999999731779099"
+   ],
+   "hero/f0/r3/boots_a": [
+    "gear_metal look=4efb5e800a95 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.3067394196987152,0.2268800586462021,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=8e275aac63c5 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.4564110338687897,0.09084171056747437,1,1 emissive=0.05476932227611542,0.010901005007326603,0.11999999731779099"
+   ],
+   "hero/f5/r3/weapon_a": [
+    "gear_metal look=a5a601c7f040 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.3067394196987152,0.2268800586462021,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=7feb38c2f433 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.4564110338687897,0.09084171056747437,1,1 emissive=0.05476932227611542,0.010901005007326603,0.11999999731779099"
+   ],
+   "hero/f5/r3/helmet_a": [
+    "gear_metal look=4631b624ca3f material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.3067394196987152,0.2268800586462021,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=cfc242374b57 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.4564110338687897,0.09084171056747437,1,1 emissive=0.05476932227611542,0.010901005007326603,0.11999999731779099"
+   ],
+   "hero/f5/r3/armor_a": [
+    "gear_metal look=48f9b6687436 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.3067394196987152,0.2268800586462021,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=78e9a22082ca material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.4564110338687897,0.09084171056747437,1,1 emissive=0.05476932227611542,0.010901005007326603,0.11999999731779099"
+   ],
+   "hero/f5/r3/boots_a": [
+    "gear_metal look=4efb5e800a95 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.3067394196987152,0.2268800586462021,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=8e275aac63c5 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.4564110338687897,0.09084171056747437,1,1 emissive=0.05476932227611542,0.010901005007326603,0.11999999731779099"
+   ],
+   "hero/f0/r4/weapon_a": [
+    "gear_metal look=c94161895b25 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.44807255268096924,0.34842970967292786,0.23337538540363312,1 emissive=0,0,0",
+    "gear_trim look=e753d3b27d94 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=1,0.5583403706550598,0.02955683507025242,1 emissive=0.20000000298023224,0.11166807264089584,0.005911367014050484"
+   ],
+   "hero/f0/r4/helmet_a": [
+    "gear_metal look=1169c75e163d material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.44807255268096924,0.34842970967292786,0.23337538540363312,1 emissive=0,0,0",
+    "gear_trim look=7fa0e311c0b3 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=1,0.5583403706550598,0.02955683507025242,1 emissive=0.20000000298023224,0.11166807264089584,0.005911367014050484"
+   ],
+   "hero/f0/r4/armor_a": [
+    "gear_metal look=966c86d54cf4 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.44807255268096924,0.34842970967292786,0.23337538540363312,1 emissive=0,0,0",
+    "gear_trim look=3dbac8d3de01 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=1,0.5583403706550598,0.02955683507025242,1 emissive=0.20000000298023224,0.11166807264089584,0.005911367014050484"
+   ],
+   "hero/f0/r4/boots_a": [
+    "gear_metal look=fdf8af3e419f material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.44807255268096924,0.34842970967292786,0.23337538540363312,1 emissive=0,0,0",
+    "gear_trim look=c71aed8a023a material=5e585dcd8836 geometry=6d852337d567 indices=624 first=1,0.5583403706550598,0.02955683507025242,1 emissive=0.20000000298023224,0.11166807264089584,0.005911367014050484"
+   ],
+   "hero/f5/r4/weapon_a": [
+    "gear_metal look=c94161895b25 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.44807255268096924,0.34842970967292786,0.23337538540363312,1 emissive=0,0,0",
+    "gear_trim look=e753d3b27d94 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=1,0.5583403706550598,0.02955683507025242,1 emissive=0.20000000298023224,0.11166807264089584,0.005911367014050484"
+   ],
+   "hero/f5/r4/helmet_a": [
+    "gear_metal look=1169c75e163d material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.44807255268096924,0.34842970967292786,0.23337538540363312,1 emissive=0,0,0",
+    "gear_trim look=7fa0e311c0b3 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=1,0.5583403706550598,0.02955683507025242,1 emissive=0.20000000298023224,0.11166807264089584,0.005911367014050484"
+   ],
+   "hero/f5/r4/armor_a": [
+    "gear_metal look=966c86d54cf4 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.44807255268096924,0.34842970967292786,0.23337538540363312,1 emissive=0,0,0",
+    "gear_trim look=3dbac8d3de01 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=1,0.5583403706550598,0.02955683507025242,1 emissive=0.20000000298023224,0.11166807264089584,0.005911367014050484"
+   ],
+   "hero/f5/r4/boots_a": [
+    "gear_metal look=fdf8af3e419f material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.44807255268096924,0.34842970967292786,0.23337538540363312,1 emissive=0,0,0",
+    "gear_trim look=c71aed8a023a material=5e585dcd8836 geometry=6d852337d567 indices=624 first=1,0.5583403706550598,0.02955683507025242,1 emissive=0.20000000298023224,0.11166807264089584,0.005911367014050484"
+   ],
+   "hero/f0/r5/weapon_a": [
+    "gear_metal look=55fc9fb611f1 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.44807255268096924,0.22155483067035675,0.23821528255939484,1 emissive=0,0,0",
+    "gear_trim look=82787cdb2405 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=1,0.07036009430885315,0.04817182570695877,1 emissive=0.30000001192092896,0.021108029410243034,0.014451548457145691"
+   ],
+   "hero/f0/r5/helmet_a": [
+    "gear_metal look=867fd8aa2ee1 material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.44807255268096924,0.22155483067035675,0.23821528255939484,1 emissive=0,0,0",
+    "gear_trim look=9b00f0adbf3a material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=1,0.07036009430885315,0.04817182570695877,1 emissive=0.30000001192092896,0.021108029410243034,0.014451548457145691"
+   ],
+   "hero/f0/r5/armor_a": [
+    "gear_metal look=76ac6d2ef248 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.44807255268096924,0.22155483067035675,0.23821528255939484,1 emissive=0,0,0",
+    "gear_trim look=b9ae96e30f74 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=1,0.07036009430885315,0.04817182570695877,1 emissive=0.30000001192092896,0.021108029410243034,0.014451548457145691"
+   ],
+   "hero/f0/r5/boots_a": [
+    "gear_metal look=bf66eab3342a material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.44807255268096924,0.22155483067035675,0.23821528255939484,1 emissive=0,0,0",
+    "gear_trim look=9017d9433951 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=1,0.07036009430885315,0.04817182570695877,1 emissive=0.30000001192092896,0.021108029410243034,0.014451548457145691"
+   ],
+   "hero/f5/r5/weapon_a": [
+    "gear_metal look=55fc9fb611f1 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.44807255268096924,0.22155483067035675,0.23821528255939484,1 emissive=0,0,0",
+    "gear_trim look=82787cdb2405 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=1,0.07036009430885315,0.04817182570695877,1 emissive=0.30000001192092896,0.021108029410243034,0.014451548457145691"
+   ],
+   "hero/f5/r5/helmet_a": [
+    "gear_metal look=867fd8aa2ee1 material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.44807255268096924,0.22155483067035675,0.23821528255939484,1 emissive=0,0,0",
+    "gear_trim look=9b00f0adbf3a material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=1,0.07036009430885315,0.04817182570695877,1 emissive=0.30000001192092896,0.021108029410243034,0.014451548457145691"
+   ],
+   "hero/f5/r5/armor_a": [
+    "gear_metal look=76ac6d2ef248 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.44807255268096924,0.22155483067035675,0.23821528255939484,1 emissive=0,0,0",
+    "gear_trim look=b9ae96e30f74 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=1,0.07036009430885315,0.04817182570695877,1 emissive=0.30000001192092896,0.021108029410243034,0.014451548457145691"
+   ],
+   "hero/f5/r5/boots_a": [
+    "gear_metal look=bf66eab3342a material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.44807255268096924,0.22155483067035675,0.23821528255939484,1 emissive=0,0,0",
+    "gear_trim look=9017d9433951 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=1,0.07036009430885315,0.04817182570695877,1 emissive=0.30000001192092896,0.021108029410243034,0.014451548457145691"
+   ],
+   "hero/f0/r6/weapon_a": [
+    "gear_metal look=ec3abcebe737 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.19732889533042908,0.39706629514694214,0.41949570178985596,1 emissive=0,0,0",
+    "gear_trim look=39b30817671b material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.03560131415724754,0.7454041838645935,0.7454041838645935,1 emissive=0.014240525662899017,0.29816168546676636,0.29816168546676636"
+   ],
+   "hero/f0/r6/helmet_a": [
+    "gear_metal look=9be4089c72ce material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.19732889533042908,0.39706629514694214,0.41949570178985596,1 emissive=0,0,0",
+    "gear_trim look=330b49bdaaa1 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.03560131415724754,0.7454041838645935,0.7454041838645935,1 emissive=0.014240525662899017,0.29816168546676636,0.29816168546676636"
+   ],
+   "hero/f0/r6/armor_a": [
+    "gear_metal look=443ea15ecf61 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.19732889533042908,0.39706629514694214,0.41949570178985596,1 emissive=0,0,0",
+    "gear_trim look=02b1efe79af9 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.03560131415724754,0.7454041838645935,0.7454041838645935,1 emissive=0.014240525662899017,0.29816168546676636,0.29816168546676636"
+   ],
+   "hero/f0/r6/boots_a": [
+    "gear_metal look=130a145fc6c8 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.19732889533042908,0.39706629514694214,0.41949570178985596,1 emissive=0,0,0",
+    "gear_trim look=3942a3280610 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.03560131415724754,0.7454041838645935,0.7454041838645935,1 emissive=0.014240525662899017,0.29816168546676636,0.29816168546676636"
+   ],
+   "hero/f5/r6/weapon_a": [
+    "gear_metal look=ec3abcebe737 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.19732889533042908,0.39706629514694214,0.41949570178985596,1 emissive=0,0,0",
+    "gear_trim look=39b30817671b material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.03560131415724754,0.7454041838645935,0.7454041838645935,1 emissive=0.014240525662899017,0.29816168546676636,0.29816168546676636"
+   ],
+   "hero/f5/r6/helmet_a": [
+    "gear_metal look=9be4089c72ce material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.19732889533042908,0.39706629514694214,0.41949570178985596,1 emissive=0,0,0",
+    "gear_trim look=330b49bdaaa1 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.03560131415724754,0.7454041838645935,0.7454041838645935,1 emissive=0.014240525662899017,0.29816168546676636,0.29816168546676636"
+   ],
+   "hero/f5/r6/armor_a": [
+    "gear_metal look=443ea15ecf61 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.19732889533042908,0.39706629514694214,0.41949570178985596,1 emissive=0,0,0",
+    "gear_trim look=02b1efe79af9 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.03560131415724754,0.7454041838645935,0.7454041838645935,1 emissive=0.014240525662899017,0.29816168546676636,0.29816168546676636"
+   ],
+   "hero/f5/r6/boots_a": [
+    "gear_metal look=130a145fc6c8 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.19732889533042908,0.39706629514694214,0.41949570178985596,1 emissive=0,0,0",
+    "gear_trim look=3942a3280610 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.03560131415724754,0.7454041838645935,0.7454041838645935,1 emissive=0.014240525662899017,0.29816168546676636,0.29816168546676636"
+   ],
+   "hero/f0/r7@0/weapon_a": [
+    "gear_metal look=55fc9fb611f1 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.44807255268096924,0.22155483067035675,0.23821528255939484,1 emissive=0,0,0",
+    "gear_trim look=82787cdb2405 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=1,0.07036009430885315,0.04817182570695877,1 emissive=0.30000001192092896,0.021108029410243034,0.014451548457145691"
+   ],
+   "hero/f0/r7@0/helmet_a": [
+    "gear_metal look=1169c75e163d material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.44807255268096924,0.34842970967292786,0.23337538540363312,1 emissive=0,0,0",
+    "gear_trim look=7fa0e311c0b3 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=1,0.5583403706550598,0.02955683507025242,1 emissive=0.20000000298023224,0.11166807264089584,0.005911367014050484"
+   ],
+   "hero/f0/r7@0/armor_a": [
+    "gear_metal look=23ab717b1f73 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.2002054750919342,0.3893415331840515,0.25227347016334534,1 emissive=0,0,0",
+    "gear_trim look=98cd690a49b8 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.04666508734226227,0.715693473815918,0.10224173218011856,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "hero/f0/r7@0/boots_a": [
+    "gear_metal look=130a145fc6c8 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.19732889533042908,0.39706629514694214,0.41949570178985596,1 emissive=0,0,0",
+    "gear_trim look=3942a3280610 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.03560131415724754,0.7454041838645935,0.7454041838645935,1 emissive=0.014240525662899017,0.29816168546676636,0.29816168546676636"
+   ],
+   "hero/f5/r7@0/weapon_a": [
+    "gear_metal look=55fc9fb611f1 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.44807255268096924,0.22155483067035675,0.23821528255939484,1 emissive=0,0,0",
+    "gear_trim look=82787cdb2405 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=1,0.07036009430885315,0.04817182570695877,1 emissive=0.30000001192092896,0.021108029410243034,0.014451548457145691"
+   ],
+   "hero/f5/r7@0/helmet_a": [
+    "gear_metal look=1169c75e163d material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.44807255268096924,0.34842970967292786,0.23337538540363312,1 emissive=0,0,0",
+    "gear_trim look=7fa0e311c0b3 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=1,0.5583403706550598,0.02955683507025242,1 emissive=0.20000000298023224,0.11166807264089584,0.005911367014050484"
+   ],
+   "hero/f5/r7@0/armor_a": [
+    "gear_metal look=23ab717b1f73 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.2002054750919342,0.3893415331840515,0.25227347016334534,1 emissive=0,0,0",
+    "gear_trim look=98cd690a49b8 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.04666508734226227,0.715693473815918,0.10224173218011856,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "hero/f5/r7@0/boots_a": [
+    "gear_metal look=130a145fc6c8 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.19732889533042908,0.39706629514694214,0.41949570178985596,1 emissive=0,0,0",
+    "gear_trim look=3942a3280610 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.03560131415724754,0.7454041838645935,0.7454041838645935,1 emissive=0.014240525662899017,0.29816168546676636,0.29816168546676636"
+   ],
+   "hero/f0/r7@1/weapon_a": [
+    "gear_metal look=c94161895b25 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.44807255268096924,0.34842970967292786,0.23337538540363312,1 emissive=0,0,0",
+    "gear_trim look=e753d3b27d94 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=1,0.5583403706550598,0.02955683507025242,1 emissive=0.20000000298023224,0.11166807264089584,0.005911367014050484"
+   ],
+   "hero/f0/r7@1/helmet_a": [
+    "gear_metal look=65fa0c6a5ab4 material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.2002054750919342,0.3893415331840515,0.25227347016334534,1 emissive=0,0,0",
+    "gear_trim look=3fe1e5a717a7 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.04666508734226227,0.715693473815918,0.10224173218011856,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "hero/f0/r7@1/armor_a": [
+    "gear_metal look=443ea15ecf61 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.19732889533042908,0.39706629514694214,0.41949570178985596,1 emissive=0,0,0",
+    "gear_trim look=02b1efe79af9 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.03560131415724754,0.7454041838645935,0.7454041838645935,1 emissive=0.014240525662899017,0.29816168546676636,0.29816168546676636"
+   ],
+   "hero/f0/r7@1/boots_a": [
+    "gear_metal look=bc70c787dcb8 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.2002054750919342,0.27038875222206116,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=91bc29a7beb8 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.04666508734226227,0.2581828534603119,1,1 emissive=0.0032665561884641647,0.01807280071079731,0.07000000029802322"
+   ],
+   "hero/f5/r7@1/weapon_a": [
+    "gear_metal look=c94161895b25 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.44807255268096924,0.34842970967292786,0.23337538540363312,1 emissive=0,0,0",
+    "gear_trim look=e753d3b27d94 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=1,0.5583403706550598,0.02955683507025242,1 emissive=0.20000000298023224,0.11166807264089584,0.005911367014050484"
+   ],
+   "hero/f5/r7@1/helmet_a": [
+    "gear_metal look=65fa0c6a5ab4 material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.2002054750919342,0.3893415331840515,0.25227347016334534,1 emissive=0,0,0",
+    "gear_trim look=3fe1e5a717a7 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.04666508734226227,0.715693473815918,0.10224173218011856,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "hero/f5/r7@1/armor_a": [
+    "gear_metal look=443ea15ecf61 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.19732889533042908,0.39706629514694214,0.41949570178985596,1 emissive=0,0,0",
+    "gear_trim look=02b1efe79af9 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.03560131415724754,0.7454041838645935,0.7454041838645935,1 emissive=0.014240525662899017,0.29816168546676636,0.29816168546676636"
+   ],
+   "hero/f5/r7@1/boots_a": [
+    "gear_metal look=bc70c787dcb8 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.2002054750919342,0.27038875222206116,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=91bc29a7beb8 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.04666508734226227,0.2581828534603119,1,1 emissive=0.0032665561884641647,0.01807280071079731,0.07000000029802322"
+   ],
+   "hero/f0/r7@2/weapon_a": [
+    "gear_metal look=9c4495b57145 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.2002054750919342,0.3893415331840515,0.25227347016334534,1 emissive=0,0,0",
+    "gear_trim look=b36ea45f1e52 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.04666508734226227,0.715693473815918,0.10224173218011856,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "hero/f0/r7@2/helmet_a": [
+    "gear_metal look=9be4089c72ce material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.19732889533042908,0.39706629514694214,0.41949570178985596,1 emissive=0,0,0",
+    "gear_trim look=330b49bdaaa1 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.03560131415724754,0.7454041838645935,0.7454041838645935,1 emissive=0.014240525662899017,0.29816168546676636,0.29816168546676636"
+   ],
+   "hero/f0/r7@2/armor_a": [
+    "gear_metal look=8b33f288c564 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.2002054750919342,0.27038875222206116,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=dcd4a068aaaf material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.04666508734226227,0.2581828534603119,1,1 emissive=0.0032665561884641647,0.01807280071079731,0.07000000029802322"
+   ],
+   "hero/f0/r7@2/boots_a": [
+    "gear_metal look=4efb5e800a95 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.3067394196987152,0.2268800586462021,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=8e275aac63c5 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.4564110338687897,0.09084171056747437,1,1 emissive=0.05476932227611542,0.010901005007326603,0.11999999731779099"
+   ],
+   "hero/f5/r7@2/weapon_a": [
+    "gear_metal look=9c4495b57145 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.2002054750919342,0.3893415331840515,0.25227347016334534,1 emissive=0,0,0",
+    "gear_trim look=b36ea45f1e52 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.04666508734226227,0.715693473815918,0.10224173218011856,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "hero/f5/r7@2/helmet_a": [
+    "gear_metal look=9be4089c72ce material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.19732889533042908,0.39706629514694214,0.41949570178985596,1 emissive=0,0,0",
+    "gear_trim look=330b49bdaaa1 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.03560131415724754,0.7454041838645935,0.7454041838645935,1 emissive=0.014240525662899017,0.29816168546676636,0.29816168546676636"
+   ],
+   "hero/f5/r7@2/armor_a": [
+    "gear_metal look=8b33f288c564 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.2002054750919342,0.27038875222206116,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=dcd4a068aaaf material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.04666508734226227,0.2581828534603119,1,1 emissive=0.0032665561884641647,0.01807280071079731,0.07000000029802322"
+   ],
+   "hero/f5/r7@2/boots_a": [
+    "gear_metal look=4efb5e800a95 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.3067394196987152,0.2268800586462021,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=8e275aac63c5 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.4564110338687897,0.09084171056747437,1,1 emissive=0.05476932227611542,0.010901005007326603,0.11999999731779099"
+   ],
+   "hero/f0/r7@3/weapon_a": [
+    "gear_metal look=ec3abcebe737 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.19732889533042908,0.39706629514694214,0.41949570178985596,1 emissive=0,0,0",
+    "gear_trim look=39b30817671b material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.03560131415724754,0.7454041838645935,0.7454041838645935,1 emissive=0.014240525662899017,0.29816168546676636,0.29816168546676636"
+   ],
+   "hero/f0/r7@3/helmet_a": [
+    "gear_metal look=efde470a4e3e material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.2002054750919342,0.27038875222206116,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=2352fe13df44 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.04666508734226227,0.2581828534603119,1,1 emissive=0.0032665561884641647,0.01807280071079731,0.07000000029802322"
+   ],
+   "hero/f0/r7@3/armor_a": [
+    "gear_metal look=48f9b6687436 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.3067394196987152,0.2268800586462021,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=78e9a22082ca material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.4564110338687897,0.09084171056747437,1,1 emissive=0.05476932227611542,0.010901005007326603,0.11999999731779099"
+   ],
+   "hero/f0/r7@3/boots_a": [
+    "gear_metal look=bf66eab3342a material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.44807255268096924,0.22155483067035675,0.23821528255939484,1 emissive=0,0,0",
+    "gear_trim look=9017d9433951 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=1,0.07036009430885315,0.04817182570695877,1 emissive=0.30000001192092896,0.021108029410243034,0.014451548457145691"
+   ],
+   "hero/f5/r7@3/weapon_a": [
+    "gear_metal look=ec3abcebe737 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.19732889533042908,0.39706629514694214,0.41949570178985596,1 emissive=0,0,0",
+    "gear_trim look=39b30817671b material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.03560131415724754,0.7454041838645935,0.7454041838645935,1 emissive=0.014240525662899017,0.29816168546676636,0.29816168546676636"
+   ],
+   "hero/f5/r7@3/helmet_a": [
+    "gear_metal look=efde470a4e3e material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.2002054750919342,0.27038875222206116,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=2352fe13df44 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.04666508734226227,0.2581828534603119,1,1 emissive=0.0032665561884641647,0.01807280071079731,0.07000000029802322"
+   ],
+   "hero/f5/r7@3/armor_a": [
+    "gear_metal look=48f9b6687436 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.3067394196987152,0.2268800586462021,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=78e9a22082ca material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=0.4564110338687897,0.09084171056747437,1,1 emissive=0.05476932227611542,0.010901005007326603,0.11999999731779099"
+   ],
+   "hero/f5/r7@3/boots_a": [
+    "gear_metal look=bf66eab3342a material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.44807255268096924,0.22155483067035675,0.23821528255939484,1 emissive=0,0,0",
+    "gear_trim look=9017d9433951 material=5e585dcd8836 geometry=6d852337d567 indices=624 first=1,0.07036009430885315,0.04817182570695877,1 emissive=0.30000001192092896,0.021108029410243034,0.014451548457145691"
+   ],
+   "hero/f0/r7@4/weapon_a": [
+    "gear_metal look=8844c602d147 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.2002054750919342,0.27038875222206116,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=145a3de00550 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.04666508734226227,0.2581828534603119,1,1 emissive=0.0032665561884641647,0.01807280071079731,0.07000000029802322"
+   ],
+   "hero/f0/r7@4/helmet_a": [
+    "gear_metal look=4631b624ca3f material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.3067394196987152,0.2268800586462021,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=cfc242374b57 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.4564110338687897,0.09084171056747437,1,1 emissive=0.05476932227611542,0.010901005007326603,0.11999999731779099"
+   ],
+   "hero/f0/r7@4/armor_a": [
+    "gear_metal look=76ac6d2ef248 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.44807255268096924,0.22155483067035675,0.23821528255939484,1 emissive=0,0,0",
+    "gear_trim look=b9ae96e30f74 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=1,0.07036009430885315,0.04817182570695877,1 emissive=0.30000001192092896,0.021108029410243034,0.014451548457145691"
+   ],
+   "hero/f0/r7@4/boots_a": [
+    "gear_metal look=fdf8af3e419f material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.44807255268096924,0.34842970967292786,0.23337538540363312,1 emissive=0,0,0",
+    "gear_trim look=c71aed8a023a material=5e585dcd8836 geometry=6d852337d567 indices=624 first=1,0.5583403706550598,0.02955683507025242,1 emissive=0.20000000298023224,0.11166807264089584,0.005911367014050484"
+   ],
+   "hero/f5/r7@4/weapon_a": [
+    "gear_metal look=8844c602d147 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.2002054750919342,0.27038875222206116,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=145a3de00550 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.04666508734226227,0.2581828534603119,1,1 emissive=0.0032665561884641647,0.01807280071079731,0.07000000029802322"
+   ],
+   "hero/f5/r7@4/helmet_a": [
+    "gear_metal look=4631b624ca3f material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.3067394196987152,0.2268800586462021,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=cfc242374b57 material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=0.4564110338687897,0.09084171056747437,1,1 emissive=0.05476932227611542,0.010901005007326603,0.11999999731779099"
+   ],
+   "hero/f5/r7@4/armor_a": [
+    "gear_metal look=76ac6d2ef248 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.44807255268096924,0.22155483067035675,0.23821528255939484,1 emissive=0,0,0",
+    "gear_trim look=b9ae96e30f74 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=1,0.07036009430885315,0.04817182570695877,1 emissive=0.30000001192092896,0.021108029410243034,0.014451548457145691"
+   ],
+   "hero/f5/r7@4/boots_a": [
+    "gear_metal look=fdf8af3e419f material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.44807255268096924,0.34842970967292786,0.23337538540363312,1 emissive=0,0,0",
+    "gear_trim look=c71aed8a023a material=5e585dcd8836 geometry=6d852337d567 indices=624 first=1,0.5583403706550598,0.02955683507025242,1 emissive=0.20000000298023224,0.11166807264089584,0.005911367014050484"
+   ],
+   "hero/f0/r7@5/weapon_a": [
+    "gear_metal look=a5a601c7f040 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.3067394196987152,0.2268800586462021,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=7feb38c2f433 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.4564110338687897,0.09084171056747437,1,1 emissive=0.05476932227611542,0.010901005007326603,0.11999999731779099"
+   ],
+   "hero/f0/r7@5/helmet_a": [
+    "gear_metal look=867fd8aa2ee1 material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.44807255268096924,0.22155483067035675,0.23821528255939484,1 emissive=0,0,0",
+    "gear_trim look=9b00f0adbf3a material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=1,0.07036009430885315,0.04817182570695877,1 emissive=0.30000001192092896,0.021108029410243034,0.014451548457145691"
+   ],
+   "hero/f0/r7@5/armor_a": [
+    "gear_metal look=966c86d54cf4 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.44807255268096924,0.34842970967292786,0.23337538540363312,1 emissive=0,0,0",
+    "gear_trim look=3dbac8d3de01 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=1,0.5583403706550598,0.02955683507025242,1 emissive=0.20000000298023224,0.11166807264089584,0.005911367014050484"
+   ],
+   "hero/f0/r7@5/boots_a": [
+    "gear_metal look=72afce71c5d1 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.2002054750919342,0.3893415331840515,0.25227347016334534,1 emissive=0,0,0",
+    "gear_trim look=3ec97937be8a material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.04666508734226227,0.715693473815918,0.10224173218011856,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "hero/f5/r7@5/weapon_a": [
+    "gear_metal look=a5a601c7f040 material=5e585dcd8836 geometry=182c0bb9439c indices=570 first=0.3067394196987152,0.2268800586462021,0.4856906235218048,1 emissive=0,0,0",
+    "gear_trim look=7feb38c2f433 material=5e585dcd8836 geometry=35bc287d4626 indices=948 first=0.4564110338687897,0.09084171056747437,1,1 emissive=0.05476932227611542,0.010901005007326603,0.11999999731779099"
+   ],
+   "hero/f5/r7@5/helmet_a": [
+    "gear_metal look=867fd8aa2ee1 material=5e585dcd8836 geometry=dc6baa1bbc6b indices=1542 first=0.44807255268096924,0.22155483067035675,0.23821528255939484,1 emissive=0,0,0",
+    "gear_trim look=9b00f0adbf3a material=5e585dcd8836 geometry=dc3691a94792 indices=738 first=1,0.07036009430885315,0.04817182570695877,1 emissive=0.30000001192092896,0.021108029410243034,0.014451548457145691"
+   ],
+   "hero/f5/r7@5/armor_a": [
+    "gear_metal look=966c86d54cf4 material=5e585dcd8836 geometry=361e99d85da8 indices=5715 first=0.44807255268096924,0.34842970967292786,0.23337538540363312,1 emissive=0,0,0",
+    "gear_trim look=3dbac8d3de01 material=5e585dcd8836 geometry=d6a4904c9749 indices=627 first=1,0.5583403706550598,0.02955683507025242,1 emissive=0.20000000298023224,0.11166807264089584,0.005911367014050484"
+   ],
+   "hero/f5/r7@5/boots_a": [
+    "gear_metal look=72afce71c5d1 material=5e585dcd8836 geometry=b8d45e4a6dcc indices=1596 first=0.2002054750919342,0.3893415331840515,0.25227347016334534,1 emissive=0,0,0",
+    "gear_trim look=3ec97937be8a material=5e585dcd8836 geometry=6d852337d567 indices=624 first=0.04666508734226227,0.715693473815918,0.10224173218011856,1 emissive=0.0013999525690451264,0.021470803767442703,0.003067251993343234"
+   ],
+   "hero/f0/team-dressed": [
+    "team_cloth look=f18accec732d material=26715a31baee geometry=e6931294b534 indices=1704 first=0.6583748459815979,0.3762621283531189,0.023153366521000862,1 emissive=0,0,0"
+   ],
+   "hero/f0/body-dressed": [
+    "body look=a592d58a8d1c material=5e585dcd8836 geometry=b8f7d4f67939 indices=13728 first=1,1,1,1 emissive=0,0,0"
+   ]
+  },
+  "materials": {
+   "26715a31baee": {
+    "module": "forgeax::default-standard-pbr",
+    "queue": 2000,
+    "cullMode": "none",
+    "blend": "none",
+    "roughness": 1,
+    "metallic": 1
+   },
+   "5e585dcd8836": {
+    "module": "forgeax::default-standard-pbr",
+    "queue": 2000,
+    "cullMode": "default",
+    "blend": "none",
+    "roughness": 1,
+    "metallic": 1
+   }
+  }
+ }
+}

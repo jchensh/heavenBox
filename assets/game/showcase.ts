@@ -10,7 +10,8 @@
 import { BOSS_TIER, CIRCLE_PHASES, MAP_RADIUS, monsterTierSlot, MONSTER_TIERS, SLOTS, TICKS_PER_SECOND } from '../sim/config.ts';
 import { refreshFighterStats } from '../sim/gear.ts';
 import { baseItem } from '../sim/items.ts';
-import type { Fighter, Gear, Item, MatchState, Monster, Rarity, SimEvent } from '../sim/types.ts';
+import type { Fighter, Gear, Item, MatchState, Monster, Obstacle, Rarity, SimEvent } from '../sim/types.ts';
+import { groundRing } from './terrain-mesh.ts';
 
 /** 展台放在哪一环：离地图中心多远（占地图半径的比例）。0 = 留在出生点（外圈草地）。 */
 const STAGE_RING: readonly number[] = [0, 0, (MONSTER_TIERS[1]!.ringInner + MONSTER_TIERS[1]!.ringOuter) / 2, (MONSTER_TIERS[2]!.ringInner + MONSTER_TIERS[2]!.ringOuter) / 2, 0.045];
@@ -49,11 +50,51 @@ const FX_PERIOD = 75;
 /** 特效台是第几档，以及它多少步把全部特效放一遍。 */
 const FX_STAGE = 5;
 const FX_STAGE_PERIOD = 90;
-/** 只站角色的几档：凋零风暴边、地图边、废墟旁、树林里。 */
+/** 只站角色的几档：凋零风暴边、地图边、废墟旁、树林里（古林环带里最密的那片树丛）。 */
 const EDGE_STAGE = 6;
 const CLIFF_STAGE = 7;
 const RUIN_STAGE = 8;
 const GROVE_STAGE = 9;
+/** 废墟旁 / 树林里：主角站在那处障碍的碰撞圆南边多远（米）。 */
+const RUIN_STAND_OFF = 5.5;
+export const GROVE_STAND_OFF = 3;
+/** 树林里：数“这棵树周围多少米以内有几棵树”。 */
+export const GROVE_RADIUS = 12;
+/** 古林是哪个环带（terrain-mesh.ts 的 groundRing：0 = 外环苍翠古林；这个环带的树才会换成橡树，见 env-rules.ts 的 TREE_RULES）。 */
+const GROVE_RING = 0;
+
+/** 树林里那一档，主角站在这棵树南边的哪个 z。 */
+export function groveStandZ(tree: Obstacle): number {
+  return tree.z - (tree.r + GROVE_STAND_OFF);
+}
+
+/**
+ * 树林里（showcase=9）站到哪棵树的南边：古林环带（外环）里“周围 GROVE_RADIUS 米以内古林的树最多”的那一棵（一样多时取障碍表里靠前的）。
+ *  - 只在古林里挑：别的环带的树是桦树 / 霜松（或它们的占位），看不到古林套件；
+ *  - 数周围的树时也只数古林里的：不然会挑中环带交界处“一半是别的树”的树丛；
+ *  - 主角的站位（树的南边）也要在古林里：不然人站在原野的地面上、背后才是古林。
+ * 这张地图的古林里一棵树都没有（正常地图不会）时，退回原来的做法：全图最密的那一棵。全图没有树返回 null。
+ */
+export function pickGroveTree(obstacles: readonly Obstacle[]): Obstacle | null {
+  const trees = obstacles.filter((o) => o.kind === 'tree');
+  const inGrove = trees.filter((o) => groundRing(o.x, o.z) === GROVE_RING);
+  const candidates = inGrove.filter((o) => groundRing(o.x, groveStandZ(o)) === GROVE_RING);
+  // 候选和“周围的树”用同一批：古林里有合适的树就只看古林，没有就看全图。
+  const pool = candidates.length > 0 ? candidates : trees;
+  const around = candidates.length > 0 ? inGrove : trees;
+  let best: Obstacle | null = null;
+  let bestScore = -Infinity;
+  for (const o of pool) {
+    let score = 0;
+    for (const t of around) if (Math.hypot(t.x - o.x, t.z - o.z) < GROVE_RADIUS) score += 1;
+    if (score > bestScore) {
+      bestScore = score;
+      best = o;
+    }
+  }
+  return best;
+}
+
 /** 凋零风暴边那一档把圈临时收到多大（米）：圈的边落在外圈草甸上（正常对局里圈边大多在草地 / 沙地上，不在悬崖边），离下一圈 6 米。 */
 const EDGE_STAGE_RADIUS = CIRCLE_PHASES[0]!.radiusFraction * MAP_RADIUS + 6;
 
@@ -106,27 +147,25 @@ export class Showcase {
       if (state.circle.phase === 0) state.circle.radius = state.circle.fromRadius = EDGE_STAGE_RADIUS;
       this.cx = state.circle.cx;
       this.cz = state.circle.cz + state.circle.radius - 4;
-    } else if (stage === RUIN_STAGE || stage === GROVE_STAGE) {
-      // 废墟旁 / 树林里：在这局地图的障碍里挑一处，站到它南边（镜头朝北看，它就在画面上半部）。
-      const obstacles = state.map.obstacles;
-      const trees = obstacles.filter((o) => o.kind === 'tree');
-      let best: { x: number; z: number; r: number } | null = null;
+    } else if (stage === RUIN_STAGE) {
+      // 废墟旁：在这局地图的废墟里挑离主角最近的一处，站到它南边（镜头朝北看，它就在画面上半部）。
+      let best: Obstacle | null = null;
       let bestScore = -Infinity;
-      for (const o of obstacles) {
-        if (o.kind !== (stage === RUIN_STAGE ? 'ruin' : 'tree')) continue;
-        // 废墟：离主角越近越好；树：周围 12 米里的树越多越好。
-        let score = -Math.hypot(o.x - hero.x, o.z - hero.z);
-        if (stage === GROVE_STAGE) {
-          score = 0;
-          for (const t of trees) if (Math.hypot(t.x - o.x, t.z - o.z) < 12) score += 1;
-        }
+      for (const o of state.map.obstacles) {
+        if (o.kind !== 'ruin') continue;
+        const score = -Math.hypot(o.x - hero.x, o.z - hero.z);
         if (score > bestScore) {
           bestScore = score;
           best = o;
         }
       }
       this.cx = best?.x ?? hero.x;
-      this.cz = (best?.z ?? hero.z) - (best === null ? 0 : best.r + (stage === RUIN_STAGE ? 5.5 : 3));
+      this.cz = (best?.z ?? hero.z) - (best === null ? 0 : best.r + RUIN_STAND_OFF);
+    } else if (stage === GROVE_STAGE) {
+      // 树林里：站到古林（外环）里最密的那片树丛南边，见 pickGroveTree。
+      const best = pickGroveTree(state.map.obstacles);
+      this.cx = best?.x ?? hero.x;
+      this.cz = best === null ? hero.z : groveStandZ(best);
     } else if (stage === CLIFF_STAGE) {
       // 地图边：站在地图最北边，悬崖和雾海在画面上半部。
       this.cx = 0;

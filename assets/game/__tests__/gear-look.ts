@@ -1,0 +1,62 @@
+/**
+ * 测试辅助（不是测试文件）：从画面这头核对“战士模型的一个装备节点现在是不是第 N 档的样子”。
+ * 看的是节点上真挂着的东西——网格、网格里的顶点色、每个材质位的材质——不经过借还的账本，
+ * 所以账本要是记错了（比如挂着一份已经归还的材质、或者换了档却没换网格），这里会对不上。
+ */
+import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
+import type { World } from '@forgeax/engine/ecs';
+import { MeshFilter, MeshRenderer } from '@forgeax/engine/render';
+import { expect } from 'vitest';
+import { WEAPON_GLOW } from '../materials.ts';
+import type { ModelInstance } from '../model-instance.ts';
+import { tintColor, type ModelRegistry } from '../model-registry.ts';
+import { asVertexColor, nodeSlotColors } from './node-colors.ts';
+
+const SLOT = 'character.hero';
+
+export interface GearLookContext {
+  readonly world: World;
+  readonly assets: AssetRegistry;
+  readonly registry: ModelRegistry;
+}
+
+/**
+ * 核对装备节点 name 现在是“第 tier 档”的样子：
+ *  - 网格是这个节点第 tier 档的那份带色副本（不是模型自带的那张）；
+ *  - 金属位：材质是模型自带的 gear_metal，颜色在顶点色里，逐位等于“钢灰掺第 tier 档品质色”；不为它建染色材质；
+ *  - 镶边位，第 0 档（不发光）：同样是自带的 gear_trim + 顶点色（纯品质色），不建材质；
+ *    第 1 档以上（要发光）：顶点色是白，材质是账本上此刻还在的那一档镶边染色——底色是品质色、自发光是“品质色 × 这一档的强度”。
+ */
+export function expectGearLook({ world, assets, registry }: GearLookContext, model: ModelInstance, name: string, tier: number): void {
+  const entity = model.nodes.get(name)!;
+  const colors = nodeSlotColors(world, assets, entity);
+  expect(colors.map((c) => c.slot)).toEqual(['gear_metal', 'gear_trim']);
+  const mesh = (world.get(entity, MeshFilter).unwrap() as { assetHandle: number }).assetHandle;
+  expect(mesh).toBe(registry.peekTintedMesh(SLOT, name, `r${tier}`));
+  expect(mesh).not.toBe(model.nodeMesh(name)!.mesh);
+  const [metal, trim] = [...(world.get(entity, MeshRenderer).unwrap() as { materials: readonly number[] }).materials];
+  expect(metal).toBe(registry.baseMaterial(SLOT, 'gear_metal'));
+  expect(colors[0]!.color).toEqual(asVertexColor(tintColor('rarity-metal', tier)));
+  expect(registry.peekTint(SLOT, 'gear_metal', 'rarity-metal', tier)).toBeNull();
+  const lent = registry.peekTint(SLOT, 'gear_trim', 'rarity-trim', tier);
+  if (WEAPON_GLOW[tier]! > 0) {
+    expect(lent).not.toBeNull();
+    expect(trim).toBe(lent);
+    expect(colors[1]!.color).toEqual([1, 1, 1, 1]);
+    const values = (assets.read(lent as never).unwrap() as { values: { baseColor: number[]; emissive?: number[]; emissiveIntensity?: number } }).values;
+    expect(values.baseColor.slice(0, 3)).toEqual(tintColor('rarity-trim', tier).map((c) => expect.closeTo(c, 5)));
+    expect(values.emissive).toEqual(tintColor('rarity-trim', tier).map((c) => expect.closeTo(c, 5)));
+    expect(values.emissiveIntensity).toBe(WEAPON_GLOW[tier]);
+  } else {
+    expect(lent).toBeNull();
+    expect(trim).toBe(registry.baseMaterial(SLOT, 'gear_trim'));
+    expect(colors[1]!.color).toEqual(asVertexColor(tintColor('rarity-trim', tier)));
+  }
+}
+
+/** 装备节点 name 的金属位现在染的是第几档（看顶点色；没染 / 对不上任何一档返回 -1）。 */
+export function gearTierOf({ world, assets }: GearLookContext, model: ModelInstance, name: string): number {
+  const color = nodeSlotColors(world, assets, model.nodes.get(name)!)[0]?.color ?? null;
+  if (color === null) return -1;
+  return [0, 1, 2, 3, 4, 5, 6, 7].findIndex((k) => asVertexColor(tintColor('rarity-metal', k)).every((c, i) => Object.is(c, color[i])));
+}

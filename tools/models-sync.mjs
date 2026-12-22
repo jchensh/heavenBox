@@ -19,14 +19,22 @@
  *
  * 选项：
  *   --all     不管新旧，全部重新导入一遍
- *   --check   什么都不写，只检查索引是不是最新的（不是最新的话退出码为 1）；输出里的 wouldImport = 真跑的话会导入哪些文件
+ *   --check   什么都不写，只检查入库是不是最新的；输出里的 wouldImport = 真跑的话会导入哪些文件。下面任何一种情况退出码为 1：
+ *             - 索引和磁盘上的 .meta.json 对不上（indexUpToDate: false）；
+ *             - 有该导入却从来没导入过的文件（notImportedYet：例如打开了调试开关却没跑本工具、新模型放进了正式文件夹还没入库）；
+ *             - 有模型过不了引擎构建时的检查（failures）。
+ *             只是“模型比 .meta.json 新”的不算失败（刚克隆仓库时文件时间是乱的），但会列在 wouldImport 里。
  *
  * 试验区 assets/models/_test/：里面放的是美术原件、返工中间稿、对照件，默认**不入库**（不生成 .meta.json，不进索引，不会被烘进游戏包）。
  * 试验区里的文件只有被点了名才会导入，点名的办法（规则在 assets/game/model-slots.ts 的 planModelSync）：
- *   - 清单 assets/models/manifest.ts 里写着它（某个槽位的 file，或调试用的 debug.probeFile）；
+ *   - 清单 assets/models/manifest.ts 里点了它的名：某个槽位的 file；或者它的调试开关打开了——
+ *     debug.probeAsHero 为 true 时的测试小人（debug.probeFile），debug.envProbe 里列着的槽位配的环境试验套件（debug.envProbeFiles）。
+ *     开关关着时，这些调试件只是“写在清单里”，不算点名，照样跳过；
  *   - 或者运行时把它写在命令后面，例如：node tools/models-sync.mjs _test/rig_test.glb
  *     （可以写多个；路径相对 assets/models/、相对项目根目录、绝对路径都行）；
- *   - 以前导入过的（旁边已经有 .meta.json）以后会跟着正常更新。
+ *   - 以前导入过的（旁边已经有 .meta.json）以后会跟着正常更新——“以前导入过”只看旁边有没有 .meta.json。
+ *     所以调试件用完要收拾：把开关改回去 → 删掉它的 .meta.json（模型文件留着）→ 再跑一次本工具，它才会从索引和游戏包里出去。
+ *     不删的话它一直算“以前导入过”，每次构建都会被烘进游戏包（测试小人多约 18 秒，一个环境试验套件多约 30 秒）。
  * 正式文件夹（characters/ monsters/ props/ env/）不受影响：放进去就会入库。
  *
  * 不会打开任何窗口，不会启动预览，不会构建。
@@ -159,11 +167,14 @@ for (const arg of namedArgs) {
 let skippedTrial = [];
 /** 这一次该导入的文件（--check 时只列出来，不动手）。 */
 let planned = [];
+/** 该导入、但从来没导入过（没有 .meta.json）的文件：--check 时算不通过（规则见 model-slots.ts 的 neverImported）。 */
+let notImportedYet = [];
 if (slotsModule !== null && manifest !== null) {
   const candidates = files.map((file) => ({ file: keyOf(file), hasMeta: existsSync(`${file}.meta.json`), newerThanMeta: existsSync(`${file}.meta.json`) && needsImport(file) }));
   const plan = slotsModule.planModelSync(candidates, manifest, { all: importAll, named });
   skippedTrial = [...plan.skippedTrial];
   planned = [...plan.toImport];
+  notImportedYet = slotsModule.neverImported(candidates, plan);
   // 点错名字（文件找不到）时一个都不导入，先让人把命令改对。
   if (!checkOnly && failures.length === 0) {
     const wanted = new Set(plan.toImport);
@@ -213,7 +224,7 @@ const summary = [];
 for (const file of files) {
   const key = keyOf(file);
   if (!existsSync(`${file}.meta.json`)) {
-    summary.push({ file: key, state: skipped.has(key) ? '试验件，默认不入库（要入库：在清单里写上它，或者把它写在命令后面）' : '未导入' });
+    summary.push({ file: key, state: skipped.has(key) ? '试验件，默认不入库（要入库：在清单里点它的名——写成某个槽位的 file，或打开它的调试开关——或者把它写在命令后面）' : '未导入' });
     continue;
   }
   try {
@@ -235,5 +246,8 @@ if (!checkOnly && !upToDate) writeFileSync(INDEX, text);
 // 槽位对照（清单读不了就只给一句说明，不影响上面的结果）。
 const slots = slotsModule !== null && manifest !== null ? slotsModule.slotReport(manifest, index) : `（没能读取 manifest.ts：${rulesError.slice(0, 200)}）`;
 
-console.log(JSON.stringify({ ok: failures.length === 0 && (!checkOnly || upToDate), mode: checkOnly ? 'check' : 'sync', files: summary, importedNow: imported, ...(checkOnly ? { wouldImport: planned } : {}), cleanedOverrides, metaCheck: validateProducerContract !== null ? '引擎的构建检查' : '只查了孤儿键（没读到引擎的检查函数）', skippedTrial, indexUpToDate: checkOnly ? upToDate : true, indexWritten: !checkOnly && !upToDate, failures, slots }, null, 2));
-process.exit(failures.length === 0 && (!checkOnly || upToDate) ? 0 : 1);
+// --check 通过 = 没有失败项、索引和磁盘一致、没有“该导入却还没导入过”的文件。
+const pass = failures.length === 0 && (!checkOnly || (upToDate && notImportedYet.length === 0));
+const hint = checkOnly && notImportedYet.length > 0 ? { hint: '有文件该入库但还没入库（见 notImportedYet）：跑一次 node tools/models-sync.mjs；在那之前，用它的槽位在游戏里是占位模型' } : {};
+console.log(JSON.stringify({ ok: pass, mode: checkOnly ? 'check' : 'sync', files: summary, importedNow: imported, ...(checkOnly ? { wouldImport: planned, notImportedYet, ...hint } : {}), cleanedOverrides, metaCheck: validateProducerContract !== null ? '引擎的构建检查' : '只查了孤儿键（没读到引擎的检查函数）', skippedTrial, indexUpToDate: checkOnly ? upToDate : true, indexWritten: !checkOnly && !upToDate, failures, slots }, null, 2));
+process.exit(pass ? 0 : 1);

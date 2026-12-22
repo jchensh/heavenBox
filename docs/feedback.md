@@ -145,3 +145,66 @@
 - Actual: 导入不报错；运行时不蒙皮的那个网格画不出来，控制台每帧报 `material-skin-attr-missing`。同样的原因，静态网格也不能借用带骨骼的文件里的材质（包括复制它染出来的颜色）：地上的散件、遗物要用自己文件里的材质另染一套，材质预算因此多出一份
 - Evidence: 代码生成的测试小人上一版（武器不蒙皮、和头盔共用 `gear_metal`）：无界面截图里 8 个小人都没有武器，改成“武器 100% 蒙皮到挂点骨骼”后报错消失；`assets/game/model-instance.ts` 建实例时会查这件事并在控制台打一行 `[models] …材质 X 同时用在蒙皮的网格…和不蒙皮的网格…上`；`assets/game/model-loot-kit.ts` 里的注释
 - Status: workaround — 写成了对美术的硬性规则（`docs/asset-list.md` 2.4）：带骨骼的文件里所有网格都蒙皮，静态文件用自己的材质
+
+### 2026-12-22 — 半透明绘制的先后：默认按世界 Z 排，Z 相同时按材质句柄的大小排
+
+- Scope: Engine（渲染：半透明排序）
+- Reproduction: 3D 俯视游戏里，两件半透明的东西叠在同一个位置（脚下的软阴影圆片和光环、品质光和风暴雾墙），没有配置过半透明排序；把原来 8 个品质色材质并成 1 个时，想直接复用另一个参数完全相同的现成材质
+- Expected: 3D 场景默认按到镜头的距离从远到近排；或者文档在显眼处说明默认不是按距离、而且材质句柄会参与排序
+- Actual: 默认模式是 `TRANSPARENT_SORT_MODE_LAYER_Z`（排序值 = 世界坐标的 Z，不看镜头）；分层模式下的排序键是（layer, value, materialHandle）。所以世界 Z 完全相等的两件半透明物体谁先画，由材质句柄的大小决定，而句柄是按创建的先后发号的。结果：材质“建的先后”成了画面的一部分——换用另一个材质（哪怕参数一模一样）或者调换创建顺序，叠放的先后就可能变
+- Evidence: `@forgeax/engine-render/dist/systems/transparent-sort-config.d.ts`（四种模式；没有配置时返回 mode 0）、`transparent-dispatch.d.ts`（“ordered by (layer, value, materialHandle) for layer modes and by value for DISTANCE”）；本项目没有调用过 `TransparentSort.configure`。`assets/game/materials.ts` 文件头“建的先后”那一段；`assets/game/__tests__/loot-views.test.ts` 钉着 `glowSoft < glowAdd < blobShadow < beam < wall`
+- Status: workaround — 新材质 `beam` 建在原来那 8 个材质的位置上，顺序用测试钉住。没有试过把模式改成 `distance`（固定俯视镜头下会不会更合适、会不会引出别的先后变化，未验证）。真机上只做了约 0.27 秒一张的连拍，没看到叠放跳变，逐帧没法核对
+
+### 2026-12-22 — “蒙皮 + 顶点色”的标准材质变体不在启动时预热的那几个里，第一次画到才建
+
+- Scope: Engine（着色器 / 管线预热）
+- Reproduction: glb 导入的蒙皮网格本来没有顶点色；运行时读出网格数据，用 `withVertexColors` 做一份带顶点色的副本（`assets.createOwned`），挂回原来的蒙皮材质
+- Expected: 能画出来；最好能提前声明“我会用到这个组合”，或者能查到某个变体是不是已经准备好
+- Actual: 能画出来，颜色对（底色 × 贴图 × 顶点色），控制台没有报错。按引擎 README，启动时只预热 7 个常用的不受光 / 输出管线，标准 PBR / 蒙皮的其它变体是“第一次请求管线时才创建”——也就是这个组合是在第一次画到染色网格的那一帧现建的
+- Evidence: `@forgeax/engine-render/README.md`（“Renderer startup prewarms seven common unlit/output pipeline specs”“unused Standard PBR/skin variants are created when their first pipeline is requested”）；`.shots/round6-after/*-console.txt`（`[models] 顶点色染色：网格 36 份，退回 0 处`，没有报错）；`assets/game/__tests__/mesh-tint.test.ts`（压缩过的蒙皮网格也能做副本）
+- Status: open — 画面正确已确认；**第一次画到这种网格的那一帧有没有卡顿没有量过**（未验证）。顺带两条用法上的事实：`withVertexColors` 是整个替换顶点色，原网格已有顶点色时要自己先乘好（`assets/game/mesh-tint.ts`）；`assets.load` 带 `usage: 'render'` 加载的网格读不出顶点数据（`asset-cpu-data-unavailable`，引擎文档写明的行为），要做这种副本的模型加载时不能加
+
+### 2026-12-22 — `Instances` 组件在 ECS 这一层不校验矩阵数组，要到渲染时才报错
+
+- Scope: Engine（ECS / 渲染）
+- Reproduction: `world.spawn({ component: Instances, data: { transforms: new Float32Array(17).fill(NaN) } })`（长度不是 16 的倍数、全是 NaN）
+- Expected: 写入时就返回错误，或者有一个公开的校验函数可以先调
+- Actual: `spawn` 返回成功。按引擎 README，要到渲染那个实体时才报 `instance-transforms-stride-mismatch` / `instance-transforms-invalid`（那个实体不画）；全 0 的矩阵是“有限的数”，连这个报错都没有。不带渲染器的测试里完全发现不了，画面上就是整种摆设消失
+- Evidence: `assets/game/__tests__/env-kit.test.ts`（“引擎的 ECS 确实不拦”那几行）；`@forgeax/engine-render/README.md`（“Invalid stride reports …; non-finite values report … before rendering that entity”“All-zero matrices are finite …”）；`assets/game/env-fit.ts` 的 `checkInstanceTransforms`
+- Status: workaround — 写之前自己核（长度、无效数、三条轴不是零长、最后一行 0 0 0 1），总管和后端各核一遍。渲染器那一头的报错本项目没有在真机上触发过（未验证）。另：`Instances` 的逐实例剔除仍然没有结论（见 2026-12-11 那条）——这一轮用它画了场景摆设，但代码生成的试验套件每个网格只有几十个三角形，开和关量不出差别。2026-12-22 补：古林正式套件第 1 版（整个文件 8328 个三角形，9 种摆设、一局约一千三四百处）已经用 `Instances` 画上了屏，控制台没有 `instance-transforms-*` 报错；逐实例剔除仍然没量（手上只有无界面截图的帧率读数，不能当对比用）
+
+### 2026-12-22 — 网格没有贴图坐标时，切线是引擎按法线平面补的固定方向，不报错
+
+- Scope: Engine（网格构建 / glTF 导入）
+- Reproduction: 一个不带贴图坐标（或贴图坐标全挤在一点）的网格，配带法线贴图的材质
+- Expected: 导入 / 构建时给一个警告（“这个网格没法正确使用法线贴图”）
+- Actual: 按引擎文档，网格构建器对“没有 UV 基”的顶点取法线平面里的一个固定方向（`w = 1`），glTF 导入对塌缩的贴图坐标也是补一个“确定性的法线平面基”，都不报错（文档原话的意思：这只是把缺失的朝向定下来，不代表美术的意图）。所以切线一定存在，只是方向没有意义，法线贴图会按一个任意的方向起伏
+- Evidence: `@forgeax/engine-geometry/README.md`（“vertices without a UV basis take a normal-plane frame with `w = 1`”）、`@forgeax/engine-gltf/README.md` 的“Undefined authored tangent frames”一节
+- Status: workaround — 写成了对美术的要求（`docs/asset-list.md` 3.5：每个网格都带法线和贴图坐标），代码生成的试验套件每个图元都带（`assets/game/__tests__/env-probe-files.test.ts`）。没有做过“不带贴图坐标 + 法线贴图”的画面对照（未验证）；带法线贴图的不蒙皮材质实例化后没有报错，光照细节对不对也没有专门比对
+
+### 2026-12-22 — 预览工具“构建 + 起预览”一共只给 150 秒，而入库一个带新材质种类的小模型就让构建多约 30 秒
+
+- Scope: tooling / build
+- Reproduction: 在默认构建约 130 秒的项目里，再入库一个几十 KB 的静态 glb（带“法线贴图的不蒙皮材质”和“裁切 + 双面材质”两种以前没有的材质种类），然后调 `forgeax_run_current_game`
+- Expected: 上限可以配置，或者构建和起预览分开计时；新增的材质种类只在第一次构建时慢、之后走缓存
+- Actual（实现时实测，这次整理文档没有重测）: 整个构建从约 130 秒涨到约 165 秒，预览工具两次报 `engine_build_timeout`，预览起不来。按当时的剖析，约 65 秒是压缩资源包的固定开销，其余主要是着色器编译；这一个小文件多约 30 秒，代码生成的测试小人约 18 秒
+- Evidence: `assets/models/manifest.ts` 里 `debug.envProbe` 旁边的注释；`assets/game/__tests__/env-probe-files.test.ts`（守着“开关关着时试验套件没有入库”）
+- Status: workaround — 环境试验套件改成“开关打开才入库”，上屏时临时把用不到的测试小人的登记文件挪到项目外、截完放回。2026-12-22 更新：测试小人也改成了“开关打开才入库”，不用再临时挪文件；但第一个正式环境套件接进来以后默认构建已经到 135～144 秒，见下一条
+
+### 2026-12-22 — 接进第一个正式环境套件后，默认构建 135～144 秒，离预览工具 150 秒的上限只剩几秒到十几秒
+
+- Scope: tooling / build
+- Reproduction: 项目里入库的模型是战士（约 6.2 MB）、棘妖（约 1.1 MB）、古龙（约 9.0 MB）三个带骨骼的 glb；再入库一个静态的环境套件 glb（约 12.6 MB：11 个节点、2 个材质——一个不透明、一个“裁切 + 双面”，都带法线贴图，不蒙皮——3 张 2048 的 PNG），然后 `forgeax project build --json`，再调 `forgeax_run_current_game`
+- Expected: 构建时间大致随新增资产的大小涨；预览工具的上限可以配置，或者构建和起预览分开计时；没改过的资产第二次构建走缓存
+- Actual（实现和修复阶段各跑一遍量的，没有波动范围；这次整理文档没有重测）: 不带这个套件、也不带测试小人时构建 90.8 秒（一次）；带上这个套件后是 140.3 / 144.4 / 135.2 秒（三次），引擎自己报的打包阶段 71～80 秒、其中资源烘焙约 73 秒（前两次的读数）。预览工具“构建 + 起预览”这次起来了，其中一次实测约 140 秒。中间隔着别的改动，没有做“只加这一个文件”的对照实验，所以“这个套件让构建多约 50 秒”只是两头相减（推算）；连续几次构建时间没有明显变短，看不出没改过的资产走了缓存（没专门验证）
+- Evidence: 实现和修复两轮的操作记录；`assets/models/env/forest_kit.glb` 和它的 `.meta.json`；`assets/models/manifest.ts` 里 `debug.probeAsHero` / `debug.envProbe` 旁边的注释（每个调试件让构建多多少秒）
+- Status: open — 预览现在还起得来，但项目里还排着三个环境套件没有接（文件 13.0～17.4 MB，比已接的这个略大），再接一个大概率超过 150 秒、预览起不来（推算，没试）。时间具体花在哪没有重新剖析（上一条当时的剖析：约 65 秒是压缩资源包的固定开销，其余主要是着色器编译）。项目这边能做的省法（调试用的模型平时不入库）已经用完，需要引擎 / 插件方给一个办法：放宽或开放这个上限，或者让烘焙走增量缓存
+
+### 2026-12-22 — 无界面截图脚本每次都等不到“加载完成”的信号：页面上的加载提示文字在游戏跑起来以后还留在 DOM 里
+
+- Scope: tooling（本项目的 `tools/headless-shot.mjs` + Host 页面）
+- Reproduction: `node tools/headless-shot.mjs <目录> --url <预览地址> --ready-timeout 15`
+- Expected: 游戏画面出来、HUD 挂上以后脚本就判定“加载完成”，按 `--times` 计时截图
+- Actual: 这两轮共 23 次运行，每次都是等满 15 秒才开始计时，所以“第 6 秒”的图实际是页面打开后约 22 秒。运行记录里脚本最后读到的页面文字仍然以 Host 的加载提示开头（“Preparing shaders and pipelines 23 / 25 …”“Still loading. You can keep waiting or reload.”“Unable to start the game.” 以及一段内联脚本的源码），而同一时刻的截图是正常的游戏画面——这些提示只是藏起来了，没有从 DOM 里拿掉。读脚本看到的原因（没有改代码验证）：它把页面文字拼起来后只留前 600 个字，再在里面找 HUD 的“存活”二字；前 600 个字被上面这些加载提示占满了，永远找不到
+- Evidence: `.shots/round10-forest/*-run.txt`、`.shots/round11-forest-final/*-run.txt` 里每份都有一行“15 秒内没等到"加载完成"的信号”；`tools/headless-shot.mjs` 的 `probePage`
+- Status: workaround — 截图时加 `--ready-timeout 15`（少等一会儿），截完打开 PNG 确认是游戏画面。脚本没改（这一轮只改文档）；要修的话是脚本这一头的事（别截断文字，或换一个判断办法）。Host 那一头：如果能给页面一个明确的“已经可玩”的标记（属性或事件），这类脚本就不用猜文字了

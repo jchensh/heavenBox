@@ -11,13 +11,14 @@ import { createMatch } from '../../sim/index.ts';
 import type { Gear, MatchState } from '../../sim/types.ts';
 import { BAG_GEMS, BAG_POOL, BagView } from '../bag-view.ts';
 import { LootHighlight } from '../loot-highlight.ts';
-import { bagKit, beamKit, iconKits, rainbowBeamKit } from '../loot-meshes.ts';
+import { bagGlowKit, bagKit, beamKit, iconKits, rainbowBeamKit } from '../loot-meshes.ts';
 import { LOOT_POOL, lootDrawPriority, LootView } from '../loot-view.ts';
 import { createMaterials } from '../materials.ts';
 import { averageRarity, BEAM_HEIGHT, BEAM_WIDTH, bestRarity, clampRarity, colorRarity, gearRarity, lookLevel, RAINBOW_CYCLE } from '../rarity-look.ts';
-import { MONSTER_STUN_POOL, StatusView } from '../status-view.ts';
+import { lootingMarkKit, MONSTER_STUN_POOL, StatusView } from '../status-view.ts';
 import { createHeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
+import { beamTintOf, expectedBeamColors, meshColors } from './beam-mesh.ts';
 import { newItem, placeBag, placeLoot } from './loot-fixtures.ts';
 
 const cleanups: (() => void)[] = [];
@@ -47,7 +48,9 @@ function setup() {
   const materialOf = (entity: unknown) => world.get(entity as never, MeshRenderer).unwrap().materials[0]!;
   const meshOf = (entity: unknown) => world.get(entity as never, MeshFilter).unwrap().assetHandle;
   const transformOf = (entity: unknown) => world.get(entity as never, Transform).unwrap();
-  return { world, materials, field, loot, bags, highlight, status, hidden, materialOf, meshOf, transformOf };
+  /** 这个实体挂的网格是 build 这个形状的第几档品质光（0～6；-1 = 没烘颜色的原样；-9 = 都不是）。 */
+  const tintOf = (entity: unknown, build: Parameters<typeof beamTintOf>[2]) => beamTintOf(assets, meshOf(entity), build);
+  return { world, assets, materials, field, loot, bags, highlight, status, hidden, materialOf, meshOf, tintOf, transformOf };
 }
 
 interface LootSlotView { icon: number; beam: number; lootId: number }
@@ -122,21 +125,53 @@ describe('品质外观换算（纯函数）', () => {
 });
 
 describe('材质预算', () => {
-  it('8 档品质不让材质爆掉：总数 ≤ 60，光柱 / 图标各 8 个，防具 / 武器各 8 个（布衣或木棍 + 粗铁～星陨；烬冠在它们之间轮换，不另建）', () => {
-    const { materials } = setup();
+  it('8 档品质不让材质爆掉：一共 42 个；图标 7 个（烬冠用 lootRainbow，不另建）；品质光只有 1 个 beam（颜色在网格里）；防具 / 武器各 8 个（布衣或木棍 + 粗铁～星陨；烬冠在它们之间轮换，不另建）', () => {
+    const { assets, materials, loot } = setup();
     expect(materials.count).toBeLessThanOrEqual(60);
-    expect(materials.lootBeam.length).toBe(RARITY_COUNT);
-    expect(materials.lootGem.length).toBe(RARITY_COUNT);
+    expect(materials.lootGem.length).toBe(RARITY_COUNT - 1);
     expect(materials.gear.length).toBe(RARITY_COUNT);
     expect(materials.weapon.length).toBe(RARITY_COUNT);
-    expect(materials.count).toBe(52);
-    for (const group of [materials.lootBeam, materials.lootGem, materials.gear, materials.weapon]) expect(new Set(group).size).toBe(group.length);
+    // 52 → 42：lootBeam 8 个并成 beam 1 个（-7）、lootGem 去掉没人用的烬冠那一个（-1）、没人用的 toy 改成用到才建（-1）、零引用的 trim 删掉（-1）。
+    expect(materials.count).toBe(42);
+    for (const group of [materials.lootGem, materials.gear, materials.weapon]) expect(new Set(group).size).toBe(group.length);
+    // beam 是单独的一个材质（参数和 glowSoft 一样，但不是同一个）。
+    expect(new Set([materials.glowSoft, materials.glowAdd, materials.blobShadow, materials.beam, materials.wall]).size).toBe(5);
+    // 颜色搬到了网格里：7 档光柱的网格颜色两两不同，每张都等于“原形状 × 那一档的颜色和透明度”。
+    const beamMeshes = (loot as unknown as { beamMeshes: number[] }).beamMeshes;
+    expect(beamMeshes).toHaveLength(RARITY_COUNT - 1);
+    beamMeshes.forEach((mesh, r) => expect([...meshColors(assets, mesh)]).toEqual([...expectedBeamColors(beamKit(), r)]));
+    expect(new Set(beamMeshes.map((mesh) => meshColors(assets, mesh).join(','))).size).toBe(RARITY_COUNT - 1);
+  });
+
+  it('半透明材质建的先后（= 句柄大小）不能变：glowSoft < glowAdd < blobShadow < beam < wall——叠在同一处时引擎按它决定谁先画', () => {
+    // 脚下的软阴影先画、品质光环盖在上面；风暴的压暗带（glowSoft）先画、品质光（beam）其次、雾墙（wall）最后。
+    // beam 顶替的是原来 8 个 lootBeam 的位置；要是有人把它挪到别处或者直接借用 glowSoft，这些先后会变。
+    const { materials } = setup();
+    const order = [materials.glowSoft, materials.glowAdd, materials.blobShadow, materials.beam, materials.wall] as number[];
+    for (let i = 1; i < order.length; i += 1) expect(order[i]!).toBeGreaterThan(order[i - 1]!);
+    // 图标的 7 个材质在 blobShadow 和 beam 之间（和原来一样）。
+    for (const gem of materials.lootGem as readonly number[]) {
+      expect(gem).toBeGreaterThan(materials.blobShadow as number);
+      expect(gem).toBeLessThan(materials.beam as number);
+    }
+  });
+
+  it('toy（半光滑的白材质）现在没人用，不预先建；有人读到它才建：总数 +1，再读是同一个，拆除时一起还', () => {
+    const { materials } = setup();
+    const before = materials.count;
+    expect(before).toBe(42);
+    const toy = materials.toy;
+    expect(materials.count).toBe(before + 1);
+    expect(materials.toy).toBe(toy);
+    expect(materials.count).toBe(before + 1);
+    // 和别的材质都不是同一个；有没有漏放由 afterEach 里的 liveAssets() 核对。
+    expect([materials.actor, materials.ground, materials.scenery, materials.glow]).not.toContain(toy);
   });
 });
 
 describe('散件：8 档品质的光柱', () => {
-  it('每档品质用自己的材质，光柱一档比一档高；烬冠档换成金 / 余烬两色的网格并且一直在呼吸', () => {
-    const { materials, loot, hidden, materialOf, meshOf, transformOf } = setup();
+  it('每档品质的图标用自己的材质、光柱用自己那一档颜色的网格（材质共用 beam），光柱一档比一档高；烬冠档换成金 / 余烬两色的网格并且一直在呼吸', () => {
+    const { materials, loot, hidden, materialOf, meshOf, tintOf, transformOf } = setup();
     const state = createMatch({ seed: 5 });
     for (let r = 0; r < RARITY_COUNT; r += 1) placeLoot(state, r * 4, 0, 'weapon', r);
     loot.update(state.loot, 0, 0, 1);
@@ -155,13 +190,15 @@ describe('散件：8 档品质的光柱', () => {
         // 烬冠的图标是七彩的网格，配白色的发光材质（不是在单色之间轮换）。
         expect(materialOf(slot.icon)).toBe(materials.lootRainbow);
       } else {
-        expect(materialOf(slot.beam)).toBe(materials.lootBeam[r]);
+        // 光柱：材质是共用的 beam，颜色看网格——正好是第 r 档的品质光。
+        expect(materialOf(slot.beam)).toBe(materials.beam);
+        expect(tintOf(slot.beam, beamKit)).toBe(r);
         expect(materialOf(slot.icon)).toBe(materials.lootGem[r]);
       }
     }
     for (let r = 1; r < RARITY_COUNT; r += 1) expect(heights[r]!).toBeGreaterThan(heights[r - 1]!);
-    // 普通光柱和烬冠光柱是两种网格。
-    expect(meshes.size).toBe(2);
+    // 7 档普通光柱各一张网格（颜色在网格里），烬冠光柱是另一种网格。
+    expect(meshes.size).toBe(RARITY_COUNT);
     expect(meshOf(slotOf(7).beam)).not.toBe(meshOf(slotOf(6).beam));
     // 烬冠：光柱在呼吸（粗细每帧变；第 5 轮返修后不再绕竖轴转），图标一直是同一个材质；粗铁的光柱摆好就不动。
     const rainbow = slotOf(7);
@@ -183,8 +220,9 @@ describe('散件：8 档品质的光柱', () => {
     const next = placeLoot(state, 40, 0, 'boots', 2);
     for (let i = 0; i < 9; i += 1) loot.update(state.loot, 0, 0, 6 + i * 0.01);
     const reused = slotOf(next.id);
-    expect(materialOf(reused.beam)).toBe(materials.lootBeam[2]);
-    expect(meshOf(reused.beam)).toBe(meshOf(slotOf(0).beam));
+    expect(materialOf(reused.beam)).toBe(materials.beam);
+    expect(tintOf(reused.beam, beamKit)).toBe(2);
+    expect(meshOf(reused.beam)).toBe(meshOf(slotOf(2).beam));
   });
 
   it('池子固定：掉 300 件也只画 48 个；脚边一地粗铁时远处的烬冠光柱照样在；被处理掉的立刻让位', () => {
@@ -234,7 +272,7 @@ describe('散件：8 档品质的光柱', () => {
 
 describe('遗物', () => {
   it('和散件不是一种东西；宝石颗数 = 包里还剩几件，光幕颜色 = 现存最高品质；拿走会变，搜刮空就消失', () => {
-    const { materials, loot, bags, hidden, materialOf, meshOf } = setup();
+    const { materials, loot, bags, hidden, materialOf, meshOf, tintOf } = setup();
     const state = createMatch({ seed: 9 });
     const owner = state.fighters[2]!;
     const bag = placeBag(state, 5, 5, owner, [['weapon', 6], ['helmet', 1], ['armor', 3]]);
@@ -249,14 +287,16 @@ describe('遗物', () => {
     const lootMeshes = new Set(lootSlots(loot).flatMap((s) => [meshOf(s.icon), meshOf(s.beam)]));
     expect(lootMeshes.has(meshOf(slot.body))).toBe(false);
     expect(lootMeshes.has(meshOf(slot.glow))).toBe(false);
-    expect(materialOf(slot.glow)).toBe(materials.lootBeam[6]);
+    expect(materialOf(slot.glow)).toBe(materials.beam);
+    expect(tintOf(slot.glow, bagGlowKit)).toBe(6);
     expect(slot.gems.map((g) => hidden(g))).toEqual([false, false, false, true]);
     expect(slot.gems.slice(0, 3).map((g) => materialOf(g))).toEqual([materials.lootGem[6], materials.lootGem[1], materials.lootGem[3]]);
     // 最好的那件被拿走：光幕降档，宝石少一颗，剩下的颜色跟着包里的顺序。
     bag.items.shift();
     bags.update(state.bags, 1.1);
     expect(bags.gemsShown).toBe(2);
-    expect(materialOf(slot.glow)).toBe(materials.lootBeam[3]);
+    expect(materialOf(slot.glow)).toBe(materials.beam);
+    expect(tintOf(slot.glow, bagGlowKit)).toBe(3);
     expect(slot.gems.map((g) => hidden(g))).toEqual([false, false, true, true]);
     expect(slot.gems.slice(0, 2).map((g) => materialOf(g))).toEqual([materials.lootGem[1], materials.lootGem[3]]);
     // 搜刮空：整个消失，位置让出来。
@@ -269,7 +309,7 @@ describe('遗物', () => {
   });
 
   it('池子够一整局用（最多 7 个遗物）；实体数固定；烬冠档的光幕循环变色；新的一局全部藏起来', () => {
-    const { materials, bags, hidden, materialOf } = setup();
+    const { materials, bags, hidden, materialOf, meshOf, tintOf } = setup();
     const state = createMatch({ seed: 9 });
     expect(BAG_POOL).toBeGreaterThanOrEqual(FIGHTER_COUNT - 1);
     expect(bags.meshEntityCount).toBe(BAG_POOL * (2 + BAG_GEMS));
@@ -278,13 +318,17 @@ describe('遗物', () => {
     expect(bags.shown).toBe(FIGHTER_COUNT - 1);
     expect(bags.gemsShown).toBe((FIGHTER_COUNT - 1) * 2);
     const rainbow = bagSlots(bags).find((s) => s.bagId === state.bags.length - 1)!;
+    // 轮换的是网格（每档颜色一张），材质一直是 beam。
     const seen = new Set<unknown>();
+    const tints = new Set<number>();
     for (let i = 0; i < 12; i += 1) {
       bags.update(state.bags, 2 + i * 0.25);
-      seen.add(materialOf(rainbow.glow));
+      seen.add(meshOf(rainbow.glow));
+      tints.add(tintOf(rainbow.glow, bagGlowKit));
+      expect(materialOf(rainbow.glow)).toBe(materials.beam);
     }
     expect(seen.size).toBe(RAINBOW_CYCLE.length);
-    for (const m of seen) expect(RAINBOW_CYCLE.some((r) => materials.lootBeam[r] === m)).toBe(true);
+    expect([...tints].sort()).toEqual([...RAINBOW_CYCLE].sort());
     bags.reset();
     expect(bags.shown).toBe(0);
     for (const s of bagSlots(bags)) expect([s.body, s.glow, ...s.gems].every((e) => hidden(e))).toBe(true);
@@ -370,7 +414,7 @@ describe('状态标记：眩晕的星星、搜刮的光圈（对所有玩家都�
   });
 
   it('谁开着对比窗口谁脚下有光圈；刚挨了打的换成红色，过一会儿变回来；关窗就没了', () => {
-    const { materials, status, hidden, materialOf, transformOf } = setup();
+    const { materials, status, hidden, materialOf, tintOf, transformOf } = setup();
     const state = createMatch({ seed: 4 });
     state.tick = 600;
     const { fighters, monsters } = anchorsOf(state);
@@ -381,16 +425,20 @@ describe('状态标记：眩晕的星星、搜刮的光圈（对所有玩家都�
     const ring = marks(status).fighterLoot[5]!.entity;
     expect(hidden(ring)).toBe(false);
     expect(materialOf(ring)).toBe(materials.glowSoft);
+    expect(tintOf(ring, lootingMarkKit)).toBe(-1);
     // 光圈在脚下（原点 = 这个人的脚底）。
     expect(transformOf(ring).pos[0]).toBeCloseTo(fighters[5]!.x, 6);
     expect(transformOf(ring).pos[1]).toBeCloseTo(fighters[5]!.y, 6);
     expect(marks(status).fighterLoot.filter((m) => !hidden(m.entity)).length).toBe(1);
     bot.looting.lastHitTick = state.tick;
     status.update(state, fighters, monsters, 1.1, 0, 0, 40);
-    expect(materialOf(ring)).toBe(materials.lootBeam[5]);
+    // 变红：换成烘了龙血色（第 5 档）的那张网格，配 beam。
+    expect(materialOf(ring)).toBe(materials.beam);
+    expect(tintOf(ring, lootingMarkKit)).toBe(5);
     state.tick += Math.round(LOOT_HIT_FLASH_SECONDS * TICKS_PER_SECOND) + 2;
     status.update(state, fighters, monsters, 1.7, 0, 0, 40);
     expect(materialOf(ring)).toBe(materials.glowSoft);
+    expect(tintOf(ring, lootingMarkKit)).toBe(-1);
     bot.looting = null;
     status.update(state, fighters, monsters, 1.8, 0, 0, 40);
     expect(status.lootingFighters).toBe(0);

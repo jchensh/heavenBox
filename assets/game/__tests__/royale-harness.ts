@@ -71,6 +71,11 @@ export interface RoyaleRead {
   meshEntities: number;
   modelInstances: number;
   materials: number;
+  /**
+   * 环境套件：接上了哪几个槽位、多少个障碍 / 多少件地面小件由美术模型画、用了几个实例实体、一共画了多少处、占位块（摆设块 + 装饰块）还剩几个实体。
+   * 实例实体和占位块都含在 meshEntities 里。
+   */
+  envProps: { kits: string[]; claimedObstacles: number; claimedDecor: number; instanceEntities: number; instances: number; placeholderEntities: number };
 }
 
 /** 测试里的键盘：down = 按住的键，pressed = 这一帧刚按下的键（每帧清空）。 */
