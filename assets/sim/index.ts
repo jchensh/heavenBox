@@ -32,6 +32,8 @@ export type {
   Rarity,
   RealmProgress,
   ReplacePreview,
+  ShowdownStage,
+  ShowdownState,
   SimEvent,
   Slot,
   SpawnPoint,
@@ -46,6 +48,7 @@ export { realmLevelForExp, realmProgress, grantExp } from './realm.ts';
 export { dropItem, dropMonsterLoot, dropFighterBag } from './loot.ts';
 export { stepLooting, lootReach, currentLootItem, closeLooting } from './looting.ts';
 export { createCircle, stepCircle } from './circle.ts';
+export { beginShowdown, stepShowdown } from './showdown.ts';
 export { expectedDamage, countAlive, CIRCLE_KILLER_NAME } from './damage.ts';
 export {
   CAMP_SIZES,

@@ -332,6 +332,29 @@ export interface CircleState {
   damagePercentPerSecond: number;
 }
 
+/** 王冠决战走到哪一步：预告（风暴不动）→ 收拢到决战场 → 停住 → 最后合拢 → 已合拢到 0。 */
+export type ShowdownStage = 'warning' | 'shrink' | 'hold' | 'close' | 'closed';
+
+/**
+ * 王冠决战（只剩两名存活者时开始，见 config.ts 的 SHOWDOWN 和 showdown.ts）。
+ * 几个时刻在开始的那一步就全部定好了，之后安全区只由“现在是第几步”决定。
+ */
+export interface ShowdownState {
+  /** 从哪一步开始的（= 预告开始）。 */
+  startTick: number;
+  /** 最后两人的 id（从小到大）。 */
+  fighterIds: [number, number];
+  stage: ShowdownStage;
+  /** 开始时的安全区半径，和决战场的半径（开始时已经比决战场小，就用开始时的）。 */
+  fromRadius: number;
+  arenaRadius: number;
+  /** 开始收拢 / 收到决战场 / 开始最后合拢 / 合拢完 各是第几步。 */
+  shrinkTick: number;
+  holdTick: number;
+  closeTick: number;
+  closedTick: number;
+}
+
 /**
  * 每个玩家每一步的输入。联机时这就是要在网络上传的东西。
  * dash / whirlwind / interact / lootChoice 都是“这一步按了一下”（边沿触发）：按住不放只算第一步。
@@ -421,6 +444,12 @@ export type SimEvent =
   | { type: 'realm-up'; fighterId: number; level: number; major: boolean; powerBefore: number; powerAfter: number; statsBefore: Stats; statsAfter: Stats; x: number; z: number }
   | { type: 'circle-shrink-start'; phase: number; toRadius: number }
   | { type: 'circle-shrink-end'; phase: number; radius: number }
+  /**
+   * 王冠决战进入了新的一步（第一条一定是 'warning'，在只剩两人之后的下一个模拟步发）。
+   * radius = 现在的安全区半径，toRadius = 接下来要收到多大，seconds = 这一步持续多少秒（'closed' 为 0）。
+   * 决战期间不再发 circle-shrink-start / circle-shrink-end。
+   */
+  | { type: 'showdown'; stage: ShowdownStage; fighterIds: [number, number]; radius: number; toRadius: number; seconds: number }
   | { type: 'match-end'; winnerId: number };
 
 export interface MatchState {
@@ -440,6 +469,8 @@ export interface MatchState {
   /** 下一件装备的 uid（从 1 开始，每生成一件加 1）。 */
   nextItemUid: number;
   circle: CircleState;
+  /** 王冠决战；还没到最后两人为 null。开始以后 circle 由它推进，不再看缩圈时间表。 */
+  showdown: ShowdownState | null;
   /** 随机数发生器的内部状态（一个 32 位无符号整数）。 */
   rngState: number;
   /** 最近一次 stepMatch 产生的事件；每步开头清空。 */
@@ -577,6 +608,13 @@ export interface RealmProgress {
  *
  *   createCircle(): CircleState
  *   stepCircle(circle: CircleState, tick: number): 'none' | 'shrink-start' | 'shrink-end'
+ *
+ * ── assets/sim/showdown.ts（王冠决战：只剩最后两人）──
+ *
+ *   beginShowdown(state: MatchState): boolean
+ *       —— 正好剩两名存活者、而且还有安全区时开始决战（已经开始了也返回 true）；还不该开始返回 false。
+ *   stepShowdown(state: MatchState): void
+ *       —— 按现在的步数推进决战的圈，进入新的一步时发 'showdown' 事件。开始以后每步代替 stepCircle 调用。
  *
  * ── assets/sim/damage.ts ──
  *
