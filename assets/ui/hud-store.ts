@@ -22,6 +22,7 @@ import {
   autoDismantleToastText, bossKillFeedText, bossSpawnFeedText, killFeedText, lootCloseText, rareDropText, rarityColor, replaceToastText,
 } from './hud-format.ts';
 import { rarityStyle } from './rarity-style.ts';
+import { showdownFeedText } from './showdown-format.ts';
 
 export const FEED_MAX = 5;
 export const FEED_TTL_MS = 7000;
@@ -43,7 +44,7 @@ export interface FeedEntry {
   self: boolean;
   /** 死于凋零风暴。 */
   circle: boolean;
-  /** 首领的消息（新一代出现 / 被打死）：用醒目的样式。 */
+  /** 全场大事（首领新一代出现 / 被打死，王冠决战开始）：用醒目的样式。 */
   boss: boolean;
   bornMs: number;
 }
@@ -207,6 +208,8 @@ export function applyMessage(store: HudStore, message: HudMessage, nowMs: number
     pushFeed(store, { text: killFeedText(message), self: message.selfInvolved, circle: message.byCircle, boss: false }, nowMs);
   } else if (message.kind === 'boss-spawn') {
     pushFeed(store, { text: bossSpawnFeedText(message.generation, message.maxHp, message.atk), self: false, circle: false, boss: true }, nowMs);
+  } else if (message.kind === 'showdown') {
+    if (message.stage === 'warning') pushFeed(store, { text: showdownFeedText(message), self: message.opponent !== '', circle: false, boss: true }, nowMs);
   } else if (message.kind === 'boss-kill') {
     noteBossKill(store, {
       generation: message.generation, killer: message.killer, self: message.selfInvolved, secondsToReturn: message.secondsToReturn,

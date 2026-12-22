@@ -18,6 +18,7 @@ import {
   MONSTER_RESPAWN_EDGE_MARGIN,
   MONSTER_TIERS,
   RARITY_COUNT,
+  SHOWDOWN,
   SHRINK_DURATION_SECONDS,
   TICKS_PER_SECOND,
 } from './config.ts';
@@ -93,6 +94,8 @@ export function bossDropRarityWeights(generation: number): readonly number[] {
 export function bossRespawnTicks(state: MatchState): number {
   const boss = bossMonster(state);
   if (boss === undefined || boss.alive) return -1;
+  // 王冠决战开始后不再按时间表缩圈，首领也就不会再换代。
+  if (state.showdown !== null) return -1;
   for (let i = 0; i < CIRCLE_PHASES.length; i++) {
     const phase = CIRCLE_PHASES[i]!;
     const end = (phase.startSecond + SHRINK_DURATION_SECONDS) * TICKS_PER_SECOND;
@@ -562,6 +565,8 @@ export function stepMonsters(state: MatchState): void {
   // 怪物网格（只是加速，不改结果）：正常由 stepMatch 在这一步开头建好；单独调用本函数时在这里补建。
   if (!isMonsterGridFresh(state)) rebuildMonsterGrid(state);
   markFightersInMonsterGrid(state, MONSTER_AGGRO_RADIUS);
+  // 王冠决战里怪物让路：不再主动找人（已经追着人的、被人打了还手的照旧）。
+  const standDown = SHOWDOWN.monstersStandDown && state.showdown !== null;
 
   for (let i = 0; i < monsters.length; i++) {
     const m = monsters[i]!;
@@ -596,7 +601,7 @@ export function stepMonsters(state: MatchState): void {
 
     if (m.targetFighterId < 0) {
       // 待机：找警戒范围内最近的活人。附近的格子里根本没有人的话不用量（待机的怪不会动，网格里的位置是准的）。
-      if (!monsterMayBeNearFighter(i)) continue;
+      if (standDown || !monsterMayBeNearFighter(i)) continue;
       let best = -1;
       let bestD2 = aggro2;
       for (let j = 0; j < fighters.length; j++) {

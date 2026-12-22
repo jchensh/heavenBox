@@ -11,6 +11,11 @@
  *    换上以后战力更高就替换，否则分解换余烬；正被别的玩家打着就不搜刮（已经开着的窗口：把眼前这件想完就走开），除非是大提升。
  *    反过来，看到别人开着窗口（不能动、不能还手），势均力敌也会上去偷袭（BOT_AMBUSH_LOOTER）。
  *
+ * 王冠决战（只剩两人，规则见 showdown.ts）：
+ *  - 预告期：不主动动手（正打着的、被打的照常还手 / 逃），先收拾附近的战利品，再从自己这一侧走向决战场，路上顺便回血；
+ *  - 风暴收拢时：进决战场和对手拉开架势；对峙一阵子以后，谁有把握谁先动手，打不过的还可以躲；
+ *  - 收到决战场以后：不管多远都去找对手打，不再逃。预告过后就不再打怪、不再慢慢搜刮。
+ *
  * AI 的记忆全在 fighter.brain / fighter.goal 里（纯数据），本文件里的模块级变量只是每步都会重写的临时草稿。
  */
 import {
@@ -49,7 +54,7 @@ import { isMonsterGridFresh, monsterQuery, queryMonstersNear } from './monster-g
 import { bossDropCount, bossDropRarityWeights, campRange } from './monsters.ts';
 import { getObstacleGrid, gridCellIndex } from './movement.ts';
 import { nextFloat } from './rng.ts';
-import type { Fighter, FighterInput, Item, MatchState, Monster } from './types.ts';
+import type { Fighter, FighterInput, Item, MatchState, Monster, ShowdownState } from './types.ts';
 
 // ───────────── AI 行为参数（只影响 AI 的决策，不是玩法数值） ─────────────
 
@@ -63,6 +68,15 @@ const ROTATE_MARGIN = 8;
 const ROTATE_DEPTH = 26;
 /** 圈小于这个半径后进入决战：见人就打，不再逃。 */
 const ENDGAME_RADIUS = 60;
+/** 王冠决战：在决战场里站到离圆心“半径 × 这个比例”的地方（不踩到趴在正中的首领）。 */
+const SHOWDOWN_STAND_FRACTION = 0.75;
+/** 王冠决战：从自己来的那一侧进场，但和对手至少隔开这么大的角度（弧度），别两个人肩并肩站着等开打。 */
+const SHOWDOWN_FACE_OFF_ANGLE = Math.PI * 0.6;
+/** 王冠决战开始多少秒以后，有把握的一方才主动动手（之前先进场、对峙；被打了随时还手）。 */
+const SHOWDOWN_FIRST_STRIKE_SECONDS = 22;
+/** 王冠决战对峙时绕着场子慢慢走，不站桩：每次往前挪这么大的角度（弧度），用几成的速度走。两人往同一个方向绕，所以距离不变。 */
+const SHOWDOWN_CIRCLING_ANGLE = 0.5;
+const SHOWDOWN_CIRCLING_PACE = 0.45;
 /** 主动开打要求“我杀他的时间 ≤ 他杀我的时间 × 这个系数”；系数随缩圈轮数变大（越到后面越敢打）。 */
 const AGGRESSION_BASE = 0.55;
 const AGGRESSION_PER_PHASE = 0.05;
@@ -162,6 +176,7 @@ const DETOUR_ANGLE = 1.2;
 const ROTATE_EARLY_TICKS = ROTATE_EARLY_SECONDS * TICKS_PER_SECOND;
 const PEACE_TICKS = BOT_PEACE_SECONDS * TICKS_PER_SECOND;
 const LOOT_UNDER_ATTACK_TICKS = Math.round(BOT_LOOT_UNDER_ATTACK_SECONDS * TICKS_PER_SECOND);
+const SHOWDOWN_FIRST_STRIKE_TICKS = SHOWDOWN_FIRST_STRIKE_SECONDS * TICKS_PER_SECOND;
 const MELEE_STOP = ATTACK_RANGE * 0.6;
 
 // ───────────── 每步重写的临时草稿（不是状态） ─────────────
@@ -561,10 +576,15 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
   const distC = Math.sqrt(cdx * cdx + cdz * cdz);
   // 规划用的安全区：快缩圈了就按下一个圈算。
   const planR = c.shrinking || c.ticksToNextChange < ROTATE_EARLY_TICKS ? c.toRadius : c.radius;
-  const endgame = c.radius < ENDGAME_RADIUS;
+  const showdown = state.showdown;
+  /** 王冠决战刚开始：先不主动动手。 */
+  const truce = showdown !== null && !isArenaReady(showdown) && tick < showdown.startTick + SHOWDOWN_FIRST_STRIKE_TICKS;
+  /** 决战场已经到位：不管多远都去找对手，见面就打，不逃。 */
+  const huntDown = showdown !== null && isArenaReady(showdown);
+  const endgame = showdown !== null ? huntDown : c.radius < ENDGAME_RADIUS;
   const aggression = AGGRESSION_BASE + AGGRESSION_PER_PHASE * c.phase;
   /** 开局发育期：不主动找人打。 */
-  const peace = tick < PEACE_TICKS;
+  const peace = tick < PEACE_TICKS || truce;
   const lowHp = hpFrac < (f.goal === 'flee' ? FLEE_RECOVER_HP_FRACTION : BOT_FLEE_HP_FRACTION);
 
   // ── 看人 ──
@@ -588,7 +608,7 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
     const dx = o.x - f.x;
     const dz = o.z - f.z;
     const d = Math.sqrt(dx * dx + dz * dz);
-    if (d > BOT_SIGHT_RADIUS) continue;
+    if (d > BOT_SIGHT_RADIUS && !huntDown) continue;
     // 互相砍死对方各要多少秒（普攻间隔一样，所以直接比“血 ÷ 每刀伤害”）。
     const myTime = o.hp / expectedDamage(f.stats.atk, o.stats.def);
     const theirTime = f.hp / expectedDamage(o.stats.atk, f.stats.def);
@@ -680,7 +700,7 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
   // ── 技能：钢刃回旋 ──
   // 清怪用的钢刃回旋：旁边站着不想打的人时先不放（会把他卷进来，变成一场谁也没打算打的架）。
   const whirlForMonsters = whirlBystanders === 0 && (whirlMonsters >= 2 || (whirlMonsters >= 1 && whirlWorth));
-  if (f.skillCdTicks[1] === 0 && (whirlFighters >= 1 || whirlForMonsters)) {
+  if (f.skillCdTicks[1] === 0 && (whirlFighters >= 1 || whirlForMonsters) && !(showdown !== null && wouldWakeBoss(state, f))) {
     input.whirlwind = true;
   }
   const dashReady = f.skillCdTicks[0] === 0 && f.dashTicks === 0;
@@ -690,7 +710,8 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
 
   if (outside && !finalBrawl) {
     // 1. 已经在圈外：什么都不管，先进圈。
-    setRotateGoal(f, cdx, cdz, distC, Math.min(planR, c.radius));
+    if (showdown !== null && c.toRadius > 0) setArenaGoal(state, f);
+    else setRotateGoal(f, cdx, cdz, distC, Math.min(planR, c.radius));
     if (dashReady && distC > c.radius + 2) input.dash = true;
   } else if (threatened && !endgame) {
     // 2. 逃跑：背离威胁；快出圈了就改成贴着圈往里拐。
@@ -742,6 +763,9 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
     b.goalId = -1;
     b.goalX = c.cx;
     b.goalZ = c.cz;
+  } else if (showdown !== null) {
+    // 王冠决战里眼下没人要打：预告期先收拾附近的战利品，其余时间从自己这一侧走进决战场。
+    if (showdown.stage !== 'warning' || monstersOnMe || !pickLoot(state, f, c.radius)) setArenaGoal(state, f);
   } else if (distC > planR - ROTATE_MARGIN) {
     // 4. 提前转移进下一个圈。
     setRotateGoal(f, cdx, cdz, distC, planR);
@@ -771,6 +795,16 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
   }
 }
 
+/** 现在放钢刃回旋会不会扫到没惹我的首领（王冠决战就在它身边打，扫到它就会把它卷进来）。 */
+function wouldWakeBoss(state: MatchState, f: Fighter): boolean {
+  const boss = bossOf(state);
+  if (boss === undefined || boss.targetFighterId === f.id) return false;
+  const dx = boss.x - f.x;
+  const dz = boss.z - f.z;
+  const reach = SKILL_WHIRLWIND.radius + boss.radius;
+  return dx * dx + dz * dz <= reach * reach;
+}
+
 /** 往圆心方向走到规划圈里面去。 */
 function setRotateGoal(f: Fighter, cdx: number, cdz: number, distC: number, planR: number): void {
   const b = f.brain;
@@ -781,6 +815,43 @@ function setRotateGoal(f: Fighter, cdx: number, cdz: number, distC: number, plan
   b.goalId = -1;
   b.goalX = cdx * k;
   b.goalZ = cdz * k;
+}
+
+/** 王冠决战的风暴已经收到决战场了。 */
+function isArenaReady(s: ShowdownState): boolean {
+  return s.stage !== 'warning' && s.stage !== 'shrink';
+}
+
+/** 王冠决战里是不是已经进了决战场、正等着风暴收拢（这时绕着场子慢慢走）。 */
+function isCircling(state: MatchState, f: Fighter): boolean {
+  const s = state.showdown;
+  if (s === null || isArenaReady(s) || f.goal !== 'rotate') return false;
+  const dx = f.x - state.circle.cx;
+  const dz = f.z - state.circle.cz;
+  return dx * dx + dz * dz <= s.arenaRadius * s.arenaRadius;
+}
+
+/** 王冠决战：走到决战场里自己这一侧站定；和对手挨得太近就往旁边让，隔着场子对峙（见 SHOWDOWN_FACE_OFF_ANGLE）。 */
+function setArenaGoal(state: MatchState, f: Fighter): void {
+  const b = f.brain;
+  const c = state.circle;
+  const s = state.showdown!;
+  const o = state.fighters[s.fighterIds[0] === f.id ? s.fighterIds[1] : s.fighterIds[0]]!;
+  const standR = s.arenaRadius * SHOWDOWN_STAND_FRACTION;
+  let angle = Math.atan2(f.x - c.cx, f.z - c.cz);
+  const theirs = Math.atan2(o.x - c.cx, o.z - c.cz);
+  // 我比他偏了多少（-π～π）；偏得不够就往我已经偏过去的那一边再让开。两人方向完全一样时 id 小的往正方向让。
+  let apart = angle - theirs;
+  if (apart > Math.PI) apart -= Math.PI * 2;
+  else if (apart < -Math.PI) apart += Math.PI * 2;
+  if (Math.abs(apart) < SHOWDOWN_FACE_OFF_ANGLE) {
+    angle = theirs + (apart > 0 || (apart === 0 && f.id < o.id) ? SHOWDOWN_FACE_OFF_ANGLE : -SHOWDOWN_FACE_OFF_ANGLE);
+  }
+  if (isCircling(state, f)) angle += SHOWDOWN_CIRCLING_ANGLE;
+  f.goal = 'rotate';
+  b.goalId = -1;
+  b.goalX = c.cx + Math.sin(angle) * standR;
+  b.goalZ = c.cz + Math.cos(angle) * standR;
 }
 
 /** 这件装备换上以后战力涨多少（≤ 0 = 用不上，只能分解换余烬）。 */
@@ -1023,8 +1094,9 @@ function drive(state: MatchState, f: Fighter, input: FighterInput): void {
     return;
   }
   steer(state, f, dx / d, dz / d, d);
-  input.moveX = steerOut.x;
-  input.moveZ = steerOut.z;
+  const pace = isCircling(state, f) ? SHOWDOWN_CIRCLING_PACE : 1;
+  input.moveX = steerOut.x * pace;
+  input.moveZ = steerOut.z * pace;
 }
 
 /**
@@ -1060,7 +1132,9 @@ function botLootWindow(state: MatchState, f: Fighter, input: FighterInput): void
     // 眼前这件是挨打之前就翻开的、血也还够：把这一件想完再走（这一小段时间是站着挨打的）。
     const finishThisOne =
       attacker !== undefined && f.lastAttackerTick > L.itemTick && f.hp >= f.stats.maxHp * BOT_LOOT_FINISH_ITEM_HP_FRACTION;
-    if ((attacker !== undefined && !finishThisOne) || lowAndHit || f.outsideCircle) {
+    // 王冠决战的预告过了：不再慢慢搜刮，该进场了。
+    const showdownOn = state.showdown !== null && state.showdown.stage !== 'warning';
+    if ((attacker !== undefined && !finishThisOne) || lowAndHit || f.outsideCircle || showdownOn) {
       // 走开：背离打我的人；没有的话朝圆心。关窗后下一步马上重新想。
       let ax = state.circle.cx - f.x;
       let az = state.circle.cz - f.z;

@@ -5,13 +5,14 @@
  * - selfLootEvent：这个事件是不是让 0 号玩家的对比窗口 / 阶位变了（是的话画面层要立刻补发一包状态，窗口才跟手）；
  * - bossKillEvent：首领被打死时【额外】发的一条全场播报（谁杀的、第几代、下一代还有几秒）；
  * - bossChangeEvent：这个事件是不是让 HudState.boss 变了（首领死了 / 新一代出现了：也要立刻补发一包状态）。
- * 头顶标签的屏幕位置在这里用镜头投影算好，HUD 只管画。搜刮那几块数据的组装在 hud-loot.ts。
+ * 头顶标签的屏幕位置在这里用镜头投影算好，HUD 只管画。搜刮那几块数据的组装在 hud-loot.ts，王冠决战的在 hud-showdown.ts。
  */
 import { BOSS_TIER, CIRCLE_PHASES, MAP_RADIUS, MONSTER_TIERS, RARE_DROP_ANNOUNCE_RARITY, REALMS, TICKS_PER_SECOND } from '../sim/config.ts';
 import { bossMonster, bossRespawnTicks, lootReach, realmProgress } from '../sim/index.ts';
 import type { MatchState, SimEvent } from '../sim/types.ts';
 import type { HudEvent, HudLabel, HudLootLabel, HudState } from '../shared/royale-protocol.ts';
 import { buildLooting, buildLootPrompt, hudAttrs, statDelta } from './hud-loot.ts';
+import { buildHudShowdown, showdownHudEvent } from './hud-showdown.ts';
 import { bestRarity } from './rarity-look.ts';
 import { viewGroundCorners, type Projector } from './screen-projection.ts';
 
@@ -205,6 +206,7 @@ export function buildHudState(
       damagePercentPerSecond: circle.damagePercentPerSecond,
     },
     boss: hudBoss(state),
+    showdown: buildHudShowdown(state),
     labels,
     lootLabels: lootLabels(reach),
     // 视野框只在有镜头时才带（见 labelViews）。
@@ -350,6 +352,8 @@ export function toHudEvent(
       return { type: 'br-event', matchId, kind: 'circle', phase: event.phase, started: true };
     case 'circle-shrink-end':
       return { type: 'br-event', matchId, kind: 'circle', phase: event.phase, started: false };
+    case 'showdown':
+      return showdownHudEvent(event, state, matchId);
     case 'dash':
       return event.fighterId === 0 ? { type: 'br-event', matchId, kind: 'skill', skill: 0 } : null;
     case 'whirlwind':

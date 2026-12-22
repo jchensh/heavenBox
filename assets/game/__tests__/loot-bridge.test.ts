@@ -188,6 +188,29 @@ describe('一次完整的搜刮：开窗 → 替换 → 下一件 → 分解 →
     expect(s.self.exp).toBe(DISMANTLE_EXP[1]);
   });
 
+  it('窗口上两个按钮的“完整结果”（outcomes）= 真按下去以后的余烬、阶位、战力，晋升也算在内', () => {
+    for (const choice of ['replace', 'dismantle'] as const) {
+      const s = session();
+      wear(s.driver.state, s.self, 'weapon', 4);
+      // 差 1 点余烬就晋升骑士：两个选择都会触发。
+      s.self.exp = REALMS[3]!.expRequired - 1;
+      s.self.realmLevel = realmLevelForExp(s.self.exp);
+      refreshFighterStats(s.self);
+      placeLoot(s.driver.state, s.self.x + 1, s.self.z, 'weapon', 5);
+      s.step({ interact: true });
+      s.waitReady();
+      const before = s.state().self;
+      const promised = before.looting!.outcomes![choice];
+      expect(promised.realmUps, choice).toBeGreaterThan(0);
+      s.step({ lootChoice: choice });
+      const after = s.state().self;
+      expect({
+        exp: after.exp - before.exp, realmLevel: after.realmLevel, realmUps: after.realmLevel - before.realmLevel,
+        power: after.power, powerDelta: after.power - before.power,
+      }, choice).toEqual(promised);
+    }
+  });
+
   it('窗口开着时挨打：窗口不关，underAttack 闪一会儿就灭', () => {
     const s = session();
     placeLoot(s.driver.state, s.self.x + 1, s.self.z, 'helmet', 1);

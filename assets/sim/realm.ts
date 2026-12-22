@@ -27,9 +27,9 @@ export function realmProgress(exp: number): RealmProgress {
 
 /**
  * 加余烬并发 exp-gain；够了就升阶位（可连升），每升一层重算属性并发一条 realm-up（从低到高）。
- * amount ≤ 0 时什么都不做。
+ * amount ≤ 0 时什么都不做。只往 state.events 里写，不碰对局的别的东西（结算预演会传一个空的事件列表进来，见 settle.ts）。
  */
-export function grantExp(state: MatchState, f: Fighter, amount: number, source: 'dismantle' | 'replace'): void {
+export function grantExp(state: Pick<MatchState, 'events'>, f: Fighter, amount: number, source: 'dismantle' | 'replace'): void {
   if (!(amount > 0)) return;
   f.exp += amount;
   const target = realmLevelForExp(f.exp);

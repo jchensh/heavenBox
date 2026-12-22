@@ -19,7 +19,7 @@ import { powerAfterReplace } from '../gear.ts';
 import { baseItem } from '../items.ts';
 import { createMatch, stepMatch } from '../match.ts';
 import type { Fighter, MatchState, SimEvent } from '../types.ts';
-import { equipBase, equipFullSet, inp, makeItem, placeLoot } from './helpers.ts';
+import { equipBase, equipFullSet, inp, keepFarBystander, makeItem, placeLoot } from './helpers.ts';
 
 /** 一个 AI（1 号）站在空地上，0 号是真人（默认站得很远）；其他人和怪都清掉。 */
 function botState(seed = 11): { state: MatchState; bot: Fighter; human: Fighter } {
@@ -28,6 +28,7 @@ function botState(seed = 11): { state: MatchState; bot: Fighter; human: Fighter 
   const human = state.fighters[0]!;
   const bot = state.fighters[1]!;
   for (const f of state.fighters) if (f !== bot && f !== human) f.alive = false;
+  keepFarBystander(state);
   bot.x = 20;
   bot.z = 0;
   human.x = -150;

@@ -3,16 +3,18 @@
  * 数据全部来自引擎发来的 HudState.self.looting：属性差、战力差、能得多少余烬都是引擎算好的，这里只负责排版成字，不重新算。
  *  - 左栏 = 身上同部位现在穿的（没穿显示“空”）；右栏 = 地上 / 遗物里正在看的这一件。
  *  - 右栏逐行带箭头：换上以后这一项最终属性涨（绿 ↑）还是跌（红 ↓）、变多少；身上那件有、这件没有的属性也列出来（数值写“—”，红色）。
- *  - 最下面一行是替换后的战力变化；两个按钮各写着选了能得多少余烬。
+ *  - 下面那行大字是选“替换”以后战力变多少；两个按钮各写着按下去的完整结果：战力变多少、得多少余烬、会不会晋升到哪一阶。
+ *    这些都算上了“旧装备分解的余烬可能让自己当场晋升”，是引擎用真正的结算规则预演出来的（HudLooting.outcomes）。
  */
 import { EXP_NAME, LOOT_BAG_NAME, LOOT_KEYS } from '../sim/config.ts';
 import type { EquippedRarity, Item } from '../sim/types.ts';
-import type { HudLooting } from '../shared/royale-protocol.ts';
+import type { HudLooting, HudLootOutcome } from '../shared/royale-protocol.ts';
 import { formatPower } from './hud-format.ts';
 import {
   deltaDir, formatStatDelta, formatStatValue, itemStat, itemStatKeys, slotName, statName, STAT_KEYS, type DeltaDir, type StatKey,
 } from './item-format.ts';
 import { rarityStyle } from './rarity-style.ts';
+import { realmInfo } from './realm-format.ts';
 
 export interface LootRow {
   key: StatKey;
@@ -45,6 +47,11 @@ export interface LootChoiceButton {
   label: string;
   /** 这个选择给多少余烬；没有就空串。 */
   sub: string;
+  /** 按下去以后战力变多少（已含晋升），和走向；引擎没给完整结果时没有。 */
+  power?: string;
+  powerDir?: DeltaDir;
+  /** “晋升 骑士·初阶”；不会晋升为空串。 */
+  realm?: string;
 }
 
 export interface LootPanelModel {
@@ -55,7 +62,7 @@ export interface LootPanelModel {
   countText: string;
   old: LootColumn;
   next: LootColumn;
-  /** “战力 +132 ↑” / “战力 −40 ↓” / “战力 不变”。 */
+  /** 选“替换”以后：“战力 +132 ↑” / “战力 −40 ↓” / “战力 不变”（已含晋升）。 */
   powerText: string;
   powerDir: DeltaDir;
   replace: LootChoiceButton;
@@ -107,6 +114,18 @@ export function lootTakenText(byName: string): string {
   return byName ? `已被 ${byName} 拿走` : '已被拿走';
 }
 
+/** 会晋升到哪一阶：“晋升 骑士·初阶”（连升几层就写最后到的那一层）；不晋升为空串。 */
+export function lootRealmText(outcome: Pick<HudLootOutcome, 'realmLevel' | 'realmUps'>): string {
+  return outcome.realmUps > 0 ? `晋升 ${realmInfo(outcome.realmLevel).name}` : '';
+}
+
+/** 按钮上“按下去会怎样”的两行；没有完整结果就不加。 */
+function outcomeLines(outcome: HudLootOutcome | undefined): Pick<LootChoiceButton, 'power' | 'powerDir' | 'realm'> {
+  if (outcome === undefined) return {};
+  const power = lootPowerText(outcome.powerDelta);
+  return { power: power.text, powerDir: power.dir, realm: lootRealmText(outcome) };
+}
+
 export function lootPanelModel(looting: HudLooting): LootPanelModel {
   const { item, equipped } = looting;
   const oldRows: LootRow[] = equipped === null ? [] : itemStatKeys(equipped).map((key) => ({
@@ -124,7 +143,7 @@ export function lootPanelModel(looting: HudLooting): LootPanelModel {
       key, name: statName(key), value: own === 0 ? '—' : `+${formatStatValue(key, own)}`, dir, delta: formatStatDelta(key, d),
     });
   }
-  const power = lootPowerText(looting.powerDelta);
+  const power = lootPowerText(looting.outcomes?.replace.powerDelta ?? looting.powerDelta);
   const replaceExp = int(looting.replaceExp);
   return {
     uid: item.uid,
@@ -137,10 +156,12 @@ export function lootPanelModel(looting: HudLooting): LootPanelModel {
     replace: {
       label: `${LOOT_KEYS.replace.name} [${LOOT_KEYS.replace.label}]`,
       sub: replaceExp > 0 ? `旧装备分解 +${replaceExp} ${EXP_NAME}` : '',
+      ...outcomeLines(looting.outcomes?.replace),
     },
     dismantle: {
       label: `${LOOT_KEYS.dismantle.name} [${LOOT_KEYS.dismantle.label}]`,
       sub: `+${int(looting.dismantleExp)} ${EXP_NAME}`,
+      ...outcomeLines(looting.outcomes?.dismantle),
     },
     ready: looting.ready,
     flashing: looting.underAttack,

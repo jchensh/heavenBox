@@ -31,7 +31,10 @@ export type {
   ObstacleKind,
   Rarity,
   RealmProgress,
+  ChoicePreview,
   ReplacePreview,
+  ShowdownStage,
+  ShowdownState,
   SimEvent,
   Slot,
   SpawnPoint,
@@ -43,9 +46,11 @@ export { terrainHeight, generateMap, BOSS_ARENA_RADIUS, SPAWN_CLEAR_RADIUS } fro
 export { rollItem, baseItem, itemScore } from './items.ts';
 export { computeStats, computePower, previewReplace, isUpgrade, slotIndex, refreshFighterStats, powerAfterReplace, copyStats } from './gear.ts';
 export { realmLevelForExp, realmProgress, grantExp } from './realm.ts';
+export { previewChoice, settleChoice } from './settle.ts';
 export { dropItem, dropMonsterLoot, dropFighterBag } from './loot.ts';
 export { stepLooting, lootReach, currentLootItem, closeLooting } from './looting.ts';
 export { createCircle, stepCircle } from './circle.ts';
+export { beginShowdown, stepShowdown } from './showdown.ts';
 export { expectedDamage, countAlive, CIRCLE_KILLER_NAME } from './damage.ts';
 export {
   CAMP_SIZES,
