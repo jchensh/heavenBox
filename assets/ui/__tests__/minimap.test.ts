@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { BOSS_TIER, MONSTER_TIERS, MONSTER_TOTAL_BUDGET, NORMAL_MONSTER_TIER_COUNT, RARITY_COLORS } from '../../sim/config.ts';
 import {
-  arrowPoints, BOSS_MARKER_MIN_TIER, createGeo, createMinimapView, drawMinimap, GROUND_BANDS, markerScale, minimapScale, MONSTER_DOT_STYLE, monsterDotStyle,
-  NEXT_RING_COLOR, rareStarPoints, SAFE_RING_COLOR, worldToMinimap, yawToMinimapDir,
+  arrowPoints, BOSS_MARKER_MIN_TIER, createGeo, createMinimapView, drawMinimap, GROUND_BANDS, markerScale, minimapFocus, minimapScale, MONSTER_DOT_STYLE, monsterDotStyle,
+  NEXT_RING_COLOR, pinToMinimap, rareStarPoints, SAFE_RING_COLOR, worldToMinimap, yawToMinimapDir,
 } from '../minimap.ts';
 import { asEl, createFakeContext, FakeElement } from './fake-dom.ts';
 import { makeState } from './fixtures.ts';
@@ -380,6 +380,53 @@ describe('小地图绘制', () => {
     expect(radii(416, 2).enemy / base.enemy).toBeCloseTo(2, 6);
     // 最大的怪物点也远小于敌人的红点。
     expect(base.enemy).toBeGreaterThan(monsterDotStyle(NORMAL_MONSTER_TIER_COUNT).radius * 2);
+  });
+  describe('圈缩小后自动放大', () => {
+    const at = (radius: number, self: { x: number; z: number; alive?: boolean } = { x: 0, z: 0 }) =>
+      minimapFocus({ mapRadius: 300, circle: { ...makeState().circle, cx: 0, cz: 0, radius }, self: { yaw: 0, alive: true, ...self } });
+    it('开局和第一圈显示整张图；之后越缩越大，一直连续；放大有上限', () => {
+      expect(at(300).radius).toBe(300);
+      expect(at(240).radius).toBe(300);
+      expect(at(135).radius).toBeCloseTo(175.5, 6);
+      expect(at(0).radius).toBeCloseTo(60, 6);
+      let last = at(300).radius;
+      for (let r = 299; r >= 0; r--) {
+        const now = at(r).radius;
+        expect(now).toBeLessThanOrEqual(last);
+        expect(last - now).toBeLessThan(2);
+        // 安全区和它外面的一条边始终看得全
+        expect(now).toBeGreaterThan(r);
+        last = now;
+      }
+    });
+    it('自己在圈外：缩回去把自己也框进来；死了只看安全区', () => {
+      expect(at(54, { x: 200, z: 0 }).radius).toBeCloseTo(224, 6);
+      expect(at(54, { x: 295, z: 0 }).radius).toBe(300);
+      expect(at(54, { x: 200, z: 0, alive: false }).radius).toBeCloseTo(70.2, 6);
+    });
+    it('放大后：安全区画得更大；圈外的怪不画；图外的敌人钉在边上、小一号，图里的照常', () => {
+      const data = makeState({
+        circle: { radius: 54, toRadius: 24 }, self: { x: 0, z: 0 },
+        minimap: { monsters: [30, 0, 1, 200, 0, 1], fighters: [0, 30, 500, 0, 250, 500], loot: [], bags: [] },
+      });
+      const geo = createGeo(208, 300, 0, 4, minimapFocus(data));
+      const { ctx, calls } = createFakeContext();
+      drawMinimap(ctx, geo, data, 1);
+      const arcs = calls.filter((c) => c.name === 'arc').map((c) => c.args as number[]);
+      expect(arcs.some((a) => Math.abs(a[2]! - (54 / 70.2) * 100) < 1e-6)).toBe(true);
+      const has = (x: number, y: number, r: number) => arcs.some((a) => Math.hypot(a[0]! - x, a[1]! - y) < 1e-6 && Math.abs(a[2]! - r) < 1e-6);
+      const dots = arcs.filter((a) => a[2] === monsterDotStyle(1).radius);
+      expect(dots).toHaveLength(1);
+      const [ix, iy] = worldToMinimap(geo, 0, 30);
+      expect(has(ix, iy, 3.2)).toBe(true);
+      const pin = pinToMinimap(geo, 0, 250, 3);
+      expect(pin.off).toBe(true);
+      near([pin.px, pin.py], [104, 7]);
+      expect(has(pin.px, pin.py, 2)).toBe(true);
+      // 放大后地图比圆盘大，必须裁掉，而且裁剪要成对还原
+      const count = (n: string) => calls.filter((c) => c.name === n).length;
+      expect([count('save'), count('clip'), count('restore')]).toEqual([1, 1, 1]);
+    });
   });
   it('稀有掉落（星陨 / 烬冠）画成四角星，和散件的方块、遗物的三角、首领的菱形都不一样；画在普通散件之上', () => {
     const star = rareStarPoints(50, 50, 10);

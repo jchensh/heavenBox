@@ -12,7 +12,8 @@
  *  - 画布按屏幕的真实像素画（refit 每次重新读设备像素比），不发糊；
  *  - 只有重要的东西才亮：怪物点和风暴都压暗；自己、敌人、首领、稀有掉落、遗物各有自己的形状，外面都有一圈深色描边，压在什么底色上都看得见；
  *  - 两个圈靠颜色和线型分：当前安全区 = 淡紫色粗实线（和场景里的风暴同一家颜色），下一圈 = 白色虚线，两圈之间蒙一层薄紫 = “马上要被吞掉的地方”；
- *  - 自己周围的白框 = 镜头现在看得到的那一块。
+ *  - 自己周围的白框 = 镜头现在看得到的那一块；
+ *  - 圈缩小以后自动放大（minimapFocus）：后期大半张图都是没人的风暴，不放大的话有用的东西全挤在正中间一小团。
  */
 import { BOSS_TIER, MONSTER_TIERS, monsterTierSlot, NORMAL_MONSTER_TIER_COUNT, RAINBOW_RARITY, RARITY_COLORS } from '../sim/config.ts';
 import type { HudState } from '../shared/royale-protocol.ts';
@@ -28,26 +29,69 @@ export interface MinimapGeo {
   pad: number;
   /** 小地图上方对应的朝向（弧度，同模拟 yaw）。 */
   heading: number;
+  /** 小地图现在显示哪一块：中心和半径（米）。不放大时 = 整张地图。 */
+  focus: MinimapFocus;
 }
 
-export function createGeo(size: number, mapRadius: number, heading = 0, pad = 4): MinimapGeo {
-  return { size, mapRadius: Math.max(1, mapRadius), pad, heading };
+export interface MinimapFocus {
+  x: number;
+  z: number;
+  radius: number;
+}
+
+export function createGeo(size: number, mapRadius: number, heading = 0, pad = 4, focus?: MinimapFocus): MinimapGeo {
+  const radius = Math.max(1, mapRadius);
+  return { size, mapRadius: radius, pad, heading, focus: focus ?? { x: 0, z: 0, radius } };
+}
+
+/** 显示半径 = 安全区半径的多少倍：圈外留一条边，看得到风暴和从圈外赶来的人。 */
+const FOCUS_MARGIN = 1.3;
+/** 最多放大到显示半径 = 地图半径的这个比例（5 倍）；再放大，走几步画面就晃，看不出方位。 */
+const FOCUS_MIN_FRACTION = 0.2;
+/** 自己在圈外时，显示半径至少是自己离圈心距离的这么多倍，箭头不会贴到边上。 */
+const FOCUS_SELF_MARGIN = 1.12;
+
+/**
+ * 小地图该显示哪一块：以安全区圆心为中心，半径跟着安全区缩。
+ * 只由当前状态算出来，没有动画状态：缩圈是连续的，放大自然也是连续的。
+ * 活着的自己永远在图里（跑到圈外就跟着缩小回去）；死了以后只看安全区。
+ */
+export function minimapFocus(data: Pick<MinimapData, 'mapRadius' | 'circle' | 'self'>): MinimapFocus {
+  const { circle, self } = data;
+  const map = Math.max(1, data.mapRadius);
+  const selfNeeds = self.alive ? Math.hypot(self.x - circle.cx, self.z - circle.cz) * FOCUS_SELF_MARGIN : 0;
+  const wanted = Math.max(circle.radius * FOCUS_MARGIN, map * FOCUS_MIN_FRACTION, selfNeeds);
+  // 不用放大时就是整张地图、居中，和以前一样。
+  return wanted >= map ? { x: 0, z: 0, radius: map } : { x: circle.cx, z: circle.cz, radius: wanted };
 }
 
 /** 每米多少像素。 */
 export function minimapScale(geo: MinimapGeo): number {
-  return Math.max(0, geo.size / 2 - geo.pad) / geo.mapRadius;
+  return Math.max(0, geo.size / 2 - geo.pad) / geo.focus.radius;
 }
 
-/** 世界坐标 (x, z) → 画布像素 [px, py]（地图中心 (0,0) 在画布正中）。 */
+/** 世界坐标 (x, z) → 画布像素 [px, py]（显示中心在画布正中）。 */
 export function worldToMinimap(geo: MinimapGeo, x: number, z: number): [number, number] {
   const s = minimapScale(geo);
   const sin = Math.sin(geo.heading);
   const cos = Math.cos(geo.heading);
-  const right = -x * cos + z * sin;
-  const forward = x * sin + z * cos;
+  const dx = x - geo.focus.x;
+  const dz = z - geo.focus.z;
+  const right = -dx * cos + dz * sin;
+  const forward = dx * sin + dz * cos;
   const c = geo.size / 2;
   return [c + right * s, c - forward * s];
+}
+
+/** 同 worldToMinimap，但落在显示范围以外的点钉到圆盘边上（off = true），方向不变。inset = 离边留多少像素。 */
+export function pinToMinimap(geo: MinimapGeo, x: number, z: number, inset: number): { px: number; py: number; off: boolean } {
+  const [px, py] = worldToMinimap(geo, x, z);
+  const c = geo.size / 2;
+  const d = Math.hypot(px - c, py - c);
+  const disc = Math.max(0, c - geo.pad);
+  if (d <= disc) return { px, py, off: false };
+  const k = Math.max(0, disc - inset) / d;
+  return { px: c + (px - c) * k, py: c + (py - c) * k, off: true };
 }
 
 /** 模拟朝向 yaw → 小地图上的单位方向 [dx, dy]（画布 y 朝下）。 */
@@ -209,6 +253,9 @@ export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data
   const s = minimapScale(geo);
   const c = size / 2;
   const mapR = geo.mapRadius * s;
+  // 圆盘在画布上的半径。不放大时正好等于 mapR；放大后地图比圆盘大，多出来的裁掉。
+  const discR = geo.focus.radius * s;
+  const [mx, my] = worldToMinimap(geo, 0, 0);
   const circle = data.circle;
   const [ccx, ccy] = worldToMinimap(geo, circle.cx, circle.cz);
   // unit = 重要标记和线条的“1 像素”；dot = 怪物点的“1 像素”，只跟着小地图放大一半（图越大，点越疏）。
@@ -217,11 +264,15 @@ export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data
   const dot = dpr * (1 + (grow - 1) / 2);
 
   ctx.clearRect(0, 0, size, size);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(c, c, discR, 0, TAU);
+  ctx.clip();
 
   // 地面：六个环带（五档普通怪各一圈 + 王座；和场景地面同色系，压暗一档好让上面的点看得清）
   for (const band of GROUND_BANDS) {
     ctx.beginPath();
-    ctx.arc(c, c, mapR * band.outer, 0, TAU);
+    ctx.arc(mx, my, mapR * band.outer, 0, TAU);
     ctx.fillStyle = band.color;
     ctx.fill();
   }
@@ -239,13 +290,15 @@ export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data
     for (let i = 0; i + 2 < monsters.length; i += 3) {
       const tier = Math.max(1, Math.round(monsters[i + 2]!));
       if (tier !== t) continue;
+      // 和 worldToMinimap 同一个换算，展开写是为了不给每个点新建一个数组
+      const x = monsters[i]! - geo.focus.x;
+      const z = monsters[i + 1]! - geo.focus.z;
+      // 放大后在圆盘外面的不用画
+      if (Math.hypot(x, z) * s > discR + r) continue;
       if (!any) {
         ctx.beginPath();
         any = true;
       }
-      // 和 worldToMinimap 同一个换算，展开写是为了不给每个点新建一个数组
-      const x = monsters[i]!;
-      const z = monsters[i + 1]!;
       const px = c + (-x * cosH + z * sinH) * s;
       const py = c - (x * sinH + z * cosH) * s;
       ctx.moveTo(px + r, py);
@@ -262,7 +315,7 @@ export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data
   const safeR = Math.max(0, Math.min(geo.mapRadius, circle.radius)) * s;
   const nextR = circle.toRadius < circle.radius - 0.01 ? Math.max(0, circle.toRadius) * s : 0;
   ctx.beginPath();
-  ctx.arc(c, c, mapR, 0, TAU);
+  ctx.arc(mx, my, mapR, 0, TAU);
   if (safeR > 0.5) ctx.arc(ccx, ccy, safeR, 0, TAU);
   ctx.fillStyle = STORM_FILL;
   ctx.fill('evenodd');
@@ -345,9 +398,10 @@ export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data
     strokeWithHalo(ctx, SAFE_RING_COLOR, 2 * unit, 0.8 * unit);
   }
 
-  // 地图边界
+  // 圆盘边（不放大时就是地图边界）
+  ctx.restore();
   ctx.beginPath();
-  ctx.arc(c, c, mapR, 0, TAU);
+  ctx.arc(c, c, discR, 0, TAU);
   ctx.lineWidth = 1.5 * dpr;
   ctx.strokeStyle = 'rgba(20, 26, 40, 0.95)';
   ctx.stroke();
@@ -363,8 +417,8 @@ export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data
   for (let i = 0; i + 2 < monsters.length; i += 3) {
     const tier = monsters[i + 2]!;
     if (Math.round(tier) < BOSS_MARKER_MIN_TIER) continue;
-    const [px, py] = worldToMinimap(geo, monsters[i]!, monsters[i + 1]!);
     const style = monsterDotStyle(tier);
+    const { px, py } = pinToMinimap(geo, monsters[i]!, monsters[i + 1]!, style.radius * 1.3 * unit);
     const r = style.radius * unit;
     tracePolygon(ctx, [[px, py - r * 1.3], [px + r, py], [px, py + r * 1.3], [px - r, py]]);
     strokeWithHalo(ctx, '#ffffff', 2 * unit, unit);
@@ -372,13 +426,13 @@ export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data
     ctx.fill();
   }
 
-  // 其他玩家：红点，白边 + 深色外圈
+  // 其他玩家：红点，白边 + 深色外圈。放大后不在图里的钉在边上，画小一号：知道“那个方向还有人”，也不会和图里的弄混
   const fighters = data.minimap.fighters;
   for (let i = 0; i + 2 < fighters.length; i += 3) {
-    const [px, py] = worldToMinimap(geo, fighters[i]!, fighters[i + 1]!);
+    const { px, py, off } = pinToMinimap(geo, fighters[i]!, fighters[i + 1]!, 3 * unit);
     ctx.beginPath();
-    ctx.arc(px, py, 3.2 * unit, 0, TAU);
-    strokeWithHalo(ctx, '#ffffff', 1.6 * unit, unit);
+    ctx.arc(px, py, (off ? 2 : 3.2) * unit, 0, TAU);
+    strokeWithHalo(ctx, '#ffffff', (off ? 0.8 : 1.6) * unit, unit);
     ctx.fillStyle = '#ff3b3b';
     ctx.fill();
   }
@@ -434,7 +488,7 @@ export function createMinimapView(host: HTMLElement, devicePixelRatio = 1): Mini
     draw(data) {
       // 窗口被拖到另一台缩放比例不同的显示器上时，不一定有 resize 事件，这里顺手核一下（只读一个数，很便宜）。
       if (size <= 0 || dpr !== currentRatio()) refit();
-      drawMinimap(ctx, createGeo(size, data.mapRadius, 0, 3 * dpr), data, dpr);
+      drawMinimap(ctx, createGeo(size, data.mapRadius, 0, 3 * dpr, minimapFocus(data)), data, dpr);
     },
   };
 }
