@@ -1,0 +1,42 @@
+/**
+ * 王冠决战（只剩最后两人）→ HUD 的数据组装：
+ * - buildHudShowdown：HudState.showdown（走到哪一步、还剩几秒、两名决战者、对手离自己多远）；
+ * - showdownHudEvent：每进入新的一步发一条全场播报（横幅、战报、声音都由 HUD 决定）。
+ * 只搬运模拟层的数，不写规则（规则在 sim/showdown.ts）。
+ */
+import { TICKS_PER_SECOND } from '../sim/config.ts';
+import type { MatchState, SimEvent } from '../sim/types.ts';
+import type { HudEvent, HudShowdown } from '../shared/royale-protocol.ts';
+
+/** 0 号玩家的对手的 id；0 号不在决战里为 -1。 */
+function opponentOfSelf(fighterIds: readonly [number, number]): number {
+  if (fighterIds[0] === 0) return fighterIds[1];
+  return fighterIds[1] === 0 ? fighterIds[0] : -1;
+}
+
+/** 还没开始（或者比赛已经结束）为 null。 */
+export function buildHudShowdown(state: MatchState): HudShowdown | null {
+  const s = state.showdown;
+  if (s === null || state.phase === 'finished') return null;
+  const nameOf = (id: number) => state.fighters[id]?.name ?? '';
+  const foe = state.fighters[opponentOfSelf(s.fighterIds)];
+  const self = state.fighters[0]!;
+  return {
+    stage: s.stage,
+    secondsLeft: Math.ceil(state.circle.ticksToNextChange / TICKS_PER_SECOND),
+    names: [nameOf(s.fighterIds[0]), nameOf(s.fighterIds[1])],
+    opponent: foe === undefined ? null : { name: foe.name, distance: Math.round(Math.hypot(foe.x - self.x, foe.z - self.z)) },
+  };
+}
+
+export function showdownHudEvent(event: Extract<SimEvent, { type: 'showdown' }>, state: MatchState, matchId: number): HudEvent {
+  const nameOf = (id: number) => state.fighters[id]?.name ?? '';
+  const foe = opponentOfSelf(event.fighterIds);
+  return {
+    type: 'br-event', matchId, kind: 'showdown',
+    stage: event.stage,
+    seconds: Math.round(event.seconds),
+    names: [nameOf(event.fighterIds[0]), nameOf(event.fighterIds[1])],
+    opponent: foe < 0 ? '' : nameOf(foe),
+  };
+}

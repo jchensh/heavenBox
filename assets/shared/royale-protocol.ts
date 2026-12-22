@@ -120,6 +120,18 @@ export interface HudLootPrompt {
   willAutoDismantle: boolean;
 }
 
+/** 王冠决战（只剩最后两人）的现状。决战期间风暴不再按“第几轮”走，状态行请改用这里的数据。 */
+export interface HudShowdown {
+  /** 预告（风暴不动）→ 收拢到决战场 → 停住 → 最后合拢 → 已合拢。 */
+  stage: 'warning' | 'shrink' | 'hold' | 'close' | 'closed';
+  /** 这一步还剩几秒（向上取整）；'closed' 为 0。 */
+  secondsLeft: number;
+  /** 两名决战者的名字。 */
+  names: [string, string];
+  /** 自己是决战者之一时：对手的名字和离自己多少米（取整）；自己已经淘汰（在看别人决战）为 null。 */
+  opponent: { name: string; distance: number } | null;
+}
+
 export interface HudState {
   type: 'br-hud';
   /** 每开一局加 1，HUD 用来丢掉上一局的过期消息。 */
@@ -197,6 +209,8 @@ export interface HudState {
    *  - secondsToReturn：死着的时候离下一代出现还有几秒（向上取整）；-1 = 活着，或者不会再有下一代了（后面没有缩圈了）。
    */
   boss: { alive: boolean; generation: number; hpFraction: number; x: number; z: number; secondsToReturn: number };
+  /** 王冠决战；没到最后两人（或者比赛已经结束）为 null。不带这个字段 = null。 */
+  showdown?: HudShowdown | null;
   labels: HudLabel[];
   /** 自己附近的掉落物标签（最多 8 个）。 */
   lootLabels: HudLootLabel[];
@@ -225,7 +239,7 @@ export interface HudState {
 }
 
 /**
- * 即时事件（击杀播报、变强反馈、飘字）。除了 'kill' 和 'circle'，都只发和 0 号玩家（自己）有关的。
+ * 即时事件（击杀播报、变强反馈、飘字）。除了 'kill'、'circle' 和 'showdown'，都只发和 0 号玩家（自己）有关的。
  *
  * “变强了”的表现（第 2 轮做的：屏幕中间的“战力 +N ↑”横幅、战力数字滚动、属性旁的 +x、装备格闪光）
  * 现在由两种事件触发：
@@ -275,6 +289,11 @@ export type HudEvent =
   | { type: 'br-event'; matchId: number; kind: 'damage'; amount: number; dealtBySelf: boolean; sx: number; sy: number; skill: boolean;
       crit: boolean; dodged: boolean; combo: boolean; counter: boolean; stun: boolean; heal: number }
   | { type: 'br-event'; matchId: number; kind: 'circle'; phase: number; started: boolean }
+  /**
+   * 王冠决战进入了新的一步（全场播报；第一条一定是 'warning'）。seconds = 这一步持续多少秒；names = 两名决战者；
+   * opponent = 自己的对手的名字，自己不在决战里为空串。决战期间不再有 'circle' 事件。
+   */
+  | { type: 'br-event'; matchId: number; kind: 'showdown'; stage: HudShowdown['stage']; seconds: number; names: [string, string]; opponent: string }
   | { type: 'br-event'; matchId: number; kind: 'skill'; skill: 0 | 1 };
 
 /**
