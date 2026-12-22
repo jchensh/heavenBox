@@ -1,13 +1,13 @@
 /**
  * 凋零风暴（缩圈）：风暴的边界 + “下一圈缩到哪儿”的提示，半径每帧跟着模拟的 circle.radius 变。三样东西，各 1 个实体：
- *  - 墙外压暗的地面（edge）：从圈线往外铺出去的一大片半透明的暗影，圈线上最浓、没有硬边——风暴里的地面发暗、褪色，不管脚下是哪种地面都看得出风暴在哪；
+ *  - 墙外压暗的地面（ground，见 storm-ground.ts）：从圈线往外铺出去的一大片半透明的暗影，圈线上最浓、没有硬边——风暴里的地面发暗、褪色，不管脚下是哪种地面都看得出风暴在哪；
  *  - 雾墙（curtain）：沿着圈线立起来的三米高的灰紫色雾幕，墙脚浓、往上淡出、顶边高低不齐。镜头在高处往下看，墙太高会在画面上盖住一大片，所以只做这么矮；
  *  第 5 轮返修：以前是“紫 · 白 · 紫”三条发光的带子，像画在地上的一条 UI 线，也是全场最霓虹的颜色；现在没有任何发光的硬线。
  *  - 下一圈的提示（next）：贴地的一圈羊皮纸白的小点（半透明、不发光），只是“提示”，不能比风暴本身和角色更抢眼。
  * 不闪烁、不抖动（docs/art-direction.md 第 8.2 节）。
  * 没有“远处的整圈光幕”：镜头只看得到焦点周围二三十米的地面（超宽屏、拉到最远时左右各约 57 米），离风暴远的时候墙根本不在画面里（远处的看小地图）。
  * 三样都要贴着起伏的地面，没法用缩放：只建镜头附近的一段弧（一百五十米长），圈缩了一米左右或镜头沿着圈走远了才重建一次，
- * 两次重建之间用缩放跟住半径。镜头离圈远的时候不画。
+ * 两次重建之间用缩放跟住半径。雾墙和提示点在镜头离圈远的时候不画；压暗的地面只有人在圈里、离圈远的时候才不画，在风暴里不管多深都画。
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import type { EntityHandle, World } from '@forgeax/engine/ecs';
@@ -17,38 +17,13 @@ import type { CircleState } from '../sim/types.ts';
 import type { MaterialHandle, RoyaleMaterials } from './materials.ts';
 import { hex, MeshKit, type Rgb, type Vec3 } from './mesh-kit.ts';
 import { CIRCLE } from './palette.ts';
+import { EDGE_HALF_LENGTH, EDGE_RANGE, EDGE_REBUILD_RADIUS, EDGE_REBUILD_SLIDE, MIN_VISIBLE_RADIUS, StormGround } from './storm-ground.ts';
 import type { HeightField } from './terrain-mesh.ts';
 
-/** 半径小于这个值就不画了。 */
-const MIN_VISIBLE_RADIUS = 0.6;
+export { buildEdgeKit, EDGE_INSIDE, EDGE_OUTSIDE, EDGE_RANGE, EDGE_REBUILD_RADIUS } from './storm-ground.ts';
 
-/** 亮边：镜头焦点离圈这么近（米）才画。要盖住 32:9 的屏幕把镜头拉到最远时的左右上角（离焦点约 60 米）。 */
-export const EDGE_RANGE = 62;
-/** 亮边：只建焦点两侧各这么长的一段弧（米）：最多能看到的 57 米 + 焦点沿圈走出 EDGE_REBUILD_SLIDE 才重建的 14 米 + 两头淡出的几米。 */
-const EDGE_HALF_LENGTH = 76;
-/** 亮边：每段大约这么长（米）。段越短越贴地。 */
-const EDGE_STEP = 0.75;
-/** 暗影带：往圈里淡入多远、往圈外铺多远（米；镜头拉到最远时，16:9 看得到约 34 米，32:9 约 60 米），离地的高度（米）。 */
-export const EDGE_INSIDE = 1.6;
-export const EDGE_OUTSIDE = 62;
-const EDGE_LIFT = 0.18;
-/**
- * 暗影带的横截面：[离圈线多远（米，正 = 圈外）, 透明度, 明暗]。圈里淡入 → 圈线上最浓 → 圈外一片均匀的暗 → 末端淡出。
- * 每条不超过 4 米宽，起伏的地面上才不会被小土包顶穿。
- */
-const EDGE_PROFILE: readonly (readonly [number, number, number])[] = [
-  [-EDGE_INSIDE, 0, 1], [-0.5, 0.2, 1], [0, 0.62, 0.8], [0.7, 0.66, 0.8], [2.2, 0.56, 1], [5, 0.52, 1], [9, 0.5, 1], [13, 0.5, 1], [17, 0.5, 1], [21, 0.5, 1],
-  [25, 0.5, 1], [29, 0.5, 1], [33, 0.5, 1], [37, 0.5, 1], [41, 0.5, 1], [45, 0.5, 1], [49, 0.5, 1], [53, 0.5, 1], [57, 0.46, 1], [EDGE_OUTSIDE, 0, 1],
-];
-/**
- * 亮边：半径变了这么多（米）或焦点沿圈走了这么远（米）就重建。
- * 第一圈每秒缩 2 米：1 米重建一次 = 每秒 2 次（原来 0.4 米一次是每秒 5 次）；矮光幕的门槛略大一点，两者不会总在同一帧重建。
- */
-export const EDGE_REBUILD_RADIUS = 1;
+/** 雾墙的重建门槛（米），比压暗的地面略大一点，两者不会总在同一帧重建。 */
 const CURTAIN_REBUILD_RADIUS = 1.3;
-const EDGE_REBUILD_SLIDE = 14;
-/** 暗影的颜色：带一点紫的灰黑（palette 的 CIRCLE.outsideTint），不发光。 */
-const EDGE_SHADE: Rgb = hex(CIRCLE.outsideTint);
 
 /** 这一帧墙和提示环该怎么摆（纯计算，测试用）。 */
 export function circlePresentation(circle: CircleState): { wallVisible: boolean; wallRadius: number; nextVisible: boolean; nextRadius: number } {
@@ -57,42 +32,11 @@ export function circlePresentation(circle: CircleState): { wallVisible: boolean;
   return { wallVisible, wallRadius: Math.max(circle.radius, MIN_VISIBLE_RADIUS), nextVisible, nextRadius: Math.max(circle.toRadius, MIN_VISIBLE_RADIUS) };
 }
 
-/** 亮边该画哪一段弧（纯计算，测试用）：angle 是弧的正中（从圆心看焦点的方向，0 = +Z、π/2 = +X），half 是半张角。 */
+/** 沿着圈的东西（雾墙、下一圈的提示点）该画哪一段弧（纯计算，测试用）：angle 是弧的正中（从圆心看焦点的方向，0 = +Z、π/2 = +X），half 是半张角。 */
 export function edgeArc(circle: Pick<CircleState, 'cx' | 'cz' | 'radius'>, focusX: number, focusZ: number): { visible: boolean; angle: number; half: number } {
   const dx = focusX - circle.cx, dz = focusZ - circle.cz;
   const visible = circle.radius >= MIN_VISIBLE_RADIUS && Math.abs(Math.hypot(dx, dz) - circle.radius) < EDGE_RANGE;
   return { visible, angle: Math.atan2(dx, dz), half: Math.min(Math.PI, EDGE_HALF_LENGTH / Math.max(circle.radius, MIN_VISIBLE_RADIUS)) };
-}
-
-/**
- * 墙外压暗的地面（键名仍叫“亮边”，第 5 轮返修前它是一条紫白紫的亮线）：贴着地面的一段弧形带子，坐标相对圆心 (cx, cz)。
- * 从圈线往里 EDGE_INSIDE 米开始淡入，圈线上最浓（墙脚的一道深影），往外一直铺到 EDGE_OUTSIDE 米、末端淡出——
- * 风暴里的地面整片发暗、褪色，圈在哪一眼就看得出，但没有任何一条硬线。配“半透明 × 顶点色”的材质（glowSoft）。
- * 高度逐点取地形高度再抬一点；half = π 时是一整圈。
- */
-export function buildEdgeKit(field: HeightField, cx: number, cz: number, radius: number, angle: number, half: number): MeshKit {
-  const kit = new MeshKit();
-  const steps = Math.max(8, Math.ceil((2 * half * radius) / EDGE_STEP));
-  const rows = EDGE_PROFILE.length;
-  const first = kit.vertexCount;
-  for (let s = 0; s <= steps; s += 1) {
-    const u = angle - half + (2 * half * s) / steps;
-    // 弧的两头淡出（不是整圈的时候），免得带子的断口是一刀切的。
-    const end = half >= Math.PI ? 1 : Math.min(1, Math.min(s, steps - s) / 6);
-    for (const [offset, alpha, tone] of EDGE_PROFILE) {
-      const r = Math.max(0.05, radius + offset);
-      const x = Math.sin(u) * r, z = Math.cos(u) * r;
-      const color: Rgb = [EDGE_SHADE[0] * tone, EDGE_SHADE[1] * tone, EDGE_SHADE[2] * tone];
-      kit.vert([x, field.sample(cx + x, cz + z) + EDGE_LIFT, z], [0, 1, 0], color, alpha * end);
-    }
-  }
-  for (let s = 0; s < steps; s += 1) {
-    for (let r = 0; r + 1 < rows; r += 1) {
-      const k = first + s * rows + r, n = k + rows;
-      kit.indices.push(k, n + 1, n, k, k + 1, n + 1);
-    }
-  }
-  return kit;
 }
 
 /** 矮光幕：每条竖纹大约这么宽（米），总高（米）。 */
@@ -162,7 +106,7 @@ export function buildNextKit(field: HeightField, cx: number, cz: number, radius:
   return kit;
 }
 
-/** 一段贴地的弧（亮边 / 矮光幕 / 下一圈的虚线）：记着它现在这张网格是按什么建的，过时了就重建。 */
+/** 一段贴地的弧（矮光幕 / 下一圈的虚线）：记着它现在这张网格是按什么建的，过时了就重建。 */
 class LocalArc {
   shown = false;
   rebuilds = 0;
@@ -205,7 +149,7 @@ class LocalArc {
 }
 
 export class CircleView {
-  private readonly edge: LocalArc;
+  private readonly ground: StormGround;
   private readonly curtain: LocalArc;
   private readonly next: LocalArc;
   readonly meshEntityCount = 3;
@@ -226,18 +170,17 @@ export class CircleView {
       return e;
     };
     // 三样先放一小段占位，第一次 update 时按真实位置重建。
-    this.edge = new LocalArc(world, assets, spawn(buildEdgeKit(field, 0, 0, 10, 0, 0.5), materials.glowSoft), (cx, cz, r, a, h) => buildEdgeKit(field, cx, cz, r, a, h));
+    this.ground = new StormGround(world, assets, materials.glowSoft, field);
     this.curtain = new LocalArc(world, assets, spawn(buildCurtainKit(field, 0, 0, 10, 0, 0.5), materials.wall), (cx, cz, r, a, h) => buildCurtainKit(field, cx, cz, r, a, h), CURTAIN_REBUILD_RADIUS);
     this.next = new LocalArc(world, assets, spawn(buildNextKit(field, 0, 0, 10, 0, 0.5), materials.glowSoft), (cx, cz, r, a, h) => buildNextKit(field, cx, cz, r, a, h));
   }
 
-  /** focusX / focusZ 是镜头焦点（跟着的那个人）的位置：亮边、矮光幕和小圆点只画它附近的一段。now 留着给以后的动画用。 */
+  /** focusX / focusZ 是镜头焦点（跟着的那个人）的位置：压暗的地面、矮光幕和小圆点只画它附近的一段。now 留着给以后的动画用。 */
   update(circle: CircleState, _now: number, focusX = 0, focusZ = 0): void {
     const view = circlePresentation(circle);
     const arc = edgeArc(circle, focusX, focusZ);
-    const shown = view.wallVisible && arc.visible;
-    this.edge.update(circle.cx, circle.cz, circle.radius, shown, arc.angle, arc.half);
-    this.curtain.update(circle.cx, circle.cz, circle.radius, shown, arc.angle, arc.half);
+    this.ground.update(circle, focusX, focusZ);
+    this.curtain.update(circle.cx, circle.cz, circle.radius, view.wallVisible && arc.visible, arc.angle, arc.half);
     // 下一圈的半径在一轮缩圈里是固定的，这段弧只会因为焦点走远而重建。
     this.scratch.cx = circle.cx;
     this.scratch.cz = circle.cz;
@@ -247,15 +190,22 @@ export class CircleView {
   }
   private readonly scratch = { cx: 0, cz: 0, radius: 0 };
 
-  /** 亮边现在是不是显示着、一共重建了几次（测试和排查用）。 */
+  /** 压暗的地面现在是不是显示着、一共重建了几次、是哪个实体、画着哪张网格（测试和排查用）。 */
   get edgeVisible(): boolean {
-    return this.edge.shown;
+    return this.ground.shown;
   }
   get edgeRebuilds(): number {
-    return this.edge.rebuilds;
+    return this.ground.rebuilds;
+  }
+  get edgeEntity(): EntityHandle {
+    return this.ground.entity;
+  }
+  get edgeKit(): MeshKit | null {
+    return this.ground.kit;
   }
 
   dispose(): void {
-    for (const arc of [this.edge, this.curtain, this.next]) this.world.despawn(arc.entity).unwrap();
+    this.ground.dispose();
+    for (const arc of [this.curtain, this.next]) this.world.despawn(arc.entity).unwrap();
   }
 }
