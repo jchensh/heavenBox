@@ -312,6 +312,9 @@ describe('首领换代：样式（hud.ui.css）', () => {
     expect(rule('.top')).toMatch(/top:\s*0;/);
     expect(units(rule('.upgrade'), 'top')).toBeGreaterThanOrEqual(units(rule('.plate'), 'height') + 40);
     expect(units(css.match(/\.top:has\(\.warn\.on\) ~ \.upgrade \{([^}]*)\}/)![1]!, 'top')).toBeGreaterThanOrEqual(units(rule('.upgrade'), 'top') + 35);
+    // 附注（首领几时回来 / 决战对手）那一行高 26：多了它也要往下让，两行都在就都让（1600×900 实测，不让会和“首领降临”叠 21 像素）。
+    expect(units(css.match(/\.top:has\(\.storm-note\.on\) ~ \.upgrade \{([^}]*)\}/)![1]!, 'top')).toBeGreaterThanOrEqual(units(rule('.upgrade'), 'top') + 26);
+    expect(units(css.match(/\.top:has\(\.storm-note\.on\):has\(\.warn\.on\) ~ \.upgrade \{([^}]*)\}/)![1]!, 'top')).toBeGreaterThanOrEqual(units(rule('.upgrade'), 'top') + 26 + 39);
   });
   it('首领的战报有自己的样式；头顶标签五档普通怪 + 首领各有血条样式', () => {
     expect(rule('.feed-row.boss')).toMatch(/border-right-color:/);

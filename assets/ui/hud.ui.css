@@ -458,6 +458,9 @@ kbd {
 .upgrade.on { display: flex; }
 /* 站在风暴里时顶上多一行警告，横幅再往下让一行 */
 .top:has(.warn.on) ~ .upgrade { top: calc(var(--fx-u) * 204); }
+/* 顶上多一行附注（首领几时回来 / 决战对手）时同样让一行，不然会压住“首领降临”那条横幅；两行都在就让两行 */
+.top:has(.storm-note.on) ~ .upgrade { top: calc(var(--fx-u) * 190); }
+.top:has(.storm-note.on):has(.warn.on) ~ .upgrade { top: calc(var(--fx-u) * 230); }
 /* 横幅：中间一条黑带，上下各一道火线从中间向两边拉开 */
 .upgrade-card {
   position: relative;
