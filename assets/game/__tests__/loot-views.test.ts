@@ -125,14 +125,16 @@ describe('品质外观换算（纯函数）', () => {
 });
 
 describe('材质预算', () => {
-  it('8 档品质不让材质爆掉：一共 42 个；图标 7 个（烬冠用 lootRainbow，不另建）；品质光只有 1 个 beam（颜色在网格里）；防具 / 武器各 8 个（布衣或木棍 + 粗铁～星陨；烬冠在它们之间轮换，不另建）', () => {
+  it('8 档品质不让材质爆掉：一共 35 个；图标 7 个（烬冠用 lootRainbow，不另建）；品质光只有 1 个 beam（颜色在网格里）；防具 / 武器各 8 个（布衣或木棍 + 粗铁～星陨；烬冠在它们之间轮换，不另建）', () => {
     const { assets, materials, loot } = setup();
     expect(materials.count).toBeLessThanOrEqual(60);
     expect(materials.lootGem.length).toBe(RARITY_COUNT - 1);
     expect(materials.gear.length).toBe(RARITY_COUNT);
     expect(materials.weapon.length).toBe(RARITY_COUNT);
     // 52 → 42：lootBeam 8 个并成 beam 1 个（-7）、lootGem 去掉没人用的烬冠那一个（-1）、没人用的 toy 改成用到才建（-1）、零引用的 trim 删掉（-1）。
-    expect(materials.count).toBe(42);
+    // 42 → 35：占位战士披风的 8 个队伍色并成 1 个白材质，颜色搬进各队的网格（-7，actor-view.test 核着颜色逐位没变）。
+    expect(materials.count).toBe(35);
+    expect(materials.identity.length).toBe(1);
     for (const group of [materials.lootGem, materials.gear, materials.weapon]) expect(new Set(group).size).toBe(group.length);
     // beam 是单独的一个材质（参数和 glowSoft 一样，但不是同一个）。
     expect(new Set([materials.glowSoft, materials.glowAdd, materials.blobShadow, materials.beam, materials.wall]).size).toBe(5);
@@ -159,7 +161,7 @@ describe('材质预算', () => {
   it('toy（半光滑的白材质）现在没人用，不预先建；有人读到它才建：总数 +1，再读是同一个，拆除时一起还', () => {
     const { materials } = setup();
     const before = materials.count;
-    expect(before).toBe(42);
+    expect(before).toBe(35);
     const toy = materials.toy;
     expect(materials.count).toBe(before + 1);
     expect(materials.toy).toBe(toy);

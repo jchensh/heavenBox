@@ -2,10 +2,10 @@
  * “展台”调试模式（?showcase=N）：默认关；开了以后把展品摆到主角身边并钉住。
  * 它只在画面层改当前这一局的状态，这里守住：参数解析、摆出来的东西齐全、钉得住、关着的时候什么都不发生。
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { isHudCommand } from '../../shared/royale-protocol.ts';
 import { isShowcaseMessage, parseShowcaseSpot, parseShowcaseStage, SHOWCASE_SPOTS, SHOWCASE_STAGES } from '../../shared/showcase-message.ts';
-import { BOSS_TIER, MAP_RADIUS, MONSTER_TIERS, TICKS_PER_SECOND } from '../../sim/config.ts';
+import { BOSS_TIER, FIGHTER_RADIUS, MAP_RADIUS, MONSTER_ATTACK_RANGE, MONSTER_TIERS, NORMAL_MONSTER_TIER_COUNT, TICKS_PER_SECOND } from '../../sim/config.ts';
 import { createMatch, NO_INPUT, stepMatch } from '../../sim/match.ts';
 import { generateMap } from '../../sim/map.ts';
 import type { Obstacle } from '../../sim/types.ts';
@@ -16,8 +16,9 @@ import { CAMERA_FOV, cameraOffset, DEFAULT_DISTANCE, MAX_DISTANCE } from '../roy
 import { createProjector } from '../screen-projection.ts';
 import {
   BOSS_LOOK_GENERATIONS, BOSS_LOOK_SECONDS, COVER_LOOK_SECONDS, COVER_LOOKS, COVER_STAGE, COVER_STAND_OFF, coverSpots, GROVE_RADIUS, GROVE_STAND_OFF, groveStandZ,
-  MONSTER_SPOT, pickGroveTree, PLAINS_VIEW_STAGE, RUIN_VIEW_STAGE, Showcase, showcaseBossGeneration, showcaseCoverLook, showcaseDistance, THRONE_VIEW_STAGE,
+  MONSTER_SPOT, MOTION_STAGE, pickGroveTree, PLAINS_VIEW_STAGE, RUIN_VIEW_STAGE, Showcase, showcaseBossGeneration, showcaseCoverLook, showcaseDistance, THRONE_VIEW_STAGE,
 } from '../showcase.ts';
+import { MOTION_LANES, MOTION_SECONDS, motionBeat, motionStageName } from '../showcase-motion.ts';
 import {
   archCoverSpots, COVER_ARCH_SPOT, COVER_RINGS, pickPlainsView, pickRuinView, plainsInView, RUIN_VIEW_GAP, RUIN_VIEW_RECIPES, RUIN_VIEW_SOUTH, ruinViewStation, THRONE_VIEW_STATIONS,
 } from '../showcase-spots.ts';
@@ -40,7 +41,7 @@ describe('展台：网址参数和消息', () => {
     const message = { type: 'br-debug', kind: 'showcase', stage: 12 };
     expect(isShowcaseMessage({ ...message, spot: SHOWCASE_SPOTS - 1 })).toBe(true);
     for (const spot of [-1, 0.5, SHOWCASE_SPOTS, Number.NaN, '1', null]) expect(isShowcaseMessage({ ...message, spot })).toBe(false);
-    // 站位最多的一档（树后面：三种树 + 断拱）正好用满。
+    // 站位最多的一档（树后面：三种树 + 断拱；怪物动作：四个环带的地面）正好用满。
     expect(COVER_ARCH_SPOT).toBe(SHOWCASE_SPOTS - 1);
   });
 
@@ -315,7 +316,7 @@ describe('展台：树后面（showcase=10）和各档的镜头距离', () => {
     expect([RUIN_VIEW_STAGE, THRONE_VIEW_STAGE, PLAINS_VIEW_STAGE].map(showcaseDistance)).toEqual([32, 48, 36]);
     for (let stage = 1; stage <= SHOWCASE_STAGES; stage += 1) expect(showcaseDistance(stage)).toBeLessThanOrEqual(MAX_DISTANCE);
     // 档号从 1 连着排到最后一档，没有空档。
-    expect([COVER_STAGE, RUIN_VIEW_STAGE, THRONE_VIEW_STAGE, PLAINS_VIEW_STAGE]).toEqual([10, 11, 12, SHOWCASE_STAGES]);
+    expect([COVER_STAGE, RUIN_VIEW_STAGE, THRONE_VIEW_STAGE, PLAINS_VIEW_STAGE, MOTION_STAGE]).toEqual([10, 11, 12, 13, SHOWCASE_STAGES]);
   });
 
   it('每隔几秒换一种画法：自带材质 → 不开洞 → 开洞 → 再从头；别的档位和没开展台时一直是“开洞”（平时的样子）', () => {
@@ -529,5 +530,78 @@ describe('展台：看环境套件的三档（showcase=11 废墟全景 / 12 王�
       const seen = plainsInView(state.map.obstacles, hero);
       for (const [node, count] of Object.entries(seen)) expect(count, `种子 ${seed}：${node}`).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('展台：怪物动作（showcase=14）', () => {
+  const TIERS = Array.from({ length: NORMAL_MONSTER_TIER_COUNT }, (_, i) => i + 1);
+  const ROUND = Math.round(MOTION_SECONDS * TICKS_PER_SECOND);
+
+  it('时间表：每一档都按自己的速度走、不瞬移；出手时都在规则的出手距离以内；会做的事一轮里全演到（跑着打、打到一半停下、站着打、跑着挨打、眩晕、出手时被打死）', () => {
+    for (const tier of TIERS) {
+      const { speed, radius } = MONSTER_TIERS[tier - 1]!, reach = radius + FIGHTER_RADIUS + MONSTER_ATTACK_RANGE;
+      const seen = new Set<string>();
+      let before = motionBeat(tier, 0);
+      for (let i = 1; i < ROUND; i += 1) {
+        const t = i / TICKS_PER_SECOND, now = motionBeat(tier, t);
+        // 怪走的路 = 圆心距的变化 + 人往后退的路。
+        const moved = Math.abs(now.gap - before.gap) + (now.back - before.back);
+        expect(moved).toBeLessThanOrEqual(speed / TICKS_PER_SECOND + 1e-9);
+        if (!now.running && !before.running) expect(moved).toBeLessThan(1e-9);
+        if (now.attackAt > before.attackAt) {
+          expect(now.gap, `第 ${tier} 档第 ${t.toFixed(2)} 秒出手`).toBeLessThanOrEqual(reach + 1e-9);
+          seen.add(now.running ? '跑着打' : '站着打');
+        }
+        if (now.hitAt > before.hitAt && now.deadAt < 0) seen.add(now.running ? '跑着挨打' : '站着挨打');
+        if (before.running && !now.running && now.attackAt >= 0 && t - now.attackAt < 0.4) seen.add('打到一半停下');
+        if (now.stunned) seen.add('眩晕');
+        if (now.deadAt >= 0 && before.deadAt < 0) seen.add(t - now.attackAt < 0.3 ? '出手时被打死' : '倒地');
+        before = now;
+      }
+      expect([...seen].sort()).toEqual(['出手时被打死', '打到一半停下', '眩晕', '站着打', '站着挨打', '跑着打', '跑着挨打'].sort());
+      // 停下的位置就是规则里追人停步的地方：出手距离的八成。
+      expect(motionBeat(tier, 4).gap).toBeCloseTo(reach * 0.8, 9);
+    }
+    expect(motionStageName(0)).toBe('站着');
+    expect(motionStageName(MOTION_SECONDS)).toBe('倒地');
+  });
+
+  it('四个环带都找得到一块没有障碍的空地；五档普通怪各一只，对面各站一个角色，正对镜头的那个是主角；走两轮：谁都不掉血，死了的下一轮照样站起来，挨打的事件只发给台上的怪', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    for (const [spot, ring] of [0, 1, 2, 3].entries()) {
+      const state = createMatch({ seed: 7 });
+      const showcase = new Showcase();
+      showcase.arrange(state, MOTION_STAGE, spot);
+      const hero = state.fighters[0]!;
+      expect(groundRing(hero.x, hero.z), `第 ${spot} 个站位`).toBe(ring);
+      expect(state.map.obstacles.filter((o) => o.x < hero.x + 16 && o.x > hero.x - 9 && o.z > hero.z - 8 && o.z < hero.z + 11)).toEqual([]);
+      const lanes = TIERS.map((tier) => state.monsters.find((m) => m.tier === tier && Math.abs(m.x - (hero.x - MOTION_LANES[tier - 1]!)) < 1e-6 && Math.abs(m.z - hero.z) < 12)!);
+      expect(lanes.every((m) => m !== undefined)).toBe(true);
+      // 台上只有这五只（王座那一处还有首领）：原来住在这里的怪都撤掉了，不会站在道上挡着。
+      expect(state.monsters.filter((m) => m.alive && !lanes.includes(m) && m.tier < BOSS_TIER && Math.hypot(m.x - hero.x, m.z - hero.z) < 24)).toEqual([]);
+      const targets = state.fighters.slice(0, 5);
+      expect(targets.map((f) => hero.x - f.x).sort((a, b) => a - b)).toEqual([...MOTION_LANES].map((x) => expect.closeTo(x, 9)));
+      const hits = new Map<number, number>();
+      let deaths = 0;
+      for (let i = 0; i < ROUND * 2; i += 1) {
+        const alive = lanes.map((m) => m.alive);
+        stepMatch(state, [NO_INPUT]);
+        showcase.pin(state.tick);
+        for (const event of showcase.fxEvents(state)) if (event.type === 'attack') hits.set(event.targetId, (hits.get(event.targetId) ?? 0) + 1);
+        lanes.forEach((m, k) => {
+          if (alive[k] && !m.alive) deaths += 1;
+        });
+        for (const f of targets) expect(f.hp).toBe(f.stats.maxHp);
+      }
+      expect(deaths).toBe(5 * 2);
+      // 每一轮每只挨三下：跑着一下、站着一下、打死的那一下。
+      expect([...hits.keys()].sort()).toEqual(lanes.map((m) => m.id).sort());
+      expect([...hits.values()]).toEqual([6, 6, 6, 6, 6]);
+      showcase.reset();
+      expect(showcase.fxEvents(state)).toEqual([]);
+    }
+    // 控制台按阶段留一行，截图才知道拍到的是哪一段。
+    expect(info.mock.calls.some(([line]) => String(line).startsWith('[showcase] 怪物动作：追着打'))).toBe(true);
+    info.mockRestore();
   });
 });

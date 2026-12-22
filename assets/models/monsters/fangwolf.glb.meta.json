@@ -1,0 +1,205 @@
+{
+  "importSettings": {
+    "defaultSceneIndex": 0,
+    "diagnostics": {
+      "matrixTrsCoexistNodes": [],
+      "nodeNames": [
+        "hindfoot_l",
+        "hindleg_l_3",
+        "hindleg_l_2",
+        "hindleg_l_1",
+        "hindfoot_r",
+        "hindleg_r_3",
+        "hindleg_r_2",
+        "hindleg_r_1",
+        "forefoot_l",
+        "foreleg_l_2",
+        "foreleg_l_1",
+        "forefoot_r",
+        "foreleg_r_2",
+        "foreleg_r_1",
+        "jaw",
+        "head",
+        "neck",
+        "chest",
+        "spine_2",
+        "spine",
+        "tail_3",
+        "tail_2",
+        "tail_1",
+        "hips",
+        "fangwolf",
+        "fangwolf_rig"
+      ],
+      "unsupportedExtensions": []
+    }
+  },
+  "importer": "gltf",
+  "kind": "external-asset-package",
+  "schemaVersion": 1,
+  "source": "fangwolf.glb",
+  "sourceOverrideDescriptors": [
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:fangwolf"
+    }
+  ],
+  "sourceOverrides": {
+    "mesh:fangwolf": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29db7-f391-79a7-b603-b052aa58ce02",
+          "slotName": "fangwolf",
+          "sourceKey": "material:fangwolf"
+        }
+      ]
+    }
+  },
+  "subAssets": [
+    {
+      "guid": "01a29db7-f391-79a7-b603-b0515162206f",
+      "kind": "mesh",
+      "name": "fangwolf",
+      "sourceIndex": 0,
+      "sourceKey": "mesh:fangwolf"
+    },
+    {
+      "guid": "01a29db7-f391-79a7-b603-b052aa58ce02",
+      "kind": "material",
+      "name": "fangwolf",
+      "sourceIndex": 0,
+      "sourceKey": "material:fangwolf"
+    },
+    {
+      "guid": "01a29db7-f391-79a7-b603-b05382103b8d",
+      "kind": "scene",
+      "name": "Scene",
+      "sourceIndex": 0,
+      "sourceKey": "scene:Scene"
+    },
+    {
+      "guid": "01a29db7-f391-79a7-b603-b054f321ed7f",
+      "kind": "texture",
+      "name": "fangwolf_emissive",
+      "sourceIndex": 0,
+      "sourceKey": "texture:fangwolf_emissive"
+    },
+    {
+      "guid": "01a29db7-f391-79a7-b603-b055e2bb2e4b",
+      "kind": "texture",
+      "name": "fangwolf_normal",
+      "sourceIndex": 1,
+      "sourceKey": "texture:fangwolf_normal"
+    },
+    {
+      "guid": "01a29db7-f391-79a7-b603-b05626143d1e",
+      "kind": "texture",
+      "name": "fangwolf_orm",
+      "sourceIndex": 2,
+      "sourceKey": "texture:fangwolf_orm"
+    },
+    {
+      "guid": "01a29db7-f391-79a7-b603-b057e936f462",
+      "kind": "texture",
+      "name": "fangwolf_basecolor",
+      "sourceIndex": 3,
+      "sourceKey": "texture:fangwolf_basecolor"
+    },
+    {
+      "guid": "01a29db7-f391-79a7-b603-b0582988d28c",
+      "kind": "sampler",
+      "sourceIndex": 0,
+      "sourceKey": "sampler"
+    },
+    {
+      "guid": "01a29db7-f391-79a7-b603-b059ab11e950",
+      "kind": "skeleton",
+      "sourceIndex": 0,
+      "sourceKey": "skeleton"
+    },
+    {
+      "guid": "01a29db7-f391-79a7-b603-b05a2418bc38",
+      "kind": "skin",
+      "sourceIndex": 0,
+      "sourceKey": "skin"
+    },
+    {
+      "guid": "01a29db7-f391-79a7-b603-b05bd13982a8",
+      "kind": "animation-clip",
+      "name": "attack",
+      "sourceIndex": 0,
+      "sourceKey": "animation-clip:attack"
+    },
+    {
+      "guid": "01a29db7-f391-79a7-b603-b05cfcb716b2",
+      "kind": "animation-clip",
+      "name": "death",
+      "sourceIndex": 1,
+      "sourceKey": "animation-clip:death"
+    },
+    {
+      "guid": "01a29db7-f391-79a7-b603-b05d1409027b",
+      "kind": "animation-clip",
+      "name": "hit",
+      "sourceIndex": 2,
+      "sourceKey": "animation-clip:hit"
+    },
+    {
+      "guid": "01a29db7-f391-79a7-b603-b05e017494d3",
+      "kind": "animation-clip",
+      "name": "idle",
+      "sourceIndex": 3,
+      "sourceKey": "animation-clip:idle"
+    },
+    {
+      "guid": "01a29db7-f391-79a7-b603-b05f8645dd04",
+      "kind": "animation-clip",
+      "name": "run",
+      "sourceIndex": 4,
+      "sourceKey": "animation-clip:run"
+    },
+    {
+      "guid": "01a29db7-f391-79a7-b603-b0603a1eecaa",
+      "kind": "animation-clip",
+      "name": "stun",
+      "sourceIndex": 5,
+      "sourceKey": "animation-clip:stun"
+    }
+  ]
+}

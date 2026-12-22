@@ -14,6 +14,7 @@
  * 镜头是暗黑式的固定俯视（royale-camera.ts）：不锁鼠标、不转镜头，指针永远自由，HUD 按钮随时能点。
  * 规则一条都不在这里：全部在 assets/sim，数值在 assets/sim/config.ts。
  */
+import { AnimationPlayback } from '@forgeax/engine/animation';
 import type {} from '@forgeax/engine/app';
 import { defineSystem, FixedTime, FixedUpdate, Time, Update } from '@forgeax/engine/ecs';
 import { INPUT_SNAPSHOT_RESOURCE_KEY, InputFrameStartScan, type InputSnapshot } from '@forgeax/engine/input';
@@ -48,7 +49,7 @@ import { MonsterView } from './monster-view.ts';
 import { clearMoveGoal, createLatch, createMoveGoal, latchKeys, setMoveGoal, takeFighterInput, type KeyReader } from './player-input.ts';
 import { PowerAuraView } from './power-aura.ts';
 import { CAMERA_FOV, CAMERA_YAW_SIM, chooseCameraTarget, createCameraRig, resetCamera, stepCamera, visibleGroundRadius } from './royale-camera.ts';
-import { COVER_LOOK_NAMES, COVER_STAGE, Showcase, showcaseDistance, type CoverLook } from './showcase.ts';
+import { COVER_LOOK_NAMES, COVER_STAGE, MOTION_STAGE, Showcase, showcaseDistance, type CoverLook } from './showcase.ts';
 import { createProjector, screenToGround, type CameraPose, type Projector } from './screen-projection.ts';
 import { StatusView } from './status-view.ts';
 import { createHeightField, createTerrain } from './terrain-mesh.ts';
@@ -346,7 +347,11 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           if (showcase.active) {
             showcase.pin(driver.state.tick);
             const now = world.getResource(Time).elapsed;
-            for (const event of showcase.fxEvents(driver.state)) fx.onEvent(event, now, driver.state);
+            for (const event of showcase.fxEvents(driver.state)) {
+              fx.onEvent(event, now, driver.state);
+              // 怪物动作那一档：挨打的假事件也要让怪自己知道，它才会播挨打。别的档的假事件只给特效看（对象是随手写的 0 号怪）。
+              if (showcase.stage === MOTION_STAGE) monsters.onEvent(event, now);
+            }
           }
           // 窗口要跟手：这一步开窗 / 换了一件 / 关窗 / 升了阶位，不等每秒 15 次的节拍，马上发。
           // 防误触时间刚过（按钮从灰变亮）的那一步也补发一包，不然按钮会晚几帧才亮。
@@ -367,7 +372,10 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       const viewSystem = defineSystem({
         name: 'royale-view',
         after: [FixedUpdate, inputSystem],
-        before: [PropagateTransforms],
+        // 必须排在引擎算骨骼（AnimationPlayback）之前：一个动作淡完退场的那一帧，model-instance.ts 会先把全身骨骼摆回初始姿势，
+        // 再由引擎把还在播的动作写上去。顺序反了的话，引擎先写、这里后摆，画出来的就是双臂张开的初始姿势——每次换动作都闪一帧
+        //（2026-12-22 以前没写这一条，战士和怪都在闪；守在 model-session.test.ts）。
+        before: [AnimationPlayback, PropagateTransforms],
         queries: [],
         fn: () => {
           const time = world.getResource(Time);

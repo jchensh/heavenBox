@@ -6,8 +6,9 @@
  *  1. 约定九种状态（站 / 跑 / 砍 / 受击 / 倒地 / 突进 / 回旋斩 / 搜刮 / 眩晕）各自找哪些名字的片段；
  *  2. 文件里没有某个片段时怎么退（见 FALLBACK 和下面的表）；
  *  3. 每帧算出各片段的时间和权重（状态切换时用约 0.1 秒交叉淡入淡出）；
- *  4. 上半身叠加：清单里给槽位写了 overlay 的模型，边跑边砍 / 边跑边挨打时腿继续播 run，上半身播 attack / hit
- *     （两个片段同时满权重，谁管哪些骨骼由 model-instance.ts 写给引擎的遮罩决定）。没写 overlay 的模型一律整身切换。
+ *  4. 上半身叠加：清单里给槽位写了 overlay 的模型，边跑边砍 / 边跑边挨打时腿继续播 run，上半身播 attack / hit。
+ *     上半身和下半身各有一份自己的权重、各自淡入淡出（谁管哪些骨骼由 model-instance.ts 写给引擎的遮罩决定），
+ *     所以叠加开始、结束、打到一半停下、打到一半被打死，哪一半都不会一帧跳过去。没写 overlay 的模型两半永远一样，就是整身切换。
  *
  * 缺片段时的退路（文档里也写了，见 assets/models/README.md）：
  *   run 缺        → 用 idle
@@ -59,6 +60,11 @@ const FALLBACK: Readonly<Record<AnimState, AnimState | 'base' | 'none'>> = {
 export const DEFAULT_ONE_SHOT_SECONDS = { attack: 0.5, whirlwind: 0.5, hit: 0.3, death: 0.7, dash: 0.25 } as const;
 /** 交叉淡入淡出的时长（秒）。 */
 export const BLEND_SECONDS = 0.1;
+/**
+ * 边跑边出手 / 边跑边挨打时，上半身换成那个动作用多久（秒）。比平时的 0.1 秒短：伤害在出手那一步就结算了，
+ * 动作的命中姿势在片段的第 1～2 帧（0.03～0.07 秒），淡入拖得长，命中那一下就被盖住了。
+ */
+export const OVERLAY_BLEND_SECONDS = 1 / 15;
 
 export interface ClipInfo {
   readonly name: string;
@@ -157,21 +163,36 @@ export interface DriverResult {
  */
 export class ClipDriver {
   readonly times: number[];
+  /**
+   * 写给引擎的权重，加起来恒为 1。一个片段的下半身和上半身的权重不一样时，这里放的是大的那个（再归一化），
+   * 差多少由 model-instance.ts 用遮罩补上（见 lower / upper）。
+   */
   readonly weights: number[];
+  /**
+   * 每个片段在下半身 / 上半身各占多大比重，各自加起来恒为 1。引擎按骨骼归一化（同一根骨骼上各片段的“权重 × 遮罩”先加权平均、再除以它们的和），
+   * 所以两半互不影响。平时两份逐个相等 = 不用遮罩；只有叠加的时候、和叠加刚开始 / 刚结束的那零点几秒才不一样。
+   */
+  readonly lower: number[];
+  readonly upper: number[];
   private state: AnimState | null = null;
   /** 当前状态持续了多久（循环状态用）。 */
   private stateClock = 0;
   private idleClock = 0;
   private runClock = 0;
   /**
-   * 上半身叠加的现状（给 model-instance 写遮罩用）：overlayClip 只管上半身、underClip 只管下半身；都是 -1 = 没有叠加。
+   * 现在是不是在叠加：overlayClip 播在上半身、underClip 播在下半身；都是 -1 = 整身播一个动作（上一次叠加可能还在淡出，看 lower / upper）。
    */
   overlayClip = -1;
   underClip = -1;
+  /** 上半身正在换成哪个片段、用多久换完。快慢在换目标的那一刻就定死：淡到一半脚下停了 / 跑起来了，不会中途变速。 */
+  private upperClip = -1;
+  private upperSeconds = BLEND_SECONDS;
 
   constructor(readonly table: ClipTable) {
     this.times = table.clips.map(() => 0);
     this.weights = table.clips.map(() => 0);
+    this.lower = table.clips.map(() => 0);
+    this.upper = table.clips.map(() => 0);
   }
 
   /** 复位（新的一局 / 实例换给另一个单位）：下一帧直接跳到目标姿势，不做淡入淡出。 */
@@ -181,16 +202,19 @@ export class ClipDriver {
     this.idleClock = 0;
     this.runClock = 0;
     this.weights.fill(0);
+    this.lower.fill(0);
+    this.upper.fill(0);
     this.times.fill(0);
     this.overlayClip = -1;
     this.underClip = -1;
+    this.upperClip = -1;
   }
 
   /**
    * choice = pickAnimState 的结果；dt = 这一帧的秒数；runScale = 跑步循环的播放速度倍数（实际速度 / 设计速度）；
    * variant = 同一状态有多个片段时用哪一个（比如第几次攻击）。
    * overlay = 这个模型哪些状态可以只播上半身（模型有上半身遮罩时由调用方传入；不传 = 全部整身播）：
-   *   状态在 overlay 里、底层动作是 run、两边都有自己的片段时，run 继续满权重播（只管下半身），这个状态的片段也满权重播（只管上半身）。
+   *   状态在 overlay 里、底层动作是 run、两边都有自己的片段时，下半身的目标是 run、上半身的目标是这个状态的片段；其余时候两半的目标是同一个片段。
    */
   step(choice: AnimChoice, dt: number, runScale = 1, variant = 0, overlay: readonly AnimState[] = []): DriverResult {
     const table = this.table;
@@ -215,7 +239,7 @@ export class ClipDriver {
     }
     const list = table.byState[state];
     if (list.length === 0) {
-      this.weights.fill(0);
+      for (const half of [this.weights, this.lower, this.upper]) half.fill(0);
       this.overlayClip = -1;
       this.underClip = -1;
       return { clip: -1, under: -1, codeSpin, codeTilt };
@@ -248,17 +272,30 @@ export class ClipDriver {
     this.overlayClip = under < 0 ? -1 : target;
     this.underClip = under;
 
-    const k = snap ? 1 : Math.min(1, dt / BLEND_SECONDS);
-    let sum = 0;
-    for (let i = 0; i < this.weights.length; i += 1) {
-      // 叠加时两个片段各占一半（权重之和仍是 1；它们管的骨骼不重叠，引擎按骨骼各自归一化，所以每根骨骼上都是满权重）。
-      const goal = i === target || i === under ? (under < 0 ? 1 : 0.5) : 0;
-      // 匀速过渡：每帧最多变 k，BLEND_SECONDS 之内一定换完。
-      const w = this.weights[i]! + Math.min(k, Math.max(-k, goal - this.weights[i]!));
-      this.weights[i] = w;
-      sum += w;
+    // 下半身和上半身各走各的。打到一半停下来时，上半身的目标没变（还是这个攻击片段），所以它纹丝不动，只有腿从 run 淡到攻击片段里的站姿；
+    // 站着打到一半又跑起来是反过来的同一件事。
+    fadeToward(this.lower, under < 0 ? target : under, snap ? 1 : dt / BLEND_SECONDS);
+    if (target !== this.upperClip) {
+      this.upperClip = target;
+      this.upperSeconds = under < 0 ? BLEND_SECONDS : OVERLAY_BLEND_SECONDS;
     }
+    fadeToward(this.upper, target, snap ? 1 : dt / this.upperSeconds);
+    let sum = 0;
+    for (let i = 0; i < this.weights.length; i += 1) sum += this.weights[i] = Math.max(this.lower[i]!, this.upper[i]!);
+    // 和是 0 只有一种情况：上一帧一个能播的片段都没有（模型缺 idle），这一帧又没走时间。除下去会得到 NaN。
     if (sum > 0) for (let i = 0; i < this.weights.length; i += 1) this.weights[i] = this.weights[i]! / sum;
     return { clip: target, under, codeSpin, codeTilt };
   }
+}
+
+/** 把一组权重朝“全给 target”匀速推一步（每帧最多变 step），推完仍然加起来等于 1。 */
+function fadeToward(weights: number[], target: number, step: number): void {
+  const k = Math.min(1, step);
+  let sum = 0;
+  for (let i = 0; i < weights.length; i += 1) {
+    const w = weights[i]! + Math.min(k, Math.max(-k, (i === target ? 1 : 0) - weights[i]!));
+    weights[i] = w;
+    sum += w;
+  }
+  if (sum > 0) for (let i = 0; i < weights.length; i += 1) weights[i] = weights[i]! / sum;
 }

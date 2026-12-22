@@ -34,7 +34,7 @@ import { LootView } from '../loot-view.ts';
 import { createMaterials } from '../materials.ts';
 import { HERO_DEATH_LINGER } from '../model-hero-layer.ts';
 import { acquireModelRegistry, ModelRegistry, tintColor } from '../model-registry.ts';
-import { gearNodeFor, manifestFiles, MODEL_SLOT_IDS, MODEL_TRIAL_DIR, MONSTER_TIER_SLOTS, neverImported, planModelSync, resolveSlot, slotFile, slotReport, staleSourceOverrideKeys, type GearRule, type ModelManifest, type ModelSyncCandidate } from '../model-slots.ts';
+import { gearNodeFor, manifestFiles, MODEL_SLOT_IDS, MODEL_TRIAL_DIR, MONSTER_TIER_SLOTS, neverImported, planModelSync, resolveSlot, slotFile, slotReport, staleSourceOverrideKeys, type GearRule, type ImportedIndex, type ModelManifest, type ModelSlotId, type ModelSyncCandidate } from '../model-slots.ts';
 import { MonsterView } from '../monster-view.ts';
 import { createHeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
@@ -61,11 +61,15 @@ const probeBytes = (): Uint8Array => new Uint8Array(readFileSync(PROBE_PATH));
  * env.forest_kit 是 2026-12-22 接进来的古林套件第 1 版（_test/forest_kit_v1.glb 原样拷过来的：11 个摆设节点、2 个材质，专门的测试在 forest-kit.test.ts / forest-session.test.ts）。
  * env.plains_kit / env.ruins_kit / env.throne_landmark 是同一天接进来的原野、废堡、王座三套第 1 版（也是 _test/ 里的文件原样拷过来的；
  * 专门的测试在 plains-kit / ruins-kit / throne-kit.test.ts，四套一起的预算在 all-kits-session.test.ts）。断崖套件（env.cliff_kit）推迟了，还没有文件。
+ * monster.fangwolf / orc_brute / ember_dragonkin / ember_guard 也是 2026-12-22 接进来的，都是第 1 版（_test/<名字>_v1.glb 原样拷过来的，专门的测试在 new-monsters.test.ts）；
+ * 到这一步角色和怪物全齐了，还没到的是遗物、散件和断崖。
  */
-const DELIVERED_SLOTS: readonly string[] = ['character.hero', 'monster.thornling', 'monster.ember_dragon', 'env.forest_kit', 'env.plains_kit', 'env.ruins_kit', 'env.throne_landmark'];
+const DELIVERED_SLOTS: readonly string[] = ['character.hero', ...MONSTER_TIER_SLOTS, 'env.forest_kit', 'env.plains_kit', 'env.ruins_kit', 'env.throne_landmark'];
 /** 五个环境槽位里已经交了正式套件的 / 还没交的。 */
 const ENV_SLOT_IDS = MODEL_SLOT_IDS.filter((slot) => slot.startsWith('env.'));
 const DELIVERED_ENV_SLOTS = ENV_SLOT_IDS.filter((slot) => DELIVERED_SLOTS.includes(slot));
+/** 真的索引拿掉一个文件 = “这个槽位的模型没到货”。要测没到货的情形就明着拿掉，不靠“碰巧还没交”。 */
+const without = (index: ImportedIndex, file: string): ImportedIndex => Object.fromEntries(Object.entries(index).filter(([name]) => name !== file));
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -73,7 +77,7 @@ afterEach(() => {
 });
 
 describe('清单和索引', () => {
-  it('默认：调试开关是关的，只有已经交了模型的槽位用美术模型（现在是战士、棘妖、首领古龙和古林套件），其余都是占位模型', () => {
+  it('默认：调试开关是关的，只有已经交了模型的槽位用美术模型（现在是战士、六种怪和四个环境套件），其余都是占位模型', () => {
     expect(MODEL_MANIFEST.debug.probeAsHero).toBe(false);
     const rows = slotReport(MODEL_MANIFEST, IMPORTED_MODELS);
     expect(rows.map((r) => r.id)).toEqual([...MODEL_SLOT_IDS]);
@@ -90,19 +94,21 @@ describe('清单和索引', () => {
     expect(slot.maxInstances).toBe(40);
   });
 
-  it('怪物档位 → 槽位：五档普通怪 + 首领各有自己的槽位（下标 = 档位 - 1），首领在最后；两档新怪的槽位现在是空的', () => {
+  it('怪物档位 → 槽位：五档普通怪 + 首领各有自己的槽位（下标 = 档位 - 1），首领在最后；哪一档的模型没到货，那一档就用占位造型，不会被画成别的怪', () => {
     expect(MONSTER_TIER_SLOTS).toEqual(['monster.thornling', 'monster.fangwolf', 'monster.orc_brute', 'monster.ember_dragonkin', 'monster.ember_guard', 'monster.ember_dragon']);
     expect(MONSTER_TIER_SLOTS).toHaveLength(MONSTER_TIERS.length);
     expect(new Set(MONSTER_TIER_SLOTS).size).toBe(BOSS_TIER);
     for (let tier = 1; tier <= BOSS_TIER; tier += 1) expect(monsterTierSlot(tier, MONSTER_TIER_SLOTS.length)).toBe(tier - 1);
     expect(MONSTER_TIER_SLOTS[BOSS_TIER - 1]).toBe('monster.ember_dragon');
-    // 棘妖的模型照旧在第 1 档；新两档没有文件，用占位造型（不会被画成别的怪）。
-    expect(resolveSlot(MONSTER_TIER_SLOTS[0]!, MODEL_MANIFEST, IMPORTED_MODELS)?.maxInstances).toBe(40);
-    expect(resolveSlot('monster.ember_dragonkin', MODEL_MANIFEST, IMPORTED_MODELS)).toBeNull();
-    expect(resolveSlot('monster.ember_guard', MODEL_MANIFEST, IMPORTED_MODELS)).toBeNull();
+    // 每一档用自己的文件，各有各的数量上限。
+    expect(MONSTER_TIER_SLOTS.map((id) => resolveSlot(id, MODEL_MANIFEST, IMPORTED_MODELS)?.file)).toEqual(MONSTER_TIER_SLOTS.map((id) => `monsters/${id.slice('monster.'.length)}.glb`));
+    expect(MONSTER_TIER_SLOTS.map((id) => resolveSlot(id, MODEL_MANIFEST, IMPORTED_MODELS)?.maxInstances)).toEqual([40, 24, 20, 10, 10, 1]);
+    // 拿掉龙裔的文件：只有它没有模型，相邻两档不受影响。
+    const noDragonkin = without(IMPORTED_MODELS, 'monsters/ember_dragonkin.glb');
+    expect(MONSTER_TIER_SLOTS.filter((id) => resolveSlot(id, MODEL_MANIFEST, noDragonkin) === null)).toEqual(['monster.ember_dragonkin']);
   });
 
-  it('清单里的文件名：docs/asset-list.md 第 2.1 节的 12 个正式文件，加上两档新怪（烬鳞龙裔 / 烬冠禁卫，美术还没立项，文件名先占着）', () => {
+  it('清单里的文件名：docs/asset-list.md 第 2.1 节的 12 个正式文件，加上后来加的两档怪（烬鳞龙裔 / 烬冠禁卫）', () => {
     expect(MODEL_SLOT_IDS.map((id) => MODEL_MANIFEST.slots[id].file).sort()).toEqual([
       'characters/hero_warrior.glb',
       'env/cliff_kit.glb', 'env/forest_kit.glb', 'env/plains_kit.glb', 'env/ruins_kit.glb', 'env/throne_landmark.glb',
@@ -145,15 +151,15 @@ describe('清单和索引', () => {
     // 清单里写了 overlay 但骨架里没有那根骨骼：列出来（上半身叠加不生效，按整身播）。
     const noSpine = resolveSlot('character.hero', { ...manifest, debug: { ...manifest.debug, probeSlot: { ...manifest.debug.probeSlot, overlay: { root: 'chest', states: ['attack'] } } } }, WITH_PROBE)!;
     expect(noSpine.issues).toContain('缺骨骼 chest（上半身叠加不生效，攻击 / 受击按整身播）');
-    // 其他槽位不受影响：棘妖还是用它自己的文件，没交模型的狼还是没有模型。
+    // 其他槽位不受影响：棘妖还是用它自己的文件，索引里没有的狼还是没有模型。
     expect(resolveSlot('monster.thornling', manifest, WITH_PROBE)?.file).toBe('monsters/thornling.glb');
-    expect(resolveSlot('monster.fangwolf', manifest, WITH_PROBE)).toBeNull();
+    expect(resolveSlot('monster.fangwolf', manifest, without(WITH_PROBE, 'monsters/fangwolf.glb'))).toBeNull();
     // 入了库但开关关着：战士照旧用正式文件（索引里多一个测试小人不影响任何槽位）。
     expect(resolveSlot('character.hero', MODEL_MANIFEST, WITH_PROBE)).toEqual(real);
     expect(slotReport(MODEL_MANIFEST, WITH_PROBE)).toEqual(slotReport(MODEL_MANIFEST, IMPORTED_MODELS));
   });
 
-  it('环境套件的调试开关：默认是空的（关），五个环境槽位都指向正式文件（古林的到货了，其余四个还没有）；把槽位写进 debug.envProbe 才改用试验套件，并列出它缺的摆设节点', () => {
+  it('环境套件的调试开关：默认是空的（关），五个环境槽位都指向正式文件（古林、原野、废堡、王座的到货了，断崖还没有）；把槽位写进 debug.envProbe 才改用试验套件，并列出它缺的摆设节点', () => {
     // 默认关：这一条守着“上屏验证完要改回去”。
     expect(MODEL_MANIFEST.debug.envProbe).toEqual([]);
     expect(ENV_SLOT_IDS).toHaveLength(5);
@@ -497,7 +503,7 @@ describe('入库工具的规则：试验区 _test/ 里的文件默认不入库',
     expect(pending(touched, MODEL_MANIFEST)).toEqual([]);
     // 现在磁盘上的样子：清单点了名的文件里，磁盘上有模型的都导入过了（一个都不欠）。
     const onDisk: ModelSyncCandidate[] = manifestFiles(MODEL_MANIFEST).filter((file) => existsSync(`assets/models/${file}`)).map((file) => ({ file, hasMeta: existsSync(`assets/models/${file}.meta.json`), newerThanMeta: false }));
-    expect(onDisk.map((c) => c.file)).toEqual(['characters/hero_warrior.glb', 'env/forest_kit.glb', 'env/plains_kit.glb', 'env/ruins_kit.glb', 'env/throne_landmark.glb', 'monsters/ember_dragon.glb', 'monsters/thornling.glb']);
+    expect(onDisk.map((c) => c.file)).toEqual(['characters/hero_warrior.glb', 'env/forest_kit.glb', 'env/plains_kit.glb', 'env/ruins_kit.glb', 'env/throne_landmark.glb', 'monsters/ember_dragon.glb', 'monsters/ember_dragonkin.glb', 'monsters/ember_guard.glb', 'monsters/fangwolf.glb', 'monsters/orc_brute.glb', 'monsters/thornling.glb']);
     expect(pending(onDisk, MODEL_MANIFEST)).toEqual([]);
   });
 });
@@ -556,7 +562,7 @@ describe('导入登记文件（.meta.json）能过引擎构建时的检查', () 
     // 而用内存加载器的测试（只按文件名找字节）全都发现不了。入库工具的 --check 也核这件事，这里让它进全量测试。
     const metas = allMetaFiles();
     expect(Object.keys(IMPORTED_MODELS).sort()).toEqual(metas.map((path) => path.slice('assets/models/'.length, -'.meta.json'.length)).sort());
-    expect(Object.keys(IMPORTED_MODELS).sort()).toEqual(['characters/hero_warrior.glb', 'env/forest_kit.glb', 'env/plains_kit.glb', 'env/ruins_kit.glb', 'env/throne_landmark.glb', 'monsters/ember_dragon.glb', 'monsters/thornling.glb']);
+    expect(Object.keys(IMPORTED_MODELS).sort()).toEqual(['characters/hero_warrior.glb', 'env/forest_kit.glb', 'env/plains_kit.glb', 'env/ruins_kit.glb', 'env/throne_landmark.glb', 'monsters/ember_dragon.glb', 'monsters/ember_dragonkin.glb', 'monsters/ember_guard.glb', 'monsters/fangwolf.glb', 'monsters/orc_brute.glb', 'monsters/thornling.glb']);
     for (const path of metas) {
       const file = path.slice('assets/models/'.length, -'.meta.json'.length);
       const meta = JSON.parse(readFileSync(path, 'utf8')) as { importer: string; source: string; importSettings: { defaultSceneIndex?: number; diagnostics: { nodeNames: string[] } }; subAssets: { kind: string; name?: string; guid: string; sourceIndex?: number }[] };
@@ -671,12 +677,12 @@ describe('索引和真实文件对得上', () => {
 });
 
 /** 带引擎场景 / 动画系统的 World + 用内存加载器的模型登记处（要在各画面模块之前建，它们之后取到的是同一个）。 */
-async function modelWorld(slots: Partial<ModelManifest['slots']>, probeAsHero = false) {
+async function modelWorld(slots: Partial<ModelManifest['slots']>, probeAsHero = false, imported: ImportedIndex = WITH_PROBE) {
   const { world, assets, liveAssets } = assetWorld();
   await createWorldContext(world, [renderComponentsPlugin(), scenePlugin(), animationPlugin()]);
   const manifest: ModelManifest = { ...MODEL_MANIFEST, debug: { ...MODEL_MANIFEST.debug, probeAsHero }, slots: { ...MODEL_MANIFEST.slots, ...slots } };
   // 索引用“测试小人已入库”的那一份（真的索引里平时没有它）；字节是磁盘上的 glb。
-  const lease = acquireModelRegistry(world, assets, { manifest, imported: WITH_PROBE, source: createGlbMemorySource(assets, { [PROBE]: probeBytes() }) });
+  const lease = acquireModelRegistry(world, assets, { manifest, imported, source: createGlbMemorySource(assets, { [PROBE]: probeBytes() }) });
   const materials = createMaterials(assets);
   cleanups.push(() => {
     materials.dispose();
@@ -714,9 +720,9 @@ describe('运行时：战士用美术模型（调试开关打开时）', () => {
     frame(state, 1);
     expect(actors.heroModels.count).toBe(0);
     expect(hidden(actors.fighters[0]!.root)).toBe(false);
-    // 这时占位木偶是完整的：每个 14 个部件 + 1 个软阴影，42 个材质都在。
+    // 这时占位木偶是完整的：每个 14 个部件 + 1 个软阴影，35 个材质都在。
     expect(actors.meshEntityCount).toBe(8 * 15);
-    expect(materials.count).toBe(42);
+    expect(materials.count).toBe(35);
     const oldParts = [...actors.fighters[0]!.parts];
     expect(oldParts.length).toBe(14);
     await registry.settled;
@@ -756,14 +762,14 @@ describe('运行时：战士用美术模型（调试开关打开时）', () => {
     // 上半身叠加可用（骨架里有 spine）。
     expect(model.overlayStates).toEqual(['attack', 'hit']);
     // 占位木偶不只是藏起来：部件实体全部删掉了（藏着的实体照样占“网格实体 ≤ 900”的名额），每个战士只剩 1 个软阴影；
-    // 只给占位木偶用的 24 个材质（防具 8 + 武器 8 + 队伍色 8）也还掉了。
+    // 只给占位木偶用的 17 个材质（防具 8 + 武器 8 + 队伍布 1）也还掉了。
     expect(actors.retiredPuppets).toBe(8);
     expect(actors.meshEntityCount).toBe(8);
     expect(actors.fighters.every((p) => p.parts.length === 0)).toBe(true);
     for (const part of oldParts) expect(world.get(part, Transform).ok).toBe(false);
     expect(materials.fighterMaterialsLive).toBe(false);
     expect([materials.gear.length, materials.weapon.length, materials.identity.length]).toEqual([0, 0, 0]);
-    expect(materials.count).toBe(42 - 24);
+    expect(materials.count).toBe(35 - 17);
     // 根实体和软阴影还在：镜头、标签读的位置照常更新，软阴影跟着战士走。
     const p0 = actors.fighters[0]!;
     expect(world.get(p0.root, Transform).ok).toBe(true);
@@ -789,7 +795,7 @@ describe('运行时：战士用美术模型（调试开关打开时）', () => {
     expect(actors.retiredPuppets).toBe(0);
     expect(actors.meshEntityCount).toBe(8 * 15);
     expect(materials.fighterMaterialsLive).toBe(true);
-    expect(materials.count).toBe(42);
+    expect(materials.count).toBe(35);
     const p = actors.fighters[2]!;
     expect(p.parts.length).toBe(14);
     expect(hidden(p.root)).toBe(false);
@@ -1148,7 +1154,7 @@ describe('运行时：没有模型 / 加载失败时照旧用占位模型', () =
     const actors = new ActorView(ctx.world, ctx.assets, ctx.materials, createHeightField());
     cleanups.push(() => actors.dispose());
     await ctx.registry.settled;
-    // 没交模型的槽位都是占位；已经交了的（战士、棘妖、古龙、古林套件）在测试里没有给它们的字节，所以加载不出来，同样退回占位模型。
+    // 没交模型的槽位都是占位；已经交了的（战士、六种怪、四个环境套件）在测试里没有给它们的字节，所以加载不出来，同样退回占位模型。
     const report = ctx.registry.report();
     expect(report.filter((r) => !DELIVERED_SLOTS.includes(r.id)).every((r) => r.status === 'placeholder')).toBe(true);
     expect(report.filter((r) => DELIVERED_SLOTS.includes(r.id)).every((r) => r.status === 'failed')).toBe(true);
@@ -1201,7 +1207,9 @@ describe('运行时：没有模型 / 加载失败时照旧用占位模型', () =
 
 describe('运行时：怪物用美术模型（池子有上限）', () => {
   it('镜头附近的棘妖换成模型，最多 maxInstances 个，多出来的继续用占位模型；走远了模型收回', async () => {
-    const ctx = await modelWorld({ 'monster.thornling': { file: PROBE, runSpeed: 4.5, maxInstances: 3 } });
+    const imported = ['monsters/fangwolf.glb', 'monsters/ember_dragonkin.glb', 'monsters/ember_guard.glb'].reduce(without, WITH_PROBE);
+    const ctx = await modelWorld({ 'monster.thornling': { file: PROBE, runSpeed: 4.5, maxInstances: 3 } }, false, imported);
+    expect(['monster.fangwolf', 'monster.ember_dragonkin', 'monster.ember_guard'].map((id) => ctx.registry.status(id as ModelSlotId))).toEqual(['placeholder', 'placeholder', 'placeholder']);
     const view = new MonsterView(ctx.world, ctx.assets, ctx.materials, createHeightField());
     cleanups.push(() => view.dispose());
     await ctx.registry.settled;
@@ -1211,10 +1219,10 @@ describe('运行时：怪物用美术模型（池子有上限）', () => {
     view.beginMatch(state);
     const swarm = state.monsters.filter((m) => m.tier === 1).slice(0, 5);
     const other = state.monsters.find((m) => m.tier === 2)!;
-    // 两档新怪（烬鳞龙裔 / 烬冠禁卫）各一只也摆过来：它们的槽位没有模型，必须照旧走占位画法。
+    // 狼、烬鳞龙裔、烬冠禁卫各一只也摆过来：这一局的索引里拿掉了它们的模型，必须照旧走占位画法。
     const kin = state.monsters.find((m) => m.tier === 4)!;
     const guard = state.monsters.find((m) => m.tier === 5)!;
-    // 把 5 只棘妖、1 只狼和两只新怪摆到同一个地方，镜头盯着那里。
+    // 把 5 只棘妖和另外三只摆到同一个地方，镜头盯着那里。
     for (const [i, m] of [...swarm, other, kin, guard].entries()) {
       m.x = 10 + i;
       m.z = 10;
@@ -1257,13 +1265,106 @@ describe('运行时：怪物用美术模型（池子有上限）', () => {
     expect(view.monsters[dead.id]!.body).toBeNull();
     expect(view.tierModels.count).toBe(3);
     expect(ctx.registry.instanceCount).toBe(3);
-    // 镜头移走：模型全部收回（实例留在池子里备用，但都藏着）。
+    // 池子满着，镜头挪到最右边那只（还没有模型的）脚边：近的优先，它把离镜头最远那只的模型换过来；差不多远的不抢，下一帧也不会抢回去。
+    const holders = () => swarm.filter((m) => view.tierModels.instanceOf(1, m.id) !== null).map((m) => m.x);
+    const late = swarm.find((m) => m.alive && m !== dead)!;
+    const others = swarm.filter((m) => m.alive && m !== late);
+    others.forEach((m, i) => (m.x = 10 + i));
+    late.x = 200;
+    frame(3.1);
+    frame(3.12);
+    expect(holders()).toEqual(others.map((m) => m.x));
+    late.x = 26;
+    view.captureBeforeStep(state);
+    frame(3.2, 26);
+    frame(3.22, 26);
+    expect(view.tierModels.instanceOf(1, late.id)).not.toBeNull();
+    expect(view.tierModels.count).toBe(3);
+    // 让出模型的是最远的那只（x = 10），它改用占位模型，照样看得见。
+    const gone = others.find((m) => m.x === 10)!;
+    expect(view.tierModels.instanceOf(1, gone.id)).toBeNull();
+    expect(ctx.hidden(view.monsters[gone.id]!.body!.root)).toBe(false);
+    const kept = holders();
+    for (let i = 0; i < 5; i += 1) frame(3.3 + i * DT, 26);
+    expect(holders()).toEqual(kept);
+    // 镜头移走：模型全部收回（实例留在池子里备用，但都藏着，动作也不再算：播放器里的权重全是 0）。
     frame(4, 500);
     expect(view.tierModels.count).toBe(0);
     expect(ctx.registry.instanceCount).toBe(3);
+    for (const instance of ctx.registry.instancesOf('monster.thornling')) expect([...ctx.world.get(instance.root, AnimationPlayer).unwrap().weights].every((w) => w === 0)).toBe(true);
     // 新的一局：从头来。
     view.beginMatch(state);
     expect(view.tierModels.count).toBe(0);
+  });
+
+  /** 4 只棘妖、3 个模型的小场面：前三只（编号小的）先拿到模型，第四只（编号最大）还在远处。 */
+  async function crowded() {
+    const ctx = await modelWorld({ 'monster.thornling': { file: PROBE, runSpeed: 4.5, maxInstances: 3 } });
+    const view = new MonsterView(ctx.world, ctx.assets, ctx.materials, createHeightField());
+    cleanups.push(() => view.dispose());
+    await ctx.registry.settled;
+    const state = createMatch({ seed: 7 });
+    state.tick = 600;
+    view.beginMatch(state);
+    const four = state.monsters.filter((m) => m.tier === 1).slice(0, 4);
+    for (const m of state.monsters) if (!four.includes(m)) m.x += 2000;
+    const place = (...xs: number[]) => {
+      four.forEach((m, i) => ([m.x, m.z] = [xs[i]!, 10]));
+      view.captureBeforeStep(state);
+    };
+    let now = 1;
+    const frame = (focusX: number) => {
+      now += DT;
+      view.update(state, 1, DT, now, focusX, 10, 0, 30);
+      ctx.world.update(DT).unwrap();
+    };
+    /** 每只怪这一帧是拿什么画的。 */
+    const looks = () => four.map((m) => {
+      const model = view.tierModels.instanceOf(1, m.id), body = view.bodyOf(m.id);
+      return [model?.isShown === true ? '模型' : '', body !== null && !ctx.hidden(body.root) ? '占位' : ''].filter((s) => s !== '').join('+') || '没画';
+    });
+    return { ...ctx, view, state, four, place, frame, looks };
+  }
+
+  it('换模型让出来的是最远的那只，不是池子里排在最前的；它当帧就换上占位身体，不会空一帧；正在倒地的不让', async () => {
+    const { state, four, place, frame, looks } = await crowded();
+    // 离镜头（x = 26）8 / 16 / 12 米，第四只在画面外。
+    place(18, 10, 14, 300);
+    frame(26);
+    frame(26);
+    expect(looks()).toEqual(['模型', '模型', '模型', '没画']);
+    place(18, 10, 14, 26);
+    frame(26);
+    expect(looks()).toEqual(['模型', '占位', '模型', '模型']);
+    // 现在最远的是第三只（12 米），但它刚被打死、正在倒：换下一个最远的（第一只，8 米）。
+    four[2]!.alive = false;
+    four[2]!.deathTick = state.tick;
+    frame(26);
+    place(18, 26, 14, 26);
+    frame(26);
+    expect(looks()).toEqual(['占位', '模型', '模型', '模型']);
+  });
+
+  it('中途有一个实例建不出来（整个槽位失效）：已经摆出来的模型全部拆掉、换成占位身体，不会定在原地和占位身体叠着画；控制台说一声', async () => {
+    const { assets, registry, view, place, frame, looks } = await crowded();
+    place(10, 12, 300, 300);
+    frame(12);
+    expect(looks()).toEqual(['模型', '模型', '没画', '没画']);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const broken = vi.spyOn(assets, 'instantiate').mockReturnValue({ ok: false, error: { code: '测试：建不出来' } } as never);
+    place(10, 12, 14, 300);
+    frame(12);
+    expect(registry.status('monster.thornling')).toBe('failed');
+    broken.mockRestore();
+    for (let i = 0; i < 3; i += 1) {
+      frame(12);
+      expect(looks()).toEqual(['占位', '占位', '占位', '没画']);
+    }
+    expect([registry.instanceCount, view.tierModels.count]).toEqual([0, 0]);
+    const lines = warn.mock.calls.map((args) => String(args[0])).filter((line) => line.includes('monster.thornling'));
+    warn.mockRestore();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('整个槽位改用占位模型');
   });
 });
 

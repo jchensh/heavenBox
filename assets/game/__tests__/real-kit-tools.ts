@@ -16,8 +16,8 @@ import type { FitReport, PropBatch } from '../env-plan-obstacles.ts';
 import { envNodeDef, type EnvSlotId } from '../env-rules.ts';
 import { createMaterials } from '../materials.ts';
 import { acquireModelRegistry } from '../model-registry.ts';
-import type { ModelManifest } from '../model-slots.ts';
 import { assetWorld } from './asset-world.ts';
+import { manifestWithoutCharacters } from './character-slots.ts';
 import { onKitCleanup } from './env-kit-world.ts';
 import { importedWithOnlyEnvKits } from './env-probe-tools.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
@@ -28,15 +28,11 @@ export const KIT_SEEDS = [20261214, 20261221, 20261211, 7] as const;
 export const kitFile = (slot: EnvSlotId): string => MODEL_MANIFEST.slots[slot].file;
 export const kitPath = (slot: EnvSlotId): string => `assets/models/${kitFile(slot)}`;
 
-/** 真的引擎 World（没有渲染器）+ 真的清单（三个角色槽位停用）+ 只留 slots 这几套正式套件的索引和它们的字节。 */
+/** 真的引擎 World（没有渲染器）+ 真的清单（角色槽位全部停用，见 character-slots.ts）+ 只留 slots 这几套正式套件的索引和它们的字节。 */
 export async function realKitWorld(slots: readonly EnvSlotId[]) {
   const { world, assets, liveAssets } = assetWorld();
   await createWorldContext(world, [renderComponentsPlugin(), scenePlugin(), animationPlugin()]);
-  const off = (id: 'character.hero' | 'monster.thornling' | 'monster.ember_dragon') => ({ ...MODEL_MANIFEST.slots[id], enabled: false });
-  const manifest: ModelManifest = {
-    ...MODEL_MANIFEST,
-    slots: { ...MODEL_MANIFEST.slots, 'character.hero': off('character.hero'), 'monster.thornling': off('monster.thornling'), 'monster.ember_dragon': off('monster.ember_dragon') },
-  };
+  const manifest = manifestWithoutCharacters();
   const files = Object.fromEntries(slots.map((slot) => [kitFile(slot), new Uint8Array(readFileSync(kitPath(slot)))]));
   const lease = acquireModelRegistry(world, assets, { manifest, imported: importedWithOnlyEnvKits(slots), source: createGlbMemorySource(assets, files) });
   const materials = createMaterials(assets);

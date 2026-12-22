@@ -202,6 +202,7 @@
 - Status: open — 预览现在还起得来，但项目里还排着三个环境套件没有接（文件 13.0～17.4 MB，比已接的这个略大），再接一个大概率超过 150 秒、预览起不来（推算，没试）。时间具体花在哪没有重新剖析（上一条当时的剖析：约 65 秒是压缩资源包的固定开销，其余主要是着色器编译）。项目这边能做的省法（调试用的模型平时不入库）已经用完，需要引擎 / 插件方给一个办法：放宽或开放这个上限，或者让烘焙走增量缓存
 - Update 2026-12-22（同一天晚些时候，剖析过了）: 时间花在两处。① `forge.json` 没有 `roots.build` 时引擎完全不缓存 GLB 的导入结果，每次重新编译模型材质的着色器（约 65 秒）；加一个空的构建插件（`assets/build/build-cache.pack.ts`）缓存就生效了。② 成品包写死用 zstd 19 压缩，单线程、没有缓存（约 58～69 秒）；改成 9 之后包大 8.5%～10.7%，解压后 2347 个文件逐字节相同。两样都做了以后：空缓存 99 秒，有缓存 32 秒。Status 改为 workaround（第 ② 处是本机补丁 `tools/engine-build-patch.mjs`）。建议引擎：没有构建插件时也启用导入缓存；压缩档位做成可配置，或者压缩结果走缓存
 - Update 2026-12-22（三个套件接入之后）: 原野、废堡、王座三个套件都接上了，有缓存时构建 64～73 秒（三次），够用；**空缓存时 254 秒（一次），超过预览工具的 150 秒**。空缓存出现在新机器、新工作目录、清过 `.forgeax/ddc`、改过 `.wgsl`、重装引擎或动过构建插件的设置以后，这时先在命令行跑一次 `npx --no-install forgeax project build --json` 把缓存填上，再调预览工具。量的时候机器上可能还有别的任务在跑，没有另找空闲时段重测
+- Update 2026-12-22（六种怪到齐之后）: 又入库四个带骨骼的 glb（合计约 16.4 MB）。有缓存时构建 66 秒和 73 秒，空缓存 192 秒（一次），结论不变：空缓存要先在命令行构建。另外，改引擎启动设置（`assets/build/engine-settings.ts`）也会让缓存变空
 
 ### 2026-12-22 — 无界面截图脚本每次都等不到“加载完成”的信号：页面上的加载提示文字在游戏跑起来以后还留在 DOM 里
 
@@ -219,4 +220,22 @@
 - Expected: 一次搬不完就分几帧搬，或者只跳过这一帧并给警告
 - Actual: 攒着的贴图在下一次能画的时候一次搬完，这次合计 268 MiB，超过默认上限 256 MiB，引擎停机，控制台报 `render-publication-invalid … above renderPublicationTransferBudgetBytes`，画面不再更新。让套件一帧接一个也躲不开（不画的那几帧照样攒在一起）
 - Evidence: 接入时的控制台记录；`assets/build/engine-settings.ts` 的说明；`assets/build/__tests__/engine-settings.test.ts` 拿真实文件算这笔账
-- Status: workaround — 通过构建设置把上限调到 512 MiB（全部模型的贴图加起来约 340 MiB）。建议引擎：超限时自动分帧搬，而不是停机；或者在构建时就按贴图总量给出警告
+- Status: workaround — 通过构建设置把上限调到 512 MiB，六种怪到齐后调到 640 MiB（全部模型的贴图加起来 399 MiB，其余的东西约 180 MiB）。建议引擎：超限时自动分帧搬，而不是停机；或者在构建时就按贴图总量给出警告
+
+### 2026-12-22 — 写骨骼的系统没写明排在 `AnimationPlayback` 之前，每次换动作会闪一帧初始姿势，引擎不提醒
+
+- Scope: runtime（自己踩的坑，记一笔；文档可以写明）
+- Reproduction: 一个片段退场时，游戏代码把全身骨骼摆回初始姿势，再指望引擎同一帧把还在播的片段写上去（因为片段里没有关键帧的骨骼，引擎会让它停在上一个动作的姿势）。做这件事的系统只写了 `before: [PropagateTransforms]`，没提 `AnimationPlayback`
+- Expected: 引擎文档在讲片段播放的地方写明“要改骨骼初始姿势的系统排在 `AnimationPlayback` 之前”，或者先后没定时给个警告
+- Actual: 引擎先写、游戏后摆，画出来的是双臂张开的初始姿势，战士和怪每换一次动作都闪一帧。类型检查、控制台和当时的动作测试（测试自己按对的顺序一步步调）都发现不了，是独立看图时逐帧截图看出来的。引擎文档只写了反方向的一条：做 IK / 重定向的系统要排在它之后
+- Evidence: `assets/game/royale.pack.ts` 的 `royale-view`（`before: [AnimationPlayback, PropagateTransforms]`）；`assets/game/__tests__/model-session.test.ts` 整机走一整轮动作展台，一帧初始姿势都不许有；`@forgeax/engine-animation/README.md`（“Game IK/retarget systems declare `after: [AnimationPlayback]`”）
+- Status: fixed（项目这一头）
+
+### 2026-12-22 — 动画遮罩没有自己的过渡：叠加一开始 / 一结束就换遮罩，武器会一帧跳出去一两米
+
+- Scope: Engine（动画：`AnimationPlayer.masks`）
+- Reproduction: 边跑边打时，跑步只管下半身、攻击只管上半身（两个遮罩）；打到一半停下来，当帧把遮罩撤掉，两个片段这时都还有权重
+- Expected: 能给每个片段分别写“上半身多少、下半身多少”，或者遮罩能带一个过渡时间
+- Actual: 引擎里一个片段只有一个权重，遮罩是给每根骨骼再乘一个数，乘完按骨骼归一化。遮罩一撤，上半身当帧变成两个动作的平均：兽人的棒子一帧跳 1.42 米，禁卫的戟 1.95 米（被打死那一下 3.39 米）
+- Evidence: `@forgeax/engine-animation/README.md`（“A mask multiplies slot weight before the existing per-channel normalization”）；`assets/game/clip-map.ts` 的 `lower` / `upper`、`assets/game/model-instance.ts` 的 `maskFor`；`assets/game/__tests__/overlay-blend.test.ts`（第二组钉着引擎的混合规则，换引擎版本时先看它）
+- Status: workaround — 游戏代码给上半身和下半身各记一份权重、各自淡入淡出，过渡的那几帧现做一个遮罩、用完就还

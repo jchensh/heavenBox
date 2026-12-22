@@ -31,8 +31,8 @@ export type ModelSlotId = (typeof MODEL_SLOT_IDS)[number];
 
 /**
  * 怪物档位 → 槽位，下标 = 档位 - 1：五档普通怪 + 首领（永远是最后一个）。
- * 烬鳞龙裔 / 烬冠禁卫各有自己的槽位：它们的美术还没做，槽位空着就继续用占位造型——
- * 不能借灰疤兽人的槽位，否则兽人的模型一到货，这两档就会被画成兽人。
+ * 每一档只认自己的槽位（2026-12-22 起六档都有模型了）：哪一档的文件拿掉了、加载不出来，就只有那一档退回占位造型，
+ * 不去借相邻档位的，否则会把一种怪画成另一种。
  */
 export const MONSTER_TIER_SLOTS: readonly ModelSlotId[] = [
   'monster.thornling', 'monster.fangwolf', 'monster.orc_brute', 'monster.ember_dragonkin', 'monster.ember_guard', 'monster.ember_dragon',
@@ -101,6 +101,8 @@ export interface ModelSlotDef {
   readonly overlay?: OverlayRule;
   /** 同时最多摆多少个（怪物用：超过的继续用占位模型）。 */
   readonly maxInstances?: number;
+  /** 头顶血条 / 名字离脚底多高（米，怪物用）。不写 = 沿用占位造型的高度；模型比占位造型矮很多时要写，不然血条飘在半空。 */
+  readonly labelHeight?: number;
   /** 投不投影子，默认 true。 */
   readonly castShadow?: boolean;
 }
@@ -168,6 +170,8 @@ export interface ResolvedSlot {
   readonly gear: GearRule | null;
   readonly overlay: OverlayRule | null;
   readonly maxInstances: number;
+  /** null = 沿用占位造型的高度。 */
+  readonly labelHeight: number | null;
   readonly castShadow: boolean;
   /** 能用但不完整的地方（缺动画、缺节点、缺材质），给人看的。 */
   readonly issues: readonly string[];
@@ -256,6 +260,7 @@ export function resolveSlot(id: ModelSlotId, manifest: ModelManifest, imported: 
     gear: def.gear ?? null,
     overlay: def.overlay ?? null,
     maxInstances: def.maxInstances ?? 64,
+    labelHeight: def.labelHeight ?? null,
     castShadow: def.castShadow ?? true,
     issues,
   };

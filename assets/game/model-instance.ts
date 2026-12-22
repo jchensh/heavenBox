@@ -91,8 +91,10 @@ export class ModelInstance {
   /** 上半身 / 下半身的动画遮罩（槽位写了 overlay、并且骨架里找得到那根根骨骼时才有；0 = 没有）。 */
   private upperMask = 0;
   private lowerMask = 0;
-  /** 现在写给引擎的遮罩是哪一组（overlay 片段 × 1000 + under 片段；-1 = 全部不遮）。 */
-  private maskKey = -1;
+  /** 上半身的骨骼（做“两半各占多少”的过渡遮罩用）。 */
+  private upperTargets: readonly string[] = [];
+  /** 现在写给引擎的遮罩：每个片段一个（0 = 不遮）；空 = 全部不遮。 */
+  private masks: readonly number[] = [];
   private shown = false;
   private disposed = false;
 
@@ -220,6 +222,25 @@ export class ModelInstance {
     }
     this.upperMask = world.allocSharedRef('AnimationMask', up.value) as unknown as number;
     this.lowerMask = world.allocSharedRef('AnimationMask', low.value) as unknown as number;
+    this.upperTargets = upper.map((t) => t.targetId);
+  }
+
+  /**
+   * 片段 i 这一帧该用哪个遮罩。引擎里一个片段只有一个权重，每根骨骼再乘上遮罩里的数；驱动给的是“下半身占多少、上半身占多少”，
+   * 权重写的是大的那个（clip-map.ts），小的那一半在遮罩里打折。两半一样 = 不遮（0）。
+   * 两半都有、又不一样多的情况只出现在过渡的那几帧（比如打到一半停下，攻击片段的上半身已经满了、下半身正在淡入）：现做一个，记进 fresh，写进播放器以后就还掉。
+   */
+  private maskFor(i: number, fresh: number[]): number {
+    const lower = this.driver!.lower[i]!, upper = this.driver!.upper[i]!;
+    if (lower === upper) return 0;
+    if (lower === 0) return this.upperMask;
+    if (upper === 0) return this.lowerMask;
+    const most = Math.max(lower, upper);
+    const mask = defineAnimationMask(this.upperTargets.map((targetId) => ({ targetId, weight: upper / most })) as never, lower / most);
+    if (!mask.ok) return 0;
+    const handle = this.world.allocSharedRef('AnimationMask', mask.value) as unknown as number;
+    fresh.push(handle);
+    return handle;
   }
 
   /** 显示 / 隐藏整个模型（隐藏时同时挪到地下，双保险）。 */
@@ -227,7 +248,12 @@ export class ModelInstance {
     if (this.disposed || shown === this.shown) return;
     this.shown = shown;
     this.world.set(this.root, Visibility, { state: shown ? VisibilityStateValue.inherited : VisibilityStateValue.hidden }).unwrap();
-    if (!shown) this.world.set(this.root, Transform, { pos: [0, HIDDEN_Y, 0] }).unwrap();
+    if (shown) return;
+    this.world.set(this.root, Transform, { pos: [0, HIDDEN_Y, 0] }).unwrap();
+    // 藏着的模型不用再算动作：权重不清零的话，引擎每帧照样把它全身骨骼算一遍。怪物的模型用完是留在池子里备用的，
+    // 六种怪的池子都摆满（105 个）又都藏着时，白算的这一份每帧要 3 毫秒左右（2026-12-22 在测试里量的），清零以后是 0.2 毫秒。
+    // 再拿出来用时 applyAnimation 会重新写权重。
+    if (this.driver !== null) this.world.set(this.root, AnimationPlayer, { weights: this.driver.weights.map(() => 0) }).unwrap();
   }
 
   get isShown(): boolean {
@@ -348,14 +374,20 @@ export class ModelInstance {
       for (const r of this.rest) this.world.set(r.entity, Transform, { pos: r.pos, quat: r.quat, scale: r.scale }).unwrap();
     }
     this.activeClips = active;
-    // 上半身叠加开始 / 结束 / 换片段时改一次遮罩：overlay 片段只管上半身，under（run）只管下半身，其余不遮。
-    const overlay = this.upperMask === 0 ? -1 : this.driver.overlayClip, under = this.driver.underClip;
-    const key = overlay < 0 ? -1 : overlay * 1000 + under;
-    if (key !== this.maskKey) {
-      this.maskKey = key;
-      const masks = key < 0 ? [] : this.driver.weights.map((_, i) => (i === overlay ? this.upperMask : i === under ? this.lowerMask : 0));
+    // 遮罩跟着权重走：一个片段的上半身或下半身还没淡完，它的遮罩就还在。（以前是叠加一结束就当帧全撤掉，这时 run 和攻击片段都还有权重，
+    // 上半身一下子变成两个动作的平均，武器会闪出去一两米再回来。）
+    const fresh: number[] = [];
+    let masks: readonly number[] = [];
+    if (this.upperMask !== 0) {
+      masks = this.driver.weights.map((_, i) => this.maskFor(i, fresh));
+      if (masks.every((m) => m === 0)) masks = [];
+    }
+    if (masks.length !== this.masks.length || masks.some((m, i) => m !== this.masks[i])) {
+      this.masks = masks;
       this.world.set(this.root, AnimationPlayer, { masks } as never).unwrap();
     }
+    // 现做的遮罩已经由播放器拿着一份引用，这里那一份当场还掉：下一帧换上新的，旧的就自动没了。
+    for (const mask of fresh) this.world.sharedRefs.release(mask as never);
     this.world.set(this.root, AnimationPlayer, { times: this.driver.times, weights: this.driver.weights }).unwrap();
   }
 

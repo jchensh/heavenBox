@@ -7,7 +7,7 @@
  *    真的默认清单在测试环境里（没有资源包，正式套件加载不出来）也是同样的数——加载失败就是全部占位；
  *  - 打开古林试验套件：实体正好多“用上的节点种数”（这里 6 个：障碍 3 种 + 小件 3 种），材质只多套件自带的 2 个；重开一局不涨；拆除不漏资产（夹具核对）；
  *  - 四个试验套件全开：实体正好多 24 个、占位地标少 2 个，材质多 9 个，都在预算以内。
- * 战士、棘妖、古龙在这里都停用（全用占位），免得它们的数混进来——它们和环境套件的账互不相干，各自的整机测试在 hero-session.test.ts。
+ * 战士和六种怪的槽位在这里都停用（全用占位，见 character-slots.ts），免得它们的数混进来——它们和环境套件的账互不相干，各自的整机测试在 hero-session.test.ts。
  *
  * 实体数这里一律写等式，不写“不超过”：根插件算预算时要是把实例实体漏掉（或者多算一遍），只有等式拦得住——
  * “不超过默认 + 6”对“一个都没算”照样成立。做法是拿一局“全部占位”的对照局（installWith([])：没有正式套件、开关关着）走到同一步（同种子、没有输入，所以别的东西一个不差），
@@ -26,6 +26,7 @@ import { acquireModelRegistry, setModelRegistryOverride } from '../model-registr
 import type { ModelManifest } from '../model-slots.ts';
 import { MATERIAL_BUDGET, MESH_ENTITY_BUDGET } from '../royale.pack.ts';
 import { assetWorld } from './asset-world.ts';
+import { manifestWithoutCharacters } from './character-slots.ts';
 import { ENV_KIT_DIR, ENV_PROBES, importedWithEnvProbes } from './env-probe-tools.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
 import { disposeHarnesses, install, type Harness, type RoyaleRead } from './royale-harness.ts';
@@ -42,14 +43,9 @@ afterEach(() => {
   disposeHarnesses();
 });
 
-/** 清单：三个已经交了的角色槽位停用；envProbe = 打开哪些环境试验套件。 */
+/** 清单：角色槽位全部停用；envProbe = 打开哪些环境试验套件。 */
 function manifestWith(envProbe: ModelManifest['debug']['envProbe']): ModelManifest {
-  const off = (id: 'character.hero' | 'monster.thornling' | 'monster.ember_dragon') => ({ ...MODEL_MANIFEST.slots[id], enabled: false });
-  return {
-    ...MODEL_MANIFEST,
-    debug: { ...MODEL_MANIFEST.debug, envProbe },
-    slots: { ...MODEL_MANIFEST.slots, 'character.hero': off('character.hero'), 'monster.thornling': off('monster.thornling'), 'monster.ember_dragon': off('monster.ember_dragon') },
-  };
+  return { ...manifestWithoutCharacters(), debug: { ...MODEL_MANIFEST.debug, envProbe } };
 }
 
 /**
@@ -120,8 +116,8 @@ describe('环境套件和两条硬预算', () => {
     expect(read.envProps).toEqual(ALL_PLACEHOLDER);
     expect(read.meshEntities).toBe(plain.read().meshEntities);
     expect(read.materials).toBe(base.materials);
-    // 全部占位时的材质数：任务“再省一批材质”之后是 42。
-    expect(read.materials).toBe(42);
+    // 全部占位时的材质数：任务“再省一批材质”之后是 42，占位战士的 8 个队伍色并成 1 个以后是 35。
+    expect(read.materials).toBe(35);
     expect(read.modelInstances).toBe(0);
   });
 
@@ -163,7 +159,7 @@ describe('环境套件和两条硬预算', () => {
     expect(read.modelInstances).toBe(0);
     expect(read.meshEntities).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
     expect(read.materials).toBeLessThanOrEqual(MATERIAL_BUDGET);
-    // 最坏情况的账：环境这条线新增的实体不超过上限，757 + 上限 + 后面还要到货的 76 ≤ 900。
+    // 最坏情况的账：环境这条线新增的实体不超过上限，769 + 上限 + 后面还要到货的 76 ≤ 900。
     expect(read.envProps.instanceEntities).toBeLessThanOrEqual(ENV_ENTITY_CAP);
     expect(ENTITIES_WORST_BEFORE_ENV + ENV_ENTITY_CAP + ENTITIES_RESERVED_AFTER_ENV).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
 
@@ -202,9 +198,9 @@ describe('环境套件和两条硬预算', () => {
     expect(others(read)).toBe(others(base) - 2);
     expect(read.envProps.placeholderEntities).toBe(32);
     expect(read.meshEntities).toBe(base.meshEntities + 24 - 2);
-    // 材质：只多四个套件自带的 2 + 2 + 3 + 2 = 9 个；全部占位时是 42，加上 9 是 51，在 60 以内。
+    // 材质：只多四个套件自带的 2 + 2 + 3 + 2 = 9 个；全部占位时是 35，加上 9 是 44，在 60 以内。
     expect(read.materials).toBe(base.materials + 9);
-    expect(read.materials).toBe(51);
+    expect(read.materials).toBe(44);
     expect(read.materials).toBeLessThanOrEqual(MATERIAL_BUDGET);
     expect(read.meshEntities).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
     expect(read.modelInstances).toBe(0);

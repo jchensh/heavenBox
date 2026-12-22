@@ -374,7 +374,7 @@ function findSwordTip(world: Parameters<typeof skinnedVertex>[0], instance: Mode
 }
 
 describe('运行时：战士用 hero_warrior 第 2 版', () => {
-  it('8 个战士都换成这个模型：每人 6 个带网格的实体（身体、队伍布、4 件装备）；占位木偶和它的 24 个材质退役；上半身叠加可用', async () => {
+  it('8 个战士都换成这个模型：每人 6 个带网格的实体（身体、队伍布、4 件装备）；占位木偶和它的 17 个材质退役；上半身叠加可用', async () => {
     const { actors, registry, materials, frame } = await heroWorld();
     expect(registry.report().find((r) => r.id === 'character.hero')).toMatchObject({ status: 'ready', file: HERO, error: '' });
     frame(1);
@@ -391,7 +391,7 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
     expect(registry.meshEntityCount).toBe(48);
     expect(actors.meshEntityCount).toBe(8);
     expect(actors.retiredPuppets).toBe(8);
-    // 材质：公共的 42 个里退役 24 个剩 18；模型只占自带的 4 个——队伍色不再是材质（写在 8 份网格副本的顶点色里）。
+    // 材质：公共的 35 个里退役 17 个剩 18；模型只占自带的 4 个——队伍色不再是材质（写在 8 份网格副本的顶点色里）。
     // 开局没人有装备，镶边染色一个都还没建（穿到会发光的那一档才借）。
     expect(materials.count).toBe(18);
     expect([registry.baseMaterialCount, registry.tintMaterialCount, registry.materialCount]).toEqual([4, 0, 4]);
@@ -908,24 +908,24 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
     expect(actors.retiredPuppets).toBe(0);
     expect(actors.meshEntityCount).toBe(8 * 15);
     expect(materials.fighterMaterialsLive).toBe(true);
-    expect(materials.count).toBe(42);
-    // 这是材质最多的时候（场上一个模型实例都没有，木偶的材质却全建回来了）：木偶的 42 个 + 登记处还留着的自带 4 个 = 46。
+    expect(materials.count).toBe(35);
+    // 这是材质最多的时候（场上一个模型实例都没有，木偶的材质却全建回来了）：公共 35 个（木偶的 17 个都在）+ 登记处还留着的自带 4 个 = 39。
     // 这里只是把 ready() 换成了假的（好让后面能恢复），槽位其实没失效，所以自带的 4 个还留着；真的失效时它们会还掉（登记处的 retireFailed），
-    // 不然四套环境件都接着时整机是 61 个、超过上限 60——那一条由 all-kits-session.test.ts 守着。
+    // 不然白占 4 个名额——整机上这种情况的数由 all-kits-session.test.ts 守着。
     expect(registry.instanceCount).toBe(0);
     expect(registry.hasModelSlots).toBe(true);
-    expect(materials.count + registry.materialCount).toBe(42 + 4);
+    expect(materials.count + registry.materialCount).toBe(35 + 4);
     const watch = createBudgetWatch({ meshEntities: 900, materials: 60 }, 1);
     expect(watch.frame(materials.count + registry.materialCount, () => ({ meshEntities: actors.meshEntityCount, hasModels: registry.hasModelSlots }))).toBeNull();
     // 根插件核预算看的是“有没有接了模型的槽位”（hasModelSlots），不是 instanceCount：场上没有实例时照样在核（budget-watch.ts）。
-    // 拿一个比现在的数小 1 的上限来证明——真超了的话这时会报，报的就是这 46 个。
-    const tight = createBudgetWatch({ meshEntities: 900, materials: 45 }, 1);
-    expect(tight.frame(materials.count + registry.materialCount, () => ({ meshEntities: actors.meshEntityCount, hasModels: registry.hasModelSlots }))).toEqual({ meshEntities: 8 * 15, materials: 46 });
+    // 拿一个比现在的数小 1 的上限来证明——真超了的话这时会报，报的就是这 39 个。
+    const tight = createBudgetWatch({ meshEntities: 900, materials: 38 }, 1);
+    expect(tight.frame(materials.count + registry.materialCount, () => ({ meshEntities: actors.meshEntityCount, hasModels: registry.hasModelSlots }))).toEqual({ meshEntities: 8 * 15, materials: 39 });
     const p = actors.fighters[2]!;
     expect(p.parts.length).toBe(14);
     expect(hidden(p.root)).toBe(false);
     expect(materialsOf(p.parts[p.index['weapon']!]!)).toEqual([materials.weapon[3 + 1]]);
-    // 槽位又能用了：木偶再次退役，24 个占位材质再次还掉；模型重新建出来（是新的实例），装备和队伍色按现在身上穿的重新摆好。
+    // 槽位又能用了：木偶再次退役，17 个占位材质再次还掉；模型重新建出来（是新的实例），装备和队伍色按现在身上穿的重新摆好。
     registry.ready = ready;
     frame(1.2);
     expect(actors.retiredPuppets).toBe(8);
@@ -1256,7 +1256,11 @@ describe('出手的方向（实测）', () => {
     }
     const runEarly = running.slice(0, 6);
     // 命中那一刻（头 0.1 秒）：剑尖在右前方 13 度以内，往正前方扫（复核前是右前方 22～37 度）。具体数字随出手时腿跑到哪一步略有出入。
-    expect(Math.min(...runEarly.map((s) => s.bearing))).toBeGreaterThan(-15);
+    // 2026-12-22 起上半身换成出手动作有 1/15 秒的淡入（以前是一帧换掉）：头两拍还在从提剑的位置（右前方 27 度）过来，量到 -17.5、-16.4 度，
+    // 所以整段的下限从 -15 改成 -18；从第 3 拍起照旧守 -15（量到 -12.8），第 4 拍起完全换好了，守得更紧（量到 -6.5，和没有淡入时一样）。
+    expect(Math.min(...runEarly.map((s) => s.bearing))).toBeGreaterThan(-18);
+    expect(Math.min(...runEarly.slice(2).map((s) => s.bearing))).toBeGreaterThan(-15);
+    expect(Math.min(...runEarly.slice(3).map((s) => s.bearing))).toBeGreaterThan(-8);
     expect(Math.max(...runEarly.map((s) => s.bearing))).toBeLessThan(3);
     expect(runEarly.at(-1)!.bearing).toBeGreaterThan(runEarly[0]!.bearing + 6);
     // 之后扫到正前方（-2 度），再收回跑步时提剑的位置（右前方 24～28 度：剑本来就提在身体右侧）。

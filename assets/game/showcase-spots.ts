@@ -1,5 +1,5 @@
 /**
- * 展台（showcase.ts）里看环境套件的几档站在哪：废墟（11）、王座地标（12）、原野（13），以及“树后面”（10）的几个变体。
+ * 展台（showcase.ts）里看环境套件的几档站在哪：废墟（11）、王座地标（12）、原野（13），以及“树后面”（10）的几个变体；怪物动作（14）用的空地也在这里挑。
  * 全是纯函数：吃障碍表，给站位。每次打开网页地图都不一样，所以站位要在任何一张地图上都站得下人（2026-12-22 拿 2000 张地图试过）。
  *
  * 镜头永远对着主角、从南往北俯视，所以“站位”就是构图：
@@ -159,4 +159,24 @@ export function archCoverSpots(obstacles: readonly Circle[] = []): Station[] {
   // 已经站了人的地方也当成障碍，免得两个人挪到一起。
   for (const [dx, dz] of ARCH_COVER) out.push(clearStation([...obstacles, ...out.map((at) => ({ ...at, r: 1 }))], { x: arch.x + dx, z: arch.z + dz }));
   return out;
+}
+
+// ── 怪物动作（showcase=14）：找一块空地，&spot=0～3 = 四个环带的地面。 ─────────────────────────────────────
+
+/** 空地有多大（米）：主角左边、右边（屏幕上）、北边（怪跑过来）和南边（人往后退）各要这么多。 */
+const FIELD = { left: 16, right: 9, north: 11, south: 8 } as const;
+
+/** 在离地图中心 distance 米的那一圈上，挑一块障碍最少的空地（正常地图上都找得到一个障碍都没有的；一样少时取先试到的，从正南边试起）。 */
+export function pickOpenField(obstacles: readonly Circle[], distance: number): Station {
+  let best: Station = { x: 0, z: -distance }, fewest = Infinity;
+  for (let ring = 0; ring < 5 && fewest > 0; ring += 1) {
+    // 先试正中那一圈，再往里往外各挪几米。
+    const r = distance + [0, 4, -4, 8, -8][ring]!;
+    for (let i = 0; i < 120 && fewest > 0; i += 1) {
+      const angle = (i / 120) * Math.PI * 2, at = { x: Math.sin(angle) * r, z: -Math.cos(angle) * r };
+      const blocking = obstacles.filter((o) => o.x - at.x < FIELD.left + o.r && at.x - o.x < FIELD.right + o.r && o.z - at.z < FIELD.north + o.r && at.z - o.z < FIELD.south + o.r).length;
+      if (blocking < fewest) [best, fewest] = [at, blocking];
+    }
+  }
+  return best;
 }

@@ -265,6 +265,8 @@ export class ModelRegistry {
     } catch (error) {
       state.status = 'failed';
       state.error = error instanceof Error ? error.message : errorCode(error);
+      // 加载时已经报过“已加载”了，这里不说一声的话，控制台上看不出这个槽位后来退回了占位模型。整个槽位只会走到这里一次。
+      console.warn(`[models] ${id} 的模型实例建不出来，整个槽位改用占位模型：${state.resolved.file} — ${state.error}`);
       return null;
     }
   }
@@ -273,7 +275,7 @@ export class ModelRegistry {
    * 槽位失效（某个实例建不出来）以后，把它的模型整个还掉：自带材质、场景、动画，连同按它染出来的材质和网格。槽位没失效、或还有实例在，就什么也不做。
    * 只能由“确定没人再用这个槽位的材质和网格”的那一层来调，现在只有战士那一层（实例全拆了就没人用了）。登记处不能自己拿“没有实例”当“没人用”：
    * 环境套件读完节点就把实例拆了，材质却还挂在场景上。
-   * 为什么要还：战士失效时占位木偶的 24 个材质会建回来，模型自带的 4 个再占着，四套环境件都接着时就是 61 个、超过上限 60（all-kits-session.test.ts 守着）。
+   * 为什么要还：战士失效时占位木偶的 17 个材质会建回来，模型自带的 4 个没人用了还占着，白吃名额（这种情况的材质数由 all-kits-session.test.ts 守着）。
    */
   retireFailed(id: ModelSlotId): void {
     const state = this.slots.get(id);
