@@ -252,11 +252,11 @@ export const NEXT_RING_COLOR = '#ffffff';
 const STORM_FILL = 'rgba(50, 26, 88, 0.68)';
 const DOOMED_FILL = 'rgba(150, 100, 235, 0.2)';
 
-/** 王冠决战的金圈：决战场的边。金色在小地图上只表示这一件事。 */
+/** 王冠决战的金圈：决战场的边。小地图上只有它是金色的【圈】（辉金掉落和遗物也是金色，但那是小方块 / 小三角）。 */
 export const ARENA_RING_COLOR = '#ffc83d';
 /**
  * 金圈最小画多大（半径，单位同标记）：预告期安全区还很大时，18 米的决战场在图上只有几个像素，
- * 而首领常常就趴在正中间，它的菱形会把真实大小的圈整个盖住。这时把圈画得比真实的大一点，正好套在菱形外面，先让人看见“往这儿走”；
+ * 而首领常常就趴在正中间，它的菱形会压住这个小圈的一大块，剩下几小段认不出是个圈。这时把圈画得比真实的大一点，正好套在菱形外面，先让人看见“往这儿走”；
  * 图放大以后自然就是真实大小。
  */
 const ARENA_RING_MIN = 11.5;
@@ -545,8 +545,8 @@ export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data
 }
 
 export interface MinimapView {
-  /** nowMs = 现在的时间（毫秒），王冠决战的闪动用。 */
-  draw(data: MinimapData, nowMs?: number): void;
+  /** nowMs = 现在的时间（毫秒），王冠决战的闪动用；不给或 null = 不闪。 */
+  draw(data: MinimapData, nowMs?: number | null): void;
   /** 窗口大小变了之后重新量画布。 */
   refit(): void;
 }
@@ -585,7 +585,7 @@ export function createMinimapView(host: HTMLElement, devicePixelRatio = 1): Mini
   const calm = () => doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
   return {
     refit,
-    draw(data, nowMs = 0) {
+    draw(data, nowMs = null) {
       // 窗口被拖到另一台缩放比例不同的显示器上时，不一定有 resize 事件，这里顺手核一下（只读一个数，很便宜）。
       if (size <= 0 || dpr !== currentRatio()) refit();
       drawMinimap(ctx, createGeo(size, data.mapRadius, 0, 3 * dpr, minimapFocus(data)), data, dpr, data.showdown && !calm() ? nowMs : null);

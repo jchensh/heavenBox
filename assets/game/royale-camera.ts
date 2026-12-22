@@ -26,7 +26,7 @@ export const CAMERA_YAW_SIM = 0;
  *    36        35.4 × 24.5 米                    5.4%   ← 默认：宽度是以前的 1.7 倍，面积 2.8 倍
  *    48        46.9 × 32.4 米                    4.0%   ← 最远：宽度是以前默认的 2.2 倍
  * 改这三个数时要一起核对：阴影距离和雾（environment.ts 的 LOOK）、怪物身体池（monster-view.ts 的 MONSTER_BODY_POOL）、
- * 风暴边界的弧长（circle-view.ts）、掉落物打光范围（glow-lights.ts）、标签的远近淡化（assets/ui/hud-format.ts）。
+ * 风暴边界的弧长、压暗的地面铺多远（storm-ground.ts、circle-view.ts）、掉落物打光范围（glow-lights.ts）、标签的远近淡化（assets/ui/hud-format.ts）。
  */
 export const DEFAULT_DISTANCE = 36;
 export const MIN_DISTANCE = 21;

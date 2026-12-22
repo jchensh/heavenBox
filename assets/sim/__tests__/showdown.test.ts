@@ -5,8 +5,8 @@ import { selectTarget } from '../combat.ts';
 import { countAlive } from '../damage.ts';
 import { createMatch, stepMatch } from '../match.ts';
 import { bossMonster, bossRespawnTicks } from '../monsters.ts';
-import type { MatchState, ShowdownStage, SimEvent } from '../types.ts';
-import { arena, equipFullSet } from './helpers.ts';
+import type { MatchState, Rarity, ShowdownStage, SimEvent } from '../types.ts';
+import { arena, equipFullSet, keepFarBystander } from './helpers.ts';
 
 const secs = (n: number): number => Math.round(n * TICKS_PER_SECOND);
 
@@ -69,6 +69,8 @@ describe('王冠决战：什么时候开始', () => {
 describe('王冠决战：圈怎么收', () => {
   it('预告期风暴不动；然后收拢 → 停住 → 合拢到 0，每一步的时长和事件都对得上', () => {
     const state = twoLeft(90);
+    // 首领刚死：平时缩圈缩完它就会换代回来，决战里不许。
+    bossMonster(state)!.deathTick = 0;
     const { events, radii, otherCircleEvents } = runStorm(state, 100);
     const stages: ShowdownStage[] = ['warning', 'shrink', 'hold', 'close', 'closed'];
     expect(events.map((e) => e.stage)).toEqual(stages);
@@ -132,6 +134,18 @@ describe('王冠决战：圈怎么收', () => {
 });
 
 describe('王冠决战：怪物让路', () => {
+  /** 往下走 seconds 秒，数首领打中 0 号几下（0 号一直回满血，不会死）。 */
+  function bossHits(state: MatchState, seconds: number): number {
+    const boss = bossMonster(state)!;
+    let hits = 0;
+    for (let i = 0; i < secs(seconds); i++) {
+      state.fighters[0]!.hp = state.fighters[0]!.stats.maxHp;
+      stepMatch(state, []);
+      for (const e of state.events) if (e.type === 'attack' && e.attackerKind === 'monster' && e.attackerId === boss.id && e.targetId === 0) hits++;
+    }
+    return hits;
+  }
+
   it('首领死了不再换代；倒计时为 -1', () => {
     const state = twoLeft(90);
     const boss = bossMonster(state)!;
@@ -155,9 +169,11 @@ describe('王冠决战：怪物让路', () => {
     state.fighters[0]!.x = boss.x + boss.radius + 1.5;
     for (let i = 0; i < 120 && boss.targetFighterId < 0; i++) stepMatch(state, []);
     expect(boss.targetFighterId).toBe(0);
+    // 不只是盯上：真的打回来。
+    expect(bossHits(state, 5)).toBeGreaterThan(0);
   });
 
-  it('对照：还没到决战时，怪物会主动找上来', () => {
+  it('对照：还没到决战时，怪物会主动找上来；已经追着人的，决战开始以后照旧追着打', () => {
     const state = twoLeft(90);
     state.fighters[2]!.alive = true;
     const boss = bossMonster(state)!;
@@ -166,6 +182,11 @@ describe('王冠决战：怪物让路', () => {
     for (let i = 0; i < 30; i++) stepMatch(state, []);
     expect(state.showdown).toBeNull();
     expect(boss.targetFighterId).toBe(0);
+    state.fighters[2]!.alive = false;
+    stepMatch(state, []);
+    expect(state.showdown).not.toBeNull();
+    expect(boss.targetFighterId).toBe(0);
+    expect(bossHits(state, 5)).toBeGreaterThan(0);
   });
 });
 
@@ -222,6 +243,50 @@ describe('王冠决战：AI 会响应、愿意交战', () => {
     expect(firstHit).toBeLessThan(SHOWDOWN.warningSeconds + SHOWDOWN.shrinkMinSeconds + 5);
     expect(state.phase).toBe('finished');
     expect((state.tick - start) / TICKS_PER_SECOND).toBeLessThan(90);
+  });
+
+  it('一强一弱、贴脸站着：强的那个也要等预告过完、对峙一阵（第 22 秒起）才动手；平时这种局面几秒就打起来', () => {
+    /** 从开局到第一次有人打中人过了几秒。 */
+    const firstHit = (state: MatchState): number => {
+      const start = state.tick;
+      while (state.phase === 'running' && state.tick < start + secs(60)) {
+        stepMatch(state, []);
+        if (state.events.some((e) => e.type === 'attack' && e.attackerKind === 'fighter' && e.targetKind === 'fighter')) return (state.tick - start) / TICKS_PER_SECOND;
+      }
+      return Infinity;
+    };
+    const uneven = (): MatchState => {
+      const state = twoBots(90, [40, 0], [43, 0]);
+      [[6, 5], [3, 2]].forEach(([rarity, realm], i) => {
+        const f = state.fighters[i]!;
+        equipFullSet(f, rarity as Rarity, realm!);
+        f.hp = f.stats.maxHp;
+      });
+      return state;
+    };
+    const duel = firstHit(uneven());
+    expect(duel).toBeGreaterThan(21);
+    expect(duel).toBeLessThan(SHOWDOWN.warningSeconds + SHOWDOWN.shrinkMinSeconds + 5);
+    // 对照：远处还有第三个人，就不是决战。
+    const usual = uneven();
+    keepFarBystander(usual);
+    expect(firstHit(usual)).toBeLessThan(10);
+  });
+
+  it('首领趴在决战场正中间：两个 AI 从头打到尾，谁也不去招惹它', () => {
+    for (const seed of [5, 6, 7, 8]) {
+      const state = twoBots(90, [40, 0], [-40, 5], seed);
+      const boss = bossMonster(state)!;
+      boss.alive = true;
+      let hits = 0;
+      const start = state.tick;
+      while (state.phase === 'running' && state.tick < start + secs(120)) {
+        stepMatch(state, []);
+        for (const e of state.events) if (e.type === 'attack' && e.attackerKind === 'fighter' && e.targetKind === 'monster') hits++;
+      }
+      expect(state.phase, `种子 ${seed}`).toBe('finished');
+      expect(hits, `种子 ${seed}`).toBe(0);
+    }
   });
 
   it('站在大圈两头的 AI 会自己走进决战场，路上不被风暴追上', () => {

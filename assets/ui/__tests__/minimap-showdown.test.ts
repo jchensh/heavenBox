@@ -52,6 +52,15 @@ describe('没有决战：和以前完全一样', () => {
     expect(plain.of(ARENA_RING_COLOR)).toEqual([]);
     expect(plain.of(NEXT_RING_COLOR).some((s) => s.dash)).toBe(true);
   });
+  it('平时缩圈、图上只剩一个敌人时，也不会冒出决战的画法：风暴边还是那一条线，敌人还是小红点', () => {
+    const d = draw(makeState({
+      circle: { radius: 90, toRadius: 54, shrinking: true }, self: { x: 3, z: -4 }, minimap: { fighters: [20, 30, 500], monsters: [], loot: [], bags: [] },
+    }), STORM_FLASH_MS / 2);
+    expect(d.of(SAFE_RING_COLOR).map((s) => [s.width, s.alpha, s.dash])).toEqual([[2, 1, false]]);
+    expect(d.of(ENEMY)).toEqual([]);
+    const [px, py] = worldToMinimap(d.geo, 20, 30);
+    expect(d.of('#ffffff').filter((s) => s.x === px && s.y === py).map((s) => s.radius)).toEqual([3.2]);
+  });
 });
 
 describe('决战场的圈', () => {
@@ -62,10 +71,19 @@ describe('决战场的圈', () => {
       expect(more, stage).toEqual([]);
       expect(ring!.radius, stage).toBeCloseTo(ARENA * minimapScale(geo), 6);
       expect(ring!.dash).toBe(true);
+      // 圆心就是安全区的圆心（决战时它在小地图正中），不是主角站的地方
+      expect([ring!.x, ring!.y], stage).toEqual([104, 104]);
       // 平时的白虚线宽 1.5
       expect(ring!.width).toBeGreaterThan(2);
       expect(strokes.some((s) => s.dash && s.color === NEXT_RING_COLOR)).toBe(false);
     }
+  });
+  it('画在地面和风暴的紫色之上、首领标记之下：不会被涂掉', () => {
+    const { calls } = draw(duel('warning', 60));
+    const at = (name: string, value: unknown) => calls.flatMap((c, i) => (c.name === name && c.args[0] === value ? [i] : []));
+    const ring = at('set:strokeStyle', ARENA_RING_COLOR)[0]!;
+    expect(ring).toBeGreaterThan(at('fill', 'evenodd').at(-1)!);
+    expect(ring).toBeLessThan(at('set:fillStyle', monsterDotStyle(BOSS_TIER).color)[0]!);
   });
   it('预告期慢闪：最暗也看得见，最亮不透明；收拢以后常亮', () => {
     const alpha = (stage: HudShowdown['stage'], t: number | null) => draw(duel(stage, 60), t).of(ARENA_RING_COLOR)[0]!.alpha;
@@ -217,6 +235,10 @@ describe('接到 HUD 上', () => {
     clock.t = ARENA_BLINK_MS / 2;
     port.deliver(duel('warning', 60));
     expect(goldAlpha(canvas())).toBeCloseTo(1, 6);
+    // 比赛结束以后停住，不再闪
+    clock.t = ARENA_BLINK_MS;
+    port.deliver(duel('warning', 60, { phase: 'finished' }));
+    expect(goldAlpha(canvas())).toBe(1);
   });
   it('系统设了“减少动态效果”：不闪，停在最亮的样子', () => {
     const host = new FakeElement();

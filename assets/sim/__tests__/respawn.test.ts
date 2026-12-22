@@ -116,12 +116,15 @@ describe('怪物重生', () => {
     state.circle.radius = d + MONSTER_RESPAWN_EDGE_MARGIN - 8;
     state.circle.fromRadius = state.circle.radius;
     // 别让真人在圈外被毒死而结束比赛：全部挪进圈里远离这窝怪的另一侧。
+    // 彼此隔开 6 米：挤在一起会互相打到只剩两人，触发王冠决战把圈收走，这里要测的“紧贴圈边”就变成“早在圈外”了。
     for (const f of state.fighters) {
-      f.x = -camp[0]!.homeX * 0.3 + f.id;
+      f.x = -camp[0]!.homeX * 0.3 + f.id * 6;
       f.z = -camp[0]!.homeZ * 0.3;
     }
     run(state, MONSTER_TIERS[0]!.respawnSeconds + 10);
     expect(camp.every((m) => !m.alive)).toBe(true);
+    expect(state.showdown).toBeNull();
+    expect(state.circle.radius).toBeGreaterThan(d);
   });
 
   it('首领不按窝重生：死了以后，缩圈缩完之前一直是死的（110 秒 < 第一轮缩完的 150 秒）', () => {
