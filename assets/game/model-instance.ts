@@ -7,6 +7,7 @@
  *       └ 引擎实例化出来的模型（节点、骨骼、网格，全是普通实体）
  *
  * 能做的事：摆位置、显示 / 隐藏、按名字显示 / 隐藏某个节点（换装；装备节点都是蒙皮网格，包括武器）、给某个材质换成染过色的那一份、
+ * 把某个节点的网格换成带顶点色的副本（队伍色 / 装备金属色，见 model-vertex-tint.ts）、
  * 把 clip-map.ts 算出来的“每个片段的时间和权重”写给引擎的动画播放器。
  * 这里不决定“该播什么、该穿什么”，那是各个画面模块（model-hero-layer.ts 等）的事。
  */
@@ -42,6 +43,8 @@ interface MeshNode {
   readonly slots: readonly string[];
   /** 每个材质位现在用的替换材质（null = 用模型自带的）。 */
   readonly overrides: (MaterialHandle | null)[];
+  /** 现在换上的网格副本（带顶点色的那一份；null = 用模型自带的网格）。 */
+  meshOverride: AssetHandle<'mesh'> | null;
 }
 
 /** 一个节点上的网格和它的材质位（给“只借用网格”的用法：地上的散件、环境套件）。 */
@@ -131,7 +134,7 @@ export class ModelInstance {
         const mesh = (world.get(entity, MeshFilter).unwrap() as { assetHandle: AssetHandle<'mesh'> }).assetHandle;
         const read = assets.read(mesh, ['materialSlots'] as never) as { ok: boolean; value?: { materialSlots?: readonly { slotName?: string }[] } };
         const slots = read.ok ? (read.value?.materialSlots ?? []).map((s) => s.slotName ?? '') : [];
-        this.meshNodes.push({ entity, name: label, mesh, slots, overrides: slots.map(() => null) });
+        this.meshNodes.push({ entity, name: label, mesh, slots, overrides: slots.map(() => null), meshOverride: null });
         if (!world.hasComponent(entity, ShadowParticipation)) {
           world.addComponent(entity, { component: ShadowParticipation, data: { cast: slot.castShadow, receive: true } }).unwrap();
         }
@@ -259,25 +262,68 @@ export class ModelInstance {
       const index = m.slots.indexOf(material);
       if (index < 0 || m.overrides[index] === handle) continue;
       m.overrides[index] = handle;
-      // 引擎的“替换材质”是按材质位排的一整列：没替换的位置填模型自带的那个。
-      const list: MaterialHandle[] = [];
-      let complete = true;
-      for (let i = 0; i < m.slots.length; i += 1) {
-        const use = m.overrides[i] ?? this.model.materials.get(m.slots[i]!);
-        if (use === undefined) complete = false;
-        else list.push(use);
-      }
-      if (!complete && m.slots.length > 1) {
-        this.issues.push(`节点 ${m.name} 有的材质位找不到自带材质，没法只换 ${material}`);
-        continue;
-      }
-      this.world.set(m.entity, MeshRenderer, { materials: m.overrides.every((o) => o === null) ? [] : complete ? list : [handle!] }).unwrap();
-      changed += 1;
+      if (this.writeMaterials(m, material)) changed += 1;
     }
     return changed;
   }
 
-  /** 一个节点上的网格（借给别的实体用）。 */
+  /**
+   * 把这个网格节点的材质列表按现在的状态重写一遍（换材质、换网格之后都要调）。
+   * 什么都没换（没有替换材质，网格也是自带的）时写空列表 = 让引擎用网格自带的材质；
+   * 否则写完整的一列：引擎的“替换材质”是按材质位排的，没替换的位置填模型自带的那个。
+   * 换了网格副本时也显式填——副本上“默认用哪个材质”的绑定在正式资源包上没验证过，不去依赖它。
+   * 返回 false = 写不了（多材质位的节点有的位置找不到自带材质）。what 只用在报错的文字里。
+   */
+  private writeMaterials(m: MeshNode, what: string): boolean {
+    if (m.meshOverride === null && m.overrides.every((o) => o === null)) {
+      this.world.set(m.entity, MeshRenderer, { materials: [] }).unwrap();
+      return true;
+    }
+    const list: MaterialHandle[] = [];
+    let complete = true;
+    for (let i = 0; i < m.slots.length; i += 1) {
+      const use = m.overrides[i] ?? this.model.materials.get(m.slots[i]!);
+      if (use === undefined) complete = false;
+      else list.push(use);
+    }
+    if (complete) {
+      this.world.set(m.entity, MeshRenderer, { materials: list }).unwrap();
+      return true;
+    }
+    if (m.slots.length > 1) {
+      this.issues.push(`节点 ${m.name} 有的材质位找不到自带材质，没法只换 ${what}`);
+      return false;
+    }
+    // 只有一个材质位、又找不到自带材质：有替换材质就用它，没有就交给引擎用网格自带的绑定。
+    const only = m.overrides[0] ?? null;
+    this.world.set(m.entity, MeshRenderer, { materials: only === null ? [] : [only] }).unwrap();
+    return true;
+  }
+
+  /**
+   * 把名叫 node 的节点的网格换成 mesh（带顶点色的副本，见 model-registry.ts 的 tintedMesh）；传 null = 换回模型自带的网格。
+   * 蒙皮不受影响：骨架绑在实体上，不跟网格走；副本的蒙皮数据和原网格逐值相同。返回 false = 没有这个网格节点。
+   */
+  setNodeMesh(node: string, mesh: AssetHandle<'mesh'> | null): boolean {
+    if (this.disposed) return false;
+    let found = false;
+    for (const m of this.meshNodes) {
+      if (m.name !== node) continue;
+      found = true;
+      if (m.meshOverride === mesh) continue;
+      m.meshOverride = mesh;
+      this.world.set(m.entity, MeshFilter, { assetHandle: mesh ?? m.mesh }).unwrap();
+      this.writeMaterials(m, '网格');
+    }
+    return found;
+  }
+
+  /** 用到名叫 material 的材质的网格节点（按名字；染队伍色时用它找“哪些节点上有队伍布”）。 */
+  nodesWithMaterial(material: string): string[] {
+    return this.meshNodes.filter((m) => m.slots.includes(material)).map((m) => m.name);
+  }
+
+  /** 一个节点上模型自带的网格和它的材质位（借给别的实体用，或者拿去做带顶点色的副本；不是现在换上的那份副本）。 */
   nodeMesh(name: string): NodeMesh | null {
     const m = this.meshNodes.find((n) => n.name === name);
     return m === undefined ? null : { mesh: m.mesh, slots: m.slots };

@@ -7,7 +7,8 @@
  *    数值全部从 sim 的装备表和阶位表算出来，不写死；
  *  - 颜色看身上装备的平均品质（8 档；平均到烬冠档就循环变色）；
  *  - 阶位：每高一个大阶位（扈从 → 骑士 → 领主）光环再大一圈、转得更快，所以同样战力下也看得出“这个人阶位高”；
- *  - 每个玩家只用 1 个实体：换档 = 换网格，换色 = 换材质（共用掉落光柱那 8 个品质色材质），不加灯。
+ *  - 每个玩家只用 1 个实体：换档、换色都是换网格（3 档 × 7 种品质色 = 21 张小网格，颜色烘在顶点色里，见 beam-tint.ts），
+ *    材质固定是和掉落光柱共用的那 1 个白色半透明材质（beam），不加灯。
  * 这里只读模拟，绝不改它。
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
@@ -18,6 +19,7 @@ import type { AssetHandle } from '@forgeax/engine/types';
 import { REALMS, SLOTS } from '../sim/config.ts';
 import { baseItem, computePower, computeStats } from '../sim/index.ts';
 import type { Fighter, Gear, MatchState, Rarity } from '../sim/types.ts';
+import { BEAM_TINTS, beamTint, beamTintKits } from './beam-tint.ts';
 import type { RoyaleMaterials } from './materials.ts';
 import { MeshKit, type Rgb, type Vec3 } from './mesh-kit.ts';
 import { averageRarity, colorRarity } from './rarity-look.ts';
@@ -98,7 +100,7 @@ function starRing(kit: MeshKit, count: number, radius: number, y: number, size: 
   }
 }
 
-/** 三档光环的网格（顶点色只有亮度和透明度，颜色交给品质材质）。 */
+/** 三档光环的网格（这里的顶点色只有亮度和透明度；品质色由 PowerAuraView 用 beamTintKits 再烘进去）。 */
 export function auraKits(): MeshKit[] {
   // 1 档：脚下一圈细细的柔边环。
   const faint = new MeshKit();
@@ -131,6 +133,8 @@ interface AuraSlot {
   readonly entity: EntityHandle;
   tier: number;
   rarity: number;
+  /** 现在挂的是哪张网格（(档位 - 1) × 7 + 颜色档）：档位或颜色任何一个变了才换。 */
+  mesh: number;
 }
 
 /** 光环比脚底高一点，免得和地面打架。 */
@@ -138,11 +142,12 @@ const AURA_LIFT = 0.14;
 
 export class PowerAuraView {
   private readonly slots: AuraSlot[] = [];
+  /** 下标 = (档位 - 1) × 7 + 颜色档：三档光环各 7 种品质色。 */
   private readonly meshes: AssetHandle<'mesh'>[];
   private readonly range = powerRange();
 
   constructor(private readonly world: World, private readonly assets: AssetRegistry, private readonly materials: RoyaleMaterials) {
-    this.meshes = auraKits().map((kit) => assets.createOwned(kit.toMeshAsset()).unwrap());
+    this.meshes = [0, 1, 2].flatMap((tier) => beamTintKits(() => auraKits()[tier]!)).map((kit) => assets.createOwned(kit.toMeshAsset()).unwrap());
   }
 
   get meshEntityCount(): number {
@@ -163,13 +168,14 @@ export class PowerAuraView {
           .spawn(
             { component: Transform, data: { pos: [0, -500, 0] } },
             { component: MeshFilter, data: { assetHandle: this.meshes[0]! } },
-            { component: MeshRenderer, data: { materials: [this.materials.lootBeam[0]!] } },
+            { component: MeshRenderer, data: { materials: [this.materials.beam] } },
             { component: Visibility, data: { state: VisibilityStateValue.hidden } },
             { component: ShadowParticipation, data: { cast: false, receive: false } },
           )
           .unwrap(),
         tier: 0,
         rarity: 0,
+        mesh: 0,
       });
     }
     for (let i = 0; i < this.slots.length; i += 1) {
@@ -178,7 +184,6 @@ export class PowerAuraView {
       const anchor = anchors[i];
       const tier = f === undefined || anchor === undefined || !f.alive ? 0 : auraTier(f.power, this.range);
       if (tier !== slot.tier) {
-        if (tier > 0) world.set(slot.entity, MeshFilter, { assetHandle: this.meshes[tier - 1]! }).unwrap();
         if ((tier > 0) !== (slot.tier > 0)) {
           world.set(slot.entity, Visibility, { state: tier > 0 ? VisibilityStateValue.inherited : VisibilityStateValue.hidden }).unwrap();
         }
@@ -186,9 +191,12 @@ export class PowerAuraView {
       }
       if (tier === 0 || f === undefined || anchor === undefined) continue;
       const rarity = colorRarity(auraRarity(f.gear), now, i);
-      if (rarity !== slot.rarity) {
-        slot.rarity = rarity;
-        world.set(slot.entity, MeshRenderer, { materials: [this.materials.lootBeam[rarity]!] }).unwrap();
+      slot.rarity = rarity;
+      // 换档 / 换色：换成“这一档、这种颜色”的那张网格（材质一直是 beam）。
+      const mesh = (tier - 1) * BEAM_TINTS + beamTint(rarity);
+      if (mesh !== slot.mesh) {
+        slot.mesh = mesh;
+        world.set(slot.entity, MeshFilter, { assetHandle: this.meshes[mesh]! }).unwrap();
       }
       const realm = auraRealmScale(f.realmLevel);
       // 转得慢（快转的光环会闪眼）：1 档约 20 秒一圈，3 档约 11 秒一圈，阶位高的略快。

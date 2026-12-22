@@ -381,7 +381,11 @@ kbd {
   top: 16px;
   right: 16px;
   z-index: 3;
-  width: 240px;
+  /* 小地图的边长跟着窗口走：主要看高度（900 高 → 284，1080 高 → 349），窄窗口再受宽度限制，150～420 之间；900 宽以内的窄窗口固定 150（见文件末尾的 @media）。
+     上限 420 是因为 HUD 其他部分是固定大小，4K 屏上小地图不能独大。
+     往下的战报最多 5 + 3 条，1280 × 720 的窗口里也不会压到底部的状态面板。 */
+  --fx-map: max(150px, min(36vh - 40px, 20vw, 420px));
+  width: max(240px, var(--fx-map) + 6px);
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -390,8 +394,9 @@ kbd {
 /* 小地图：圆形，古铜环（外暗线 + 铜环 + 旧金内线），上方一块“北”字小盾 */
 .map {
   position: relative;
-  width: 204px;
-  height: 204px;
+  flex: none;
+  width: var(--fx-map);
+  height: var(--fx-map);
   margin: 6px 6px 0 0;
   box-sizing: border-box;
   border: 5px solid #6b5530;
@@ -1498,8 +1503,7 @@ kbd {
   .upgrade-title { font-size: 30px; }
   .upgrade-card { min-width: 220px; padding: 8px 36px 10px; }
   .streak { left: 12px; }
-  .map { width: 150px; height: 150px; }
-  .side { width: 190px; }
+  .side { --fx-map: 150px; width: 190px; }
   .skill { width: 64px; height: 106px; }
 }
 /* 矮窗口：对比窗口的大字战力和“替换”按钮上写的是同一个数，收掉这一行，窗口就不会往上顶到设置按钮 */

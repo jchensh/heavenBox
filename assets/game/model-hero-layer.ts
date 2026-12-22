@@ -9,8 +9,11 @@
  *    攻击片段从“出手那一刻”（规则层结算伤害的同一拍）开始播，所以片段的命中帧必须在最开头（docs/asset-list.md 3.2）；
  *  - 队伍色：team_cloth 材质（裙片、盾）染成这个战士的队伍色，8 个人 8 种颜色，玩家自己（0 号）也染；
  *  - 装备：四个部位各按品质显示对应那一套的节点（没穿就全藏；该用的那一套文件里还没有就退到低一套），金属 / 镶边按品质染色，烬冠档慢慢轮换颜色；
- *    品质色材质是向登记处“借”的（按使用计数）：穿上 / 轮到这一档时借，换下 / 轮走 / 人消失 / 模型拆掉时还。
- *    全场没人穿的那一档，材质当场归还，不占材质预算；再有人穿时重新建一份（颜色一样）。队伍色 8 个全程都在用，不走这一套；
+ *  - 染色怎么落到画面上（登记处的 tintPlan 定）：队伍色、装备金属色、不发光的镶边色（第 0 档）写在网格副本的顶点色里——
+ *    节点换上“这一队 / 这一档”的那份网格，材质用模型自带的，不占材质预算；网格副本由登记处留着（建了就留到拆除，换色只是换网格句柄）。
+ *    会发光的镶边（第 1 档以上）还得靠材质：这种染色材质是向登记处“借”的（按使用计数）——穿上 / 轮到这一档时借，换下 / 轮走 / 人消失 / 模型拆掉时还；
+ *    全场没人穿的那一档当场归还，再有人穿时重新建一份（颜色一样）。
+ *    顶点色的网格建不出来时（登记处会在控制台报一次）整件退回材质染色：队伍色用常驻的 tint()，金属和镶边各借一份；
  *  - “变强了”鼓一下：换上更强的装备 / 升阶位时，actor-view 算好的放大倍数（powerPopScale）也乘到模型上。
  * 只读规则状态，绝不改它。
  */
@@ -20,14 +23,39 @@ import { Visibility, VisibilityStateValue } from '@forgeax/engine/render';
 import { TICKS_PER_SECOND } from '../sim/config.ts';
 import type { Fighter } from '../sim/types.ts';
 import { oneShotSeconds, pickAnimState } from './clip-map.ts';
+import { FIGHTER_COUNT, RAINBOW_RARITY } from '../sim/config.ts';
 import type { ModelInstance } from './model-instance.ts';
 import { acquireModelRegistry, type ModelRegistryLease } from './model-registry.ts';
-import { GEAR_SLOT_KEYS, gearNodeFor, gearNodeNames, type ModelSlotId } from './model-slots.ts';
+import { GEAR_SLOT_KEYS, gearNodeFor, gearNodeNames, type ModelSlotId, type TintSource } from './model-slots.ts';
 import { gearRarity, wornRarity } from './rarity-look.ts';
 
 const SLOT: ModelSlotId = 'character.hero';
 /** 倒地动作播完后再躺多久才消失（秒）。 */
 export const HERO_DEATH_LINGER = 1.0;
+
+/**
+ * 调试开关（默认关）：同屏对照“顶点色染色”和“材质染色”两条路画出来是不是一样。
+ * 打开后：单号战士（1、3、5、7）整个人走以前的材质染色，双号战士走顶点色；并且每一对（0 和 1、2 和 3……）用同一个队伍色（双号那个人的），
+ * 所以同一张截图里相邻两个人的裙片和盾应该是同一个颜色、同样的明暗——不一样就是顶点色这条路画得不对。
+ * 只为截图核对用：打开时单号的人会多占材质（队伍色 4 个 + 金属 / 镶边照旧每档各一个），材质账和正常时不一样。
+ * 截完图必须改回 false（hero-warrior.test 里有一条断言守着默认值）。
+ */
+let tintCompare = false;
+/** 现在对照开关开没开。 */
+export function heroTintCompare(): boolean {
+  return tintCompare;
+}
+/** 只给测试用：开 / 关对照开关（只影响之后新建的战士模型实例）。 */
+export function setHeroTintCompare(on: boolean): void {
+  tintCompare = on;
+}
+
+/** 借着的一份染色材质（还的时候按这三项去还）。 */
+interface Borrow {
+  readonly material: string;
+  readonly by: TintSource;
+  readonly index: number;
+}
 
 /** actor-view 的木偶里，这一层要用到的那几项。 */
 export interface HeroPuppetLike {
@@ -45,13 +73,19 @@ interface Hero {
   /** 上一帧看到的占位木偶：换了木偶、或它又被显示出来时要重新藏。 */
   root: EntityHandle | null;
   placeholderShown: boolean | null;
+  /** 这个人染第几队的颜色（平时 = 战士 id；对照开关打开时一对人共用双号那个人的）。 */
+  readonly team: number;
+  /** 这个人是不是整个走材质染色（只有对照开关打开时的单号战士是 true）。 */
+  readonly materialOnly: boolean;
   /**
    * 四个部位现在显示的节点和染的颜色档。
-   * tint[s] ≥ 0 = 这个部位正借着那一档的品质色材质（金属 + 镶边各一份），挂在 node[s] 上；-9 = 没借。
-   * 借和还必须成对：只通过下面的 dress / undress / strip / releaseGear 改这两项。
+   * tint[s] ≥ 0 = 这个部位正染着那一档的品质色（挂在 node[s] 上）；-9 = 没染。
+   * borrowed[s] = 这个部位此刻借着哪几份染色材质（会发光的镶边 1 份；退回材质染色时金属 + 镶边 2 份；全走顶点色时是空的）。
+   * 借和还必须成对：只通过下面的 dress / undress / strip / releaseGear 改这三项。
    */
   readonly node: (string | null)[];
   readonly tint: number[];
+  readonly borrowed: Borrow[][];
   attackTick: number;
   attackCount: number;
 }
@@ -93,7 +127,7 @@ export class HeroModelLayer {
       // 拆掉而不是藏起来：藏着的实例照样占“带网格的实体”预算（每人 6 个），而这时木偶的部件又全部建回来了。
       // 槽位以后要是恢复了，下一帧会重新建实例，装备和队伍色按那时身上穿的重新摆。
       // 这个战士借着的品质色材质随实例一起还掉（没别人穿这一档的话当场归还）。
-      // （模型自带的材质和 8 个队伍色由登记处管，到登记处拆除时才归还——这种少见的情况下材质数会超过预算，只在控制台提示。）
+      // （模型自带的材质由登记处管，到登记处拆除时才归还；队伍色和金属色在网格副本里，不占材质。）
       const gone = this.heroes.get(f.id);
       if (gone !== undefined) {
         this.releaseGear(gone);
@@ -108,10 +142,19 @@ export class HeroModelLayer {
     if (hero === undefined) {
       const instance = registry.create(SLOT);
       if (instance === null) return false;
-      hero = { instance, root: null, placeholderShown: null, node: GEAR_SLOT_KEYS.map(() => null), tint: GEAR_SLOT_KEYS.map(() => -9), attackTick: -1, attackCount: 0 };
+      hero = {
+        instance, root: null, placeholderShown: null,
+        team: tintCompare ? f.id - (f.id % 2) : f.id, materialOnly: tintCompare && f.id % 2 === 1,
+        node: GEAR_SLOT_KEYS.map(() => null), tint: GEAR_SLOT_KEYS.map(() => -9), borrowed: GEAR_SLOT_KEYS.map(() => []), attackTick: -1, attackCount: 0,
+      };
       this.heroes.set(f.id, hero);
+      // 第一个战士模型建出来时，把这个槽位会用到的染色网格排进预建的队（8 种队伍色 + 四件装备各 0～6 档；烬冠是在 1～6 档之间轮换，没有第 7 档）。
+      registry.prebuildTintedMeshes(SLOT, instance, { teams: FIGHTER_COUNT, rarities: Array.from({ length: RAINBOW_RARITY }, (_, r) => r) });
       if (slot.gear !== null) for (const name of gearNodeNames(slot.gear)) instance.setNodeVisible(name, false);
-      for (const rule of slot.tints) if (rule.by === 'team') instance.setMaterial(rule.material, registry.tint(SLOT, rule.material, 'team', f.id));
+      // 队伍色：凡是带队伍布材质的节点都染上（建好就染，之后不变）。
+      const teamNodes = new Set<string>();
+      for (const rule of slot.tints) if (rule.by === 'team') for (const name of instance.nodesWithMaterial(rule.material)) teamNodes.add(name);
+      for (const name of teamNodes) this.paint(hero, name, -1);
     }
     const instance = hero.instance;
 
@@ -180,35 +223,67 @@ export class HeroModelLayer {
   }
 
   /**
+   * 把节点 node 画成“这个人的队伍色 + 第 rarity 档品质色”的样子（rarity < 0 = 没穿：按品质染的材质位换回原样）。
+   * 能用顶点色的材质位：节点换上带颜色的网格副本、材质用自带的；必须靠材质的（会发光的镶边）：挂上借来的染色材质。
+   * 网格副本建不出来（或者这个人被对照开关指定走材质）：整个节点退回材质染色。
+   * 返回这次新借的染色材质（调用方记下来，以后按它去还）；队伍色退回材质时用的是常驻的 tint()，不用还，不在返回值里。
+   * 这里只借不还：调用方要在这之后再把旧的还掉——任何时候网格上挂着的都是还没归还的材质。
+   */
+  private paint(hero: Hero, node: string, rarity: number): Borrow[] {
+    const registry = this.lease.registry;
+    const instance = hero.instance;
+    const source = instance.nodeMesh(node);
+    if (source === null) return [];
+    let plan = registry.tintPlan(SLOT, source.slots, hero.team, rarity, hero.materialOnly);
+    let mesh = plan.colored ? registry.tintedMesh(SLOT, node, source, plan.variant, plan.tints) : null;
+    if (plan.colored && mesh === null) {
+      plan = registry.tintPlan(SLOT, source.slots, hero.team, rarity, true);
+      mesh = null;
+    }
+    const borrowed: Borrow[] = [];
+    instance.setNodeMesh(node, mesh);
+    source.slots.forEach((name, i) => {
+      const rule = plan.viaMaterial[i] ?? null;
+      if (rule === null) {
+        instance.setMaterial(name, null, node);
+      } else if (rule.by === 'team') {
+        instance.setMaterial(name, registry.tint(SLOT, name, 'team', hero.team), node);
+      } else {
+        instance.setMaterial(name, registry.acquireTint(SLOT, name, rule.by, rarity), node);
+        borrowed.push({ material: name, by: rule.by, index: rarity });
+      }
+    });
+    return borrowed;
+  }
+
+  /** 把一批借着的染色材质还掉。 */
+  private giveBack(borrowed: Borrow[]): void {
+    const registry = this.lease.registry;
+    for (const b of borrowed.splice(0)) registry.releaseTint(SLOT, b.material, b.by, b.index);
+  }
+
+  /**
    * 给第 s 个部位（已经显示着的节点 hero.node[s]）换上第 tint 档的品质色。
-   * 顺序很要紧：先借新的、挂到网格上，再还旧的——任何时候网格上挂着的都是还没归还的材质。
-   * 烬冠档每 0.67 秒轮一次颜色，就是在这里每次借 2 个、还 2 个（金属 + 镶边）。不做“晚一点再还”：
-   * 一来建一个染色材质只是复制一份参数，这个频率花不了什么；二来留着不还的话，一个穿烬冠的人就会把 6 档颜色（12 个材质）长期占住，回收就白做了。
+   * 顺序很要紧：先把新的挂上（换网格、借新材质），再还旧的——任何时候网格上挂着的都是还没归还的材质。
+   * 烬冠档每 0.67 秒轮一次颜色：金属色只是换一份现成的网格；镶边在这里每次借 1 个、还 1 个。不做“晚一点再还”：
+   * 一来建一个染色材质只是复制一份参数，这个频率花不了什么；二来留着不还的话，一个穿烬冠的人就会把 6 档镶边长期占住，回收就白做了。
    */
   private dress(hero: Hero, s: number, tint: number): void {
-    const registry = this.lease.registry;
     const node = hero.node[s] ?? null;
     if (node === null) return;
-    const old = hero.tint[s]!;
-    for (const rule of registry.resolved(SLOT)?.tints ?? []) {
-      if (rule.by !== 'rarity-metal' && rule.by !== 'rarity-trim') continue;
-      hero.instance.setMaterial(rule.material, registry.acquireTint(SLOT, rule.material, rule.by, tint), node);
-      if (old >= 0) registry.releaseTint(SLOT, rule.material, rule.by, old);
-    }
+    const fresh = this.paint(hero, node, tint);
+    this.giveBack(hero.borrowed[s]!);
+    hero.borrowed[s]!.push(...fresh);
     hero.tint[s] = tint;
   }
 
-  /** 第 s 个部位把借着的品质色还掉：先把节点上的材质换回模型自带的（节点这时是藏着的 / 马上要藏，看不出来），再还。没借就什么也不做。 */
+  /** 第 s 个部位把品质色脱掉：先把节点换回原样（自带的网格和材质；节点这时是藏着的 / 马上要藏，看不出来），再把借着的材质还掉。没染就什么也不做。 */
   private undress(hero: Hero, s: number): void {
-    const old = hero.tint[s]!;
-    if (old < 0) return;
-    const registry = this.lease.registry;
+    if (hero.tint[s]! < 0) return;
     const node = hero.node[s] ?? null;
-    for (const rule of registry.resolved(SLOT)?.tints ?? []) {
-      if (rule.by !== 'rarity-metal' && rule.by !== 'rarity-trim') continue;
-      if (node !== null) hero.instance.setMaterial(rule.material, null, node);
-      registry.releaseTint(SLOT, rule.material, rule.by, old);
-    }
+    // paint 按“没穿”画：按品质染的材质位全部换回自带的；借的是空的。
+    if (node !== null) this.paint(hero, node, -1);
+    this.giveBack(hero.borrowed[s]!);
     hero.tint[s] = -9;
   }
 
@@ -225,16 +300,13 @@ export class HeroModelLayer {
 
   /** 实例马上要拆掉时用：只还材质，不再去动实体。 */
   private releaseGear(hero: Hero): void {
-    const registry = this.lease.registry;
     for (let s = 0; s < GEAR_SLOT_KEYS.length; s += 1) {
-      const old = hero.tint[s]!;
-      if (old < 0) continue;
-      for (const rule of registry.resolved(SLOT)?.tints ?? []) if (rule.by === 'rarity-metal' || rule.by === 'rarity-trim') registry.releaseTint(SLOT, rule.material, rule.by, old);
+      this.giveBack(hero.borrowed[s]!);
       hero.tint[s] = -9;
     }
   }
 
-  /** 现在一共有几个“部位”借着品质色材质（测试 / 调试用；每个部位借金属 + 镶边各一份）。 */
+  /** 现在一共有几个“部位”染着品质色（测试 / 调试用）。 */
   get dressedSlots(): number {
     let n = 0;
     for (const hero of this.heroes.values()) for (const tint of hero.tint) if (tint >= 0) n += 1;

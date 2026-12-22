@@ -3,7 +3,7 @@
  *  - 眩晕：头顶一圈转着的胖五角星（玩家每人 1 个实体；怪物用一个小池子，只画镜头附近被晕的）；
  *  - 搜刮中：脚下一圈转着的圆头虚线光圈 + 头顶一个上下跳的小布袋标记（每人 1 个实体）。
  *    这个人开着窗口刚挨了打（和 HUD 窗口闪红同一个判定）时，光圈换成红色。
- * 颜色全写在顶点色里，材质用现成的 glow / glowSoft / 龙血色光柱材质，不新建材质。
+ * 颜色全写在顶点色里，材质用现成的 glow / glowSoft / beam，不新建材质（变红的光圈是另一张烘了龙血色的网格，配 beam）。
  * 这里只读模拟，绝不改它；配合 actor-view.ts 里的蹲下 / 摇晃姿势一起看。
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
@@ -12,6 +12,7 @@ import { MeshFilter, MeshRenderer, ShadowParticipation, Visibility, VisibilitySt
 import { Transform } from '@forgeax/engine/scene';
 import type { AssetHandle } from '@forgeax/engine/types';
 import type { MatchState } from '../sim/types.ts';
+import { beamRgba } from './beam-tint.ts';
 import { lootingUnderAttack } from './hud-loot.ts';
 import type { RoyaleMaterials } from './materials.ts';
 import { hex, MeshKit, shade, type Rgb, type Vec3 } from './mesh-kit.ts';
@@ -23,7 +24,7 @@ import { flatStar } from './star-shape.ts';
  * 满了以后多出来的不画（先扫到的优先），不报错。没有身体的怪（身体池满了没画出来）不画星。
  */
 export const MONSTER_STUN_POOL = 16;
-/** 搜刮光圈变红时用哪一档的品质色材质（龙血 = 红）。 */
+/** 搜刮光圈变红时用哪一档的品质色（龙血 = 红）。 */
 const ALERT_RARITY = 5;
 
 /** 画面上某个角色这一帧的位置和头顶高度（ActorView / MonsterView 的木偶满足它）。 */
@@ -103,6 +104,8 @@ export class StatusView {
   private readonly monsterStun: Mark[] = [];
   private readonly stars: AssetHandle<'mesh'>;
   private readonly lootMark: AssetHandle<'mesh'>;
+  /** 挨打时变红的搜刮标记：同一个形状整体乘上龙血色的品质光颜色（配 beam；以前是原网格配龙血色的光柱材质，乘出来一样）。 */
+  private readonly lootMarkAlert: AssetHandle<'mesh'>;
   /** 这一帧画了几个眩晕星（玩家 / 怪物）、几个搜刮标记（给测试和状态摘要用）。 */
   stunnedFighters = 0;
   stunnedMonsters = 0;
@@ -111,6 +114,8 @@ export class StatusView {
   constructor(private readonly world: World, private readonly assets: AssetRegistry, private readonly materials: RoyaleMaterials) {
     this.stars = assets.createOwned(stunStarsKit().toMeshAsset()).unwrap();
     this.lootMark = assets.createOwned(lootingMarkKit().toMeshAsset()).unwrap();
+    const [r, g, b, a] = beamRgba(ALERT_RARITY);
+    this.lootMarkAlert = assets.createOwned(lootingMarkKit().tintRgba([r, g, b], a).toMeshAsset()).unwrap();
     for (let i = 0; i < MONSTER_STUN_POOL; i += 1) this.monsterStun.push({ entity: this.spawn(this.stars, materials.glow), shown: false });
   }
 
@@ -169,7 +174,9 @@ export class StatusView {
         const alert = lootingUnderAttack(state, f);
         if (alert !== loot.alert) {
           loot.alert = alert;
-          world.set(loot.entity, MeshRenderer, { materials: [alert ? this.materials.lootBeam[ALERT_RARITY]! : this.materials.glowSoft] }).unwrap();
+          // 变红 / 变回来：网格和材质一起换（红的那张配 beam，平时那张配 glowSoft）。
+          world.set(loot.entity, MeshFilter, { assetHandle: alert ? this.lootMarkAlert : this.lootMark }).unwrap();
+          world.set(loot.entity, MeshRenderer, { materials: [alert ? this.materials.beam : this.materials.glowSoft] }).unwrap();
         }
         const spin = now * (alert ? 5 : 1.8) + i;
         const pulse = 1 + Math.sin(now * (alert ? 14 : 4) + i) * 0.06;
@@ -215,5 +222,6 @@ export class StatusView {
     for (const mark of [...this.fighterStun.splice(0), ...this.fighterLoot.splice(0), ...this.monsterStun.splice(0)]) this.world.despawn(mark.entity).unwrap();
     this.assets.release(this.stars).unwrap();
     this.assets.release(this.lootMark).unwrap();
+    this.assets.release(this.lootMarkAlert).unwrap();
   }
 }

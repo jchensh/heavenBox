@@ -1,7 +1,9 @@
 /**
  * 模型入库管线的测试。用的是一个真的模型文件：assets/models/_test/pipeline_probe.glb
- *（tools/make-probe-glb.mjs 用代码生成：6 根骨骼、4 个网格（都是蒙皮的；武器和头盔各带 gear_metal + gear_trim 两个材质位）、4 个材质、5 张贴图、3 个动画），它已经用引擎的
- * `forgeax asset import` 真的导入过（旁边的 .meta.json 和 assets/models/imported.generated.ts 就是导入的产物）。
+ *（tools/make-probe-glb.mjs 用代码生成：6 根骨骼、4 个网格（都是蒙皮的；武器和头盔各带 gear_metal + gear_trim 两个材质位）、4 个材质、5 张贴图、3 个动画），它用引擎的
+ * `forgeax asset import` 真的导入过。但它平时不入库（清单的 debug.probeAsHero 关着时磁盘上没有它的 .meta.json、索引里也没有它，免得每次构建都多烘它）：
+ * 当时导入的产物（登记文件和索引里它那一行）原样存在 pipeline-probe-fixture.ts / pipeline-probe.import-record.json 里，
+ * 要用到“测试小人已入库”的测试用的是 importedWithPipelineProbe() 这份索引；glb 的字节照旧从磁盘上现读。
  *
  * 分四层：
  *  1. 清单 / 索引（纯数据）：默认全部是占位模型；调试开关打开后战士槽位指向测试模型；缺什么会列出来；
@@ -20,7 +22,7 @@ import { validateProducerContract } from '@forgeax/engine/pack';
 import { MeshFilter, MeshRenderer, renderComponentsPlugin, Visibility, VisibilityStateValue } from '@forgeax/engine/render';
 import { scenePlugin, Transform } from '@forgeax/engine/scene';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IMPORTED_MODELS } from '../../models/imported.generated.ts';
 import { MODEL_MANIFEST } from '../../models/manifest.ts';
 import { BOSS_TIER, MONSTER_TIERS, monsterTierSlot } from '../../sim/config.ts';
@@ -32,15 +34,23 @@ import { LootView } from '../loot-view.ts';
 import { createMaterials } from '../materials.ts';
 import { HERO_DEATH_LINGER } from '../model-hero-layer.ts';
 import { acquireModelRegistry, ModelRegistry, tintColor } from '../model-registry.ts';
-import { gearNodeFor, manifestFiles, MODEL_SLOT_IDS, MODEL_TRIAL_DIR, MONSTER_TIER_SLOTS, planModelSync, resolveSlot, slotReport, staleSourceOverrideKeys, type GearRule, type ModelManifest, type ModelSyncCandidate } from '../model-slots.ts';
+import { gearNodeFor, manifestFiles, MODEL_SLOT_IDS, MODEL_TRIAL_DIR, MONSTER_TIER_SLOTS, neverImported, planModelSync, resolveSlot, slotFile, slotReport, staleSourceOverrideKeys, type GearRule, type ModelManifest, type ModelSyncCandidate } from '../model-slots.ts';
 import { MonsterView } from '../monster-view.ts';
 import { createHeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
+// 环境试验套件（古林）：tools/make-env-probe-glb.mjs 用代码生成，专门的测试在 env-probe-files.test.ts / env-kit.test.ts。
+import { ENV_PROBE_FOREST, ENV_PROBE_PLAINS, ENV_PROBE_RUINS, ENV_PROBE_THRONE, importedWithForestProbe, importedWithoutEnvKits } from './env-probe-tools.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
+import { importedWithPipelineProbe, PIPELINE_PROBE, PIPELINE_PROBE_ENTRY, PIPELINE_PROBE_RECORD_PATH, readProbeImportRecord } from './pipeline-probe-fixture.ts';
+import { expectGearLook, gearTierOf } from './gear-look.ts';
 import { newItem, placeLoot } from './loot-fixtures.ts';
+import { MeshKit } from '../mesh-kit.ts';
+import { asVertexColor, nodeSlotColors } from './node-colors.ts';
 
-const PROBE = '_test/pipeline_probe.glb';
+const PROBE = PIPELINE_PROBE;
 const PROBE_PATH = `assets/models/${PROBE}`;
+/** “测试小人已经入库”的索引：真的索引 + 存下来的测试小人那一行（平时真的索引里没有它，见 pipeline-probe-fixture.ts）。 */
+const WITH_PROBE = importedWithPipelineProbe();
 const DT = 1 / 60;
 const probeBytes = (): Uint8Array => new Uint8Array(readFileSync(PROBE_PATH));
 
@@ -48,8 +58,12 @@ const probeBytes = (): Uint8Array => new Uint8Array(readFileSync(PROBE_PATH));
  * 已经交了正式模型的槽位（顺序和 MODEL_SLOT_IDS 一样）。每交一个新模型（放进 assets/models/ 并入库）就在这里加一项。
  * character.hero 是 2026-12-16 接进来的 hero_warrior 第 2 版（身体 + 队伍布 + 甲套装备 4 件 + 6 段动作，专门的测试在 hero-warrior.test.ts）。
  * monster.ember_dragon 是同一天接进来的 ember_dragon 第 2 版（首领，5 段动作，专门的测试在 ember-dragon.test.ts）。
+ * env.forest_kit 是 2026-12-22 接进来的古林套件第 1 版（_test/forest_kit_v1.glb 原样拷过来的：11 个摆设节点、2 个材质，专门的测试在 forest-kit.test.ts / forest-session.test.ts）。
  */
-const DELIVERED_SLOTS: readonly string[] = ['character.hero', 'monster.thornling', 'monster.ember_dragon'];
+const DELIVERED_SLOTS: readonly string[] = ['character.hero', 'monster.thornling', 'monster.ember_dragon', 'env.forest_kit'];
+/** 五个环境槽位里已经交了正式套件的 / 还没交的。 */
+const ENV_SLOT_IDS = MODEL_SLOT_IDS.filter((slot) => slot.startsWith('env.'));
+const DELIVERED_ENV_SLOTS = ENV_SLOT_IDS.filter((slot) => DELIVERED_SLOTS.includes(slot));
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -57,7 +71,7 @@ afterEach(() => {
 });
 
 describe('清单和索引', () => {
-  it('默认：调试开关是关的，只有已经交了模型的槽位用美术模型（现在是战士、棘妖和首领古龙），其余都是占位模型', () => {
+  it('默认：调试开关是关的，只有已经交了模型的槽位用美术模型（现在是战士、棘妖、首领古龙和古林套件），其余都是占位模型', () => {
     expect(MODEL_MANIFEST.debug.probeAsHero).toBe(false);
     const rows = slotReport(MODEL_MANIFEST, IMPORTED_MODELS);
     expect(rows.map((r) => r.id)).toEqual([...MODEL_SLOT_IDS]);
@@ -97,7 +111,12 @@ describe('清单和索引', () => {
 
   it('调试开关打开：战士槽位改用测试模型，并列出它比正式模型少的东西', () => {
     const manifest: ModelManifest = { ...MODEL_MANIFEST, debug: { ...MODEL_MANIFEST.debug, probeAsHero: true } };
-    const hero = resolveSlot('character.hero', manifest, IMPORTED_MODELS)!;
+    // 开关打开了但测试小人还没入库（忘了跑入库工具；真的索引里平时没有它）：战士槽位指向测试小人、但没有模型，继续画占位木偶，槽位表里写着原因。
+    expect(slotFile('character.hero', manifest)).toBe(PROBE);
+    expect(resolveSlot('character.hero', manifest, IMPORTED_MODELS)).toBeNull();
+    expect(slotReport(manifest, IMPORTED_MODELS).find((r) => r.id === 'character.hero')).toMatchObject({ use: 'placeholder', file: PROBE, reason: '文件还没放进来（或还没跑 models-sync）' });
+    // 入了库（下面都用“测试小人已入库”的索引）：
+    const hero = resolveSlot('character.hero', manifest, WITH_PROBE)!;
     expect(hero.file).toBe(PROBE);
     expect(hero.scene).toMatch(/^[0-9a-f-]{36}$/);
     expect(Object.keys(hero.clips).sort()).toEqual(['attack_1', 'idle', 'run']);
@@ -122,15 +141,64 @@ describe('清单和索引', () => {
     expect(MODEL_MANIFEST.debug.probeSlot).toEqual({ runSpeed: 7 });
     expect(real.runSpeed).toBe(4.3);
     // 清单里写了 overlay 但骨架里没有那根骨骼：列出来（上半身叠加不生效，按整身播）。
-    const noSpine = resolveSlot('character.hero', { ...manifest, debug: { ...manifest.debug, probeSlot: { ...manifest.debug.probeSlot, overlay: { root: 'chest', states: ['attack'] } } } }, IMPORTED_MODELS)!;
+    const noSpine = resolveSlot('character.hero', { ...manifest, debug: { ...manifest.debug, probeSlot: { ...manifest.debug.probeSlot, overlay: { root: 'chest', states: ['attack'] } } } }, WITH_PROBE)!;
     expect(noSpine.issues).toContain('缺骨骼 chest（上半身叠加不生效，攻击 / 受击按整身播）');
     // 其他槽位不受影响：棘妖还是用它自己的文件，没交模型的狼还是没有模型。
-    expect(resolveSlot('monster.thornling', manifest, IMPORTED_MODELS)?.file).toBe('monsters/thornling.glb');
-    expect(resolveSlot('monster.fangwolf', manifest, IMPORTED_MODELS)).toBeNull();
+    expect(resolveSlot('monster.thornling', manifest, WITH_PROBE)?.file).toBe('monsters/thornling.glb');
+    expect(resolveSlot('monster.fangwolf', manifest, WITH_PROBE)).toBeNull();
+    // 入了库但开关关着：战士照旧用正式文件（索引里多一个测试小人不影响任何槽位）。
+    expect(resolveSlot('character.hero', MODEL_MANIFEST, WITH_PROBE)).toEqual(real);
+    expect(slotReport(MODEL_MANIFEST, WITH_PROBE)).toEqual(slotReport(MODEL_MANIFEST, IMPORTED_MODELS));
+  });
+
+  it('环境套件的调试开关：默认是空的（关），五个环境槽位都指向正式文件（古林的到货了，其余四个还没有）；把槽位写进 debug.envProbe 才改用试验套件，并列出它缺的摆设节点', () => {
+    // 默认关：这一条守着“上屏验证完要改回去”。
+    expect(MODEL_MANIFEST.debug.envProbe).toEqual([]);
+    expect(ENV_SLOT_IDS).toHaveLength(5);
+    expect(DELIVERED_ENV_SLOTS).toEqual(['env.forest_kit']);
+    for (const id of ENV_SLOT_IDS) {
+      expect(slotFile(id, MODEL_MANIFEST)).toBe(MODEL_MANIFEST.slots[id].file);
+      // 到货了的用正式文件（不是试验套件），规则表要用的节点一个不缺；没到货的没有模型。
+      const resolved = resolveSlot(id, MODEL_MANIFEST, IMPORTED_MODELS);
+      if (DELIVERED_ENV_SLOTS.includes(id)) expect([resolved?.file, resolved?.issues]).toEqual([MODEL_MANIFEST.slots[id].file, []]);
+      else expect(resolved).toBeNull();
+      // 把正式套件从索引里拿掉（“一个环境套件都没到货”的夹具）：五个都没有模型。
+      expect(resolveSlot(id, MODEL_MANIFEST, importedWithoutEnvKits())).toBeNull();
+    }
+    // 关着的时候试验套件不在索引里（没入库）。下面用一份“假装已经入库”的索引：节点和材质照试验套件文件里的写；正式套件不在这份索引里。
+    expect(IMPORTED_MODELS[ENV_PROBE_FOREST]).toBeUndefined();
+    const imported = importedWithForestProbe();
+    expect(imported['env/forest_kit.glb']).toBeUndefined();
+    // 入了库但开关关着：槽位照旧指向正式文件（这份索引里没有它，所以是占位）；真的索引里再加上试验套件，用的也还是正式文件。
+    expect(resolveSlot('env.forest_kit', MODEL_MANIFEST, imported)).toBeNull();
+    expect(resolveSlot('env.forest_kit', MODEL_MANIFEST, { ...IMPORTED_MODELS, [ENV_PROBE_FOREST]: imported[ENV_PROBE_FOREST]! })?.file).toBe('env/forest_kit.glb');
+    // 打开古林：只有古林槽位换文件，别的环境槽位和战士槽位不动。
+    const on: ModelManifest = { ...MODEL_MANIFEST, debug: { ...MODEL_MANIFEST.debug, envProbe: ['env.forest_kit'] } };
+    expect(slotFile('env.forest_kit', on)).toBe(ENV_PROBE_FOREST);
+    expect(slotFile('env.plains_kit', on)).toBe('env/plains_kit.glb');
+    expect(slotFile('character.hero', on)).toBe('characters/hero_warrior.glb');
+    const forest = resolveSlot('env.forest_kit', on, imported)!;
+    expect(forest.file).toBe(ENV_PROBE_FOREST);
+    // 规则表现在要用古林的 9 个节点（橡树 3 款 + 苔石 2 款 + 灌木 1 + 蕨 2 + 蘑菇 1），试验套件故意没做 oak_b 和 fern_b：只报这两个。规则表不认识的节点（scratch_thing 等）不算问题。
+    expect(forest.issues).toEqual(['缺摆设节点 oak_b', '缺摆设节点 fern_b']);
+    expect(slotReport(on, imported).find((r) => r.id === 'env.forest_kit')).toMatchObject({ use: 'model', file: ENV_PROBE_FOREST, issues: ['缺摆设节点 oak_b', '缺摆设节点 fern_b'] });
+    expect(resolveSlot('env.plains_kit', on, imported)).toBeNull();
+    // 开关打开了但还没入库（忘了跑入库工具）：还是占位，槽位表里写着原因（正式套件在不在索引里都一样：开关开着就不看它）。
+    expect(resolveSlot('env.forest_kit', on, IMPORTED_MODELS)).toBeNull();
+    expect(slotReport(on, IMPORTED_MODELS).find((r) => r.id === 'env.forest_kit')).toMatchObject({ use: 'placeholder', file: ENV_PROBE_FOREST });
+    // 开关里写了槽位、但没给它配试验文件（或写的不是环境槽位）：不起作用。
+    const noFile: ModelManifest = { ...MODEL_MANIFEST, debug: { ...MODEL_MANIFEST.debug, envProbe: ['env.plains_kit', 'monster.fangwolf'], envProbeFiles: { 'monster.fangwolf': ENV_PROBE_FOREST } } };
+    expect(slotFile('env.plains_kit', noFile)).toBe('env/plains_kit.glb');
+    expect(slotFile('monster.fangwolf', noFile)).toBe('monsters/fangwolf.glb');
+    // 别的槽位不报“缺摆设节点”（这一项只看环境套件）。
+    expect(resolveSlot('monster.thornling', MODEL_MANIFEST, IMPORTED_MODELS)!.issues).toEqual([]);
+    // 正式文件到货时同理：文件里缺哪个节点就列哪个。
+    const partial = { ...IMPORTED_MODELS, 'env/plains_kit.glb': { ...imported[ENV_PROBE_FOREST]!, nodes: ['birch_a', 'cairn_a', 'menhir_a'] } };
+    expect(resolveSlot('env.plains_kit', MODEL_MANIFEST, partial)!.issues).toEqual(['缺摆设节点 birch_b']);
   });
 
   it('文件放进来并导入之后槽位自动切到美术模型；enabled = false 可以停用', () => {
-    const imported = { ...IMPORTED_MODELS, 'monsters/thornling.glb': IMPORTED_MODELS[PROBE]! };
+    const imported = { ...IMPORTED_MODELS, 'monsters/thornling.glb': PIPELINE_PROBE_ENTRY };
     expect(resolveSlot('monster.thornling', MODEL_MANIFEST, imported)?.maxInstances).toBe(40);
     const off: ModelManifest = { ...MODEL_MANIFEST, slots: { ...MODEL_MANIFEST.slots, 'monster.thornling': { ...MODEL_MANIFEST.slots['monster.thornling'], enabled: false } } };
     expect(resolveSlot('monster.thornling', off, imported)).toBeNull();
@@ -305,12 +373,51 @@ describe('入库工具的规则：试验区 _test/ 里的文件默认不入库',
     ...DONE.map((file) => ({ file, hasMeta: true, newerThanMeta: false })),
   ];
 
-  it('清单里点了名的文件：各槽位的文件 + 调试用的测试小人；试验区里只有测试小人被点名', () => {
+  it('清单里点了名的文件：默认只有各槽位的文件，试验区里一个都不点名；调试用的测试小人只有开关（debug.probeAsHero）打开时才算点了名', () => {
     const files = manifestFiles(MODEL_MANIFEST);
     expect(files).toContain('monsters/ember_dragon.glb');
     expect(files).toContain('characters/hero_warrior.glb');
-    expect(files.filter((f) => f.startsWith(MODEL_TRIAL_DIR))).toEqual([PROBE]);
-    expect(files).toHaveLength(MODEL_SLOT_IDS.length + 1);
+    // 默认（开关关着）：清单里一直写着 probeFile，但不点名——入库工具跳过它（平时不入库：入了库每次构建都要多烘它，实测多约 18 秒）。
+    expect(MODEL_MANIFEST.debug.probeAsHero).toBe(false);
+    expect(MODEL_MANIFEST.debug.probeFile).toBe(PROBE);
+    expect(files.filter((f) => f.startsWith(MODEL_TRIAL_DIR))).toEqual([]);
+    expect(files).not.toContain(PROBE);
+    expect(files).toHaveLength(MODEL_SLOT_IDS.length);
+    const probe: ModelSyncCandidate = { file: PROBE, hasMeta: false, newerThanMeta: false };
+    expect(planModelSync([probe], MODEL_MANIFEST)).toEqual({ toImport: [], skippedTrial: [PROBE] });
+    // 打开开关：点名，入库工具导入它；试验区里只有它被点名。
+    const on: ModelManifest = { ...MODEL_MANIFEST, debug: { ...MODEL_MANIFEST.debug, probeAsHero: true } };
+    expect(manifestFiles(on).filter((f) => f.startsWith(MODEL_TRIAL_DIR))).toEqual([PROBE]);
+    expect(manifestFiles(on)).toHaveLength(MODEL_SLOT_IDS.length + 1);
+    expect(planModelSync([probe], on)).toEqual({ toImport: [PROBE], skippedTrial: [] });
+    // 关掉开关以后为什么还要删 .meta.json：留着它就算“以前导入过”，入库工具不会跳过它（索引是照磁盘上所有的 .meta.json 生成的，它会一直留在索引和游戏包里）。
+    expect(planModelSync([{ ...probe, hasMeta: true }], MODEL_MANIFEST)).toEqual({ toImport: [], skippedTrial: [] });
+    expect(planModelSync([{ ...probe, hasMeta: true, newerThanMeta: true }], MODEL_MANIFEST)).toEqual({ toImport: [PROBE], skippedTrial: [] });
+  });
+
+  it('环境试验套件只有开关打开时才算点了名（平时不入库：入了库每次构建都要多烘它，构建会多花约 30 秒）', () => {
+    // 对照表一直写着，但开关是空的：不点名，入库工具跳过它。
+    expect(MODEL_MANIFEST.debug.envProbeFiles).toEqual({ 'env.forest_kit': ENV_PROBE_FOREST, 'env.plains_kit': ENV_PROBE_PLAINS, 'env.ruins_kit': ENV_PROBE_RUINS, 'env.throne_landmark': ENV_PROBE_THRONE });
+    expect(manifestFiles(MODEL_MANIFEST)).not.toContain(ENV_PROBE_FOREST);
+    expect(manifestFiles(MODEL_MANIFEST).filter((f) => f.includes('env_probe_'))).toEqual([]);
+    const probe: ModelSyncCandidate = { file: ENV_PROBE_FOREST, hasMeta: false, newerThanMeta: false };
+    expect(planModelSync([probe], MODEL_MANIFEST)).toEqual({ toImport: [], skippedTrial: [ENV_PROBE_FOREST] });
+    // 把古林槽位写进开关：点名，入库工具导入它。
+    const on: ModelManifest = { ...MODEL_MANIFEST, debug: { ...MODEL_MANIFEST.debug, envProbe: ['env.forest_kit'] } };
+    expect(manifestFiles(on).filter((f) => f.startsWith(MODEL_TRIAL_DIR))).toEqual([ENV_PROBE_FOREST]);
+    expect(manifestFiles(on)).toHaveLength(MODEL_SLOT_IDS.length + 1);
+    // 两个开关各管各的：再把测试小人的开关也打开，点名的试验件才是两个。
+    const both: ModelManifest = { ...on, debug: { ...on.debug, probeAsHero: true } };
+    expect(manifestFiles(both).filter((f) => f.startsWith(MODEL_TRIAL_DIR))).toEqual([ENV_PROBE_FOREST, PROBE]);
+    expect(manifestFiles(both)).toHaveLength(MODEL_SLOT_IDS.length + 2);
+    expect(planModelSync([probe], on)).toEqual({ toImport: [ENV_PROBE_FOREST], skippedTrial: [] });
+    // 开关里写了没配文件的槽位、或不是环境套件的槽位：不点名。
+    const odd: ModelManifest = { ...MODEL_MANIFEST, debug: { ...MODEL_MANIFEST.debug, envProbe: ['env.plains_kit', 'monster.fangwolf'], envProbeFiles: { 'monster.fangwolf': ENV_PROBE_FOREST } } };
+    expect(manifestFiles(odd).filter((f) => f.startsWith(MODEL_TRIAL_DIR))).toEqual([]);
+    // 清单里根本不写这两项的（手写清单的测试）不受影响：只有各槽位的文件；打开测试小人的开关就多它一个。
+    const bare: ModelManifest = { ...MODEL_MANIFEST, debug: { probeAsHero: false, probeFile: PROBE } };
+    expect(manifestFiles(bare)).toHaveLength(MODEL_SLOT_IDS.length);
+    expect(manifestFiles({ ...bare, debug: { probeAsHero: true, probeFile: PROBE } })).toHaveLength(MODEL_SLOT_IDS.length + 1);
   });
 
   it('什么都没变时：一个都不导入，试验区里 13 个原件全部跳过', () => {
@@ -334,7 +441,7 @@ describe('入库工具的规则：试验区 _test/ 里的文件默认不入库',
     expect(all.skippedTrial).toHaveLength(RAW_TRIAL.length);
   });
 
-  it('试验件要入库得点名：写在命令后面，或者写进清单（debug.probeFile）；导入过一次以后就跟着正常更新', () => {
+  it('试验件要入库得点名：写在命令后面，或者写进清单（debug.probeFile，并且开关 debug.probeAsHero 打开）；导入过一次以后就跟着正常更新', () => {
     const rig: ModelSyncCandidate = { file: '_test/rig_test.glb', hasMeta: false, newerThanMeta: false };
     // 没点名：跳过。
     expect(planModelSync([...today(), rig], MODEL_MANIFEST).skippedTrial).toContain(rig.file);
@@ -342,8 +449,11 @@ describe('入库工具的规则：试验区 _test/ 里的文件默认不入库',
     const named = planModelSync([...today(), rig], MODEL_MANIFEST, { named: [rig.file] });
     expect(named.toImport).toEqual([rig.file]);
     expect(named.skippedTrial).toHaveLength(RAW_TRIAL.length);
-    // 清单里把测试模型指给它：也算点名。
-    const manifest: ModelManifest = { ...MODEL_MANIFEST, debug: { ...MODEL_MANIFEST.debug, probeFile: rig.file } };
+    // 清单里把测试模型指给它、并且打开测试模型的开关：也算点名。只指给它、开关关着：不算（照旧跳过）。
+    const pointed: ModelManifest = { ...MODEL_MANIFEST, debug: { ...MODEL_MANIFEST.debug, probeFile: rig.file } };
+    expect(planModelSync([...today(), rig], pointed).toImport).toEqual([]);
+    expect(planModelSync([...today(), rig], pointed).skippedTrial).toContain(rig.file);
+    const manifest: ModelManifest = { ...pointed, debug: { ...pointed.debug, probeAsHero: true } };
     expect(planModelSync([...today(), rig], manifest).toImport).toEqual([rig.file]);
     // 导入过了（有 .meta.json）：不用再点名，美术覆盖以后会重新导入。
     expect(planModelSync([...today(), { ...rig, hasMeta: true, newerThanMeta: true }], MODEL_MANIFEST).toImport).toEqual([rig.file]);
@@ -356,6 +466,37 @@ describe('入库工具的规则：试验区 _test/ 里的文件默认不入库',
     const plan = planModelSync(raw.map((file) => ({ file, hasMeta: false, newerThanMeta: false })), MODEL_MANIFEST);
     expect(plan.toImport).toEqual([]);
     expect(plan.skippedTrial).toEqual([...raw].sort());
+  });
+
+  it('--check 的口径：该导入却从来没导入过的文件算“不通过”（打开了调试开关却忘了跑入库工具、新模型放进正式文件夹还没入库）；只是模型比登记文件新的不算', () => {
+    // 为什么要有这一条：索引是照磁盘上的 .meta.json 生成的，没导入过的文件没有 .meta.json，“索引和磁盘一致”那条比对发现不了它。
+    // 2026-12-22 之前 --check 在这种状态下照样报通过（退出码 0），而游戏里战士已经悄悄退回了占位木偶。
+    const probe: ModelSyncCandidate = { file: PROBE, hasMeta: false, newerThanMeta: false };
+    const pending = (files: readonly ModelSyncCandidate[], manifest: ModelManifest, named: readonly string[] = []): string[] => neverImported(files, planModelSync(files, manifest, { named }));
+    // 默认（开关都关着）：没有要补的。试验区里没点名的原件是“跳过”，不是“欠着没导入”。
+    expect(pending([...today().filter((c) => c.file !== PROBE), probe], MODEL_MANIFEST)).toEqual([]);
+    // 打开测试小人的开关、还没跑入库工具：欠着它一个。
+    const on: ModelManifest = { ...MODEL_MANIFEST, debug: { ...MODEL_MANIFEST.debug, probeAsHero: true } };
+    expect(pending([...today().filter((c) => c.file !== PROBE), probe], on)).toEqual([PROBE]);
+    // 这时槽位表里战士是占位模型——这就是 --check 必须拦住的那种状态。
+    expect(slotReport(on, IMPORTED_MODELS).find((r) => r.id === 'character.hero')).toMatchObject({ file: PROBE, use: 'placeholder' });
+    // 跑过入库工具（有 .meta.json 了）：不欠了。
+    expect(pending([...today().filter((c) => c.file !== PROBE), { ...probe, hasMeta: true }], on)).toEqual([]);
+    // 环境试验套件的开关同理。
+    const envOn: ModelManifest = { ...MODEL_MANIFEST, debug: { ...MODEL_MANIFEST.debug, envProbe: ['env.forest_kit'] } };
+    expect(pending([...today(), { file: ENV_PROBE_FOREST, hasMeta: false, newerThanMeta: false }], envOn)).toEqual([ENV_PROBE_FOREST]);
+    expect(pending([...today(), { file: ENV_PROBE_FOREST, hasMeta: false, newerThanMeta: false }], MODEL_MANIFEST)).toEqual([]);
+    // 美术把狼放进了正式文件夹、还没入库：欠着；命令后面点了名的试验件同理。
+    expect(pending([...today(), { file: 'monsters/fangwolf.glb', hasMeta: false, newerThanMeta: false }], MODEL_MANIFEST)).toEqual(['monsters/fangwolf.glb']);
+    expect(pending([...today(), { file: '_test/rig_test.glb', hasMeta: false, newerThanMeta: false }], MODEL_MANIFEST, ['_test/rig_test.glb'])).toEqual(['_test/rig_test.glb']);
+    // 导入过、只是模型比登记文件新：列在“会重新导入”里，但不算欠着（刚克隆仓库时文件时间是乱的，当失败会误报）。
+    const touched = today().map((c) => (c.file === 'monsters/ember_dragon.glb' ? { ...c, newerThanMeta: true } : c));
+    expect(planModelSync(touched, MODEL_MANIFEST).toImport).toEqual(['monsters/ember_dragon.glb']);
+    expect(pending(touched, MODEL_MANIFEST)).toEqual([]);
+    // 现在磁盘上的样子：清单点了名的文件里，磁盘上有模型的都导入过了（一个都不欠）。
+    const onDisk: ModelSyncCandidate[] = manifestFiles(MODEL_MANIFEST).filter((file) => existsSync(`assets/models/${file}`)).map((file) => ({ file, hasMeta: existsSync(`assets/models/${file}.meta.json`), newerThanMeta: false }));
+    expect(onDisk.map((c) => c.file)).toEqual(['characters/hero_warrior.glb', 'env/forest_kit.glb', 'monsters/ember_dragon.glb', 'monsters/thornling.glb']);
+    expect(pending(onDisk, MODEL_MANIFEST)).toEqual([]);
   });
 });
 
@@ -392,9 +533,12 @@ describe('导入登记文件（.meta.json）能过引擎构建时的检查', () 
     // 这道检查不过的话：`forgeax asset import`、入库工具的 --check、类型检查和别的测试全都发现不了（测试用的是内存加载器，不经过资源包），
     // 但构建时这个模型的全部资产会被整个拒收——严格模式下构建失败，宽容模式下模型进不了游戏包、运行时退回占位模型。
     const files = allMetaFiles();
-    // 已经入库的至少有：测试小人、战士、棘妖、古龙。
+    // 已经入库的至少有：战士、棘妖、古龙、古林套件（测试小人平时不入库，磁盘上没有它的登记文件；它存下来的那一份在下面单独核）。
     expect(files.length).toBeGreaterThanOrEqual(4);
     expect(files).toContain('assets/models/characters/hero_warrior.glb.meta.json');
+    expect(files).toContain('assets/models/monsters/thornling.glb.meta.json');
+    expect(files).toContain('assets/models/monsters/ember_dragon.glb.meta.json');
+    expect(files).toContain('assets/models/env/forest_kit.glb.meta.json');
     const bad: string[] = [];
     for (const file of files) {
       const meta = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
@@ -404,14 +548,80 @@ describe('导入登记文件（.meta.json）能过引擎构建时的检查', () 
     }
     expect(bad).toEqual([]);
   });
+
+  it('索引和磁盘上的登记文件逐个对得上：索引里有的文件 = 磁盘上有登记文件的模型（一个不多一个不少），每个文件的场景 / 动画 / 材质的资产编号和节点名就是登记文件里的', () => {
+    // 游戏按索引里的资产编号去资源包里取模型；编号和登记文件对不上（例如重新导入后忘了刷新索引）时，真机上那个模型加载不出来、退回占位，
+    // 而用内存加载器的测试（只按文件名找字节）全都发现不了。入库工具的 --check 也核这件事，这里让它进全量测试。
+    const metas = allMetaFiles();
+    expect(Object.keys(IMPORTED_MODELS).sort()).toEqual(metas.map((path) => path.slice('assets/models/'.length, -'.meta.json'.length)).sort());
+    expect(Object.keys(IMPORTED_MODELS).sort()).toEqual(['characters/hero_warrior.glb', 'env/forest_kit.glb', 'monsters/ember_dragon.glb', 'monsters/thornling.glb']);
+    for (const path of metas) {
+      const file = path.slice('assets/models/'.length, -'.meta.json'.length);
+      const meta = JSON.parse(readFileSync(path, 'utf8')) as { importer: string; source: string; importSettings: { defaultSceneIndex?: number; diagnostics: { nodeNames: string[] } }; subAssets: { kind: string; name?: string; guid: string; sourceIndex?: number }[] };
+      const entry = IMPORTED_MODELS[file]!;
+      // 登记的就是旁边那个文件，磁盘上也真有它。
+      expect([file, meta.source]).toEqual([file, file.slice(file.lastIndexOf('/') + 1)]);
+      expect(existsSync(`assets/models/${file}`)).toBe(true);
+      expect([file, entry.importer]).toEqual([file, meta.importer]);
+      const scenes = meta.subAssets.filter((s) => s.kind === 'scene');
+      const scene = scenes.find((s) => s.sourceIndex === (meta.importSettings.defaultSceneIndex ?? 0)) ?? scenes[0]!;
+      expect([file, entry.scene]).toEqual([file, scene.guid]);
+      const named = (kind: string): Record<string, string> => Object.fromEntries(meta.subAssets.filter((s) => s.kind === kind && typeof s.name === 'string' && s.name !== '').map((s) => [s.name!, s.guid]));
+      expect([file, entry.clips]).toEqual([file, named('animation-clip')]);
+      expect([file, entry.materials]).toEqual([file, named('material')]);
+      expect([file, [...entry.nodes]]).toEqual([file, [...new Set(meta.importSettings.diagnostics.nodeNames)]]);
+      // 编号都是引擎发的 GUID，同一个登记文件里不重复。
+      const guids = meta.subAssets.map((s) => s.guid);
+      expect(new Set(guids).size).toBe(guids.length);
+      for (const guid of [entry.scene, ...Object.values(entry.clips), ...Object.values(entry.materials)]) expect(guid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    }
+    // 古林套件（2026-12-22 入库）：2 个材质、11 个摆设节点、没有动画。
+    const forest = IMPORTED_MODELS['env/forest_kit.glb']!;
+    expect([Object.keys(forest.materials).sort(), Object.keys(forest.clips), forest.nodes.length]).toEqual([['forest', 'forest_leaf'], [], 11]);
+  });
+
+  it('测试小人存下来的那份登记文件（不在 assets/models/ 里，上一条扫不到）：同样没有过期的覆盖项、过得了引擎构建时的检查', () => {
+    const record = readProbeImportRecord();
+    expect(staleSourceOverrideKeys(record)).toEqual([]);
+    expect((validateProducerContract(record) as { ok: boolean }).ok).toBe(true);
+  });
+});
+
+describe('测试小人平时不入库（开关 debug.probeAsHero 关着的时候）', () => {
+  it('开关默认是关的；磁盘上有测试小人的 glb、没有它的 .meta.json；索引里没有它，也没有任何试验区的文件', () => {
+    // 这一条守的是“验证完要收拾干净”：入了库的模型每次构建都会被烘进游戏包。测试小人多带一种蒙皮材质的着色器，让构建多花约 18 秒（2026-12-22 实测），
+    // 而预览工具（forgeax_run_current_game）“构建 + 起预览”一共只给 150 秒。
+    // 收拾的办法见 assets/models/manifest.ts 里开关旁边的说明：改回 false → 删 _test/pipeline_probe.glb.meta.json → 再跑一次 node tools/models-sync.mjs。
+    expect(MODEL_MANIFEST.debug.probeAsHero).toBe(false);
+    expect(MODEL_MANIFEST.debug.probeFile).toBe(PROBE);
+    expect(existsSync(PROBE_PATH)).toBe(true);
+    expect(existsSync(`${PROBE_PATH}.meta.json`)).toBe(false);
+    expect(readdirSync('assets/models/_test').filter((name) => /^pipeline_probe.*\.meta\.json$/.test(name))).toEqual([]);
+    expect(IMPORTED_MODELS[PROBE]).toBeUndefined();
+    expect(Object.keys(IMPORTED_MODELS).filter((file) => file.includes('pipeline_probe'))).toEqual([]);
+    expect(Object.keys(IMPORTED_MODELS).filter((file) => file.startsWith(MODEL_TRIAL_DIR))).toEqual([]);
+    // 清单不点它的名，入库工具照现在磁盘上的样子（没有 .meta.json）会跳过它。
+    expect(manifestFiles(MODEL_MANIFEST)).not.toContain(PROBE);
+    expect(planModelSync([{ file: PROBE, hasMeta: false, newerThanMeta: false }], MODEL_MANIFEST)).toEqual({ toImport: [], skippedTrial: [PROBE] });
+    // 默认的槽位表里没有哪个槽位在用它。
+    expect(slotReport(MODEL_MANIFEST, IMPORTED_MODELS).filter((r) => r.file === PROBE)).toEqual([]);
+    // 给测试用的那份“已入库”的索引只是在真的索引上多了它这一行。
+    expect(Object.keys(WITH_PROBE).sort()).toEqual([...Object.keys(IMPORTED_MODELS), PROBE].sort());
+    expect(WITH_PROBE[PROBE]).toBe(PIPELINE_PROBE_ENTRY);
+  });
 });
 
 describe('索引和真实文件对得上', () => {
-  it('测试模型和它的导入登记都在，索引里的编号就是登记文件里的编号', () => {
+  it('测试模型在磁盘上，它存下来的导入登记也在；存下来的那一行索引里的编号就是登记文件里的编号', () => {
     expect(existsSync(PROBE_PATH)).toBe(true);
-    const meta = JSON.parse(readFileSync(`${PROBE_PATH}.meta.json`, 'utf8')) as { importer: string; subAssets: { kind: string; name?: string; guid: string }[] };
-    const entry = IMPORTED_MODELS[PROBE]!;
+    expect(existsSync(PIPELINE_PROBE_RECORD_PATH)).toBe(true);
+    const meta = readProbeImportRecord();
+    const entry = WITH_PROBE[PROBE]!;
     expect(meta.importer).toBe('gltf');
+    // 登记的就是这个文件（登记文件里的 source 是相对它自己所在文件夹的文件名）。
+    expect(meta.source).toBe('pipeline_probe.glb');
+    expect(entry.importer).toBe(meta.importer);
+    expect([...entry.nodes]).toEqual([...meta.importSettings.diagnostics.nodeNames]);
     expect(entry.scene).toBe(meta.subAssets.find((s) => s.kind === 'scene')!.guid);
     for (const kind of ['animation-clip', 'material'] as const) {
       const expected = Object.fromEntries(meta.subAssets.filter((s) => s.kind === kind).map((s) => [s.name, s.guid]));
@@ -431,9 +641,18 @@ describe('索引和真实文件对得上', () => {
     if (!parsed.ok) return;
     const doc = parsed.value as unknown as {
       nodes: { name: string }[]; materials: { name: string }[]; animationClips: { name: string; duration: number }[];
-      skeletons: { jointCount: number; jointPaths: string[] }[]; images: { mimeType?: string }[];
+      skeletons: { jointCount: number; jointPaths: string[] }[]; images: { mimeType?: string }[]; meshes: { meshIndex: number; name: string }[];
     };
-    const entry = IMPORTED_MODELS[PROBE]!;
+    const entry = WITH_PROBE[PROBE]!;
+    // 存下来的登记文件里的子资产，和现在磁盘上这个 glb 里的东西一样多、名字一样（glb 重新生成过而登记没跟上的话，这里会不一致）。
+    const record = readProbeImportRecord();
+    const recorded = (kind: string) => record.subAssets.filter((s) => s.kind === kind);
+    const meshNames = [...new Map(doc.meshes.map((m) => [m.meshIndex, m.name])).values()];
+    expect(recorded('mesh').map((s) => s.sourceKey).sort()).toEqual(meshNames.map((name) => `mesh:${name}`).sort());
+    expect(recorded('material').map((s) => s.name).sort()).toEqual(doc.materials.map((m) => m.name).sort());
+    expect(recorded('animation-clip').map((s) => s.name).sort()).toEqual(doc.animationClips.map((c) => c.name).sort());
+    expect(recorded('texture')).toHaveLength(doc.images.length);
+    expect(recorded('skeleton')).toHaveLength(doc.skeletons.length);
     expect(doc.nodes.map((n) => n.name)).toEqual([...entry.nodes]);
     expect(doc.materials.map((m) => m.name).sort()).toEqual(Object.keys(entry.materials).sort());
     expect(doc.animationClips.map((c) => c.name).sort()).toEqual(Object.keys(entry.clips).sort());
@@ -450,7 +669,8 @@ async function modelWorld(slots: Partial<ModelManifest['slots']>, probeAsHero = 
   const { world, assets, liveAssets } = assetWorld();
   await createWorldContext(world, [renderComponentsPlugin(), scenePlugin(), animationPlugin()]);
   const manifest: ModelManifest = { ...MODEL_MANIFEST, debug: { ...MODEL_MANIFEST.debug, probeAsHero }, slots: { ...MODEL_MANIFEST.slots, ...slots } };
-  const lease = acquireModelRegistry(world, assets, { manifest, source: createGlbMemorySource(assets, { [PROBE]: probeBytes() }) });
+  // 索引用“测试小人已入库”的那一份（真的索引里平时没有它）；字节是磁盘上的 glb。
+  const lease = acquireModelRegistry(world, assets, { manifest, imported: WITH_PROBE, source: createGlbMemorySource(assets, { [PROBE]: probeBytes() }) });
   const materials = createMaterials(assets);
   cleanups.push(() => {
     materials.dispose();
@@ -488,9 +708,9 @@ describe('运行时：战士用美术模型（调试开关打开时）', () => {
     frame(state, 1);
     expect(actors.heroModels.count).toBe(0);
     expect(hidden(actors.fighters[0]!.root)).toBe(false);
-    // 这时占位木偶是完整的：每个 14 个部件 + 1 个软阴影，52 个材质都在。
+    // 这时占位木偶是完整的：每个 14 个部件 + 1 个软阴影，42 个材质都在。
     expect(actors.meshEntityCount).toBe(8 * 15);
-    expect(materials.count).toBe(52);
+    expect(materials.count).toBe(42);
     const oldParts = [...actors.fighters[0]!.parts];
     expect(oldParts.length).toBe(14);
     await registry.settled;
@@ -511,10 +731,22 @@ describe('运行时：战士用美术模型（调试开关打开时）', () => {
     expect(model.meshNodeNames().sort()).toEqual(['body', 'helmet_a', 'team', 'weapon_a']);
     expect(['hips', 'spine', 'head', 'socket_weapon_r', 'leg_l', 'leg_r'].every((n) => model.hasNode(n))).toBe(true);
     expect(registry.meshEntityCount).toBe(32);
-    // 预算统计：模型文件自带 4 个材质；染色材质按“用到了才建”——此刻只有 8 个队伍色。
+    // 预算统计：模型文件自带 4 个材质；队伍色写在 8 份网格副本的顶点色里，不占材质；镶边染色“用到了才借”——此刻谁都没穿，一个都没有。
     expect(registry.baseMaterialCount).toBe(4);
-    expect(registry.tintMaterialCount).toBe(8);
-    expect(registry.materialCount).toBe(12);
+    expect(registry.tintMaterialCount).toBe(0);
+    expect(registry.materialCount).toBe(4);
+    expect([registry.tintedMeshCount, registry.vertexTintFallbacks]).toEqual([8, 0]);
+    // 测试模型的四个材质底色都是白的（能用顶点色染）；但它的镶边自带自发光贴图——所以镶边每一档（包括第 0 档）都仍然要另建材质：
+    // 材质染色会把自发光改成“品质色 × 这一档的强度”（第 0 档 = 关掉），自发光不乘顶点色，顶点色做不到这一点。
+    for (const name of ['body', 'team_cloth', 'gear_metal', 'gear_trim']) expect(registry.vertexTintable('character.hero', name)).toBe(true);
+    for (let k = 0; k < 8; k += 1) {
+      expect(registry.tintNeedsMaterial('character.hero', { material: 'gear_trim', by: 'rarity-trim' }, k)).toBe(true);
+      expect(registry.tintNeedsMaterial('character.hero', { material: 'gear_metal', by: 'rarity-metal' }, k)).toBe(false);
+      expect(registry.tintNeedsMaterial('character.hero', { material: 'team_cloth', by: 'team' }, k)).toBe(false);
+    }
+    // 自带自发光只影响镶边这一条规则：就算队伍布 / 金属的材质将来带了自发光，它们照样用顶点色（染色不动自发光）。
+    expect(registry.tintNeedsMaterial('character.hero', { material: 'gear_trim', by: 'rarity-metal' }, 0)).toBe(false);
+    expect(registry.tintNeedsMaterial('character.hero', { material: 'gear_trim', by: 'team' }, 0)).toBe(false);
     // 上半身叠加可用（骨架里有 spine）。
     expect(model.overlayStates).toEqual(['attack', 'hit']);
     // 占位木偶不只是藏起来：部件实体全部删掉了（藏着的实体照样占“网格实体 ≤ 900”的名额），每个战士只剩 1 个软阴影；
@@ -525,7 +757,7 @@ describe('运行时：战士用美术模型（调试开关打开时）', () => {
     for (const part of oldParts) expect(world.get(part, Transform).ok).toBe(false);
     expect(materials.fighterMaterialsLive).toBe(false);
     expect([materials.gear.length, materials.weapon.length, materials.identity.length]).toEqual([0, 0, 0]);
-    expect(materials.count).toBe(52 - 24);
+    expect(materials.count).toBe(42 - 24);
     // 根实体和软阴影还在：镜头、标签读的位置照常更新，软阴影跟着战士走。
     const p0 = actors.fighters[0]!;
     expect(world.get(p0.root, Transform).ok).toBe(true);
@@ -551,7 +783,7 @@ describe('运行时：战士用美术模型（调试开关打开时）', () => {
     expect(actors.retiredPuppets).toBe(0);
     expect(actors.meshEntityCount).toBe(8 * 15);
     expect(materials.fighterMaterialsLive).toBe(true);
-    expect(materials.count).toBe(52);
+    expect(materials.count).toBe(42);
     const p = actors.fighters[2]!;
     expect(p.parts.length).toBe(14);
     expect(hidden(p.root)).toBe(false);
@@ -563,7 +795,7 @@ describe('运行时：战士用美术模型（调试开关打开时）', () => {
     frame(state, 1.2);
     expect(actors.retiredPuppets).toBe(8);
     expect(actors.meshEntityCount).toBe(8);
-    expect(materials.count).toBe(28);
+    expect(materials.count).toBe(18);
     expect(registry.instancesOf('character.hero')).toHaveLength(8);
     expect(actors.heroModels.instanceOf(2)).not.toBe(model);
     expect(actors.heroModels.instanceOf(2)!.isShown).toBe(true);
@@ -632,19 +864,28 @@ describe('运行时：战士用美术模型（调试开关打开时）', () => {
     expect(Math.abs(2 * Math.atan2(quatOf(hand)[0]!, quatOf(hand)[3]!))).toBeLessThan(0.05);
   });
 
-  it('队伍色：每个战士的 team_cloth 换成染了自己队伍色的材质（复制模型自带的材质，只改底色）', async () => {
-    const { actors, state, frame, registry, assets, materialsOf } = await setup();
+  it('队伍色：每个战士的队伍布节点换上染了自己队伍色的网格副本（颜色在顶点色里），材质还是模型自带的 team_cloth，不为队伍色建材质', async () => {
+    const { actors, state, frame, registry, world, assets, materialsOf } = await setup();
     await registry.settled;
     frame(state, 1);
     const seen = new Set<number>();
     for (let i = 0; i < 8; i += 1) {
       const model = actors.heroModels.instanceOf(i)!;
-      const cloth = materialsOf(model.nodes.get('team')!);
+      const team = model.nodes.get('team')!;
+      const cloth = materialsOf(team);
       expect(cloth.length).toBe(1);
-      expect(cloth[0]).toBe(registry.tint('character.hero', 'team_cloth', 'team', i));
-      seen.add(cloth[0]!);
-      const values = (assets.read(cloth[0] as never).unwrap() as { values: { baseColor: number[]; roughness: number } }).values;
-      expect(values.baseColor.slice(0, 3)).toEqual(tintColor('team', i).map((c) => expect.closeTo(c, 5)));
+      // 材质：模型自带的那一个（8 个人共用），账本上没有队伍色的染色材质。
+      expect(cloth[0]).toBe(registry.baseMaterial('character.hero', 'team_cloth'));
+      expect(registry.peekTint('character.hero', 'team_cloth', 'team', i)).toBeNull();
+      // 网格：第 i 队的那份副本（8 个人 8 份），不是模型自带的那张。
+      const mesh = world.get(team as never, MeshFilter).unwrap().assetHandle as number;
+      expect(mesh).toBe(registry.peekTintedMesh('character.hero', 'team', `t${i}`));
+      expect(mesh).not.toBe(model.nodeMesh('team')!.mesh);
+      seen.add(mesh);
+      // 顶点色逐位等于这一队的队伍色；自带材质的底色是白，所以“底色 × 顶点色”就是以前染色材质的底色。
+      expect(nodeSlotColors(world, assets, team as never)).toEqual([{ slot: 'team_cloth', color: asVertexColor(tintColor('team', i)) }]);
+      const values = (assets.read(cloth[0] as never).unwrap() as { values: { baseColor?: number[]; roughness: number } }).values;
+      expect(values.baseColor ?? [1, 1, 1, 1]).toEqual([1, 1, 1, 1]);
       // 其他参数还是模型自带的（测试模型的布：粗糙度 0.9）。
       expect(values.roughness).toBeCloseTo(0.9, 5);
       // 身体不染色：没有替换材质。
@@ -654,7 +895,7 @@ describe('运行时：战士用美术模型（调试开关打开时）', () => {
   });
 
   it('装备：没穿武器时武器节点藏着；穿上后显示并按品质染色；烬冠档会轮换颜色；死后保持死前的样子', async () => {
-    const { actors, state, frame, registry, assets, hidden, materialsOf } = await setup();
+    const { actors, state, frame, registry, world, assets, hidden, materialsOf } = await setup();
     await registry.settled;
     const f = state.fighters[0]!;
     // 这个测试只看 0 号：别人开局自带的装备先脱掉，免得材质数里混进别人的。
@@ -662,60 +903,72 @@ describe('运行时：战士用美术模型（调试开关打开时）', () => {
     frame(state, 1);
     const model = actors.heroModels.instanceOf(0)!;
     const weapon = model.nodes.get('weapon_a')!;
-    // 只查不建：这一档此刻没人穿就是 [null, null]。
+    const look = { world, assets, registry };
+    // 只查不建：这一档此刻没人穿就是 [null, null]。金属那一个永远是 null：金属色在网格的顶点色里，不建材质。
     const tints = (rarity: number) => [registry.peekTint('character.hero', 'gear_metal', 'rarity-metal', rarity), registry.peekTint('character.hero', 'gear_trim', 'rarity-trim', rarity)];
-    /** 这个金属材质染的是第几档（认颜色不认句柄：同一档归还后再借，拿到的是新句柄，旧的作废）。 */
-    const tierOf = (handle: number): number => {
-      const color = (assets.read(handle as never).unwrap() as { values: { baseColor: number[] } }).values.baseColor;
-      return [0, 1, 2, 3, 4, 5, 6, 7].findIndex((k) => tintColor('rarity-metal', k).every((c, i) => Math.abs(c - color[i]!) < 1e-5));
-    };
+    /** 武器现在染的是第几档（看网格里金属位的顶点色）。 */
+    const tierOf = (): number => gearTierOf(look, model, 'weapon_a');
     expect(hidden(weapon)).toBe(true);
-    expect(registry.tintMaterialCount).toBe(8);
+    expect(registry.tintMaterialCount).toBe(0);
     f.gear[0] = newItem(state, 'weapon', 2);
     frame(state, 1.1);
     expect(hidden(weapon)).toBe(false);
-    // 武器是“一个网格、两个材质位”：金属位和镶边位各换成这一档的染色材质（按材质位排成一整列）。
-    expect(tints(2)).not.toContain(null);
-    expect(materialsOf(weapon)).toEqual(tints(2));
-    expect(tierOf(materialsOf(weapon)[0]!)).toBe(2);
-    expect(registry.tintMaterialCount).toBe(8 + 2);
+    // 武器是“一个网格、两个材质位”：网格换成第 2 档的带色副本（金属色在顶点色里，材质是自带的 gear_metal）；
+    // 镶边位换成这一档的镶边染色材质（按材质位排成一整列）。整套样子由 expectGearLook 逐项核对。
+    expect(tints(2)).toEqual([null, expect.any(Number)]);
+    expect(materialsOf(weapon)).toEqual([registry.baseMaterial('character.hero', 'gear_metal'), tints(2)[1]]);
+    expectGearLook(look, model, 'weapon_a', 2);
+    expect(tierOf()).toBe(2);
+    expect(registry.tintMaterialCount).toBe(1);
     expect(model.issues).toEqual([]);
-    // 丙套（weapon_c）测试模型里没有：退到甲套，颜色照样是那一档的。第 2 档没人用了，当场归还：还是只多 2 个。
+    // 丙套（weapon_c）测试模型里没有：退到甲套，颜色照样是那一档的。第 2 档没人用了，它的镶边染色当场归还：还是只多 1 个。
     f.gear[0] = newItem(state, 'weapon', 6);
     frame(state, 1.2);
     expect(hidden(weapon)).toBe(false);
-    expect(tints(6)).not.toContain(null);
-    expect(materialsOf(weapon)).toEqual(tints(6));
-    expect(tierOf(materialsOf(weapon)[0]!)).toBe(6);
+    expect(tints(6)).toEqual([null, expect.any(Number)]);
+    expectGearLook(look, model, 'weapon_a', 6);
+    expect(tierOf()).toBe(6);
     expect(tints(2)).toEqual([null, null]);
-    expect(registry.tintMaterialCount).toBe(8 + 2);
-    // 烬冠：在几种品质色之间轮换；轮到哪一档就只留哪一档的 2 个。
+    expect(registry.tintMaterialCount).toBe(1);
+    // 烬冠：在几种品质色之间轮换；轮到哪一档就换上那一档的网格、只留那一档的 1 个镶边染色。
     f.gear[0] = newItem(state, 'weapon', 7);
     const colors = new Set<number>();
     for (let t = 0; t < 6; t += 1) {
       frame(state, 2 + t);
-      const tier = tierOf(materialsOf(weapon)[0]!);
+      const tier = tierOf();
       expect(tier).toBeGreaterThanOrEqual(1);
       expect(tier).toBeLessThanOrEqual(6);
-      expect(materialsOf(weapon)).toEqual(tints(tier));
-      expect(registry.tintMaterialCount).toBe(8 + 2);
+      expectGearLook(look, model, 'weapon_a', tier);
+      expect(registry.tintMaterialCount).toBe(1);
       colors.add(tier);
     }
     expect(colors.size).toBeGreaterThan(2);
-    // 死了：装备进了遗物，但倒地期间武器还在手上（材质没还）。
+    // 死了：装备进了遗物，但倒地期间武器还在手上（材质没还，样子没变）。
+    const frozen = tierOf();
     f.alive = false;
     f.deathTick = state.tick;
     f.gear = [null, null, null, null];
     frame(state, 9);
     expect(hidden(weapon)).toBe(false);
-    expect(registry.tintMaterialCount).toBe(8 + 2);
-    // 换回没穿（活着）：藏起来，材质归还。
+    expect(registry.tintMaterialCount).toBe(1);
+    expectGearLook(look, model, 'weapon_a', frozen);
+    // 换回没穿（活着）：藏起来，材质归还，节点换回自带的网格和材质。
     f.alive = true;
     f.deathTick = -1;
     frame(state, 9.1);
     expect(hidden(weapon)).toBe(true);
     expect(materialsOf(weapon)).toEqual([]);
-    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([8, 0]);
+    expect(world.get(weapon as never, MeshFilter).unwrap().assetHandle).toBe(model.nodeMesh('weapon_a')!.mesh);
+    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([0, 0]);
+    // 染色网格建了就留着（不借还），同一档再穿不会重复建：这把武器用过第 2、6 档和烬冠轮到的几档，每档一份。
+    const meshes = registry.tintedMeshCount;
+    expect(meshes).toBe(8 + new Set([2, 6, ...colors]).size);
+    f.gear[0] = newItem(state, 'weapon', 2);
+    frame(state, 9.2);
+    f.gear[0] = newItem(state, 'weapon', 6);
+    frame(state, 9.3);
+    expect(registry.tintedMeshCount).toBe(meshes);
+    expect(registry.vertexTintFallbacks).toBe(0);
   });
 
   it('倒地：测试模型没有 death 片段，由代码向后放倒；过了时间模型消失；重开一局又出现', async () => {
@@ -725,7 +978,8 @@ describe('运行时：战士用美术模型（调试开关打开时）', () => {
     f.gear[0] = newItem(state, 'weapon', 4);
     frame(state, 1);
     const model = actors.heroModels.instanceOf(1)!;
-    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([8 + 2, 2]);
+    // 第 4 档的剑：借着 1 个镶边染色（金属色在网格里）。
+    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([1, 1]);
     f.alive = false;
     f.deathTick = state.tick;
     f.gear = [null, null, null, null];
@@ -734,7 +988,7 @@ describe('运行时：战士用美术模型（调试开关打开时）', () => {
     expect(model.isShown).toBe(true);
     // 倒地躺着期间：剑还在手上，材质没还。
     expect(hidden(model.nodes.get('weapon_a')!)).toBe(false);
-    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([8 + 2, 2]);
+    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([1, 1]);
     // 向后放倒了：模型的“头顶方向”不再朝上（竖直分量 = 1 - 2(x² + z²)，站直时是 1）。
     const up = () => 1 - 2 * (quatOf(model.root)[0]! ** 2 + quatOf(model.root)[2]! ** 2);
     expect(up()).toBeLessThan(0.3);
@@ -743,9 +997,10 @@ describe('运行时：战士用美术模型（调试开关打开时）', () => {
     expect(model.isShown).toBe(false);
     expect(hidden(model.root)).toBe(true);
     expect(posOf(model.root)[1]).toBe(-500);
-    // 人消失时，他手上那把剑借着的品质色材质才归还（别人都没穿装备，所以回到 0）。
-    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([8, 0]);
+    // 人消失时，他手上那把剑借着的镶边染色才归还（别人都没穿装备，所以回到 0）。
+    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([0, 0]);
     expect(registry.peekTint('character.hero', 'gear_metal', 'rarity-metal', 4)).toBeNull();
+    expect(registry.peekTint('character.hero', 'gear_trim', 'rarity-trim', 4)).toBeNull();
     // 占位木偶也是藏着的（没有因为模型消失而冒出来）。
     expect(hidden(actors.fighters[1]!.root)).toBe(true);
     const next = createMatch({ seed: 8 });
@@ -798,52 +1053,86 @@ describe('运行时：战士用美术模型（调试开关打开时）', () => {
   });
 
   it('蒙皮的头盔：没戴时藏着，戴上后显示，金属位和镶边位各自染色；镶边按品质带自发光', async () => {
-    const { actors, state, frame, registry, assets, hidden, materialsOf } = await setup();
+    const { actors, state, frame, registry, world, assets, hidden, materialsOf } = await setup();
     await registry.settled;
     const f = state.fighters[0]!;
-    f.gear = [null, null, null, null];
+    for (const other of state.fighters) other.gear = [null, null, null, null];
     frame(state, 1);
     const model = actors.heroModels.instanceOf(0)!;
     const helmet = model.nodes.get('helmet_a')!;
+    const look = { world, assets, registry };
     expect(hidden(helmet)).toBe(true);
     f.gear[1] = newItem(state, 'helmet', 5);
     f.gear[0] = newItem(state, 'weapon', 1);
     frame(state, 1.1);
     expect(hidden(helmet)).toBe(false);
-    const metal = registry.peekTint('character.hero', 'gear_metal', 'rarity-metal', 5)!, trim = registry.peekTint('character.hero', 'gear_trim', 'rarity-trim', 5)!;
+    // 金属位：不建材质（账本上没有），用自带的 gear_metal + 顶点色；镶边位：这一档的镶边染色材质。
+    const metal = registry.baseMaterial('character.hero', 'gear_metal')!, trim = registry.peekTint('character.hero', 'gear_trim', 'rarity-trim', 5)!;
+    expect(registry.peekTint('character.hero', 'gear_metal', 'rarity-metal', 5)).toBeNull();
     expect([metal, trim]).not.toContain(null);
     expect(materialsOf(helmet)).toEqual([metal, trim]);
-    // 同一个 gear_metal，头盔是龙血（5）、武器是翠铜（1）：按节点换，互不影响。
-    const weaponTints = [registry.peekTint('character.hero', 'gear_metal', 'rarity-metal', 1), registry.peekTint('character.hero', 'gear_trim', 'rarity-trim', 1)];
-    expect(weaponTints).not.toContain(null);
-    expect(materialsOf(model.nodes.get('weapon_a')!)).toEqual(weaponTints);
-    const read = (handle: number) => (assets.read(handle as never).unwrap() as { values: { baseColor: number[]; emissive?: number[]; emissiveIntensity?: number } }).values;
-    expect(read(metal).baseColor.slice(0, 3)).toEqual(tintColor('rarity-metal', 5).map((c) => expect.closeTo(c, 5)));
-    expect(read(trim).baseColor.slice(0, 3)).toEqual(tintColor('rarity-trim', 5).map((c) => expect.closeTo(c, 5)));
+    expectGearLook(look, model, 'helmet_a', 5);
+    // 同一个 gear_metal，头盔是龙血（5）、武器是翠铜（1）：按节点各挂各的网格，互不影响（材质是同一个自带的，颜色在各自的顶点色里）。
+    const weaponTrim = registry.peekTint('character.hero', 'gear_trim', 'rarity-trim', 1);
+    expect(weaponTrim).not.toBeNull();
+    expect(materialsOf(model.nodes.get('weapon_a')!)).toEqual([metal, weaponTrim]);
+    expectGearLook(look, model, 'weapon_a', 1);
+    expect(nodeSlotColors(world, assets, helmet as never)[0]!.color).toEqual(asVertexColor(tintColor('rarity-metal', 5)));
+    expect(nodeSlotColors(world, assets, model.nodes.get('weapon_a')! as never)[0]!.color).toEqual(asVertexColor(tintColor('rarity-metal', 1)));
+    const read = (handle: number) => (assets.read(handle as never).unwrap() as { values: { baseColor?: number[]; emissive?: number[]; emissiveIntensity?: number } }).values;
+    expect(read(metal).baseColor ?? [1, 1, 1, 1]).toEqual([1, 1, 1, 1]);
+    expect(read(trim).baseColor!.slice(0, 3)).toEqual(tintColor('rarity-trim', 5).map((c) => expect.closeTo(c, 5)));
     expect(read(trim).emissiveIntensity).toBeGreaterThan(0.2);
     expect(read(trim).emissive).toEqual(tintColor('rarity-trim', 5).map((c) => expect.closeTo(c, 5)));
     // 金属位不发光（没动模型自带的自发光设置）。
     expect((read(metal).emissiveIntensity ?? 0) * Math.max(0, ...(read(metal).emissive ?? [0]))).toBeLessThan(0.01);
+    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([2, 2]);
+    // 第 0 档（粗铁）：正式的战士文件里这一档的镶边不发光，直接用顶点色、不建材质；
+    // 但测试模型的镶边自带自发光贴图（自发光颜色 [1,1,1]），不另建材质的话它会一直亮着——所以这里第 0 档仍然借一份镶边染色，把自发光强度压成 0。
+    f.gear[1] = newItem(state, 'helmet', 0);
+    frame(state, 1.15);
+    const trim0 = registry.peekTint('character.hero', 'gear_trim', 'rarity-trim', 0);
+    expect(trim0).not.toBeNull();
+    expect(materialsOf(helmet)).toEqual([metal, trim0]);
+    expect(read(trim0!).baseColor!.slice(0, 3)).toEqual(tintColor('rarity-trim', 0).map((c) => expect.closeTo(c, 5)));
+    expect(read(trim0!).emissiveIntensity).toBe(0);
+    // 自带的那个镶边材质确实是发光的（所以不能直接用它）。
+    const trimBase = read(registry.baseMaterial('character.hero', 'gear_trim')!);
+    expect((trimBase.emissiveIntensity ?? 1) * Math.max(0, ...(trimBase.emissive ?? [0]))).toBeGreaterThan(0.5);
+    // 网格：金属位是第 0 档的金属色，镶边位没写颜色（白）——颜色由那份染色材质给。
+    expect(nodeSlotColors(world, assets, helmet as never).map((c) => c.color)).toEqual([asVertexColor(tintColor('rarity-metal', 0)), [1, 1, 1, 1]]);
+    expect(world.get(helmet as never, MeshFilter).unwrap().assetHandle).toBe(registry.peekTintedMesh('character.hero', 'helmet_a', 'r0'));
+    // 头盔从第 5 档换到第 0 档：第 5 档的镶边染色归还，第 0 档的借上——还是 2 个（头盔第 0 档 + 武器第 1 档）。
+    expect(registry.peekTint('character.hero', 'gear_trim', 'rarity-trim', 5)).toBeNull();
+    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([2, 2]);
     // 摘掉：藏回去。
     f.gear[1] = null;
     frame(state, 1.2);
     expect(hidden(helmet)).toBe(true);
+    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([1, 1]);
   });
 
   it('拆除：模型实体全部删掉，染色材质和模型资产全部归还', async () => {
     const { actors, state, frame, registry, world } = await setup();
     await registry.settled;
+    // 让 0 号手里有一把第 3 档的剑：拆之前账本上至少借着 1 个镶边染色，染色网格至少有 8 份队伍布 + 这把剑的 1 份。
+    state.fighters[0]!.gear[0] = newItem(state, 'weapon', 3);
     frame(state, 1);
     const root = actors.heroModels.instanceOf(0)!.root;
     const weapon = actors.heroModels.instanceOf(0)!.nodes.get('weapon_a')!;
-    expect(registry.tintMaterialCount).toBeGreaterThanOrEqual(8);
+    expect(registry.tintMaterialCount).toBeGreaterThanOrEqual(1);
+    expect(registry.peekTint('character.hero', 'gear_trim', 'rarity-trim', 3)).not.toBeNull();
+    const meshes = registry.tintedMeshCount;
+    expect(meshes).toBeGreaterThanOrEqual(8 + 1);
     actors.dispose();
     expect(world.get(root, Transform).ok).toBe(false);
     expect(world.get(weapon, Transform).ok).toBe(false);
     expect(registry.instanceCount).toBe(0);
-    // 战士这一层拆掉时，借着的品质色全部归还；登记处手里只剩 8 个常驻的队伍色（到登记处拆除时归还）。
-    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([8, 0]);
-    // 资产句柄有没有漏，由 afterEach 里的 liveAssets() 检查。
+    // 战士这一层拆掉时，借着的镶边染色全部归还，登记处手里一个染色材质都不剩。
+    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([0, 0]);
+    // 染色网格由登记处留着（不跟实例走），到登记处拆除时一起归还。
+    expect(registry.tintedMeshCount).toBe(meshes);
+    // 资产句柄有没有漏（包括这些染色网格），由 afterEach 里的 liveAssets() 检查。
   });
 });
 
@@ -853,7 +1142,7 @@ describe('运行时：没有模型 / 加载失败时照旧用占位模型', () =
     const actors = new ActorView(ctx.world, ctx.assets, ctx.materials, createHeightField());
     cleanups.push(() => actors.dispose());
     await ctx.registry.settled;
-    // 没交模型的槽位都是占位；已经交了的（战士、棘妖、古龙）在测试里没有给它们的字节，所以加载不出来，同样退回占位模型。
+    // 没交模型的槽位都是占位；已经交了的（战士、棘妖、古龙、古林套件）在测试里没有给它们的字节，所以加载不出来，同样退回占位模型。
     const report = ctx.registry.report();
     expect(report.filter((r) => !DELIVERED_SLOTS.includes(r.id)).every((r) => r.status === 'placeholder')).toBe(true);
     expect(report.filter((r) => DELIVERED_SLOTS.includes(r.id)).every((r) => r.status === 'failed')).toBe(true);
@@ -870,8 +1159,8 @@ describe('运行时：没有模型 / 加载失败时照旧用占位模型', () =
   it('文件登记了但加载不出来（这里是没有资源包）：槽位标成 failed 并写明原因，继续画占位木偶', async () => {
     const { world, assets, liveAssets } = assetWorld();
     const manifest: ModelManifest = { ...MODEL_MANIFEST, debug: { ...MODEL_MANIFEST.debug, probeAsHero: true } };
-    // 不传加载器 = 用正式的“按资产编号从资源包加载”。测试环境里没有资源包，所以一定失败。
-    const lease = acquireModelRegistry(world, assets, { manifest });
+    // 不传加载器 = 用正式的“按资产编号从资源包加载”。测试环境里没有资源包，所以一定失败。索引用“测试小人已入库”的那一份（文件登记了）。
+    const lease = acquireModelRegistry(world, assets, { manifest, imported: WITH_PROBE });
     const materials = createMaterials(assets);
     const actors = new ActorView(world, assets, materials, createHeightField());
     cleanups.push(() => {
@@ -987,20 +1276,37 @@ describe('运行时：地上的散件借模型的网格', () => {
     expect(loot.shown).toBe(2);
     expect(loot.gearKit.applied).toBe(2);
     const template = ctx.registry.template('prop.loot_gear')!;
-    const weaponMesh = template.nodeMesh('weapon_a')!.mesh;
-    const metal = ctx.registry.tint('prop.loot_gear', 'gear_metal', 'rarity-metal', 4);
+    // 图标挂的是“武器节点、第 4 档”的那份带色副本（金属色在顶点色里），不是模板自带的那张网格。
+    const weaponMesh = ctx.registry.peekTintedMesh('prop.loot_gear', 'weapon_a', 'r4');
+    expect(weaponMesh).not.toBeNull();
+    expect(weaponMesh).not.toBe(template.nodeMesh('weapon_a')!.mesh);
+    // 金属不建材质：账本上没有；用的是散件槽位自己文件里的 gear_metal（不能借战士文件的：那些是给蒙皮网格用的）。
+    expect(ctx.registry.peekTint('prop.loot_gear', 'gear_metal', 'rarity-metal', 4)).toBeNull();
+    const metal = ctx.registry.baseMaterial('prop.loot_gear', 'gear_metal');
+    expect(metal).not.toBeNull();
     let weaponIcons = 0;
     for (let i = 0; i < 2; i += 1) {
       const icon = loot.iconEntityAt(i);
       const mesh = ctx.world.get(icon, MeshFilter).unwrap().assetHandle;
       if (mesh !== weaponMesh) continue;
       weaponIcons += 1;
-      // 两个材质位：金属 + 镶边，用的是散件槽位自己的染色材质（不能借战士文件的：那些是给蒙皮网格用的）。
-      expect(ctx.materialsOf(icon)).toEqual([metal, ctx.registry.tint('prop.loot_gear', 'gear_trim', 'rarity-trim', 4)]);
+      // 两个材质位：金属用自带的 + 顶点色（逐位等于第 4 档的金属色）；镶边（第 4 档要发光）用散件槽位自己的染色材质，顶点色是白。
+      expect(ctx.materialsOf(icon)).toEqual([metal, ctx.registry.peekTint('prop.loot_gear', 'gear_trim', 'rarity-trim', 4)]);
+      expect(ctx.materialsOf(icon)).not.toContain(null);
+      expect(nodeSlotColors(ctx.world, ctx.assets, icon).map((c) => c.color)).toEqual([asVertexColor(tintColor('rarity-metal', 4)), [1, 1, 1, 1]]);
     }
     expect(weaponIcons).toBe(1);
     // 模板模型一直藏着，不出现在画面里。
     expect(template.isShown).toBe(false);
+    // 材质账：两件同是第 4 档（剑、头盔）→ 只多 1 个镶边染色（常驻）；以前是金属 + 镶边 2 个。没有退回材质染色的。
+    expect([ctx.registry.tintMaterialCount, ctx.registry.borrowedMaterialCount, ctx.registry.vertexTintFallbacks]).toEqual([1, 0, 0]);
+    // 预建：模板里有剑和头盔两个装备节点，各 8 档 = 16 份排着队；泵完正好 16 份（刚才现建的 2 份不会重复建）。
+    expect(ctx.registry.tintedMeshCount).toBe(2);
+    for (let i = 0; i < 20 && ctx.registry.tintPrebuildPending > 0; i += 1) ctx.registry.pumpTintPrebuild();
+    expect([ctx.registry.tintedMeshCount, ctx.registry.vertexTintFallbacks, ctx.registry.tintPrebuildPending]).toEqual([16, 0, 0]);
+    expect(ctx.registry.peekTintedMesh('prop.loot_gear', 'weapon_a', 'r4')).toBe(weaponMesh);
+    // 网格不占材质。
+    expect(ctx.registry.tintMaterialCount).toBe(1);
   });
 
   it('同一个池位先画有模型的部位、再画同品质但没有模型的部位：网格和材质都换回占位的，不会错配', async () => {
@@ -1026,5 +1332,143 @@ describe('运行时：地上的散件借模型的网格', () => {
     expect(again).toBe(index);
     expect(ctx.world.get(icon, MeshFilter).unwrap().assetHandle).not.toBe(modelMesh);
     expect(ctx.materialsOf(icon)).toEqual([ctx.materials.lootGem[4]]);
+  });
+
+  it('散件的材质账（用正式战士文件里的甲套装备当散件，它的镶边和约定一样不带自发光）：8 档全摆出来，只多 7 个镶边染色（第 1～7 档）；金属和第 0 档镶边在 32 份网格副本里', async () => {
+    const HERO = 'characters/hero_warrior.glb';
+    const { world, assets, liveAssets } = assetWorld();
+    await createWorldContext(world, [renderComponentsPlugin(), scenePlugin(), animationPlugin()]);
+    const gear = MODEL_MANIFEST.slots['prop.loot_gear'];
+    const manifest: ModelManifest = { ...MODEL_MANIFEST, slots: { ...MODEL_MANIFEST.slots, 'character.hero': { ...MODEL_MANIFEST.slots['character.hero'], enabled: false }, 'prop.loot_gear': { ...gear, file: HERO } } };
+    const lease = acquireModelRegistry(world, assets, { manifest, source: createGlbMemorySource(assets, { [HERO]: new Uint8Array(readFileSync(`assets/models/${HERO}`)) }) });
+    const materials = createMaterials(assets);
+    const loot = new LootView(world, assets, materials, createHeightField());
+    cleanups.push(() => {
+      materials.dispose();
+      lease.release();
+      const leaked = liveAssets();
+      assets.dispose();
+      if (leaked !== 0) throw new Error(`还有 ${leaked} 个资产句柄没有释放`);
+    });
+    cleanups.push(() => loot.dispose());
+    const registry = lease.registry;
+    await registry.settled;
+    expect(registry.ready('prop.loot_gear')).toBe(true);
+    const state = createMatch({ seed: 7 });
+    state.loot.length = 0;
+    const kinds = ['weapon', 'helmet', 'armor', 'boots'] as const;
+    for (let r = 0; r < 8; r += 1) kinds.forEach((kind, k) => placeLoot(state, r * 2, k * 2, kind, r));
+    loot.update(state.loot, 5, 5, 1);
+    expect(loot.shown).toBe(32);
+    expect(loot.gearKit.applied).toBe(32);
+    // 文件自带 4 个材质（真的散件文件按规格是 2 个：gear_metal / gear_trim）；镶边染色第 1～7 档各 1 个，常驻；金属一个都不建。
+    expect(registry.baseMaterialCount).toBe(4);
+    expect([registry.tintMaterialCount, registry.borrowedMaterialCount, registry.vertexTintFallbacks]).toEqual([7, 0, 0]);
+    for (let r = 0; r < 8; r += 1) {
+      expect(registry.peekTint('prop.loot_gear', 'gear_metal', 'rarity-metal', r)).toBeNull();
+      expect(registry.peekTint('prop.loot_gear', 'gear_trim', 'rarity-trim', r) !== null).toBe(r > 0);
+    }
+    // 网格副本：4 个部位 × 8 档 = 32 份，每个图标挂的正是“它这个部位、它这一档”的那一份。
+    expect(registry.tintedMeshCount).toBe(32);
+    const metal = registry.baseMaterial('prop.loot_gear', 'gear_metal'), trimBase = registry.baseMaterial('prop.loot_gear', 'gear_trim');
+    for (let i = 0; i < 32; i += 1) {
+      const item = state.loot[loot.lootIdAt(i)]!;
+      const icon = loot.iconEntityAt(i);
+      const r = item.item.rarity;
+      const node = `${item.item.slot}_a`;
+      expect(world.get(icon, MeshFilter).unwrap().assetHandle).toBe(registry.peekTintedMesh('prop.loot_gear', node, `r${r}`));
+      const colors = nodeSlotColors(world, assets, icon).map((c) => c.color);
+      const used = [...world.get(icon, MeshRenderer).unwrap().materials];
+      // 金属：自带材质 + 顶点色。
+      expect(used[0]).toBe(metal);
+      expect(colors[0]).toEqual(asVertexColor(tintColor('rarity-metal', r)));
+      if (r === 0) {
+        // 第 0 档的镶边不发光：自带材质 + 顶点色（纯品质色）。
+        expect(used[1]).toBe(trimBase);
+        expect(colors[1]).toEqual(asVertexColor(tintColor('rarity-trim', 0)));
+      } else {
+        // 第 1 档以上的镶边要发光：挂这一档的染色材质，顶点色是白。
+        expect(used[1]).toBe(registry.peekTint('prop.loot_gear', 'gear_trim', 'rarity-trim', r));
+        expect(colors[1]).toEqual([1, 1, 1, 1]);
+      }
+    }
+    // 预建的队（4 个部位 × 8 档）泵一遍：这 32 份都已经现建过了，一份不多建。
+    for (let i = 0; i < 40 && registry.tintPrebuildPending > 0; i += 1) registry.pumpTintPrebuild();
+    expect([registry.tintedMeshCount, registry.tintPrebuildPending, registry.vertexTintFallbacks]).toEqual([32, 0, 0]);
+    // 反复换图标（重选、换档）不会让染色材质变多：最多就是这 7 个。
+    loot.reset();
+    loot.update(state.loot, 5, 5, 2);
+    expect(registry.tintMaterialCount).toBe(7);
+  });
+});
+
+describe('运行时：顶点色染色建不出来时的退路', () => {
+  it('建不出来（这里是网格数据读不出来）：返回 null、记一笔“退回”、同一份不反复重试；整个登记处只在控制台警告一次；建得出来的照样建，同一份只建一次', async () => {
+    const ctx = await modelWorld({}, true);
+    await ctx.registry.settled;
+    const registry = ctx.registry;
+    const instance = registry.create('character.hero')!;
+    const source = instance.nodeMesh('weapon_a')!;
+    const plan = registry.tintPlan('character.hero', source.slots, 0, 3);
+    expect(plan).toMatchObject({ variant: 'r3', colored: true, tinted: true });
+    // 金属位写顶点色、不用材质；镶边位（测试模型的镶边自带自发光）不写顶点色、要材质。
+    expect(plan.tints).toEqual([tintColor('rarity-metal', 3), null]);
+    expect(plan.viaMaterial).toEqual([null, { material: 'gear_trim', by: 'rarity-trim' }]);
+    // 测试小人的镶边自带自发光是“不合规格”的一种：登记处记着它（控制台也警告过一次，专门的测试在 tint-blocked.test.ts）。
+    expect(registry.vertexTintBlocked).toEqual([{ id: 'character.hero', material: 'gear_trim', reason: 'self-emissive' }]);
+    // 强制全走材质的计划（退路用）：两个材质位都要材质，不写顶点色。
+    const fallback = registry.tintPlan('character.hero', source.slots, 0, 3, true);
+    expect(fallback).toMatchObject({ colored: false, tinted: true, tints: [null, null] });
+    expect(fallback.viaMaterial.map((rule) => rule?.by)).toEqual(['rarity-metal', 'rarity-trim']);
+    // 没穿（rarity < 0）：这个节点什么都不染。
+    expect(registry.tintPlan('character.hero', source.slots, 0, -1)).toMatchObject({ variant: '', colored: false, tinted: false });
+    // 队伍布节点：变体名只带队伍，和穿什么无关。
+    expect(registry.tintPlan('character.hero', instance.nodeMesh('team')!.slots, 5, 3)).toMatchObject({ variant: 't5', colored: true });
+
+    // 一个已经归还的网格句柄：读不出数据。
+    const kit = new MeshKit();
+    kit.tri([0, 0, 0], [1, 0, 0], [0, 0, 1], [1, 1, 1]);
+    const dead = ctx.assets.createOwned(kit.toMeshAsset()).unwrap();
+    ctx.assets.release(dead).unwrap();
+    const broken = { mesh: dead, slots: source.slots };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(registry.vertexTintFallbacks).toBe(0);
+      expect(registry.tintedMesh('character.hero', 'weapon_a', broken, 'r3', plan.tints)).toBeNull();
+      expect(registry.vertexTintFallbacks).toBe(1);
+      // 同一份再要：还是 null，不重试、不重复记数。
+      expect(registry.tintedMesh('character.hero', 'weapon_a', broken, 'r3', plan.tints)).toBeNull();
+      expect(registry.peekTintedMesh('character.hero', 'weapon_a', 'r3')).toBeNull();
+      expect(registry.vertexTintFallbacks).toBe(1);
+      // 另一份也建不出来：再记一笔，但警告只有第一次那一行。
+      expect(registry.tintedMesh('character.hero', 'weapon_a', broken, 'r4', plan.tints)).toBeNull();
+      expect(registry.vertexTintFallbacks).toBe(2);
+      const lines = warn.mock.calls.map((call) => String(call[0])).filter((line) => line.includes('顶点色染色不可用'));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('[models]');
+      expect(lines[0]).toContain('character.hero');
+    } finally {
+      warn.mockRestore();
+    }
+    expect(registry.tintedMeshCount).toBe(0);
+    // 建得出来的照样建；同一份只建一次（第二次拿到的是同一个句柄）。
+    const good = registry.tintedMesh('character.hero', 'weapon_a', source, 'r5', registry.tintPlan('character.hero', source.slots, 0, 5).tints);
+    expect(good).not.toBeNull();
+    expect(registry.tintedMesh('character.hero', 'weapon_a', source, 'r5', registry.tintPlan('character.hero', source.slots, 0, 5).tints)).toBe(good);
+    expect(registry.peekTintedMesh('character.hero', 'weapon_a', 'r5')).toBe(good);
+    expect([registry.tintedMeshCount, registry.vertexTintFallbacks]).toEqual([1, 2]);
+    // 节点可以换上这份副本、再换回来；换上时材质列表是显式写全的（自带的两个），换回来以后是空的（用网格自带的）。
+    expect(instance.setNodeMesh('weapon_a', good)).toBe(true);
+    const weapon = instance.nodes.get('weapon_a')!;
+    expect(ctx.world.get(weapon, MeshFilter).unwrap().assetHandle).toBe(good);
+    expect(ctx.materialsOf(weapon as never)).toEqual([registry.baseMaterial('character.hero', 'gear_metal'), registry.baseMaterial('character.hero', 'gear_trim')]);
+    expect(instance.setNodeMesh('weapon_a', null)).toBe(true);
+    expect(ctx.world.get(weapon, MeshFilter).unwrap().assetHandle).toBe(source.mesh);
+    expect(ctx.materialsOf(weapon as never)).toEqual([]);
+    expect(instance.setNodeMesh('no_such_node', good)).toBe(false);
+    expect(instance.nodesWithMaterial('team_cloth')).toEqual(['team']);
+    expect(instance.nodesWithMaterial('gear_metal').sort()).toEqual(['helmet_a', 'weapon_a']);
+    instance.dispose();
+    // 登记处拆除（afterEach）时染色网格一起归还：由 liveAssets() 核对。
   });
 });

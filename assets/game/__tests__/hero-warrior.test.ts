@@ -18,7 +18,7 @@
 import { animationPlugin } from '@forgeax/engine/animation';
 import { createWorldContext, type EntityHandle } from '@forgeax/engine/ecs';
 import { parseGlb } from '@forgeax/engine/gltf';
-import { MeshRenderer, renderComponentsPlugin, Visibility, VisibilityStateValue } from '@forgeax/engine/render';
+import { MeshFilter, MeshRenderer, renderComponentsPlugin, Visibility, VisibilityStateValue } from '@forgeax/engine/render';
 import { scenePlugin, Transform } from '@forgeax/engine/scene';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -32,7 +32,7 @@ import { createBudgetWatch } from '../budget-watch.ts';
 import { buildClipTable, ClipDriver, missingStates, oneShotSeconds } from '../clip-map.ts';
 import { createMaterials } from '../materials.ts';
 import { HERO_LABEL_HEIGHT } from '../hero-model.ts';
-import { HERO_DEATH_LINGER } from '../model-hero-layer.ts';
+import { HERO_DEATH_LINGER, heroTintCompare } from '../model-hero-layer.ts';
 import type { ModelInstance } from '../model-instance.ts';
 import { acquireModelRegistry, tintColor } from '../model-registry.ts';
 import { resolveSlot, slotReport } from '../model-slots.ts';
@@ -41,6 +41,8 @@ import { createHeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
 import { newItem } from './loot-fixtures.ts';
+import { expectGearLook, gearTierOf } from './gear-look.ts';
+import { asVertexColor, nodeSlotColors } from './node-colors.ts';
 import { measureSkinned, skinnedVertex, type SkinnedDoc } from './skin-measure.ts';
 
 const HERO = 'characters/hero_warrior.glb';
@@ -347,7 +349,14 @@ async function heroWorld(prepare: (state: MatchState) => void = () => {}) {
   const wear = (id: number, slot: Slot, rarity: number) => {
     state.fighters[id]!.gear[GEAR_SLOTS.indexOf(slot)] = newItem(state, slot, rarity);
   };
-  return { world, assets, materials, registry: lease.registry, actors, state, doc, frame, measure, materialsOf, hidden, scaleOf, wear, liveAssets };
+  const registry = lease.registry;
+  const meshOf = (entity: EntityHandle) => (world.get(entity, MeshFilter).unwrap() as { assetHandle: number }).assetHandle;
+  const valuesOf = (handle: number | null) => (assets.read(handle as never).unwrap() as { values: { baseColor: number[]; emissive?: number[]; emissiveIntensity?: number } }).values;
+  /** 核对一个装备节点现在是不是“第 tier 档”的样子（看节点上真挂着的网格、顶点色和材质，细则见 gear-look.ts）。 */
+  const expectGear = (model: ModelInstance, name: string, tier: number): void => expectGearLook({ world, assets, registry }, model, name, tier);
+  /** 一个装备节点的金属位现在染的是第几档（看顶点色；对不上任何一档返回 -1）。 */
+  const tierOfNode = (model: ModelInstance, name: string): number => gearTierOf({ world, assets, registry }, model, name);
+  return { world, assets, materials, registry, actors, state, doc, frame, measure, materialsOf, meshOf, valuesOf, expectGear, tierOfNode, hidden, scaleOf, wear, liveAssets };
 }
 
 /** 剑尖：weapon_a 的顶点里离右手挂点最远的那一个（图元序号 + 顶点序号），和它到挂点的距离。 */
@@ -382,9 +391,33 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
     expect(registry.meshEntityCount).toBe(48);
     expect(actors.meshEntityCount).toBe(8);
     expect(actors.retiredPuppets).toBe(8);
-    // 材质：公共的 52 个里退役 24 个剩 28；模型自带 4 个 + 8 个队伍色 = 12。开局没人有装备，品质染色一个都还没建（穿到了才建）。
-    expect(materials.count).toBe(28);
-    expect([registry.baseMaterialCount, registry.tintMaterialCount, registry.materialCount]).toEqual([4, 8, 12]);
+    // 材质：公共的 42 个里退役 24 个剩 18；模型只占自带的 4 个——队伍色不再是材质（写在 8 份网格副本的顶点色里）。
+    // 开局没人有装备，镶边染色一个都还没建（穿到会发光的那一档才借）。
+    expect(materials.count).toBe(18);
+    expect([registry.baseMaterialCount, registry.tintMaterialCount, registry.materialCount]).toEqual([4, 0, 4]);
+    // 染色网格：这时只有 8 份队伍布（装备的还在预建的队里，没人泵它——这个夹具没有根插件）；没有一处退回材质染色。
+    expect([registry.tintedMeshCount, registry.vertexTintFallbacks]).toEqual([8, 0]);
+    // 四个自带材质的底色都是纯白，所以都能用顶点色染（判定函数不能把它们判错，否则会悄悄全部退回材质染色）。
+    for (const name of MATERIALS) expect(registry.vertexTintable('character.hero', name)).toBe(true);
+    expect(registry.vertexTintable('character.hero', 'no_such_material')).toBe(false);
+    // 队伍色和金属色永远不用另建材质；镶边只有第 0 档（不发光）不用，第 1 档起要。
+    for (let k = 0; k < 8; k += 1) {
+      expect(registry.tintNeedsMaterial('character.hero', { material: 'team_cloth', by: 'team' }, k)).toBe(false);
+      expect(registry.tintNeedsMaterial('character.hero', { material: 'gear_metal', by: 'rarity-metal' }, k)).toBe(false);
+      expect(registry.tintNeedsMaterial('character.hero', { material: 'gear_trim', by: 'rarity-trim' }, k)).toBe(k > 0);
+    }
+    // 排着队的预建泵完：8 份队伍布 + 4 件装备 × 7 档 = 36 份，一处退回都没有；每次最多建 2 份；再泵不会多建。
+    expect(registry.tintPrebuildPending).toBeGreaterThan(0);
+    for (let i = 0; i < 40 && registry.tintPrebuildPending > 0; i += 1) expect(registry.pumpTintPrebuild()).toBeLessThanOrEqual(2);
+    expect([registry.tintedMeshCount, registry.vertexTintFallbacks, registry.tintPrebuildPending]).toEqual([36, 0, 0]);
+    expect(registry.pumpTintPrebuild()).toBe(0);
+    for (const name of GEAR_NODES) for (let k = 0; k < 7; k += 1) expect(registry.peekTintedMesh('character.hero', name, `r${k}`)).not.toBeNull();
+    // 烬冠是在 1～6 档之间轮换，没有“第 7 档”的网格。
+    for (const name of GEAR_NODES) expect(registry.peekTintedMesh('character.hero', name, 'r7')).toBeNull();
+    // 网格不占材质：泵完以后材质数没变。
+    expect(registry.materialCount).toBe(4);
+    // 调试用的“同屏对照”开关默认是关的（截完图必须改回来）。
+    expect(heroTintCompare()).toBe(false);
   });
 
   it('身高和落地：不穿装备站着时头顶离地 1.80 米、脚底贴地；全穿上以后头盔顶到 1.84 米、靴底比脚底低不到 1 厘米；头顶标签的高度够用', async () => {
@@ -452,17 +485,21 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
   });
 
   it('队伍色：8 个战士的队伍布（裙片 + 盾）各染各的颜色，玩家自己（0 号）也染；身体不染；没穿装备时 4 个装备节点都藏着', async () => {
-    const { actors, registry, assets, frame, materialsOf, hidden } = await heroWorld();
+    const { world, actors, registry, assets, frame, materialsOf, meshOf, valuesOf, hidden } = await heroWorld();
     frame(1);
     const seen = new Set<number>();
     for (let id = 0; id < 8; id += 1) {
       const model = actors.heroModels.instanceOf(id)!;
-      const cloth = materialsOf(model.nodes.get('team')!);
-      expect(cloth).toEqual([registry.tint('character.hero', 'team_cloth', 'team', id)]);
-      seen.add(cloth[0]!);
-      const values = (assets.read(cloth[0] as never).unwrap() as { values: { baseColor: number[]; emissiveIntensity?: number; emissive?: number[] } }).values;
-      expect(values.baseColor.slice(0, 3)).toEqual(tintColor('team', id).map((c) => expect.closeTo(c, 5)));
-      expect(values.baseColor[3]).toBe(1);
+      const team = model.nodes.get('team')!;
+      // 队伍色在网格里：节点挂的是“第 id 队”的那份带色副本，材质是模型自带的 team_cloth（底色白），不为队伍色建材质。
+      expect(materialsOf(team)).toEqual([registry.baseMaterial('character.hero', 'team_cloth')]);
+      expect(registry.peekTint('character.hero', 'team_cloth', 'team', id)).toBeNull();
+      expect(meshOf(team)).toBe(registry.peekTintedMesh('character.hero', 'team', `t${id}`));
+      expect(meshOf(team)).not.toBe(model.nodeMesh('team')!.mesh);
+      seen.add(meshOf(team));
+      // 顶点色逐位等于这一队的队伍色（透明度 1）；乘上自带材质的白底色，就是以前染色材质的底色。
+      expect(nodeSlotColors(world, assets, team)).toEqual([{ slot: 'team_cloth', color: asVertexColor(tintColor('team', id)) }]);
+      expect(valuesOf(materialsOf(team)[0]!).baseColor).toEqual([1, 1, 1, 1]);
       // 身体不染色：没有替换材质，用的是文件自带的 body。
       expect(materialsOf(model.nodes.get('body')!)).toEqual([]);
       expect(hidden(model.nodes.get('body')!)).toBe(false);
@@ -478,15 +515,16 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
   });
 
   it('装备：四个部位各自穿上就显示、脱下就藏；金属位和镶边位按这一件的品质染色，换品质就换颜色；同一个人身上四件可以是四种品质', async () => {
-    const { actors, state, registry, assets, frame, materialsOf, hidden, wear } = await heroWorld();
+    const { actors, state, registry, frame, materialsOf, meshOf, valuesOf, expectGear, hidden, wear } = await heroWorld();
     const f = state.fighters[0]!;
     frame(1);
     const model = actors.heroModels.instanceOf(0)!;
     const node = (name: string) => model.nodes.get(name)!;
     // 只查不建（peekTint）：这一档此刻没人穿的话是 [null, null]，不会因为“查一下”就多建材质、多记一次借用。
+    // 金属那一个现在永远是 null / 0：金属色在网格的顶点色里，不建材质；镶边只有第 1 档以上（要发光）才借。
     const tints = (rarity: number) => [registry.peekTint('character.hero', 'gear_metal', 'rarity-metal', rarity), registry.peekTint('character.hero', 'gear_trim', 'rarity-trim', rarity)];
     const refs = (rarity: number) => [registry.tintRefs('character.hero', 'gear_metal', 'rarity-metal', rarity), registry.tintRefs('character.hero', 'gear_trim', 'rarity-trim', rarity)];
-    expect(registry.tintMaterialCount).toBe(8);
+    expect(registry.tintMaterialCount).toBe(0);
     expect(tints(2)).toEqual([null, null]);
     let now = 1;
     // 一件一件穿上：只有穿上的那个节点显示出来，别的不受影响。
@@ -495,90 +533,92 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
       wear(0, slot, rarities[s]!);
       frame((now += 0.1));
       GEAR_NODES.forEach((name, i) => expect(hidden(node(name))).toBe(i > s));
-      expect(materialsOf(node(GEAR_NODES[s]!))).toEqual(tints(rarities[s]!));
-      expect(tints(rarities[s]!)).not.toContain(null);
+      expectGear(model, GEAR_NODES[s]!, rarities[s]!);
     });
-    // 品质染色“穿到了才建”：用到了 0、1、2 三档 → 3 ×（金属 + 镶边）= 6 个；别的战士没装备，不多建。
-    expect(registry.tintMaterialCount).toBe(8 + 6);
-    // 按使用计数：第 2 档有两件在穿（武器、靴子），第 0、1 档各一件。
-    expect([refs(2), refs(0), refs(1)]).toEqual([[2, 2], [1, 1], [1, 1]]);
+    // 镶边染色“穿到了才借”：用到了 0、1、2 三档，其中第 1、2 档的镶边要发光 → 2 个；第 0 档和全部金属色都在网格里，不占材质。别的战士没装备，不多建。
+    expect(registry.tintMaterialCount).toBe(2);
+    // 按使用计数：第 2 档的镶边有两件在用（武器、靴子），第 1 档一件；第 0 档和金属一份都不借。
+    expect([refs(2), refs(0), refs(1)]).toEqual([[0, 2], [0, 0], [0, 1]]);
     expect(actors.heroModels.dressedSlots).toBe(4);
     expect(model.issues).toEqual([]);
-    // 四件各是各的颜色（同一个 gear_metal 材质名，按节点换）。
-    GEAR_NODES.forEach((name, s) => expect(materialsOf(node(name))).toEqual(tints(rarities[s]!)));
+    // 四件各是各的颜色（同一个 gear_metal 材质名，按节点各挂各的网格）。
+    GEAR_NODES.forEach((name, s) => expectGear(model, name, rarities[s]!));
     // 别人不受影响：1 号还是什么都没穿。
     for (const name of GEAR_NODES) expect(hidden(actors.heroModels.instanceOf(1)!.nodes.get(name)!)).toBe(true);
     // 换品质：同一个节点，材质换成新那一档的。
     wear(0, 'helmet', 5);
     frame((now += 0.1));
     expect(hidden(node('helmet_a'))).toBe(false);
-    expect(materialsOf(node('helmet_a'))).toEqual(tints(5));
-    expect(tints(5)).not.toContain(null);
-    expect(materialsOf(node('weapon_a'))).toEqual(tints(2));
-    // 头盔从第 0 档换成第 5 档：第 0 档没人穿了，它的两个材质当场归还——还是 3 档 × 2 = 6 个，没有涨到 8 个。
+    expectGear(model, 'helmet_a', 5);
+    expect(tints(5)).toEqual([null, expect.any(Number)]);
+    expectGear(model, 'weapon_a', 2);
+    // 头盔从第 0 档换成第 5 档：现在有人穿的是第 2、5、1 档，镶边染色 3 个（第 0 档本来就不占材质）。
     expect(tints(0)).toEqual([null, null]);
     expect(refs(0)).toEqual([0, 0]);
-    expect(registry.tintMaterialCount).toBe(8 + 6);
-    const read = (handle: number | null) => (assets.read(handle as never).unwrap() as { values: { baseColor: number[]; emissive?: number[]; emissiveIntensity?: number } }).values;
-    const [metal, trim] = tints(5);
-    expect(read(metal).baseColor.slice(0, 3)).toEqual(tintColor('rarity-metal', 5).map((c) => expect.closeTo(c, 5)));
+    expect(registry.tintMaterialCount).toBe(3);
+    const read = valuesOf;
+    const trim = tints(5)[1]!;
+    // 金属色（expectGear 已经逐位核过顶点色）乘的是自带材质的白底色；镶边的底色是这一档的品质色。
+    expect(read(materialsOf(node('helmet_a'))[0]!).baseColor).toEqual([1, 1, 1, 1]);
     expect(read(trim).baseColor.slice(0, 3)).toEqual(tintColor('rarity-trim', 5).map((c) => expect.closeTo(c, 5)));
     // 镶边按品质带一点自发光（程序加的，文件里没有自发光贴图）；金属不发光。
     expect(read(trim).emissive).toEqual(tintColor('rarity-trim', 5).map((c) => expect.closeTo(c, 5)));
     expect(read(trim).emissiveIntensity).toBeGreaterThan(0.2);
-    expect((read(metal).emissiveIntensity ?? 0) * Math.max(0, ...(read(metal).emissive ?? [0]))).toBeLessThan(0.01);
-    // 一件一件脱掉：藏回去；脱一件，材质数就按“还有哪几档有人穿”回落（武器 2、头盔 5、铠甲 1、靴子 2）。
-    const leftAfter = [8 + 6, 8 + 4, 8 + 2, 8];
+    const metalBase = read(registry.baseMaterial('character.hero', 'gear_metal'));
+    expect((metalBase.emissiveIntensity ?? 0) * Math.max(0, ...(metalBase.emissive ?? [0]))).toBeLessThan(0.01);
+    // 一件一件脱掉：藏回去；脱一件，镶边染色就按“还有哪几档（第 1 档以上）有人穿”回落（武器 2、头盔 5、铠甲 1、靴子 2）。
+    const leftAfter = [3, 2, 1, 0];
     GEAR_SLOTS.forEach((_, s) => {
       f.gear[s] = null;
       frame((now += 0.1));
       GEAR_NODES.forEach((name, i) => expect(hidden(node(name))).toBe(i <= s));
       expect(registry.tintMaterialCount).toBe(leftAfter[s]);
-      // 脱下的节点换回了模型自带的材质（不留着已经归还的句柄）。
+      // 脱下的节点换回了模型自带的网格和材质（不留着已经归还的句柄）。
       expect(materialsOf(node(GEAR_NODES[s]!))).toEqual([]);
+      expect(meshOf(node(GEAR_NODES[s]!))).toBe(model.nodeMesh(GEAR_NODES[s]!)!.mesh);
     });
-    // 全脱光：品质染色一个不剩，借用数全部回到 0；只剩 8 个队伍色。
+    // 全脱光：染色材质一个不剩，借用数全部回到 0。
     expect(registry.borrowedMaterialCount).toBe(0);
     expect(actors.heroModels.dressedSlots).toBe(0);
     for (let rarity = 0; rarity < 8; rarity += 1) {
       expect(tints(rarity)).toEqual([null, null]);
       expect(refs(rarity)).toEqual([0, 0]);
     }
-    // 归还以后再穿上同一档：重新建一份，颜色和自发光照样是对的；只多 2 个。
+    // 归还以后再穿上同一档：镶边染色重新建一份，颜色和自发光照样是对的；只多 1 个。
     wear(0, 'weapon', 5);
     frame((now += 0.1));
     expect(hidden(node('weapon_a'))).toBe(false);
-    const [metalAgain, trimAgain] = tints(5);
-    expect([metalAgain, trimAgain]).not.toContain(null);
-    expect(materialsOf(node('weapon_a'))).toEqual([metalAgain, trimAgain]);
-    expect(read(metalAgain).baseColor.slice(0, 3)).toEqual(tintColor('rarity-metal', 5).map((c) => expect.closeTo(c, 5)));
+    const trimAgain = tints(5)[1]!;
+    expect(trimAgain).not.toBeNull();
+    expectGear(model, 'weapon_a', 5);
+    expect(materialsOf(node('weapon_a'))[1]).toBe(trimAgain);
     expect(read(trimAgain).baseColor.slice(0, 3)).toEqual(tintColor('rarity-trim', 5).map((c) => expect.closeTo(c, 5)));
     expect(read(trimAgain).emissive).toEqual(tintColor('rarity-trim', 5).map((c) => expect.closeTo(c, 5)));
     expect(read(trimAgain).emissiveIntensity).toBeGreaterThan(0.2);
-    expect(registry.tintMaterialCount).toBe(8 + 2);
+    expect(registry.tintMaterialCount).toBe(1);
     // 另一个人也穿第 5 档：共用同一份，不多建；先穿的人脱了，材质还在（后穿的人还在用），不会变粉。
     wear(1, 'helmet', 5);
     frame((now += 0.1));
-    expect(registry.tintMaterialCount).toBe(8 + 2);
-    expect(refs(5)).toEqual([2, 2]);
+    expect(registry.tintMaterialCount).toBe(1);
+    expect(refs(5)).toEqual([0, 2]);
     f.gear[0] = null;
     frame((now += 0.1));
-    expect(refs(5)).toEqual([1, 1]);
-    expect(tints(5)).toEqual([metalAgain, trimAgain]);
-    expect(materialsOf(actors.heroModels.instanceOf(1)!.nodes.get('helmet_a')!)).toEqual([metalAgain, trimAgain]);
-    expect(read(metalAgain).baseColor.slice(0, 3)).toEqual(tintColor('rarity-metal', 5).map((c) => expect.closeTo(c, 5)));
+    expect(refs(5)).toEqual([0, 1]);
+    expect(tints(5)).toEqual([null, trimAgain]);
+    expectGear(actors.heroModels.instanceOf(1)!, 'helmet_a', 5);
+    expect(materialsOf(actors.heroModels.instanceOf(1)!.nodes.get('helmet_a')!)[1]).toBe(trimAgain);
+    // 两个人各有各的头盔节点，但同一个节点、同一档用的是登记处留着的同一份网格（不按人复制）。
+    wear(0, 'helmet', 5);
+    frame((now += 0.1));
+    expect(meshOf(node('helmet_a'))).toBe(meshOf(actors.heroModels.instanceOf(1)!.nodes.get('helmet_a')!));
   });
 
   it('装备：乙套 / 丙套还没做，品质 3～7 的装备显示甲套的造型（不会什么都不显示），颜色是它自己那一档的；烬冠档在几种品质色之间轮换；死后保持死前的样子', async () => {
-    const { actors, state, registry, assets, frame, materialsOf, hidden, wear } = await heroWorld();
+    const { actors, state, registry, frame, materialsOf, expectGear, tierOfNode, hidden, wear } = await heroWorld();
     const f = state.fighters[0]!;
     frame(1);
     const model = actors.heroModels.instanceOf(0)!;
-    /** 这个金属材质染的是第几档品质色（读它的底色去对；对不上返回 -1）。同一档归还后再借，拿到的是新句柄（旧的作废），所以认颜色、不认句柄。 */
-    const tierOf = (handle: number): number => {
-      const color = (assets.read(handle as never).unwrap() as { values: { baseColor: number[] } }).values.baseColor;
-      return [0, 1, 2, 3, 4, 5, 6, 7].findIndex((k) => tintColor('rarity-metal', k).every((c, i) => Math.abs(c - color[i]!) < 1e-5));
-    };
+    const other = actors.heroModels.instanceOf(1)!;
     for (const name of ['weapon_b', 'weapon_c', 'helmet_b', 'armor_c', 'boots_b']) expect(model.hasNode(name)).toBe(false);
     let now = 1;
     for (let rarity = 3; rarity <= 6; rarity += 1) {
@@ -586,60 +626,74 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
       frame((now += 0.1));
       for (const name of GEAR_NODES) {
         expect(hidden(model.nodes.get(name)!)).toBe(false);
-        expect(materialsOf(model.nodes.get(name)!)).toEqual([registry.peekTint('character.hero', 'gear_metal', 'rarity-metal', rarity), registry.peekTint('character.hero', 'gear_trim', 'rarity-trim', rarity)]);
-        expect(tierOf(materialsOf(model.nodes.get(name)!)[0]!)).toBe(rarity);
+        expectGear(model, name, rarity);
+        expect(tierOfNode(model, name)).toBe(rarity);
       }
-      // 一身都是同一档：只留这一档的 2 个，上一档的已经归还。
-      expect(registry.tintMaterialCount).toBe(8 + 2);
+      // 一身都是同一档：只留这一档的 1 个镶边染色，上一档的已经归还。
+      expect(registry.tintMaterialCount).toBe(1);
     }
-    // 烬冠（7）：四件各取一种品质色，整体慢慢轮换；永远不用第 7 档自己的颜色，所以品质染色最多 7 档 × 2 = 14 个。
+    // 烬冠（7）：四件各取一种品质色，整体慢慢轮换；永远不用第 7 档自己的颜色，所以镶边染色最多第 1～6 档各 1 个 = 6 个。
     GEAR_SLOTS.forEach((slot) => wear(0, slot, 7));
     const colors = new Set<number>();
     for (let t = 0; t < 8; t += 1) {
       frame(10 + t);
-      const worn = GEAR_NODES.map((name) => materialsOf(model.nodes.get(name)!)[0]!);
+      // 四件各自的镶边染色材质（烬冠只轮第 1～6 档，都要发光，所以四件都有）。
+      const worn = GEAR_NODES.map((name) => materialsOf(model.nodes.get(name)!)[1]!);
       for (const name of GEAR_NODES) expect(hidden(model.nodes.get(name)!)).toBe(false);
       // 同一刻四件不是同一种颜色。
       expect(new Set(worn).size).toBe(4);
-      const tiers = worn.map(tierOf);
+      const tiers = GEAR_NODES.map((name) => tierOfNode(model, name));
       expect(new Set(tiers).size).toBe(4);
       for (const tier of tiers) colors.add(tier);
-      // 轮换时借新的、还旧的：任何一刻只留着身上正在用的 4 档 × 2 = 8 个（以前是轮过的 6 档 12 个全留着）。
-      expect(registry.tintMaterialCount).toBe(8 + 4 * 2);
-      // 网格上挂的每一个都是账本上还在的材质（没有挂着已经归还的）。
-      GEAR_NODES.forEach((name, s) => expect(materialsOf(model.nodes.get(name)!)).toEqual([registry.peekTint('character.hero', 'gear_metal', 'rarity-metal', tiers[s]!), registry.peekTint('character.hero', 'gear_trim', 'rarity-trim', tiers[s]!)]));
+      // 轮换时借新的、还旧的：任何一刻只留着身上正在用的 4 档各 1 个镶边染色（金属色只是换一份现成的网格）。
+      expect(registry.tintMaterialCount).toBe(4);
+      // 每个节点挂的都是它那一档的网格，镶边材质都是账本上还在的（没有挂着已经归还的）。
+      GEAR_NODES.forEach((name, s) => expectGear(model, name, tiers[s]!));
     }
     // 8 秒里 1～6 档的颜色都轮到过；永远不用第 0 档和第 7 档自己的颜色。
     expect([...colors].sort()).toEqual([1, 2, 3, 4, 5, 6]);
     expect(registry.peekTint('character.hero', 'gear_metal', 'rarity-metal', 7)).toBeNull();
+    expect(registry.peekTint('character.hero', 'gear_trim', 'rarity-trim', 7)).toBeNull();
+    for (const name of GEAR_NODES) expect(registry.peekTintedMesh('character.hero', name, 'r7')).toBeNull();
+    // 1 号穿一双第 0 档的靴子（不占材质）和一顶第 6 档的头盔（借 1 个镶边染色）。
+    // 第 19 秒 0 号身上轮到的是第 2、3、4、5 档，和第 6 档不重。
     wear(1, 'boots', 0);
+    wear(1, 'helmet', 6);
     frame(19);
-    // 队伍色 8 + 0 号身上此刻的 4 档 × 2 + 1 号靴子的第 0 档 × 2。
-    expect(registry.tintMaterialCount).toBe(8 + 4 * 2 + 2);
+    expect(GEAR_NODES.map((name) => tierOfNode(model, name)).sort()).toEqual([2, 3, 4, 5]);
+    expectGear(other, 'boots_a', 0);
+    expectGear(other, 'helmet_a', 6);
+    // 0 号身上此刻的 4 档镶边 + 1 号头盔的第 6 档镶边；1 号靴子的第 0 档不占。
+    expect(registry.tintMaterialCount).toBe(4 + 1);
     // 死了：装备进了遗物，但倒地期间身上的装备还在，颜色停在死的那一刻（材质一个都没还）。
     f.alive = false;
     f.deathTick = state.tick;
     f.gear = [null, null, null, null];
     frame(19.1);
     for (const name of GEAR_NODES) expect(hidden(model.nodes.get(name)!)).toBe(false);
-    const frozen = GEAR_NODES.map((name) => tierOf(materialsOf(model.nodes.get(name)!)[0]!));
+    const frozen = GEAR_NODES.map((name) => tierOfNode(model, name));
+    expect(frozen).not.toContain(-1);
     state.tick += 30;
     frame(21);
     expect(model.isShown).toBe(true);
-    expect(GEAR_NODES.map((name) => tierOf(materialsOf(model.nodes.get(name)!)[0]!))).toEqual(frozen);
-    expect(registry.tintMaterialCount).toBe(8 + 4 * 2 + 2);
-    // 倒地动作播完（1.2 秒）+ 再躺 1 秒：人消失，身上借的 8 个材质这时才归还；只剩 1 号靴子的 2 个。
+    expect(GEAR_NODES.map((name) => tierOfNode(model, name))).toEqual(frozen);
+    GEAR_NODES.forEach((name, s) => expectGear(model, name, frozen[s]!));
+    expect(registry.tintMaterialCount).toBe(4 + 1);
+    // 倒地动作播完（1.2 秒）+ 再躺 1 秒：人消失，身上借的 4 个镶边染色这时才归还；只剩 1 号头盔的 1 个。
     state.tick += Math.round((1.2 + HERO_DEATH_LINGER) * 60);
     frame(24);
     expect(model.isShown).toBe(false);
-    expect(registry.tintMaterialCount).toBe(8 + 2);
-    expect(actors.heroModels.dressedSlots).toBe(1);
+    expect(registry.tintMaterialCount).toBe(1);
+    expect(actors.heroModels.dressedSlots).toBe(2);
     for (const name of GEAR_NODES) expect(materialsOf(model.nodes.get(name)!)).toEqual([]);
-    // 消失以后再过多少帧都不会重复归还（1 号的那一档还在）。
+    // 消失以后再过多少帧都不会重复归还（1 号的那一档还在，身上的样子也没被带坏）。
     frame(25);
     frame(26);
-    expect(registry.tintRefs('character.hero', 'gear_metal', 'rarity-metal', 0)).toBe(1);
-    expect(registry.tintMaterialCount).toBe(8 + 2);
+    expect(registry.tintRefs('character.hero', 'gear_trim', 'rarity-trim', 6)).toBe(1);
+    expect(registry.tintRefs('character.hero', 'gear_metal', 'rarity-metal', 0)).toBe(0);
+    expect(registry.tintMaterialCount).toBe(1);
+    expectGear(other, 'boots_a', 0);
+    expectGear(other, 'helmet_a', 6);
     // 活过来（新的一局）什么都没穿：藏起来。
     f.alive = true;
     f.deathTick = -1;
@@ -649,41 +703,48 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
     // 死着还没消失的时候就重开（倒地期间直接活过来）：装备同样脱掉、材质同样归还。
     GEAR_SLOTS.forEach((slot) => wear(0, slot, 3));
     frame(26.2);
-    expect(registry.tintMaterialCount).toBe(8 + 2 + 2);
+    expect(registry.tintMaterialCount).toBe(1 + 1);
     f.alive = false;
     f.deathTick = state.tick;
     f.gear = [null, null, null, null];
     frame(26.3);
-    expect(registry.tintMaterialCount).toBe(8 + 2 + 2);
+    expect(registry.tintMaterialCount).toBe(1 + 1);
     f.alive = true;
     f.deathTick = -1;
     frame(26.4);
     for (const name of GEAR_NODES) expect(hidden(model.nodes.get(name)!)).toBe(true);
-    expect(registry.tintMaterialCount).toBe(8 + 2);
+    expect(registry.tintMaterialCount).toBe(1);
   });
 
-  it('品质染色按使用回收：8 个人各 4 个部位随便穿，此刻留着的品质染色永远 = 2 × 此刻有人穿的档数，上限 2 × 7 = 14；全场同穿烬冠只要 8 个；全脱光 / 拆除后归零', async () => {
-    const { actors, state, registry, assets, frame, materialsOf, hidden, wear, liveAssets } = await heroWorld();
+  it('镶边染色按使用回收：8 个人各 4 个部位随便穿，此刻留着的染色材质永远 = 此刻有人穿的“第 1 档以上”的档数（金属色和第 0 档在网格里，不占材质），上限 6；全场同穿烬冠只要 4 个；全脱光 / 拆除后归零', async () => {
+    const { actors, state, registry, frame, expectGear, hidden, wear, liveAssets } = await heroWorld();
     frame(1);
-    // 开局谁都没穿：这时还有效的资产句柄数记下来当底数（公共材质、模型、8 个队伍色……）。
+    // 开局谁都没穿：这时还有效的资产句柄数记下来当底数（公共材质、模型、8 份队伍布的染色网格……）。
     expect(registry.borrowedMaterialCount).toBe(0);
     const bareAssets = liveAssets();
-    const read = (handle: number) => (assets.read(handle as never).unwrap() as { values: { baseColor: number[] } }).values.baseColor;
+    // 染色网格是“建了就留着”的（不借还），穿到新的一档会多一份网格资产：核对句柄数时把这部分单独扣掉。
+    const bareMeshes = registry.tintedMeshCount;
+    expect(bareMeshes).toBe(8);
     /** 此刻 8 个人身上正在用的品质色档（烬冠按这一刻轮到的颜色算）。 */
     const wornTiers = (now: number): Set<number> => {
       const tiers = new Set<number>();
       for (const f of state.fighters) for (let s = 0; s < 4; s += 1) if (f.gear[s] != null) tiers.add(wornRarity(f.gear[s]!.rarity, now, s));
       return tiers;
     };
-    /** 走一帧并核对：材质数 = 8 个队伍色 + 2 × 档数；每个显示着的装备节点挂的正是它那一档、而且颜色是对的。 */
+    /** 走一帧并核对：染色材质数 = 此刻有人穿的第 1 档以上的档数；每个显示着的装备节点挂的正是它那一档、而且颜色是对的。返回这个数。 */
     const check = (now: number): number => {
       frame(now);
       const tiers = wornTiers(now);
-      expect(registry.borrowedMaterialCount).toBe(2 * tiers.size);
-      expect(registry.tintMaterialCount).toBe(8 + 2 * tiers.size);
-      // 引擎那一头也真的还了：还有效的资产句柄数 = 什么都没穿时的数 + 2 × 档数。
+      // 要另建材质的只有会发光的镶边：第 1 档以上，每档 1 个。
+      const glowing = [...tiers].filter((tier) => tier > 0).length;
+      expect(registry.borrowedMaterialCount).toBe(glowing);
+      expect(registry.tintMaterialCount).toBe(glowing);
+      // 引擎那一头也真的还了：还有效的资产句柄数 = 什么都没穿时的数 + 此刻借着的材质 + 这期间新建的染色网格。
       //（上面两条数的是登记处的账本；要是归还时只删了账本、忘了把材质还给引擎，账本照样对得上，只有这一条会多出来。）
-      expect(liveAssets()).toBe(bareAssets + 2 * tiers.size);
+      expect(liveAssets()).toBe(bareAssets + glowing + (registry.tintedMeshCount - bareMeshes));
+      // 染色网格只有固定的那么多种：8 份队伍布 + 4 件装备 × 7 档，再怎么穿也不会超过 36 份；没有一处退回材质染色。
+      expect(registry.tintedMeshCount).toBeLessThanOrEqual(36);
+      expect(registry.vertexTintFallbacks).toBe(0);
       let dressed = 0;
       state.fighters.forEach((f, id) => {
         const model = actors.heroModels.instanceOf(id)!;
@@ -693,33 +754,30 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
           if (f.gear[s] == null) return;
           dressed += 1;
           const tier = wornRarity(f.gear[s]!.rarity, now, s);
-          const [metal, trim] = materialsOf(entity);
-          expect([metal, trim]).toEqual([registry.peekTint('character.hero', 'gear_metal', 'rarity-metal', tier), registry.peekTint('character.hero', 'gear_trim', 'rarity-trim', tier)]);
-          expect(read(metal!).slice(0, 3)).toEqual(tintColor('rarity-metal', tier).map((c) => expect.closeTo(c, 5)));
-          expect(read(trim!).slice(0, 3)).toEqual(tintColor('rarity-trim', tier).map((c) => expect.closeTo(c, 5)));
+          expectGear(model, name, tier);
         });
       });
       expect(actors.heroModels.dressedSlots).toBe(dressed);
-      return 2 * tiers.size;
+      return glowing;
     };
     const strip = () => {
       for (const f of state.fighters) f.gear = [null, null, null, null];
     };
     let now = 2;
-    // ① 全场 32 件都是同一档：只要 2 个。
+    // ① 全场 32 件都是同一档：只要 1 个镶边染色；都是第 0 档（不发光）时 1 个都不要。
     for (let rarity = 0; rarity <= 6; rarity += 1) {
       for (let id = 0; id < 8; id += 1) GEAR_SLOTS.forEach((slot) => wear(id, slot, rarity));
-      expect(check((now += 0.37))).toBe(2);
+      expect(check((now += 0.37))).toBe(rarity === 0 ? 0 : 1);
     }
-    // ② 全场 32 件都是烬冠：四个部位各取一种颜色、8 个人同步轮换，所以任何一刻只用到 4 档 = 8 个（以前轮过的 6 档 12 个全留着）。
+    // ② 全场 32 件都是烬冠：四个部位各取一种颜色、8 个人同步轮换，所以任何一刻只用到 4 档 = 4 个。
     for (let id = 0; id < 8; id += 1) GEAR_SLOTS.forEach((slot) => wear(id, slot, 7));
-    for (let i = 0; i < 24; i += 1) expect(check((now += 0.21))).toBe(8);
-    // ③ 理论最坏：0～6 档同时都有人穿（两个人就凑得齐），再加一身烬冠——7 档 × 2 = 14 个，到顶；再怎么穿也不会更多。
+    for (let i = 0; i < 24; i += 1) expect(check((now += 0.21))).toBe(4);
+    // ③ 理论最坏：0～6 档同时都有人穿（两个人就凑得齐），再加一身烬冠——第 1～6 档各 1 个 = 6 个，到顶；再怎么穿也不会更多。
     strip();
     [0, 1, 2, 3].forEach((rarity, s) => wear(0, GEAR_SLOTS[s]!, rarity));
     [4, 5, 6, 7].forEach((rarity, s) => wear(1, GEAR_SLOTS[s]!, rarity));
     GEAR_SLOTS.forEach((slot) => wear(2, slot, 7));
-    for (let i = 0; i < 12; i += 1) expect(check((now += 0.21))).toBe(14);
+    for (let i = 0; i < 12; i += 1) expect(check((now += 0.21))).toBe(6);
     // ④ 随机遍历：每一轮给 32 个部位各随机换一档（-1 = 脱掉），共 400 轮；时间一直往前走，烬冠档会跟着轮换。
     let seed = 20261216;
     const random = (): number => {
@@ -743,9 +801,11 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
       peak = Math.max(peak, count);
       histogram.set(count, (histogram.get(count) ?? 0) + 1);
     }
-    // 上限的算式：身上的装备只会用第 0～6 档的颜色（烬冠是在 1～6 档里轮），每档金属 + 镶边各 1 个 → 最多 7 × 2 = 14。
-    expect(peak).toBeLessThanOrEqual(7 * 2);
-    console.log(`[品质染色回收] 随机穿 400 轮：品质染色峰值 ${peak} 个（上限 14）；各数量出现的轮数 ${[...histogram].sort((a, b) => a[0] - b[0]).map(([n, c]) => `${n}个×${c}`).join('、')}`);
+    // 上限的算式：身上的装备只会用第 0～6 档的颜色（烬冠是在 1～6 档里轮），其中只有第 1～6 档的镶边要另建材质 → 最多 6 个。
+    expect(peak).toBeLessThanOrEqual(6);
+    // 4 件装备 × 7 档的网格这时全都建过了，一份不多。
+    expect(registry.tintedMeshCount).toBe(36);
+    console.log(`[镶边染色回收] 随机穿 400 轮：染色材质峰值 ${peak} 个（上限 6）；染色网格 ${registry.tintedMeshCount} 份；各数量出现的轮数 ${[...histogram].sort((a, b) => a[0] - b[0]).map(([n, c]) => `${n}个×${c}`).join('、')}`);
     // ⑤ 全脱光：一个不剩，每一档的借用数都是 0（没有漏记、没有多还）。
     strip();
     expect(check((now += 0.5))).toBe(0);
@@ -753,17 +813,19 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
       expect(registry.tintRefs('character.hero', 'gear_metal', 'rarity-metal', tier)).toBe(0);
       expect(registry.tintRefs('character.hero', 'gear_trim', 'rarity-trim', tier)).toBe(0);
     }
-    // ⑥ 穿着东西直接拆除战士这一层（退出对局）：借着的全部归还，登记处只剩 8 个常驻的队伍色。
+    // ⑥ 穿着东西直接拆除战士这一层（退出对局）：借着的全部归还，登记处一个染色材质都不剩。
+    // 这一身把 0～7 档都穿上了：第 1～6 档的镶边全在用，正好是上限 6 个。
     for (let id = 0; id < 8; id += 1) GEAR_SLOTS.forEach((slot, s) => wear(id, slot, (id + s) % 8));
-    expect(check((now += 0.5))).toBeGreaterThanOrEqual(12);
+    expect(check((now += 0.5))).toBe(6);
     actors.dispose();
-    expect([registry.tintMaterialCount, registry.borrowedMaterialCount, registry.instanceCount]).toEqual([8, 0, 0]);
-    // 引擎那一头：借过的品质色一个都没留下（比什么都没穿时还少的，是 8 个模型实例自己的资产）。
-    expect(liveAssets()).toBeLessThanOrEqual(bareAssets);
-    // 再拆一次不会重复归还（夹具收尾时还会调一次 dispose；资产句柄有没有漏 / 多还由 afterEach 的 liveAssets() 核对——它把 copy 出来的染色材质也数在内）。
+    expect([registry.tintMaterialCount, registry.borrowedMaterialCount, registry.instanceCount]).toEqual([0, 0, 0]);
+    // 引擎那一头：借过的染色材质一个都没留下（比什么都没穿时还少的，是 8 个模型实例自己的资产；染色网格由登记处留着，单独扣掉）。
+    expect(liveAssets() - (registry.tintedMeshCount - bareMeshes)).toBeLessThanOrEqual(bareAssets);
+    // 再拆一次不会重复归还（夹具收尾时还会调一次 dispose；资产句柄有没有漏 / 多还由 afterEach 的 liveAssets() 核对——它把 copy 出来的染色材质和染色网格也数在内）。
     actors.dispose();
-    expect(registry.tintMaterialCount).toBe(8);
-  });
+    expect(registry.tintMaterialCount).toBe(0);
+    // 这一条每一轮都从画面这头把 32 个装备节点的网格、顶点色、材质逐个核一遍（400 多轮），单独跑约 2 秒；全量测试并行跑时机器忙，给足时间。
+  }, 30_000);
 
   it('“变强了”鼓一下：换上更强的装备 / 升阶位时，模型整个人放大再弹回（和占位木偶同一条曲线）；跨大阶位鼓得更大；倒地的人不鼓', async () => {
     const { actors, state, frame, scaleOf, measure } = await heroWorld((s) => {
@@ -815,7 +877,7 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
   });
 
   it('模型中途用不了了（槽位失效）：8 个模型实例全部拆掉、不再占预算，占位木偶原样建回来（部件、材质、身上的装备）——模型和木偶不会同时显示；槽位恢复后模型重新建出来，装备和队伍色还在', async () => {
-    const { actors, state, frame, registry, materials, materialsOf, hidden, wear, world } = await heroWorld();
+    const { actors, state, frame, registry, materials, materialsOf, meshOf, expectGear, hidden, wear, world } = await heroWorld();
     wear(2, 'weapon', 3);
     frame(1);
     expect(actors.retiredPuppets).toBe(8);
@@ -824,8 +886,9 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
     expect(hidden(model.nodes.get('weapon_a')!)).toBe(false);
     expect(registry.instancesOf('character.hero')).toHaveLength(8);
     expect(registry.meshEntityCount).toBe(8 * 6);
-    // 2 号的剑是第 3 档：借着金属 + 镶边 2 个。
-    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([8 + 2, 2]);
+    // 2 号的剑是第 3 档：借着 1 个镶边染色（金属色在网格里）。
+    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([1, 1]);
+    expectGear(model, 'weapon_a', 3);
     // 让槽位真的失效（真实情况：某个实例建不出来，登记处把整个槽位标成 failed，ready() 从此返回 false）。
     // 只在登记处这一头做手脚，模型层（HeroModelLayer.drive）走的是它自己真正的“槽位失效”分支。
     const ready = registry.ready.bind(registry);
@@ -837,21 +900,26 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
     expect(registry.instancesOf('character.hero')).toHaveLength(0);
     expect(registry.meshEntityCount).toBe(0);
     expect(world.get(model.root, Transform).ok).toBe(false);
-    // 实例拆掉时身上借的品质色一起还了（队伍色是常驻的，还在）。
-    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([8, 0]);
+    // 实例拆掉时身上借的镶边染色一起还了（染色网格由登记处留着，不占材质）。
+    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([0, 0]);
     expect(registry.peekTint('character.hero', 'gear_metal', 'rarity-metal', 3)).toBeNull();
+    expect(registry.peekTint('character.hero', 'gear_trim', 'rarity-trim', 3)).toBeNull();
     // 木偶这一头：
     expect(actors.retiredPuppets).toBe(0);
     expect(actors.meshEntityCount).toBe(8 * 15);
     expect(materials.fighterMaterialsLive).toBe(true);
-    expect(materials.count).toBe(52);
-    // 这正是“材质真会超预算、场上却一个模型实例都没有”的时候：木偶的 52 个 + 登记处还留着的自带 4 个和 8 个队伍色 = 64 > 60。
-    // 根插件核预算看的是“有没有接了模型的槽位”（hasModelSlots），不是 instanceCount，所以这时照样会报（budget-watch.ts）。
+    expect(materials.count).toBe(42);
+    // 这是材质最多的时候（场上一个模型实例都没有，木偶的材质却全建回来了）：木偶的 42 个 + 登记处还留着的自带 4 个 = 46。
+    // 以前是 52 + 4 + 8 个队伍色 = 64，超过上限 60；现在队伍色不占材质、公共材质少了 10 个，这种情况也不超了。
     expect(registry.instanceCount).toBe(0);
     expect(registry.hasModelSlots).toBe(true);
-    expect(materials.count + registry.materialCount).toBe(52 + 4 + 8);
+    expect(materials.count + registry.materialCount).toBe(42 + 4);
     const watch = createBudgetWatch({ meshEntities: 900, materials: 60 }, 1);
-    expect(watch.frame(materials.count + registry.materialCount, () => ({ meshEntities: actors.meshEntityCount, hasModels: registry.hasModelSlots }))).toEqual({ meshEntities: 8 * 15, materials: 64 });
+    expect(watch.frame(materials.count + registry.materialCount, () => ({ meshEntities: actors.meshEntityCount, hasModels: registry.hasModelSlots }))).toBeNull();
+    // 根插件核预算看的是“有没有接了模型的槽位”（hasModelSlots），不是 instanceCount：场上没有实例时照样在核（budget-watch.ts）。
+    // 拿一个比现在的数小 1 的上限来证明——真超了的话这时会报，报的就是这 46 个。
+    const tight = createBudgetWatch({ meshEntities: 900, materials: 45 }, 1);
+    expect(tight.frame(materials.count + registry.materialCount, () => ({ meshEntities: actors.meshEntityCount, hasModels: registry.hasModelSlots }))).toEqual({ meshEntities: 8 * 15, materials: 46 });
     const p = actors.fighters[2]!;
     expect(p.parts.length).toBe(14);
     expect(hidden(p.root)).toBe(false);
@@ -861,7 +929,7 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
     frame(1.2);
     expect(actors.retiredPuppets).toBe(8);
     expect(actors.meshEntityCount).toBe(8);
-    expect(materials.count).toBe(28);
+    expect(materials.count).toBe(18);
     expect(p.parts.length).toBe(0);
     expect(registry.instancesOf('character.hero')).toHaveLength(8);
     expect(registry.meshEntityCount).toBe(8 * 6);
@@ -870,10 +938,13 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
     expect(rebuilt.isShown).toBe(true);
     expect(hidden(rebuilt.nodes.get('weapon_a')!)).toBe(false);
     expect(hidden(rebuilt.nodes.get('helmet_a')!)).toBe(true);
-    expect(materialsOf(rebuilt.nodes.get('team')!)).toEqual([registry.tint('character.hero', 'team_cloth', 'team', 2)]);
-    expect(materialsOf(rebuilt.nodes.get('weapon_a')!)).toEqual([registry.peekTint('character.hero', 'gear_metal', 'rarity-metal', 3), registry.peekTint('character.hero', 'gear_trim', 'rarity-trim', 3)]);
+    // 队伍布：还是 2 号队伍色的那份网格（登记处留着的同一份），材质是自带的。
+    expect(materialsOf(rebuilt.nodes.get('team')!)).toEqual([registry.baseMaterial('character.hero', 'team_cloth')]);
+    expect(meshOf(rebuilt.nodes.get('team')!)).toBe(registry.peekTintedMesh('character.hero', 'team', 't2'));
+    expect(registry.peekTintedMesh('character.hero', 'team', 't2')).not.toBeNull();
+    expectGear(rebuilt, 'weapon_a', 3);
     expect(materialsOf(rebuilt.nodes.get('weapon_a')!)).not.toContain(null);
-    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([8 + 2, 2]);
+    expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([1, 1]);
     // 新的一局：退役的木偶没有部件可摆，不报错；模型照常显示，上一局的装备脱掉了。
     const next = createMatch({ seed: 9 });
     actors.beginMatch(next);

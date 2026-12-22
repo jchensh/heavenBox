@@ -1,5 +1,6 @@
 /**
- * 地上的散件：一件会慢慢转的装备（按部位用不同形状；不透明的钢，只带一点品质色）+ 身后一根按品质上色的细光柱，远处也能看见。
+ * 地上的散件：一件会慢慢转的装备（按部位用不同形状；不透明的钢，只带一点品质色）+ 身后一根按品质上色的细光柱，远处也能看见
+ *（光柱的品质色烘在网格的顶点色里，每档一张网格，材质共用一个 beam，见 beam-tint.ts）。
  * 图标朝镜头的反方向仰着（镜头从南边的高处往下看，仰着才看得到全貌），绕自己的长轴慢慢转、上下浮动并跟着轻轻伸缩；
  * 刚掉出来时“弹”出来（冲过头再回来）。脚下的软阴影和地面光斑并在光柱的网格里，不多占实体。
  * 8 档品质靠三样东西分开：光柱和脚下细环的颜色、光柱的高度和粗细（越好越高越粗）、动静（龙血以上的光柱会呼吸；烬冠是金 / 余烬两色）。
@@ -13,6 +14,7 @@ import { Transform } from '@forgeax/engine/scene';
 import type { AssetHandle } from '@forgeax/engine/types';
 import { RAINBOW_RARITY, SLOTS } from '../sim/config.ts';
 import type { Loot } from '../sim/types.ts';
+import { beamTint, beamTintKits } from './beam-tint.ts';
 import { popIn } from './fx-shapes.ts';
 import { beamKit, iconKits, rainbowBeamKit, rainbowIconKits } from './loot-meshes.ts';
 import type { RoyaleMaterials } from './materials.ts';
@@ -73,7 +75,8 @@ export class LootView {
   private readonly icons: AssetHandle<'mesh'>[];
   /** 烬冠档“余烬红 → 金”的图标（下标同 icons）。 */
   private readonly rainbowIcons: AssetHandle<'mesh'>[];
-  private readonly beamMesh: AssetHandle<'mesh'>;
+  /** 普通光柱：7 张带品质色的网格（下标 = 品质 0～6；颜色和透明度在顶点色里，配白色的 beam 材质）。 */
+  private readonly beamMeshes: AssetHandle<'mesh'>[];
   private readonly rainbowMesh: AssetHandle<'mesh'>;
   private readonly nearest: number[] = [];
   private frame = 0;
@@ -91,7 +94,7 @@ export class LootView {
   ) {
     this.icons = iconKits().map((kit) => assets.createOwned(kit.toMeshAsset()).unwrap());
     this.rainbowIcons = rainbowIconKits().map((kit) => assets.createOwned(kit.toMeshAsset()).unwrap());
-    this.beamMesh = assets.createOwned(beamKit().toMeshAsset()).unwrap();
+    this.beamMeshes = beamTintKits(beamKit).map((kit) => assets.createOwned(kit.toMeshAsset()).unwrap());
     this.rainbowMesh = assets.createOwned(rainbowBeamKit().toMeshAsset()).unwrap();
     this.gearKit = new LootGearKit(world, assets);
     for (let i = 0; i < LOOT_POOL; i += 1) {
@@ -107,7 +110,7 @@ export class LootView {
           .unwrap();
       this.slots.push({
         icon: spawn(this.icons[0]!, materials.lootGem[0]!),
-        beam: spawn(this.beamMesh, materials.lootBeam[0]!),
+        beam: spawn(this.beamMeshes[0]!, materials.beam),
         lootId: -1, slot: 0, rarity: 0, modeled: false, born: -1, x: 0, y: 0, z: 0,
       });
     }
@@ -183,7 +186,7 @@ export class LootView {
     }
     for (const mesh of this.icons.splice(0)) this.assets.release(mesh).unwrap();
     for (const mesh of this.rainbowIcons.splice(0)) this.assets.release(mesh).unwrap();
-    this.assets.release(this.beamMesh).unwrap();
+    for (const mesh of this.beamMeshes.splice(0)) this.assets.release(mesh).unwrap();
     this.assets.release(this.rainbowMesh).unwrap();
     this.gearKit.dispose();
   }
@@ -238,9 +241,10 @@ export class LootView {
     if (rarity !== slot.rarity) {
       slot.rarity = rarity;
       world.set(slot.icon, MeshRenderer, { materials: [rainbow ? this.materials.lootRainbow : this.materials.lootGem[rarity]!] }).unwrap();
-      // 光柱同理：烬冠档换成金 / 余烬两色的网格 + “白色半透明 × 顶点色”的材质；其他档：白色网格 + 品质色材质。
-      if (rainbow !== wasRainbow) world.set(slot.beam, MeshFilter, { assetHandle: rainbow ? this.rainbowMesh : this.beamMesh }).unwrap();
-      world.set(slot.beam, MeshRenderer, { materials: [rainbow ? this.materials.glowSoft : this.materials.lootBeam[rarity]!] }).unwrap();
+      // 光柱：颜色都在网格里。烬冠档是金 / 余烬两色的网格，配 glowSoft；其他档是这一档品质色的网格，配 beam。
+      // 两个材质都是白色半透明，分开用只是为了保住“叠在同一处时谁先画”的顺序（见 materials.ts 开头）；所以材质只在“是不是烬冠”变了才换。
+      world.set(slot.beam, MeshFilter, { assetHandle: rainbow ? this.rainbowMesh : this.beamMeshes[beamTint(rarity)]! }).unwrap();
+      if (rainbow !== wasRainbow) world.set(slot.beam, MeshRenderer, { materials: [rainbow ? this.materials.glowSoft : this.materials.beam] }).unwrap();
     }
     // 有美术模型时把图标换成这个部位、这一档对应的那件装备（会盖掉上面设的占位网格和材质）；没有时什么也不做。
     const modeled = this.gearKit.apply(slot.icon, kind, rarity);

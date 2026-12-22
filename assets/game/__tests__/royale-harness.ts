@@ -71,6 +71,13 @@ export interface RoyaleRead {
   meshEntities: number;
   modelInstances: number;
   materials: number;
+  /**
+   * 环境套件：接上了哪几个槽位、多少个障碍 / 多少件地面小件由美术模型画、用了几个实例实体、一共画了多少处、占位块（摆设块 + 装饰块）还剩几个实体。
+   * 实例实体和占位块都含在 meshEntities 里。
+   */
+  envProps: { kits: string[]; claimedObstacles: number; claimedDecor: number; instanceEntities: number; instances: number; placeholderEntities: number };
+  /** 树挡住人就变半透明：哪几个套件的树会淡化、一共多少棵、这一帧有几个人被挡住（不含镜头跟着的人）、8 个名额各给了谁（tree-fade.ts 的 bodyKey，-1 = 空着）和进度。 */
+  treeFade: { kits: string[]; trees: number; wanted: number; slots: { key: number; strength: number }[] };
 }
 
 /** 测试里的键盘：down = 按住的键，pressed = 这一帧刚按下的键（每帧清空）。 */

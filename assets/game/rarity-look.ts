@@ -2,7 +2,7 @@
  * 8 档品质在画面上的“长相”换算（纯函数，可单测）。
  * 品质越高：掉落光柱越高越粗、装备部件越大；最高档“烬冠”是彩色：
  * 散件图标 / 光柱 / 遗物宝石是“余烬红 → 金”的网格（第 5 轮返修前是七彩），身上的装备是每个部件各取一个品质色一起轮换（wornRarity），光环循环换色。
- * 这里不建任何材质：彩色档的换色是在已有的品质色材质之间轮换（不为它多建材质，守住材质预算）。
+ * 这里不建任何材质：彩色档的换色是在已有的 6 种品质色之间轮换（光效换那一档颜色的网格，身上的装备换那一档的网格 / 镶边染色；不为它多建材质，守住材质预算）。
  */
 import { RARITY_COUNT, RAINBOW_RARITY } from '../sim/config.ts';
 import type { Gear } from '../sim/types.ts';
@@ -24,7 +24,7 @@ export function clampRarity(rarity: number): number {
 }
 
 /**
- * 这一刻该用哪个品质色材质：普通品质就是它自己；彩色档（烬冠）按时间在 RAINBOW_CYCLE 里轮换。
+ * 这一刻该用哪一档的品质色（返回 0～6，永远不会是烬冠 7）：普通品质就是它自己；彩色档（烬冠）按时间在 RAINBOW_CYCLE 里轮换。
  * phase 让不同的东西错开（不然满地的彩光会同时变色）。
  */
 export function colorRarity(rarity: number, now: number, phase = 0): number {
@@ -38,7 +38,7 @@ export function colorRarity(rarity: number, now: number, phase = 0): number {
 export const WORN_RAINBOW_STEPS_PER_SECOND = 1.5;
 
 /**
- * 身上某个装备部件这一刻用哪一档的品质色材质：普通品质就是它自己；
+ * 身上某个装备部件这一刻用哪一档的品质色（返回 0～6）：普通品质就是它自己；
  * 烬冠档每个部件按 offset 错开取色（见 WORN_RAINBOW_OFFSET），所以一身同时有好几种颜色，再整体慢慢轮换——
  * 从高处看是“一身彩虹”，和粗铁的灰白、任何单色品质都不会混。
  */

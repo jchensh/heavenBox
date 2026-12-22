@@ -8,14 +8,17 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { BOSS_TIER, CIRCLE_PHASES, RAINBOW_RARITY, RARITY_COUNT, REALMS, SHRINK_DURATION_SECONDS, TICKS_PER_SECOND } from '../../sim/config.ts';
 import { computePower, computeStats, createMatch, refreshFighterStats } from '../../sim/index.ts';
 import type { Rarity, SimEvent } from '../../sim/types.ts';
+import { BEAM_TINTS, beamRgba, beamTint } from '../beam-tint.ts';
+import { haloKit, pillarKit, slashKit } from '../fx-meshes.ts';
 import {
-  BOSS_FX_RARITY, BOSS_OMEN_SECONDS, BOSS_SPAWN_RADIUS, BOSS_SPAWN_RADIUS_MAX, bossSpawnRadius, FxView, REALM_FX_RARITY, slashSize, NOVA_RADIUS,
+  BOSS_FX_RARITY, BOSS_OMEN_SECONDS, BOSS_SPAWN_RADIUS, BOSS_SPAWN_RADIUS_MAX, bossSpawnRadius, FxView, HALO_STRENGTH, REALM_FX_RARITY, slashSize, NOVA_RADIUS,
 } from '../fx.ts';
 import { createMaterials } from '../materials.ts';
 import { AURA_THRESHOLDS, auraKits, auraRarity, auraRealmScale, auraTier, fullSet, PowerAuraView, powerRange } from '../power-aura.ts';
 import { RAINBOW_CYCLE } from '../rarity-look.ts';
 import { createHeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
+import { beamTintOf } from './beam-mesh.ts';
 import { attackEvent, newItem, wear, wearSet } from './loot-fixtures.ts';
 
 const cleanups: (() => void)[] = [];
@@ -36,8 +39,14 @@ function setup() {
     assets.dispose();
     if (leaked !== 0) throw new Error(`还有 ${leaked} 个资产句柄没有释放`);
   });
-  return { world, materials, auras, fx };
+  /** 这个实体挂的网格是 build 这个形状的第几档品质光（0～6；-1 = 没烘颜色的原样；-9 = 都不是）。品质色不在材质里（材质是共用的 beam），在网格里。 */
+  const tintOf = (entity: unknown, build: Parameters<typeof beamTintOf>[2]) => beamTintOf(assets, world.get(entity as never, MeshFilter).unwrap().assetHandle, build);
+  return { world, assets, materials, auras, fx, tintOf };
 }
+
+/** 地面光环（8 颗星）和冲击环（12 颗星）的原始形状，和 fx.ts 建池子时用的一样。 */
+const haloShape = () => haloKit(HALO_STRENGTH, 8, 0.13);
+const novaShape = () => haloKit(HALO_STRENGTH, 12, 0.07);
 
 const setPower = (rarity: Rarity, realm = 0) => computePower(computeStats(fullSet(rarity), realm));
 
@@ -109,8 +118,8 @@ describe('战力光环：档位和颜色（纯计算）', () => {
 });
 
 describe('战力光环：实体', () => {
-  it('每个玩家 1 个实体；穿上装备后出现、换档换网格、换品质换材质；升大阶位变大；死了消失', () => {
-    const { world, materials, auras } = setup();
+  it('每个玩家 1 个实体；穿上装备后出现、换档 / 换品质都是换网格（材质一直是 beam）；升大阶位变大；死了消失', () => {
+    const { world, materials, auras, tintOf } = setup();
     const state = createMatch({ seed: 7 });
     const anchors = state.fighters.map((f) => ({ x: f.x, y: 1, z: f.z }));
     auras.update(state, anchors, 1);
@@ -120,6 +129,8 @@ describe('战力光环：实体', () => {
     const hidden = () => world.get(entity, Visibility).unwrap().state === VisibilityStateValue.hidden;
     const mesh = () => world.get(entity, MeshFilter).unwrap().assetHandle;
     const material = () => world.get(entity, MeshRenderer).unwrap().materials[0]!;
+    /** 光环此刻是第几档颜色：拿“现在这个档位的形状”去认。 */
+    const tint = () => tintOf(entity, () => auraKits()[auras.tierOf(0) - 1]!);
     expect(hidden()).toBe(true);
     const self = state.fighters[0]!;
     wearSet(state, self, 1);
@@ -127,7 +138,8 @@ describe('战力光环：实体', () => {
     const bronzeTier = auras.tierOf(0);
     expect(bronzeTier).toBeGreaterThanOrEqual(1);
     expect(hidden()).toBe(false);
-    expect(material()).toBe(materials.lootBeam[1]);
+    expect(material()).toBe(materials.beam);
+    expect(tint()).toBe(1);
     const bronzeMesh = mesh();
     const pos = world.get(entity, Transform).unwrap().pos;
     expect(pos[0]).toBeCloseTo(anchors[0]!.x, 4);
@@ -137,7 +149,8 @@ describe('战力光环：实体', () => {
     expect(auras.tierOf(0)).toBe(3);
     expect(auras.tierOf(0)).toBeGreaterThan(bronzeTier);
     expect(mesh()).not.toBe(bronzeMesh);
-    expect(material()).toBe(materials.lootBeam[5]);
+    expect(material()).toBe(materials.beam);
+    expect(tint()).toBe(5);
     // 同一时刻对比：扈从和领主的光环大小（时间相同，呼吸相位相同）。
     const scaleAt = () => world.get(entity, Transform).unwrap().scale[0]!;
     const mortal = scaleAt();
@@ -148,12 +161,15 @@ describe('战力光环：实体', () => {
     // 一身烬冠：在品质色之间轮换（不是固定一个颜色，也不会用到粗铁 / 烬冠的保底色）。
     wearSet(state, self, 7);
     const seen = new Set<unknown>();
+    const tints = new Set<number>();
     for (let i = 0; i < 12; i += 1) {
       auras.update(state, anchors, 4 + i * 0.25);
-      seen.add(material());
+      seen.add(mesh());
+      tints.add(tint());
+      expect(material()).toBe(materials.beam);
     }
     expect(seen.size).toBe(RAINBOW_CYCLE.length);
-    for (const m of seen) expect(RAINBOW_CYCLE.some((r) => materials.lootBeam[r] === m)).toBe(true);
+    expect([...tints].sort()).toEqual([...RAINBOW_CYCLE].sort());
     // 别人没装备：没有光环。
     expect(auras.tierOf(1)).toBe(0);
     self.alive = false;
@@ -200,15 +216,21 @@ describe('特效：替换 / 升阶位的光柱、刀光、战斗属性、怪物�
     fx.update(3);
   });
 
-  it('光柱用品质色材质（8 档各不相同），并且跟着角色走', () => {
-    const { world, materials, fx } = setup();
+  it('光柱用品质色的网格（7 档各不相同，材质共用 beam），并且跟着角色走', () => {
+    const { world, assets, materials, fx, tintOf } = setup();
     const state = createMatch({ seed: 7 });
     const anchors = state.fighters.map((f) => ({ x: f.x, y: 0, z: f.z }));
     fx.setAnchors(anchors);
     fx.onEvent(replace({ item: newItem(scratch, 'armor', 6) }), 1, state);
     const slot = pool(fx, 'pillar')[0]!.entity as never;
-    expect(world.get(slot, MeshRenderer).unwrap().materials[0]).toBe(materials.lootBeam[6]);
-    expect(new Set(materials.lootBeam).size).toBe(RARITY_COUNT);
+    expect(world.get(slot, MeshRenderer).unwrap().materials[0]).toBe(materials.beam);
+    expect(tintOf(slot, pillarKit)).toBe(6);
+    // 7 档颜色各一张网格，第 r 张就是第 r 档的颜色，两两不同。
+    const pillarMeshes = (fx as unknown as { pools: Record<string, { meshes: number[] }> }).pools['pillar']!.meshes;
+    expect(pillarMeshes).toHaveLength(BEAM_TINTS);
+    expect(pillarMeshes.map((mesh) => beamTintOf(assets, mesh, pillarKit))).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(new Set(pillarMeshes).size).toBe(BEAM_TINTS);
+    expect(new Set([0, 1, 2, 3, 4, 5, 6].map((r) => beamRgba(r).join(','))).size).toBe(BEAM_TINTS);
     fx.update(1.1);
     expect(world.get(slot, Transform).unwrap().pos[0]).toBeCloseTo(anchors[0]!.x, 4);
     anchors[0]!.x += 4;
@@ -224,32 +246,40 @@ describe('特效：替换 / 升阶位的光柱、刀光、战斗属性、怪物�
     fx.onEvent(replace({ item: newItem(scratch, 'armor', 7) }), 3, state);
     const pillars = pool(fx, 'pillar');
     expect(pillars[2]!.size).toBeGreaterThan(pillars[1]!.size * 1.4);
-    const rainbow = world.get(pillars[2]!.entity as never, MeshRenderer).unwrap().materials[0];
-    expect(RAINBOW_CYCLE.some((r) => materials.lootBeam[r] === rainbow)).toBe(true);
+    expect(world.get(pillars[2]!.entity as never, MeshRenderer).unwrap().materials[0]).toBe(materials.beam);
+    expect(RAINBOW_CYCLE).toContain(tintOf(pillars[2]!.entity, pillarKit));
   });
 
   it('升阶位：小阶段一根光柱；跨大阶位更粗的光柱 + 两圈光环 + 一圈大冲击环，颜色按大阶位', () => {
-    const { world, materials, fx } = setup();
+    const { world, materials, fx, tintOf } = setup();
     const state = createMatch({ seed: 7 });
     const anchors = state.fighters.map((f) => ({ x: f.x, y: 0, z: f.z }));
     fx.setAnchors(anchors);
     fx.onEvent(realmUp({ level: 1 }), 1, state);
     expect(fx.emitted).toMatchObject({ pillar: 1, halo: 1, nova: 0 });
     const pillars = pool(fx, 'pillar');
-    const materialOf = (i: number) => world.get(pillars[i]!.entity as never, MeshRenderer).unwrap().materials[0];
-    expect(materialOf(0)).toBe(materials.lootBeam[REALM_FX_RARITY[0]]);
+    /** 第 i 根光柱是第几档颜色（材质必须是 beam，颜色看网格）。 */
+    const colorOf = (i: number) => {
+      expect(world.get(pillars[i]!.entity as never, MeshRenderer).unwrap().materials[0]).toBe(materials.beam);
+      return tintOf(pillars[i]!.entity, pillarKit);
+    };
+    expect(colorOf(0)).toBe(REALM_FX_RARITY[0]);
     fx.onEvent(realmUp({ level: 3, major: true }), 1, state);
     expect(fx.emitted).toMatchObject({ pillar: 2, halo: 3, nova: 1 });
     // 跨大阶位大一号，但不再是原来的近两倍（特效不能盖住旁边的人）。
     expect(pillars[1]!.size).toBeGreaterThan(pillars[0]!.size * 1.2);
     expect(pillars[1]!.size).toBeLessThan(pillars[0]!.size * 1.6);
-    expect(materialOf(1)).toBe(materials.lootBeam[REALM_FX_RARITY[1]]);
+    expect(colorOf(1)).toBe(REALM_FX_RARITY[1]);
+    // 跟着一起放的两圈地面光环和冲击环也是骑士的颜色。
+    expect(tintOf(pool(fx, 'halo')[1]!.entity, haloShape)).toBe(REALM_FX_RARITY[1]);
+    expect(tintOf(pool(fx, 'halo')[2]!.entity, haloShape)).toBe(REALM_FX_RARITY[1]);
+    expect(tintOf(pool(fx, 'nova')[0]!.entity, novaShape)).toBe(REALM_FX_RARITY[1]);
     // 骑士里的小阶段：还是骑士的颜色，但只是小的一套。
     fx.onEvent(realmUp({ level: 4 }), 1, state);
     expect(fx.emitted).toMatchObject({ pillar: 3, halo: 4, nova: 1 });
-    expect(materialOf(2)).toBe(materials.lootBeam[REALM_FX_RARITY[1]]);
+    expect(colorOf(2)).toBe(REALM_FX_RARITY[1]);
     fx.onEvent(realmUp({ level: 6, major: true, fighterId: 5 }), 1, state);
-    expect(materialOf(3)).toBe(materials.lootBeam[REALM_FX_RARITY[2]]);
+    expect(colorOf(3)).toBe(REALM_FX_RARITY[2]);
     expect(new Set(REALM_FX_RARITY).size).toBe(3);
     // 冲击环贴地放大，留在原地。
     const nova = pool(fx, 'nova')[0]!.entity as never;
@@ -264,7 +294,7 @@ describe('特效：替换 / 升阶位的光柱、刀光、战斗属性、怪物�
   });
 
   it('刀光：玩家每次普攻都有，品质越高越大，颜色跟武器品质走；怪物打人没有刀光', () => {
-    const { world, materials, fx } = setup();
+    const { world, materials, fx, tintOf } = setup();
     const state = createMatch({ seed: 7 });
     const self = state.fighters[0]!;
     const anchors = state.fighters.map((f) => ({ x: f.x, y: 0, z: f.z }));
@@ -274,12 +304,16 @@ describe('特效：替换 / 升阶位的光柱、刀光、战斗属性、怪物�
     fx.onEvent(hit(), 1, state);
     expect(fx.emitted.slash).toBe(1);
     expect(fx.emitted.spark).toBe(1);
+    // 没武器：白色的刀光（没烘颜色的原样网格），配 glowSoft。
     expect(world.get(slots[0]!.entity as never, MeshRenderer).unwrap().materials[0]).toBe(materials.glowSoft);
+    expect(tintOf(slots[0]!.entity, slashKit)).toBe(-1);
     // 目标在 +X 方向：刀光朝 +X（yaw = π/2）。
     expect(slots[0]!.yaw).toBeCloseTo(Math.PI / 2, 5);
     wear(state, self, 'weapon', 6);
     fx.onEvent(hit(), 1, state);
-    expect(world.get(slots[1]!.entity as never, MeshRenderer).unwrap().materials[0]).toBe(materials.lootBeam[6]);
+    // 有武器：这一档品质色的刀光网格，配 beam。
+    expect(world.get(slots[1]!.entity as never, MeshRenderer).unwrap().materials[0]).toBe(materials.beam);
+    expect(tintOf(slots[1]!.entity, slashKit)).toBe(6);
     expect(slots[1]!.size).toBeGreaterThan(slots[0]!.size * 1.5);
     for (let r = 0; r < RARITY_COUNT; r += 1) expect(slashSize(r)).toBeGreaterThan(slashSize(r - 1));
     expect(slashSize(7)).toBeLessThan(2);
@@ -292,7 +326,7 @@ describe('特效：替换 / 升阶位的光柱、刀光、战斗属性、怪物�
   });
 
   it('战斗属性各有各的样子：暴击多一个星芒且更大；闪避是残影没有火花；连击斜着再来一道；反击是红的；打晕头顶再炸一下；吸血飘绿十字', () => {
-    const { world, materials, fx } = setup();
+    const { world, materials, fx, tintOf } = setup();
     const state = createMatch({ seed: 7 });
     const self = state.fighters[0]!;
     wear(state, self, 'weapon', 2);
@@ -301,7 +335,11 @@ describe('特效：替换 / 升阶位的光柱、刀光、战斗属性、怪物�
     const hit = (overrides = {}) => attackEvent({ targetKind: 'fighter', targetId: 1, x: self.x, z: self.z + 2, ...overrides });
     const slashes = pool(fx, 'slash');
     const sparks = pool(fx, 'spark');
-    const slashMaterial = (i: number) => world.get(slashes[i]!.entity as never, MeshRenderer).unwrap().materials[0];
+    /** 第 i 道刀光是第几档颜色（带色的刀光材质必须是 beam，颜色看网格）。 */
+    const slashColor = (i: number) => {
+      expect(world.get(slashes[i]!.entity as never, MeshRenderer).unwrap().materials[0]).toBe(materials.beam);
+      return tintOf(slashes[i]!.entity, slashKit);
+    };
     fx.onEvent(hit(), 1, state);
     expect(fx.emitted).toMatchObject({ slash: 1, spark: 1, crit: 0, whiff: 0, heal: 0 });
     // 暴击：星芒 + 更大的火花和刀光。
@@ -316,10 +354,10 @@ describe('特效：替换 / 升阶位的光柱、刀光、战斗属性、怪物�
     fx.onEvent(hit({ combo: true }), 1, state);
     expect(Math.abs(slashes[3]!.yaw - slashes[0]!.yaw)).toBeGreaterThan(0.5);
     expect(slashes[3]!.y).toBeGreaterThan(slashes[0]!.y + 0.2);
-    expect(slashMaterial(3)).toBe(materials.lootBeam[2]);
+    expect(slashColor(3)).toBe(2);
     // 反击：红色刀光（不是出手的人武器的颜色）。
     fx.onEvent(hit({ attackerId: 1, targetId: 0, counter: true, x: self.x, z: self.z }), 1, state);
-    expect(slashMaterial(4)).toBe(materials.lootBeam[5]);
+    expect(slashColor(4)).toBe(5);
     // 打晕：除了命中火花，头顶再炸一个更大的。
     const before = fx.emitted.spark;
     fx.onEvent(hit({ stun: true }), 1, state);
@@ -364,7 +402,7 @@ describe('首领换代的特效（借用现成的池子，不多占实体）', (
   const slots = (fx: FxView, kind: string) => (fx as unknown as { pools: Record<string, { slots: Slots }> }).pools[kind]!.slots;
 
   it('出场：中心一根粗光柱 + 红、金两圈冲击环（一先一后）+ 两圈地面光环；代数越高越大，有上限；播完全部收起', () => {
-    const { world, materials, fx } = setup();
+    const { world, materials, fx, tintOf } = setup();
     const entities = fx.meshEntityCount;
     const spawn = (generation: number, x = 3, z = -2): SimEvent => ({ type: 'boss-spawn', monsterId: 1592, generation, x, z, maxHp: 6300, atk: 234 });
     fx.onEvent(spawn(2), 10);
@@ -373,9 +411,13 @@ describe('首领换代的特效（借用现成的池子，不多占实体）', (
     expect(fx.meshEntityCount).toBe(entities);
     const novas = slots(fx, 'nova');
     const materialOf = (kind: string, i: number) => world.get(slots(fx, kind)[i]!.entity as never, MeshRenderer).unwrap().materials[0];
-    expect(materialOf('nova', 0)).toBe(materials.lootBeam[BOSS_FX_RARITY[0]]);
-    expect(materialOf('nova', 1)).toBe(materials.lootBeam[BOSS_FX_RARITY[1]]);
-    expect(materialOf('pillar', 0)).toBe(materials.lootBeam[BOSS_FX_RARITY[0]]);
+    // 材质都是 beam；红、金看网格：冲击环一红一金，光柱是红的，两圈地面光环一金一红。
+    for (const [kind, i] of [['nova', 0], ['nova', 1], ['pillar', 0], ['halo', 0], ['halo', 1]] as const) expect(materialOf(kind, i)).toBe(materials.beam);
+    expect(tintOf(novas[0]!.entity, novaShape)).toBe(BOSS_FX_RARITY[0]);
+    expect(tintOf(novas[1]!.entity, novaShape)).toBe(BOSS_FX_RARITY[1]);
+    expect(tintOf(slots(fx, 'pillar')[0]!.entity, pillarKit)).toBe(BOSS_FX_RARITY[0]);
+    expect(tintOf(slots(fx, 'halo')[0]!.entity, haloShape)).toBe(BOSS_FX_RARITY[1]);
+    expect(tintOf(slots(fx, 'halo')[1]!.entity, haloShape)).toBe(BOSS_FX_RARITY[0]);
     // 都在它出现的那一点。
     for (const kind of ['pillar', 'nova', 'halo']) expect(slots(fx, kind)[0]).toMatchObject({ x: 3, z: -2, active: true });
     // 第二圈晚一点才出现。
@@ -407,7 +449,7 @@ describe('首领换代的特效（借用现成的池子，不多占实体）', (
   });
 
   it('预兆：首领死着、离下一代出现不到 BOSS_OMEN_SECONDS 秒时，每秒在它要出现的地方放一圈红环，越近越大；活着 / 还早 / 不会再来时不放', () => {
-    const { world, materials, fx } = setup();
+    const { world, materials, fx, tintOf } = setup();
     const state = createMatch({ seed: 21 });
     const boss = state.monsters.at(-1)!;
     expect(boss.tier).toBe(BOSS_TIER);
@@ -438,7 +480,8 @@ describe('首领换代的特效（借用现成的池子，不多占实体）', (
     // 在老家（地图中心）放，红色；最后一圈和出场的冲击环一样大（下一代是第 2 代）。
     const lastHalo = halos[(fx.emitted.halo - 1) % halos.length]!;
     expect(lastHalo).toMatchObject({ x: boss.homeX, z: boss.homeZ });
-    expect(world.get(lastHalo.entity as never, MeshRenderer).unwrap().materials[0]).toBe(materials.lootBeam[BOSS_FX_RARITY[0]]);
+    expect(world.get(lastHalo.entity as never, MeshRenderer).unwrap().materials[0]).toBe(materials.beam);
+    expect(tintOf(lastHalo.entity, haloShape)).toBe(BOSS_FX_RARITY[0]);
     // 光环的网格半径 1，播到最后放大到 1.6 × size：最后一圈正好长到出场冲击环的半径，第一圈是它的一半。
     expect(sizes.at(-1)! * 1.6).toBeCloseTo(bossSpawnRadius(2), 6);
     expect(sizes[0]! * 1.6).toBeCloseTo(bossSpawnRadius(2) / 2, 6);
@@ -465,5 +508,15 @@ describe('首领换代的特效（借用现成的池子，不多占实体）', (
     const count = fx.bossFx.omens;
     fx.bossOmen(late, 60);
     expect(fx.bossFx.omens).toBe(count);
+  });
+});
+
+describe('品质光的颜色档（beam-tint.ts）', () => {
+  it('只有第 0～6 档；越界（比如把烬冠 7 或 -1 直接传进来）在测试里直接报错，不悄悄当成第 0 档', () => {
+    for (let r = 0; r < BEAM_TINTS; r += 1) expect(beamTint(r)).toBe(r);
+    for (const bad of [7, -1, 1.5, Number.NaN, 99]) {
+      expect(() => beamTint(bad)).toThrow(RangeError);
+      expect(() => beamRgba(bad)).toThrow(RangeError);
+    }
   });
 });

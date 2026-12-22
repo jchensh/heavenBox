@@ -53,6 +53,11 @@ export const RIM_DIRECTION = [0.3, -0.5, -0.81] as const;
  */
 export const LOOK = {
   sunIntensity: 5.8,
+  /**
+   * 阴影铺到离镜头多远（米，沿视线方向量）。镜头拉到最远（48 米）时，16:9 画面里最远的地面约 60 米，留 10 米给地形起伏；
+   * 再远没必要：铺得越远，每一处影子越粗糙。
+   */
+  shadowDistance: 70,
   /** 影子的浓度（1 = 全黑的影子）。 */
   shadowIntensity: 0.86,
   /** 脚下贴地小影的长度（米）。 */
@@ -61,8 +66,12 @@ export const LOOK = {
   skyIntensity: 0.33,
   /** 用环境天空图时天光的倍数：图的亮度已经对齐到上面那个纯色天光，所以 1 = 和纯色时一样亮。 */
   skyImageIntensity: 1,
-  fogNear: 40,
-  fogFar: 220,
+  /**
+   * 雾从离镜头多远开始、到多远最浓（米）。镜头拉远以后（默认 36 米、最远 48 米），画面里的地面离镜头 32～66 米，
+   * 所以两个数都比原来（40 / 220）往后挪了 28 米：正常画面里的地面和角色不蒙雾，颜色和拉远之前一样；只有超宽屏拉到最远时的左右上角沾一点点。
+   */
+  fogNear: 68,
+  fogFar: 248,
   fogMaxOpacity: 0.7,
   /**
    * 曝光按镜头所在的环带分四档（下标 0 外环古林、1 中环原野、2 内环废堡、3 中心王座），走过去时平滑过渡（见 exposureAt）。
@@ -138,9 +147,12 @@ export function createEnvironment(world: World, assets?: AssetRegistry): Environ
       intensity: LOOK.sunIntensity,
       castShadow: true,
       cascadeCount: 3,
-      // 阴影只铺到 70 米：固定俯视镜头最远只看得到四十来米，省下的精度留给画面里的东西。
+      // 三级阴影按距离平均分（分界约在离镜头 24 / 47 / 70 米）。引擎默认的分法偏向镜头跟前，给第一人称用的：分界在 14 / 32 / 70 米，
+      // 而我们的镜头在天上，跟前那十几米是空气，精度白白浪费，默认距离的画面会整个落进最粗的那一级。
+      // 平均分以后，默认距离时影子的细腻程度和拉远之前差不多（还略好一点）。
+      splitLambda: 0,
       // 过滤先保持 pcfSoft：pcssMedium（近实远虚）更写实，但更费，要有截图和帧率对比才换。
-      shadowDistance: 70,
+      shadowDistance: LOOK.shadowDistance,
       shadowFilter: DirectionalShadowFilterValue.pcfSoft,
       shadowIntensity: LOOK.shadowIntensity,
       contactShadowLength: LOOK.contactShadowLength,

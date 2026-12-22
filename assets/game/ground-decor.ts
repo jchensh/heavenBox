@@ -219,9 +219,96 @@ export function addStoneBlock(kit: MeshKit, x: number, y: number, z: number, rnd
   if (rnd > 0.45) kit.box(x + Math.sin(rnd * 9) * w * 0.9, y + h * 0.12, z + Math.cos(rnd * 9) * w * 0.9, w * 0.55, h * 0.6, d * 0.7, mix(color[0], color[1], 0.2), 0.9, rnd * 11);
 }
 
-/** 全图的装饰，按 DECOR_GRID × DECOR_GRID 块分好（每块一个网格）。obstacles 只用来躲开石头和废墟。 */
-export function buildDecorKits(field: HeightField, obstacles: readonly Obstacle[]): MeshKit[] {
+/** 一件地面装饰是哪一类（= 用哪个 add* 函数画）。 */
+export type DecorKind = 'tuft' | 'root' | 'flower' | 'pebble' | 'bush' | 'mushrooms' | 'leaves' | 'crystals' | 'block' | 'patch' | 'path';
+
+/**
+ * 规划出来的一件地面装饰：画它要的全部参数（位置、随机量、大小、颜色）。
+ * 把“规划”（哪里放什么）和“绘制”（拼成网格）拆成两步，是为了让环境套件能认领其中的一部分（外环的灌木、蘑菇换成美术模型，
+ * 见 env-plan-decor.ts）：被认领的那几件不画，其余照旧，顺序不变。
+ */
+export interface DecorItem {
+  readonly kind: DecorKind;
+  /** 画进哪一块（0 ～ DECOR_GRID × DECOR_GRID - 1）。 */
+  readonly cell: number;
+  /** 所在的环带（groundRing：0 外环、1 中环、2 内环）。 */
+  readonly ring: number;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  /** 这一件自己的随机量（0～1）：决定朝向、片数这些。 */
+  readonly rnd: number;
+  /** 大小的倍数（草丛、灌木、花）；色斑和小路圆片是半径（米）；其余没用到的是 1。 */
+  readonly scale: number;
+  /** 三档颜色（草丛、树根、碎石、灌木、方石）。 */
+  readonly tone?: Tone;
+  /** 花色（只有花用）。 */
+  readonly flower?: number;
+  /** 色斑的主色和外圈色、小路圆片的颜色。 */
+  readonly color?: Rgb;
+  readonly edge?: Rgb;
+}
+
+/** 画一件装饰（和拆成两步之前调的是同一个函数、同样的参数）。 */
+export function drawDecorItem(kit: MeshKit, field: HeightField, item: DecorItem): void {
+  const { x, y, z, rnd } = item;
+  switch (item.kind) {
+    case 'tuft': addTuft(kit, x, y, z, rnd, item.tone!, item.scale); break;
+    case 'root': addRoot(kit, x, y, z, rnd, item.tone!); break;
+    case 'flower': addFlower(kit, x, y, z, item.flower!, item.scale); break;
+    case 'pebble': addPebble(kit, x, y, z, rnd, item.tone!); break;
+    case 'bush': addBush(kit, x, y, z, rnd, item.tone!, item.scale); break;
+    case 'mushrooms': addMushrooms(kit, x, y, z, rnd, MUSHROOM[0], MUSHROOM[1]); break;
+    case 'leaves': addLeafScraps(kit, x, y, z, rnd); break;
+    case 'crystals': addCrystals(kit, x, y, z, rnd); break;
+    case 'block': addStoneBlock(kit, x, y, z, rnd, item.tone!); break;
+    case 'patch': addPatch(kit, field, x, z, item.scale, rnd, item.color!, item.edge!); break;
+    case 'path': addPathDisc(kit, field, x, z, item.scale, item.color!); break;
+  }
+}
+
+/** 把规划好的装饰画成 DECOR_GRID × DECOR_GRID 块网格。claims[i] = 1 的那一件不画（已经由美术模型画了）；不传 = 全画。 */
+export function drawDecor(field: HeightField, items: readonly DecorItem[], claims: Uint8Array | null = null): MeshKit[] {
   const kits: MeshKit[] = Array.from({ length: DECOR_GRID * DECOR_GRID }, () => new MeshKit());
+  for (let i = 0; i < items.length; i += 1) {
+    if (claims !== null && claims[i] === 1) continue;
+    const item = items[i]!;
+    drawDecorItem(kits[item.cell]!, field, item);
+  }
+  return kits;
+}
+
+/** 每一块里有哪些装饰（规划结果里的序号，按原来的先后）。下标 = 块号。 */
+export function decorCells(items: readonly DecorItem[]): number[][] {
+  const cells: number[][] = Array.from({ length: DECOR_GRID * DECOR_GRID }, () => []);
+  for (let i = 0; i < items.length; i += 1) cells[items[i]!.cell]!.push(i);
+  return cells;
+}
+
+/**
+ * 只画一块：indices = 这一块里的装饰（decorCells 给的那一列）。结果和 drawDecor 画出来的那一块逐顶点相同——
+ * 各块互不相干，所以接管表变了以后可以一块一块地重画（scenery.ts 把它摊到十几帧里做，免得一帧卡三四百毫秒）。
+ */
+export function drawDecorCell(field: HeightField, items: readonly DecorItem[], indices: readonly number[], claims: Uint8Array | null = null): MeshKit {
+  const kit = new MeshKit();
+  for (const i of indices) {
+    if (claims !== null && claims[i] === 1) continue;
+    drawDecorItem(kit, field, items[i]!);
+  }
+  return kit;
+}
+
+/**
+ * 全图的装饰，按 DECOR_GRID × DECOR_GRID 块分好（每块一个网格）。obstacles 只用来躲开石头和废墟。
+ * = planDecor（规划）+ drawDecor（绘制）。输出和拆成两步之前逐顶点相同（金样测试守着）。
+ */
+export function buildDecorKits(field: HeightField, obstacles: readonly Obstacle[]): MeshKit[] {
+  return drawDecor(field, planDecor(field, obstacles));
+}
+
+/** 规划全图的装饰：哪里放什么（纯算位置，不拼网格）。同一张地图每次结果一样，顺序固定——接管表（SceneryClaims.decor）就是按这个顺序的下标。 */
+export function planDecor(field: HeightField, obstacles: readonly Obstacle[]): DecorItem[] {
+  const items: DecorItem[] = [];
   const cellOf = (v: number) => Math.min(DECOR_GRID - 1, Math.max(0, Math.floor(((v + MAP_RADIUS) / (MAP_RADIUS * 2)) * DECOR_GRID)));
   const solid = obstacles.filter((o) => o.kind !== 'tree');
   const limit = (MAP_RADIUS - 1.5) * (MAP_RADIUS - 1.5);
@@ -245,40 +332,41 @@ export function buildDecorKits(field: HeightField, obstacles: readonly Obstacle[
         }
       }
       if (blocked) continue;
-      const kit = kits[cellOf(z) * DECOR_GRID + cellOf(x)]!;
+      const cell = cellOf(z) * DECOR_GRID + cellOf(x);
       const y = field.sample(x, z);
       const rnd = hash2(i * 7 + 3, j * 5 + 1);
+      const put = (kind: DecorKind, more: Partial<DecorItem> = {}) => items.push({ kind, cell, ring, x, y, z, rnd, scale: 1, ...more });
       if (ring === 0) {
         // 古林：四成多的格子有草丛，零星的野花、碎石和灌木。
-        if (pick < 0.36) addTuft(kit, x, y, z, rnd, GRASS, 0.75 + rnd * 0.35);
-        else if (pick < 0.42) addRoot(kit, x, y, z, rnd, TRUNK);
+        if (pick < 0.36) put('tuft', { tone: GRASS, scale: 0.75 + rnd * 0.35 });
+        else if (pick < 0.42) put('root', { tone: TRUNK });
         else if (pick < 0.47) {
           const kind = Math.floor(rnd * 2.99);
           const count = 2 + Math.floor(hash2(i, j * 13) * 2.99);
           for (let f = 0; f < count; f += 1) {
             const a = rnd * 6 + f * 2.2, d = f === 0 ? 0 : 0.42 + hash2(i + f, j) * 0.3;
             const fx = x + Math.sin(a) * d, fz = z + Math.cos(a) * d;
-            addFlower(kit, fx, field.sample(fx, fz), fz, kind, 0.55 + hash2(i, j + f) * 0.25);
+            put('flower', { x: fx, y: field.sample(fx, fz), z: fz, flower: kind, scale: 0.55 + hash2(i, j + f) * 0.25 });
           }
-        } else if (pick < 0.56) addPebble(kit, x, y, z, rnd, PEBBLE[0]!);
-        else if (pick < 0.61) addBush(kit, x, y, z, rnd, BUSH, 0.8 + rnd * 0.4);
-        else addMushrooms(kit, x, y, z, rnd, MUSHROOM[0], MUSHROOM[1]);
+        } else if (pick < 0.56) put('pebble', { tone: PEBBLE[0]! });
+        else if (pick < 0.61) put('bush', { tone: BUSH, scale: 0.8 + rnd * 0.4 });
+        else put('mushrooms');
       } else if (ring === 1) {
         // 原野：成片的高枯草、落叶、暖色碎石、秋色的灌木。
-        if (pick < 0.2) addTuft(kit, x, y, z, rnd, DRY_GRASS, 0.95 + rnd * 0.35);
-        else if (pick < 0.3) addLeafScraps(kit, x, y, z, rnd);
-        else if (pick < 0.4) addPebble(kit, x, y, z, rnd, PEBBLE[1]!);
-        else if (pick < 0.45) addBush(kit, x, y, z, rnd, BUSH_AUTUMN, 0.75 + rnd * 0.35);
-        else if (pick < 0.5) addStoneBlock(kit, x, y, z, rnd, RUBBLE);
-        else if (pick < 0.55) addRoot(kit, x, y, z, rnd, TRUNK);
+        if (pick < 0.2) put('tuft', { tone: DRY_GRASS, scale: 0.95 + rnd * 0.35 });
+        else if (pick < 0.3) put('leaves');
+        else if (pick < 0.4) put('pebble', { tone: PEBBLE[1]! });
+        else if (pick < 0.45) put('bush', { tone: BUSH_AUTUMN, scale: 0.75 + rnd * 0.35 });
+        else if (pick < 0.5) put('block', { tone: RUBBLE });
+        else if (pick < 0.55) put('root', { tone: TRUNK });
       } else {
         // 废堡：石缝里的苔草、冷色碎石、石灰岩瓦砾，极少的符文水晶。
-        if (pick < 0.14) addTuft(kit, x, y, z, rnd, MOSS_GRASS, 0.6 + rnd * 0.3);
-        else if (pick < 0.27) addPebble(kit, x, y, z, rnd, PEBBLE[2]!);
-        else if (pick < 0.36) addPebble(kit, x, y, z, rnd, RUBBLE);
-        else if (pick < 0.375) addCrystals(kit, x, y, z, rnd);
-        else if (pick < 0.48) addStoneBlock(kit, x, y, z, rnd, RUBBLE);
-        else if (pick < 0.53) addTuft(kit, x, y, z, rnd, MOSS_GRASS, 0.5 + rnd * 0.3);
+        if (pick < 0.14) put('tuft', { tone: MOSS_GRASS, scale: 0.6 + rnd * 0.3 });
+        else if (pick < 0.27) put('pebble', { tone: PEBBLE[2]! });
+        else if (pick < 0.36) put('pebble', { tone: RUBBLE });
+        else if (pick < 0.375) put('crystals');
+        else if (pick < 0.48) put('block', { tone: RUBBLE });
+        else if (pick < 0.53) put('tuft', { tone: MOSS_GRASS, scale: 0.5 + rnd * 0.3 });
       }
     }
   }
@@ -287,7 +375,7 @@ export function buildDecorKits(field: HeightField, obstacles: readonly Obstacle[
     if (o.kind === 'ruin') continue;
     const ring = groundRing(o.x, o.z);
     if (ring === 3) continue;
-    const kit = kits[cellOf(o.z) * DECOR_GRID + cellOf(o.x)]!;
+    const cell = cellOf(o.z) * DECOR_GRID + cellOf(o.x);
     const seed = hash2(Math.round(o.x * 11), Math.round(o.z * 11));
     const count = o.kind === 'tree' ? 2 : 3;
     for (let n = 0; n < count; n += 1) {
@@ -306,20 +394,21 @@ export function buildDecorKits(field: HeightField, obstacles: readonly Obstacle[
       if (inside) continue;
       const y = field.sample(x, z);
       const kind = (n + Math.floor(seed * 4)) % 4;
+      const put = (what: DecorKind, more: Partial<DecorItem> = {}) => items.push({ kind: what, cell, ring, x, y, z, rnd: k, scale: 1, ...more });
       if (ring === 0) {
-        if (kind === 0) addBush(kit, x, y, z, k, BUSH, 0.75 + k * 0.4);
-        else if (kind === 1) addMushrooms(kit, x, y, z, k, MUSHROOM[0], MUSHROOM[1]);
-        else if (kind === 2) addFlower(kit, x, y, z, Math.floor(k * 2.99), 0.6 + k * 0.2);
-        else addTuft(kit, x, y, z, k, GRASS, 1 + k * 0.3);
+        if (kind === 0) put('bush', { tone: BUSH, scale: 0.75 + k * 0.4 });
+        else if (kind === 1) put('mushrooms');
+        else if (kind === 2) put('flower', { flower: Math.floor(k * 2.99), scale: 0.6 + k * 0.2 });
+        else put('tuft', { tone: GRASS, scale: 1 + k * 0.3 });
       } else if (ring === 1) {
-        if (kind === 0) addBush(kit, x, y, z, k, BUSH_AUTUMN, 0.7 + k * 0.35);
-        else if (kind === 1) addLeafScraps(kit, x, y, z, k);
-        else if (kind === 2) addPebble(kit, x, y, z, k, PEBBLE[1]!);
-        else addTuft(kit, x, y, z, k, DRY_GRASS, 0.9 + k * 0.3);
+        if (kind === 0) put('bush', { tone: BUSH_AUTUMN, scale: 0.7 + k * 0.35 });
+        else if (kind === 1) put('leaves');
+        else if (kind === 2) put('pebble', { tone: PEBBLE[1]! });
+        else put('tuft', { tone: DRY_GRASS, scale: 0.9 + k * 0.3 });
       } else {
-        if (kind === 0) addTuft(kit, x, y, z, k, MOSS_GRASS, 0.7 + k * 0.3);
-        else if (kind === 1) addPebble(kit, x, y, z, k, RUBBLE);
-        else addPebble(kit, x, y, z, k, PEBBLE[2]!);
+        if (kind === 0) put('tuft', { tone: MOSS_GRASS, scale: 0.7 + k * 0.3 });
+        else if (kind === 1) put('pebble', { tone: RUBBLE });
+        else put('pebble', { tone: PEBBLE[2]! });
       }
     }
   }
@@ -350,7 +439,7 @@ export function buildDecorKits(field: HeightField, obstacles: readonly Obstacle[
       if (covered) continue;
       const tones = PATCH_TONES[ring]!;
       const color = tones[pick < 0.2 ? 0 : pick < 0.36 ? 1 : pick < 0.52 ? 2 : 3]!;
-      addPatch(kits[cellOf(z) * DECOR_GRID + cellOf(x)]!, field, x, z, radius, rnd, color, mix(color, RING_BASE[ring]!, 0.5));
+      items.push({ kind: 'patch', cell: cellOf(z) * DECOR_GRID + cellOf(x), ring, x, y: 0, z, rnd, scale: radius, color, edge: mix(color, RING_BASE[ring]!, 0.5) });
     }
   }
   // 小路：五条，从王座边一直到离地图边 8 米；遇到石头和废墟就断开一截。
@@ -369,8 +458,8 @@ export function buildDecorKits(field: HeightField, obstacles: readonly Obstacle[
       }
       if (blocked) continue;
       const wobble = hash2(Math.round(d * 3) + k * 131, k * 17);
-      addPathDisc(kits[cellOf(z) * DECOR_GRID + cellOf(x)]!, field, x, z, PATH_RADIUS * (0.85 + wobble * 0.4), PATH_TONES[ring]!);
+      items.push({ kind: 'path', cell: cellOf(z) * DECOR_GRID + cellOf(x), ring, x, y: 0, z, rnd: 0, scale: PATH_RADIUS * (0.85 + wobble * 0.4), color: PATH_TONES[ring]! });
     }
   }
-  return kits;
+  return items;
 }

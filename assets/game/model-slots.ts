@@ -8,6 +8,7 @@
  * 否则继续用程序生成的占位模型（resolveSlot 返回 null）。
  */
 import type { AnimState } from './clip-map.ts';
+import { envRuleNodes, isEnvSlot } from './env-rules.ts';
 
 /** 全部槽位。文件名约定见 docs/asset-list.md 第 2.1 节。 */
 export const MODEL_SLOT_IDS = [
@@ -107,14 +108,30 @@ export interface ModelSlotDef {
 export interface ModelManifest {
   readonly version: 1;
   readonly debug: {
-    /** 调试开关（默认关）：打开后 8 个战士改用 probeFile 这个测试模型，用来验证整条模型管线。 */
+    /**
+     * 调试开关（默认关）：打开后 8 个战士改用 probeFile 这个测试模型，用来验证整条模型管线。
+     * 只有打开时 probeFile 才算“清单点了名”、入库工具才会导入它（见 manifestFiles）；平时不入库，理由和下面的环境试验套件一样。
+     */
     readonly probeAsHero: boolean;
+    /** 测试模型的文件（相对 assets/models/）。只是“开关打开时用哪个文件”，写在这里不等于入库。 */
     readonly probeFile: string;
     /**
      * 调试开关打开时，战士槽位里要换掉的几项。测试小人是按正式约定做的（米、骨骼小写、有 team_cloth、run 按 7 米 / 秒），
      * 而清单里战士槽位可能带着“迁就现在这版正式文件”的写法（比如慢跑步幅的 runSpeed），那些不能套到测试小人身上。
      */
     readonly probeSlot?: Partial<Omit<ModelSlotDef, 'file'>>;
+    /**
+     * 调试开关（默认空 = 关）：列在这里的环境套件槽位，改用 envProbeFiles 里给它配的试验套件（代码生成的假套件，见 tools/make-env-probe-glb.mjs），
+     * 用来在正式套件到货之前验证“场景摆设读美术模型”。验证完请改回空。只对 env.* 槽位、并且 envProbeFiles 里有它的才起作用。
+     */
+    readonly envProbe?: readonly ModelSlotId[];
+    /**
+     * 槽位 → 试验套件文件（相对 assets/models/）。只是“哪个槽位配哪个文件”的对照表：
+     * 槽位列进了 envProbe，它的试验文件才算“清单点了名”、入库工具才会导入它（见 manifestFiles）。
+     * 平时不入库是故意的：入了库的模型每次构建都会被烘进游戏包，试验套件带来的两种新材质会让构建多花约 30 秒（实测），
+     * 而预览工具（forgeax_run_current_game）“构建 + 起预览”一共只给 150 秒。
+     */
+    readonly envProbeFiles?: Readonly<Partial<Record<ModelSlotId, string>>>;
   };
   readonly slots: Readonly<Record<ModelSlotId, ModelSlotDef>>;
 }
@@ -183,9 +200,13 @@ export function gearNodeFor(rule: GearRule, slot: GearSlotKey, rarity: number, h
   return null;
 }
 
-/** 这个槽位现在该用哪个文件（调试开关打开时，战士槽位换成测试模型）。 */
+/** 这个槽位现在该用哪个文件（调试开关打开时，战士槽位换成测试模型；列在 debug.envProbe 里的环境套件槽位换成它的试验套件）。 */
 export function slotFile(id: ModelSlotId, manifest: ModelManifest): string {
   if (id === 'character.hero' && manifest.debug.probeAsHero) return manifest.debug.probeFile;
+  if (isEnvSlot(id) && manifest.debug.envProbe?.includes(id) === true) {
+    const probe = manifest.debug.envProbeFiles?.[id];
+    if (probe !== undefined) return probe;
+  }
   return manifest.slots[id].file;
 }
 
@@ -217,6 +238,8 @@ export function resolveSlot(id: ModelSlotId, manifest: ModelManifest, imported: 
   for (const [state, names] of Object.entries(def.clips ?? {})) {
     for (const name of names ?? []) if (model.clips[name] === undefined) issues.push(`${state} 指定的动画 ${name} 不在文件里`);
   }
+  // 环境套件：规则表（env-rules.ts）现在要用的节点，文件里没有的逐个列出来（只有选中它的那些摆设会继续用占位，别的不受影响）。
+  if (isEnvSlot(id)) for (const name of envRuleNodes(id)) if (!nodes.has(name)) issues.push(`缺摆设节点 ${name}`);
   return {
     id,
     file,
@@ -267,9 +290,19 @@ export function slotReport(manifest: ModelManifest, imported: ImportedIndex): Sl
  */
 export const MODEL_TRIAL_DIR = '_test/';
 
-/** 清单里点了名的文件：各槽位的 file，加上调试用的 debug.probeFile（相对 assets/models/）。 */
+/**
+ * 清单里点了名的文件：各槽位的 file，加上“开关打开了的”调试件——
+ * debug.probeAsHero 为 true 时的测试小人（debug.probeFile），和 debug.envProbe 里列着的槽位在 debug.envProbeFiles 里配的环境试验套件。
+ * 开关关着的调试件不算点名（平时不入库：入了库的模型每次构建都会被烘进游戏包，见 manifest.ts 里开关旁边的说明）。
+ * 都是相对 assets/models/ 的路径。
+ */
 export function manifestFiles(manifest: ModelManifest): string[] {
-  const files = new Set<string>([manifest.debug.probeFile]);
+  const files = new Set<string>();
+  if (manifest.debug.probeAsHero) files.add(manifest.debug.probeFile);
+  for (const id of manifest.debug.envProbe ?? []) {
+    const file = isEnvSlot(id) ? manifest.debug.envProbeFiles?.[id] : undefined;
+    if (file !== undefined) files.add(file);
+  }
   for (const id of MODEL_SLOT_IDS) {
     const def = manifest.slots[id];
     if (def !== undefined) files.add(def.file);
@@ -315,7 +348,7 @@ export interface ModelSyncPlan {
  *
  * 正式文件夹（characters/ monsters/ props/ env/ …）里的文件：没导入过，或者导入之后又被覆盖过，就导入；all = 不管新旧全部重来。
  * 试验区（_test/）里的文件只有被点了名才算数，点名有三种：
- *   ① 清单里写着它（某个槽位的 file，或 debug.probeFile）；
+ *   ① 清单里写着它（某个槽位的 file，或开关打开了的调试件：debug.probeAsHero 打开时的 debug.probeFile、debug.envProbe 里列着的环境试验套件，见 manifestFiles）；
  *   ② 运行工具时在命令行里写了它（named）；
  *   ③ 它以前就导入过（旁边已经有 .meta.json）。
  * 没被点名的试验件一律跳过——否则美术交来一个新模型、照着说明跑一次工具，试验区里十几个原件会被一起入库、烘进游戏包。
@@ -336,4 +369,17 @@ export function planModelSync(
     if (options.all === true || !c.hasMeta || c.newerThanMeta) toImport.push(c.file);
   }
   return { toImport: toImport.sort(), skippedTrial: skippedTrial.sort() };
+}
+
+/**
+ * 入库工具打算导入、但从来没导入过（旁边没有 .meta.json）的文件：`--check` 看到这种文件就报不通过（退出码 1）。
+ *
+ * 为什么单拎出来：索引（imported.generated.ts）是照磁盘上的 .meta.json 生成的，这种文件还没有 .meta.json，
+ * 所以“索引和磁盘一致”那条比对发现不了它——打开了调试开关（debug.probeAsHero / debug.envProbe）却忘了跑入库工具、
+ * 或者美术把新模型放进了正式文件夹还没入库，都是这种情况：游戏里对应的槽位会悄悄退回占位模型。
+ * “模型比 .meta.json 新”的不算在内：刚克隆仓库时文件时间是乱的，拿它当失败会误报；它仍然列在 wouldImport 里。
+ */
+export function neverImported(candidates: readonly ModelSyncCandidate[], plan: ModelSyncPlan): string[] {
+  const hasMeta = new Map(candidates.map((c) => [c.file, c.hasMeta] as const));
+  return plan.toImport.filter((file) => hasMeta.get(file) !== true);
 }

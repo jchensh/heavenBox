@@ -8,6 +8,9 @@
  *     → 加载完：status 变成 ready，各画面模块下一帧起改用美术模型
  *     → 没有 / 加载失败：status 是 placeholder / failed，各画面模块继续用程序生成的占位模型
  *
+ * 染色有两条路（见 tintPlan）：能用顶点色的（队伍色、装备金属色、不发光的镶边色）给节点的网格做一份带颜色的副本，材质用模型自带的，不占材质预算；
+ * 必须改自发光的（会发光的镶边）才复制一份材质。前一条的账本和判定在 model-vertex-tint.ts。
+ *
  * 一个资产注册表只有一个登记处，角色 / 怪物 / 散件几个画面模块共用（acquireModelRegistry，按引用计数拆除）。
  * 测试可以换掉“加载器”（ModelSource）：不经过资源包，直接从 glb 字节在内存里建资产。
  */
@@ -20,8 +23,10 @@ import { MODEL_MANIFEST } from '../models/manifest.ts';
 import { buildClipTable, type ClipTable } from './clip-map.ts';
 import { FIGHTER_COLORS, GEAR_RARITY_MIX, RARITY_LINEAR, STEEL, WEAPON_GLOW } from './materials.ts';
 import { hex, mix, type Rgb } from './mesh-kit.ts';
-import { ModelInstance, type LoadedModel } from './model-instance.ts';
-import { MODEL_SLOT_IDS, resolveSlot, type ImportedIndex, type ModelManifest, type ModelSlotId, type ResolvedSlot, type TintSource } from './model-slots.ts';
+import type { SlotTint } from './mesh-tint.ts';
+import { ModelInstance, type LoadedModel, type NodeMesh } from './model-instance.ts';
+import { MODEL_SLOT_IDS, resolveSlot, type ImportedIndex, type ModelManifest, type ModelSlotId, type ResolvedSlot, type TintRule, type TintSource } from './model-slots.ts';
+import { VertexTintBook, type NodeTintPlan, type TintBlock, type TintedMeshJob } from './model-vertex-tint.ts';
 
 type MaterialHandle = AssetHandle<'material'>;
 
@@ -60,6 +65,12 @@ export function createCatalogModelSource(assets: AssetRegistry): ModelSource {
         return { ok: false, error: `${what}：${errorCode(error)}` };
       };
       try {
+        // 注意：这里的 load 不要加 usage: 'render'（包括以后为了省内存想给某些槽位加的时候）。
+        // 不带这个选项，引擎会把场景引用的网格标成“保留一份数据在这边”，assets.read 才读得出顶点——
+        // 队伍色 / 装备金属色的顶点色染色（model-vertex-tint.ts）就靠它读原网格、做带颜色的副本。
+        // 加了以后网格数据整个交给渲染那一头，read / copy 一律报 asset-cpu-data-unavailable，染色会悄悄退回“每种颜色一个材质”，材质预算就不够了
+        //（控制台会有一行 [models] 顶点色染色不可用…，以及“退回 N 处”不为 0）。
+        // 要染色的槽位（战士、散件、遗物）一定不能加；完全不染色的槽位（环境套件）真要加，也请单独给它们走另一个加载函数，别改这一行。
         const scene = await assets.load(slot.scene, 'scene');
         if (!scene.ok) return fail('场景加载失败', scene.error);
         held.push(scene.value);
@@ -139,7 +150,7 @@ export interface SlotStatusRow {
 
 /**
  * 账本上的一条染色 / 变体材质。
- * pinned = 常驻（tint() / variant() 建的：队伍色、地上散件的品质色），到登记处拆除时才归还；
+ * pinned = 常驻（tint() / variant() 建的：地上散件会发光的镶边；顶点色染色走不通时退回来的队伍色），到登记处拆除时才归还；
  * refs = 现在有几处“借着用”（acquireTint / acquireVariant 借、releaseTint / releaseVariant 还）。
  * 不常驻的，借用数回到 0 就立刻归还并从账本上删掉，下次有人要再重新建。
  * handle 为 null = 建不出来（模型里没有这个材质 / 复制失败），照样记数，免得借和还对不上。
@@ -154,6 +165,10 @@ export class ModelRegistry {
   private readonly slots = new Map<ModelSlotId, SlotState>();
   private readonly instances = new Set<ModelInstance>();
   private readonly tints = new Map<string, TintEntry>();
+  /** 顶点色染色的账本（带颜色的网格副本）。 */
+  private readonly vertexTints: VertexTintBook;
+  /** 已经排过预建的槽位（每个槽位只排一次）。 */
+  private readonly prebuilt = new Set<ModelSlotId>();
   private readonly releaseComponents: () => void;
   private disposed = false;
   /** 全部槽位都有了结果（ready / failed / placeholder）时完成。测试用它等加载。 */
@@ -167,6 +182,7 @@ export class ModelRegistry {
     const manifest = options.manifest ?? MODEL_MANIFEST;
     const imported = options.imported ?? IMPORTED_MODELS;
     const source = typeof options.source === 'function' ? options.source(assets) : (options.source ?? createCatalogModelSource(assets));
+    this.vertexTints = new VertexTintBook(assets, (id, material) => this.baseMaterial(id, material), tintColor);
     let needed = false;
     for (const id of MODEL_SLOT_IDS) {
       const resolved = resolveSlot(id, manifest, imported);
@@ -340,8 +356,9 @@ export class ModelRegistry {
   /**
    * 染过色的材质（常驻）：复制模型自带的那个材质（贴图照旧），把底色换成要染的颜色（底色会和贴图相乘）。
    * index = 队伍编号（team）或品质 0～7（rarity-*）。同样的参数只建一次，建了就一直留到登记处拆除。模型里没有这个材质返回 null。
-   * 给“全程都在用”的染色用（8 个队伍色）和没法知道什么时候不用了的地方用（地上的散件）。
-   * 战士身上的品质色不要用这个：用 acquireTint / releaseTint（没人穿的那一档会归还，腾出材质预算）。只想查一下不想建：peekTint。
+   * 给没法知道什么时候不用了的地方用（地上散件会发光的镶边），以及顶点色染色走不通时的退路（队伍色）。
+   * 能用顶点色的染色（队伍色、金属色、不发光的镶边）正常情况下根本不建材质：先问 tintPlan，用 tintedMesh。
+   * 战士身上的镶边染色不要用这个：用 acquireTint / releaseTint（没人穿的那一档会归还，腾出材质预算）。只想查一下不想建：peekTint。
    */
   tint(id: ModelSlotId, material: string, by: TintSource, index: number): MaterialHandle | null {
     return this.pin(ModelRegistry.tintKey(id, material, by, index), () => this.makeTint(id, material, by, index));
@@ -401,6 +418,109 @@ export class ModelRegistry {
     return this.tints.get(ModelRegistry.variantKey(id, material, key))?.handle ?? null;
   }
 
+  // ── 顶点色染色：颜色写进网格副本的顶点色，材质用模型自带的（不占材质预算）。判定和账本在 model-vertex-tint.ts。
+
+  /** 这个材质能不能用顶点色染：自带底色是纯白才行（模型里没有这个材质返回 false）。 */
+  vertexTintable(id: ModelSlotId, material: string): boolean {
+    return this.vertexTints.tintable(id, material);
+  }
+
+  /**
+   * 这条染色规则在第 index 档下是不是仍然必须另建材质：底色不是纯白；或者是镶边（rarity-trim）并且这一档要发光 / 自带材质本身带自发光。
+   * 队伍色和金属色只要底色是白的就不用（它们不动自发光）。
+   */
+  tintNeedsMaterial(id: ModelSlotId, rule: TintRule, index: number): boolean {
+    return this.vertexTints.needsMaterial(id, rule, index);
+  }
+
+  /**
+   * 一个节点（slots = 它各材质位的名字）在“第 team 队、第 rarity 档品质”下怎么染（rarity < 0 = 没穿，按品质染的材质位不染）：
+   * plan.tints = 每个材质位写什么顶点色（交给 tintedMesh）；plan.viaMaterial = 哪几个材质位仍要挂染色材质（tint / acquireTint）；其余的用自带材质。
+   * materialOnly = true：不用顶点色，凡是要染的材质位全部走材质（顶点色网格建不出来时的退路，和以前的做法一样）。
+   */
+  tintPlan(id: ModelSlotId, slots: readonly string[], team: number, rarity: number, materialOnly = false): NodeTintPlan {
+    const rules = this.slots.get(id)?.resolved?.tints ?? [];
+    const plan = this.vertexTints.plan(id, rules, slots, team, rarity);
+    if (!materialOnly) return plan;
+    const viaMaterial = slots.map((name) => {
+      const rule = rules.find((r) => r.material === name);
+      return rule === undefined || (rule.by === 'team' ? team : rarity) < 0 ? null : rule;
+    });
+    return { variant: plan.variant, tints: slots.map(() => null), viaMaterial, colored: false, tinted: plan.tinted };
+  }
+
+  /**
+   * 节点 node（source = 它自带的网格，ModelInstance.nodeMesh 给的）按 variant 这种染法的网格副本：没有就现建，建了就留到登记处拆除。
+   * variant 和 tints 用 tintPlan 给的。句柄一直有效，可以存着、跨帧比较。建不出来返回 null（记一笔 vertexTintFallbacks，调用方退回材质染色）。
+   */
+  tintedMesh(id: ModelSlotId, node: string, source: NodeMesh, variant: string, tints: readonly SlotTint[]): AssetHandle<'mesh'> | null {
+    if (this.disposed) return null;
+    return this.vertexTints.mesh(id, node, source, variant, tints);
+  }
+
+  /** 只查不建：这份染色网格在不在（测试 / 调试用）。 */
+  peekTintedMesh(id: ModelSlotId, node: string, variant: string): AssetHandle<'mesh'> | null {
+    return this.vertexTints.peek(id, node, variant);
+  }
+
+  /** 现在一共留着多少份染色网格（只读的参考数：网格不计入材质预算，也不设上限）。 */
+  get tintedMeshCount(): number {
+    return this.vertexTints.count;
+  }
+
+  /** 有多少处染色网格没建成、退回了材质染色。应该是 0；不是 0 说明省材质的这条路没走通（原因看控制台的 [models] 顶点色染色不可用…）。 */
+  get vertexTintFallbacks(): number {
+    return this.vertexTints.fallbacks;
+  }
+
+  /**
+   * 不合规格、走不了顶点色的染色材质（自带底色不是纯白 / 镶边自带自发光 / 读不出来），按发现的先后。应该是空的。
+   * 这种材质在判定那一步就改走材质染色了，不经过“建网格失败”，所以 vertexTintFallbacks 看不出来；每个材质在控制台警告过一次。
+   */
+  get vertexTintBlocked(): readonly TintBlock[] {
+    return this.vertexTints.blocked;
+  }
+
+  /** 排着队还没预建的染色网格份数。 */
+  get tintPrebuildPending(): number {
+    return this.vertexTints.pending;
+  }
+
+  /**
+   * 把这个槽位会用到的染色网格排进预建的队（每个槽位只排一次；instance 只用来按节点取网格）。
+   * teams = 队伍色要几种（战士 8）；rarities = 品质色要哪几档（战士身上是 0～6：烬冠在 1～6 之间轮换；地上的散件是 0～7）。
+   * 排进去的由 pumpTintPrebuild 每帧建一两份；排队期间有人先要用，tintedMesh 会当场建，不用等。返回排了几份。
+   */
+  prebuildTintedMeshes(id: ModelSlotId, instance: ModelInstance, options: { readonly teams?: number; readonly rarities?: readonly number[] }): number {
+    const rules = this.slots.get(id)?.resolved?.tints ?? [];
+    if (this.disposed || rules.length === 0 || this.prebuilt.has(id)) return 0;
+    this.prebuilt.add(id);
+    const jobs: TintedMeshJob[] = [];
+    for (const node of instance.meshNodeNames()) {
+      const source = instance.nodeMesh(node);
+      if (source === null) continue;
+      const byTeam = source.slots.some((name) => rules.some((r) => r.material === name && r.by === 'team'));
+      const byRarity = source.slots.some((name) => rules.some((r) => r.material === name && r.by !== 'team'));
+      // 同一个节点上又有队伍色又有品质色的（现在没有这样的模型）组合太多，不预建，用到时现建。
+      if (byTeam === byRarity) continue;
+      const teams = byTeam ? Array.from({ length: options.teams ?? 0 }, (_, i) => i) : [0];
+      const rarities = byRarity ? (options.rarities ?? []) : [-1];
+      for (const team of teams) {
+        for (const rarity of rarities) {
+          const plan = this.vertexTints.plan(id, rules, source.slots, team, rarity);
+          if (plan.colored) jobs.push({ id, node, source, variant: plan.variant, tints: plan.tints });
+        }
+      }
+    }
+    this.vertexTints.enqueue(jobs);
+    return jobs.length;
+  }
+
+  /** 预建最多 max 份排着队的染色网格。根插件每帧调一次；队排空时在控制台留一行“[models] 顶点色染色：网格 N 份，退回 M 处”。 */
+  pumpTintPrebuild(max = 2): number {
+    return this.vertexTints.pump(max);
+  }
+
   /** 现在场景里有多少模型实例 / 它们一共多少带网格的实体 / 多少实体 / 此刻留着多少染色材质（预算统计用；根插件的 meshEntities / materials 已经把它们加进去了）。 */
   get instanceCount(): number {
     return this.instances.size;
@@ -455,6 +575,9 @@ export class ModelRegistry {
     // 账本上剩下的（常驻的，和还没来得及还的借用）一次全部归还；之后再有人 release 会发现账本上没有，什么也不做。
     for (const entry of this.tints.values()) if (entry.handle !== null) this.assets.release(entry.handle);
     this.tints.clear();
+    // 染色网格：实例已经拆完，没有实体挂着它们了。
+    this.vertexTints.dispose();
+    this.prebuilt.clear();
     for (const state of this.slots.values()) {
       state.template = null;
       state.model?.release();

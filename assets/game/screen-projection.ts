@@ -28,7 +28,11 @@ export interface ScreenPoint {
   onScreen: boolean;
 }
 
-export type Projector = (x: number, y: number, z: number) => ScreenPoint;
+export interface Projector {
+  (x: number, y: number, z: number): ScreenPoint;
+  /** 这个换算用的是哪个镜头（createProjector 会带上；手写的假换算可以没有）。小地图的视野框靠它知道镜头在看哪一块。 */
+  readonly pose?: CameraPose;
+}
 
 /** 镜头的三个单位方向：前、右、上（右手系：右 = 前 × 世界上方，上 = 右 × 前）。 */
 export interface CameraBasis {
@@ -53,7 +57,7 @@ export function cameraBasis(pose: CameraPose): CameraBasis {
 export function createProjector(pose: CameraPose): Projector {
   const { forward, right, up } = cameraBasis(pose);
   const tan = Math.tan(pose.fovY / 2);
-  return (x, y, z) => {
+  const project = (x: number, y: number, z: number): ScreenPoint => {
     const dx = x - pose.eye[0], dy = y - pose.eye[1], dz = z - pose.eye[2];
     const depth = dx * forward[0] + dy * forward[1] + dz * forward[2];
     const dist = Math.hypot(dx, dy, dz);
@@ -62,6 +66,7 @@ export function createProjector(pose: CameraPose): Projector {
     const sy = 0.5 - (dx * up[0] + dy * up[1] + dz * up[2]) / (depth * tan) / 2;
     return { sx, sy, dist, front: true, onScreen: sx >= 0 && sx <= 1 && sy >= 0 && sy <= 1 };
   };
+  return Object.assign(project, { pose });
 }
 
 /**
@@ -80,4 +85,18 @@ export function screenToGround(pose: CameraPose, sx: number, sy: number, planeY:
   const t = (planeY - pose.eye[1]) / dy;
   if (t <= 0) return null;
   return { x: pose.eye[0] + dx * t, z: pose.eye[2] + dz * t };
+}
+
+/**
+ * 画面四角落在高度为 planeY 的地面上的位置：[x, z] × 4，依次是左上、右上、右下、左下。
+ * 有哪个角看不到地面（镜头太平）就返回 null。
+ */
+export function viewGroundCorners(pose: CameraPose, planeY: number): number[] | null {
+  const corners: number[] = [];
+  for (const [sx, sy] of [[0, 0], [1, 0], [1, 1], [0, 1]] as const) {
+    const hit = screenToGround(pose, sx, sy, planeY);
+    if (hit === null) return null;
+    corners.push(hit.x, hit.z);
+  }
+  return corners;
 }

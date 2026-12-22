@@ -128,16 +128,19 @@ describe('头顶标签', () => {
     expect(truncateName('布兰德')).toBe('布兰德');
     expect(truncateName('一二三四五六七八九十', 8)).toBe('一二三四五六七…');
   });
-  it('固定俯视镜头能看到的范围内（离镜头 17～40 米）标签满尺寸、不透明', () => {
-    for (const dist of [0, 17, 23, 28, 35, 40, 45]) {
+  it('默认镜头（36 米）能看到的范围内（离镜头 32～50 米）标签满尺寸、不透明', () => {
+    for (const dist of [0, 17, 28, 36, 45, 50, 54]) {
       expect(labelScale(dist)).toBe(1);
       expect(labelAlpha(dist)).toBe(1);
     }
   });
   it('更远才越来越小越淡，有下限', () => {
-    expect(labelScale(67.5)).toBe(0.8);
+    // 镜头拉高以后淡化范围从 45～90 米挪到 54～110 米：滚轮拉到最远（48 米）时，16:9 画面最远的角（约 66 米）只小一点点。
+    expect(labelScale(66)).toBeGreaterThan(0.9);
+    expect(labelAlpha(66)).toBeGreaterThan(0.85);
+    expect(labelScale(82)).toBe(0.8);
     expect(labelScale(500)).toBe(0.6);
-    expect(labelAlpha(67.5)).toBeLessThan(1);
+    expect(labelAlpha(82)).toBeLessThan(1);
     expect(labelAlpha(500)).toBe(0.45);
   });
 });

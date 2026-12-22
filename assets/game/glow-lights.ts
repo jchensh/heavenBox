@@ -30,8 +30,8 @@ export const GLOW_LOOK = {
   lootHeight: 0.9,
   bagIntensity: 6,
   bagRange: 5,
-  /** 只给离镜头焦点这么近的掉落物打光（比画面能看到的范围略大）。 */
-  lootRadius: 46,
+  /** 只给离镜头焦点这么近的掉落物打光（镜头拉到最远、32:9 的屏幕能看到约 60 米，再多留一点）。光源个数不变，近的、品质高的优先。 */
+  lootRadius: 62,
   /** 王庭正中的火光、一圈余烬的火光、方尖碑的青光。 */
   emberCore: 60,
   emberRing: 22,

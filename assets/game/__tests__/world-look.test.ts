@@ -282,7 +282,9 @@ describe('凋零风暴', () => {
     const east = edgeArc(circle, 190, 0);
     expect(east.visible).toBe(true);
     expect(east.angle).toBeCloseTo(Math.PI / 2, 5);
-    expect(east.half).toBeLessThan(0.3);
+    // 只画一段，不是整圈。镜头拉高以后要盖住超宽屏的左右两头，每侧从 42 米加长到 76 米（200 米半径上 0.38 弧度）。
+    expect(east.half).toBeLessThan(0.4);
+    expect(east.half * 200).toBeGreaterThan(60);
     // 小圈：整圈都画。
     expect(edgeArc({ ...circle, radius: 8 }, 0, 0).half).toBeCloseTo(Math.PI, 5);
     expect(edgeArc({ ...circle, radius: 0 }, 0, 0).visible).toBe(false);
@@ -376,7 +378,7 @@ describe('布光', () => {
     // 暗部偏冷：影子里蓝光比红光多；亮部偏暖：阳光下红光比蓝光多。
     expect(light(2, 1 - LOOK.shadowIntensity)).toBeGreaterThan(light(0, 1 - LOOK.shadowIntensity));
     expect(light(0, 1)).toBeGreaterThan(light(2, 1));
-    // 主角周围 30 米内没有雾（镜头离主角约 26 米，雾从 45 米外才开始）。
-    expect(LOOK.fogNear).toBeGreaterThanOrEqual(40);
+    // 主角周围没有雾：镜头拉高以后离主角 36 米（最远 48 米），所以雾的起点从 40 米挪到 68 米，下限也跟着从 40 提到 60。
+    expect(LOOK.fogNear).toBeGreaterThanOrEqual(60);
   });
 });

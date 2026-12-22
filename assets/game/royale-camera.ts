@@ -1,7 +1,7 @@
 /**
  * 暗黑破坏神 4 式的镜头：固定角度从高处斜着往下看，永远不转。
  *  - 水平朝向固定看向 +Z（北），和“北朝上”的小地图一致；俯角约 57°；视角收窄，看起来接近等距视图；
- *  - 镜头只做两件事：平滑地跟着目标走、滚轮在一个小范围里拉远拉近；鼠标不转镜头，指针永远是自由的；
+ *  - 镜头只做两件事：平滑地跟着目标走、滚轮在一个范围里拉远拉近；鼠标不转镜头，指针永远是自由的；
  *  - 镜头位置 = 注视点 + 固定偏移，所以无论怎么跟、怎么缩放，角度都不变。
  * 跟谁：自己活着就跟自己；自己死了先看完倒地（约 1 秒），再跟杀死自己的人（或离得最近的幸存者）；
  * 正在看的人也死了，就接着看杀死他的人（或离他最近的幸存者）；比赛结束跟冠军。观战时角度同样不变。
@@ -13,20 +13,26 @@
 import { TICKS_PER_SECOND } from '../sim/config.ts';
 import type { MatchState } from '../sim/types.ts';
 
-/**
- * 竖直视角：收窄到 30°，配合较远的距离，透视变形很小。
- * 默认距离下主角（约 1.9 米高）占画面高度的 9% 左右——再小的话，从高处就看不清换装后的肩甲、盔缨和武器了。
- */
+/** 竖直视角：收窄到 30°，配合较远的距离，透视变形很小。 */
 export const CAMERA_FOV = (30 * Math.PI) / 180;
 /** 俯角：镜头视线和地面的夹角。 */
 export const CAMERA_PITCH = (57 * Math.PI) / 180;
 /** 镜头水平朝向（模拟层的角度约定：0 = 朝 +Z）。固定不变，HUD 的小地图也用它。 */
 export const CAMERA_YAW_SIM = 0;
-export const DEFAULT_DISTANCE = 21;
-export const MIN_DISTANCE = 16;
-export const MAX_DISTANCE = 26;
-/** 滚轮每格改变多少米。 */
-const ZOOM_STEP = 1.5;
+/**
+ * 镜头距离（米）：默认 / 滚轮拉到最近 / 滚轮拉到最远。候选表和选它的理由见 docs/camera-and-minimap.md。
+ *   距离  画面中央看到的地面（16:9，宽 × 深）  主角占画面高度
+ *    21        21.1 × 14.6 米                    9.2%   ← 以前的默认；现在是“拉到最近”，想看清换装就滚到这里
+ *    36        35.4 × 24.5 米                    5.4%   ← 默认：宽度是以前的 1.7 倍，面积 2.8 倍
+ *    48        46.9 × 32.4 米                    4.0%   ← 最远：宽度是以前默认的 2.2 倍
+ * 改这三个数时要一起核对：阴影距离和雾（environment.ts 的 LOOK）、怪物身体池（monster-view.ts 的 MONSTER_BODY_POOL）、
+ * 风暴边界的弧长（circle-view.ts）、掉落物打光范围（glow-lights.ts）、标签的远近淡化（assets/ui/hud-format.ts）。
+ */
+export const DEFAULT_DISTANCE = 36;
+export const MIN_DISTANCE = 21;
+export const MAX_DISTANCE = 48;
+/** 滚轮每格改变多少米：从默认往外 4 格到最远，往里 5 格到最近。 */
+const ZOOM_STEP = 3;
 /** 注视点在目标脚底以上多高（大约腰部）。 */
 const TARGET_HEIGHT = 1.0;
 /** 跟随和缩放的平滑系数（越大越紧）。 */
@@ -70,6 +76,9 @@ export function resetCamera(rig: CameraRig): void {
 /** 画面四角之外再多算这么多米（地形起伏、影子、怪物体型）。 */
 const VISIBLE_MARGIN = 6;
 
+/** 镜头比注视点所在的地面高多少（注视点在腰部，所以要加回 TARGET_HEIGHT）。 */
+const cameraHeight = (distance: number): number => Math.sin(CAMERA_PITCH) * distance + TARGET_HEIGHT;
+
 /**
  * 画面里能看到的地面，离注视点最远有多少米（已含余量）。最远的是画面上方的两个角。
  * distance = 当前镜头距离，aspect = 画面宽 ÷ 高。怪物“画面外不更新”和头顶标签的粗筛都用它，
@@ -77,14 +86,34 @@ const VISIBLE_MARGIN = 6;
  */
 export function visibleGroundRadius(distance: number, aspect: number): number {
   const half = CAMERA_FOV / 2;
-  // 镜头比注视点所在的地面高多少（注视点在腰部，所以要加回 TARGET_HEIGHT）。
-  const height = Math.sin(CAMERA_PITCH) * distance + TARGET_HEIGHT;
+  const height = cameraHeight(distance);
   // 画面上边缘那条视线和地面的夹角。
   const edge = CAMERA_PITCH - half;
   const north = height / Math.tan(edge) - Math.cos(CAMERA_PITCH) * distance;
   const depth = (height / Math.sin(edge)) * Math.cos(half);
   const halfWidth = depth * Math.tan(half) * Math.max(0.1, aspect);
   return Math.hypot(north, halfWidth) + VISIBLE_MARGIN;
+}
+
+/** 画面上下边缘看到的地面，离注视点往北（+Z，画面上方）、往南（-Z，画面下方）各多少米（不含余量）。和画面多宽无关。 */
+export function visibleGroundDepth(distance: number): { north: number; south: number } {
+  const half = CAMERA_FOV / 2;
+  const height = cameraHeight(distance);
+  const back = Math.cos(CAMERA_PITCH) * distance;
+  return { north: height / Math.tan(CAMERA_PITCH - half) - back, south: back - height / Math.tan(CAMERA_PITCH + half) };
+}
+
+/** 拉到最远时画面上下边缘外各留一圈余量：镜头永远不转，所以这条横着的长带子以外的东西，不管屏幕多宽都不可能进画面。 */
+const FAR_DEPTH = visibleGroundDepth(MAX_DISTANCE);
+const VIEW_NORTH = FAR_DEPTH.north + VISIBLE_MARGIN;
+const VIEW_SOUTH = FAR_DEPTH.south + VISIBLE_MARGIN;
+
+/**
+ * 地上的一点（dx, dz = 相对注视点）可不可能在画面里：离注视点 range 米以内（range 用 visibleGroundRadius 算），并且在上面说的那条横带子里。
+ * 画面是横着的长方形，只按圆来筛的话，圆的上下两大块其实都在画面外；屏幕越宽、镜头越远，白算的越多。
+ */
+export function inGroundView(dx: number, dz: number, range: number): boolean {
+  return dz < VIEW_NORTH && dz > -VIEW_SOUTH && dx * dx + dz * dz < range * range;
 }
 
 /** 镜头该跟谁（见文件开头的规则）。current = 现在跟着的人，尽量不来回换。 */

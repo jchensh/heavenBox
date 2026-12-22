@@ -37,12 +37,14 @@ import type { MaterialHandle, RoyaleMaterials } from './materials.ts';
 import { MonsterModelLayer, type BossModelLook } from './model-monster-layer.ts';
 import { buildBoss } from './monster-boss.ts';
 import { buildMergedMonsterModels, mergeModel, type MonsterModel } from './monster-models.ts';
+import { inGroundView } from './royale-camera.ts';
 import type { HeightField } from './terrain-mesh.ts';
 import { popIn, smoothstep as smooth } from './toon-motion.ts';
 
 /**
  * 离镜头焦点超过这么远的怪物不更新画面。这是没传 range 时的默认值；
  * 游戏里每帧传的是按当前镜头距离和画面宽高比算出来的可见范围（royale-camera.ts 的 visibleGroundRadius），超宽屏会自动变大。
+ * 除了这个半径，还要落在画面上下边缘以内的那条横带子里才算“画面里”（royale-camera.ts 的 inGroundView）。
  */
 export const MONSTER_VIEW_RANGE = 40;
 /** 死亡“爆开”动作的时长（秒）。 */
@@ -79,19 +81,20 @@ export function bossScale(generation: number): number {
 }
 /**
  * 每档普通怪（棘妖 / 荒牙狼 / 灰疤兽人 / 烬鳞龙裔 / 烬冠禁卫）的身体池大小 = 这一档同时最多画多少只。表里没有的档位（首领）不走池子，每只一套。
- * 怎么定的（第 5 轮密度：729 / 527 / 252 / 60 / 24 只，窝间距 ≥ 16 米）。量的是“以某一点为镜头焦点，可见半径里这一档有几只活着的”，取峰值：
+ * 怎么定的（第 5 轮密度：729 / 527 / 252 / 60 / 24 只，窝间距 ≥ 16 米；镜头拉高到最远 48 米以后重新量过）。
+ * 量的是“以某一点为镜头焦点，画面范围里（可见半径 + 上下边缘的横带子，见 royale-camera.ts 的 inGroundView）这一档有几只”，取峰值：
  *   开局静态（12 个种子，以每只怪为焦点，royale-session.test 的“池子实测”那条会重新量并打印）：
- *     16:9 最远镜头（可见半径约 25 米）：棘妖 30 / 狼 27 / 兽人 21 / 龙裔 13 / 禁卫 10 只，五档合计最多 30 只；
- *     32:9 最远镜头（约 39 米）：41 / 43 / 35 / 19 / 23 只，合计最多 51 只。
- *   打起来（规则层报告的 20 局全 AI 对局，以每个活着的人为焦点）：25 米内 18 / 20 / 20 / 11 / 11，40 米内 35 / 42 / 32 / 17 / 20。
- * 打起来还会更挤一点：怪会追出窝 28 米，尸体爆开的 0.24 秒也占着身体。所以每档至少按 32:9 静态峰值的 1.25 倍留
- * （也是 16:9 峰值的 1.8 倍以上，测试守着这两条）；棘妖最爱扎堆、也最常被一引好几窝，沿用上一轮的 64（1.5 倍）；
- * 烬冠禁卫全图只有 24 只，池子直接给满，这一档永远不会不够。
+ *     16:9 最远镜头：棘妖 39 / 狼 38 / 兽人 34 / 龙裔 18 / 禁卫 17 只，五档合计最多 40 只；
+ *     32:9 最远镜头：58 / 54 / 47 / 26 / 18 只，合计最多 61 只。
+ *   打起来（12 局全 AI 对局，以每个活着的人为焦点，含刚死还在爆开的）：16:9 最多 27 / 32 / 27 / 14 / 12，32:9 最多 46 / 47 / 42 / 23 / 13——
+ *   怪越打越少，所以比开局的静态峰值低。
+ * 每档按 16:9 静态峰值的 1.25 倍以上、并且不小于 32:9 的静态峰值来留（测试守着这两条，另有一条打完一整局的测试要求 32:9 拉到最远也一只不漏）；
+ * 烬冠禁卫全图只有 24 只，池子直接给满，这一档永远不会不够。棘妖从 64 减到 60、龙裔从 24 加到 28，合计不变。
  * 真超了也不会出错：近的优先，远的那几只这一帧不画（连头顶标签和眩晕星一起不画）。
  * 五档合计 220 个实体（每只怪 1 个的话要 1592 个）。池子是全场“带网格的实体”预算（royale.pack.ts，900）里的一块，
  * 不能为了“更保险”随手加大：加之前先看 royale-session.test 的预算那条还剩多少。
  */
-export const MONSTER_BODY_POOL: readonly number[] = [64, 60, 48, 24, 24];
+export const MONSTER_BODY_POOL: readonly number[] = [60, 60, 48, 28, 24];
 /** 已经拿着身体的怪在“谁离得近”的比较里占这么多米的便宜：两只怪离得差不多时不会每帧来回抢同一个身体。 */
 const KEEP_BODY_BIAS = 2;
 
@@ -354,7 +357,7 @@ export class MonsterView {
   /**
    * 每帧调用。alpha = 离下一步还差多少（0～1），dt = 这一帧的秒数，now = 画面时间（秒），
    * (focusX, focusZ) = 镜头盯着的位置，afterEnd = 比赛结束后又过了多少秒（没结束传 0），
-   * range = 离焦点多远以内算“画面里”（米）。
+   * range = 离焦点多远以内算“画面里”（米）；圆里但在画面上下边缘以外的（见 inGroundView）也不算。
    *
    * 分两遍：第一遍扫全部怪（每只只做几次比较），定下这一帧哪些怪要画，不画的把身体收回池子；
    * 第二遍按档位发身体（池子不够时近的优先；0 号玩家正在打的那只排在最前，它的身体不会被抢走）并摆姿势。
@@ -366,7 +369,6 @@ export class MonsterView {
     this.lastShown = 0;
     this.lastOverflow = 0;
     const rank = this.rank;
-    const rangeSq = range * range;
     for (const pool of this.pools) pool.wanted.length = 0;
     const count = Math.min(this.monsters.length, state.monsters.length);
     // 自己正在打的那只怪：池子再挤也要画（它头上还挂着血条）。
@@ -377,7 +379,9 @@ export class MonsterView {
       // 有美术模型的怪由模型层来画：占位身体不用了，还给池子。没有模型时这一行什么也不做，照旧走下面的占位画法。
       // 首领多传一份“这一代的外观”（多大、多热、出场多久），模型层照着放大、换材质、播出场。
       const bossLook = m.tier >= BOSS_TIER ? this.bossModelLook(m) : undefined;
-      if (this.tierModels.drive(m, p, alpha, dt, now, simTime, frozen, focusX, focusZ, range, bossLook)) {
+      // 在圆里、但在画面上下边缘以外的怪谁也不用画：传给模型层的范围改成 0，它就会把占着的模型让出来给画面里的怪。
+      const inView = inGroundView(m.x - focusX, m.z - focusZ, range);
+      if (this.tierModels.drive(m, p, alpha, dt, now, simTime, frozen, focusX, focusZ, inView ? range : 0, bossLook)) {
         this.release(p);
         p.drawn = true;
         // 头顶标签跟着这一代的个头抬高（占位画法里这一步在 dressBoss 做，模型接管后走不到那里）。
@@ -391,7 +395,7 @@ export class MonsterView {
       const distSq = (m.x - focusX) ** 2 + (m.z - focusZ) ** 2;
       // 要画的：画面里活着的，和画面里正在爆开的。死透了、死在画面外、走出画面的都不画。
       const popping = !m.alive && m.deathTick >= 0 && simTime - m.deathTick / TICKS_PER_SECOND <= MONSTER_POP_SECONDS;
-      if (distSq >= rangeSq || !(m.alive || popping)) {
+      if (!inView || !(m.alive || popping)) {
         this.park(m, p);
         continue;
       }

@@ -15,7 +15,11 @@
  * 尺寸：米，+Y 朝上，脸朝 +Z（鼻子那一小块在 +Z 一侧），脚底 y = 0，身高 1.65。
  *
  * 用法（项目根目录）：node tools/make-probe-glb.mjs
- * 同样的输入永远得到同样的字节（没有时间戳和随机数）。
+ * 同样的输入永远得到同样的字节（没有时间戳和随机数）。注意：不管带什么参数，运行它都会重写那个 glb（内容没变时字节一样，只是修改时间变了）。
+ *
+ * 这个模型平时不入库（磁盘上没有它的 .meta.json，不进索引、不进游戏包），只有清单 assets/models/manifest.ts 的 debug.probeAsHero 打开时才入库，
+ * 开 / 关的步骤写在那个开关旁边。测试用的是存下来的一份导入登记（assets/game/__tests__/pipeline-probe-fixture.ts）；
+ * 改了这里的节点 / 材质 / 动画以后，model-pipeline.test.ts 的“索引和真实文件对得上”会失败，按那个辅助文件开头写的办法更新存下来的登记。
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';

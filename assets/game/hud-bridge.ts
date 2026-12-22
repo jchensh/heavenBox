@@ -14,7 +14,7 @@ import type { HudEvent, HudLabel, HudLootLabel, HudState } from '../shared/royal
 import { buildLooting, buildLootPrompt, hudAttrs, statDelta } from './hud-loot.ts';
 import { buildHudShowdown, showdownHudEvent } from './hud-showdown.ts';
 import { bestRarity } from './rarity-look.ts';
-import type { Projector } from './screen-projection.ts';
+import { viewGroundCorners, type Projector } from './screen-projection.ts';
 
 /**
  * 头顶标签：画面里看得见的才发，最多这么多个。
@@ -41,6 +41,13 @@ export interface LabelSources {
   readonly fighters: readonly ActorAnchor[];
   readonly monsters: readonly ActorAnchor[];
 }
+
+/**
+ * 算这一批标签时镜头看得到的地面四角（小地图的视野框，见 HudState.minimap.view）：buildLabels 算好，buildHudState 按同一个标签数组取走。
+ * 为什么绕这一下：镜头只有 buildLabels 拿得到（藏在 project 里），buildHudState 的参数里没有；
+ * 这样根插件 royale.pack.ts 一行都不用改，而且框和标签一定是同一帧的镜头。以后要改成直接传参数也很容易。
+ */
+const labelViews = new WeakMap<readonly HudLabel[], number[]>();
 
 const round1 = (v: number) => Math.round(v * 10) / 10;
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -96,7 +103,10 @@ export function buildLabels(state: MatchState, anchors: LabelSources, project: P
     add('monster', m.id, MONSTER_TIERS[m.tier - 1]?.name ?? '怪物', anchors.monsters[m.id], m.hp / Math.max(1, m.maxHp), m.tier, 0, false, m.stunTicks > 0, m.tier >= BOSS_TIER, m.tier >= BOSS_TIER ? m.generation : undefined);
   }
   ranked.sort((a, b) => a.rank - b.rank);
-  return ranked.slice(0, LABEL_LIMIT).map((r) => r.label);
+  const labels = ranked.slice(0, LABEL_LIMIT).map((r) => r.label);
+  const view = project.pose === undefined ? null : viewGroundCorners(project.pose, anchors.fighters[skipFighterId]?.y ?? 0);
+  if (view !== null) labelViews.set(labels, view.map(round1));
+  return labels;
 }
 
 /** HudState.boss：首领的现状（活没活、第几代、血量、位置、下一代还有几秒）。 */
@@ -139,6 +149,7 @@ export function buildHudState(
   const bags: number[] = [];
   for (const b of state.bags) if (b.alive) bags.push(round1(b.x), round1(b.z), bestRarity(b.items));
   const reach = lootReach(state, self);
+  const view = labelViews.get(labels);
   const realm = realmProgress(self.exp);
   const circle = state.circle;
   const winner = state.winnerId >= 0 ? state.fighters[state.winnerId] : undefined;
@@ -198,7 +209,8 @@ export function buildHudState(
     showdown: buildHudShowdown(state),
     labels,
     lootLabels: lootLabels(reach),
-    minimap: { fighters, monsters, loot, bags },
+    // 视野框只在有镜头时才带（见 labelViews）。
+    minimap: { fighters, monsters, loot, bags, ...(view === undefined ? {} : { view }) },
     result:
       !finished && self.alive
         ? null
