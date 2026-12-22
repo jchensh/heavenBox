@@ -11,6 +11,7 @@ import { BOSS_TIER, CIRCLE_PHASES, MAP_RADIUS, monsterTierSlot, MONSTER_TIERS, S
 import { refreshFighterStats } from '../sim/gear.ts';
 import { baseItem } from '../sim/items.ts';
 import type { Fighter, Gear, Item, MatchState, Monster, Obstacle, Rarity, SimEvent } from '../sim/types.ts';
+import { DEFAULT_DISTANCE } from './royale-camera.ts';
 import { groundRing } from './terrain-mesh.ts';
 
 /** 展台放在哪一环：离地图中心多远（占地图半径的比例）。0 = 留在出生点（外圈草地）。 */
@@ -55,9 +56,32 @@ const EDGE_STAGE = 6;
 const CLIFF_STAGE = 7;
 const RUIN_STAGE = 8;
 const GROVE_STAGE = 9;
+/** 树后面（看“树挡住人就变半透明”）：主角、另一个角色和几只怪各站在一棵树的正北边，在镜头里全被树冠盖住。 */
+export const COVER_STAGE = 10;
 /** 废墟旁 / 树林里：主角站在那处障碍的碰撞圆南边多远（米）。 */
 const RUIN_STAND_OFF = 5.5;
 export const GROVE_STAND_OFF = 3;
+/** 树后面：人站在那棵树的碰撞圆北边多远（米）。这个距离上橡树把人挡掉九成以上。 */
+export const COVER_STAND_OFF = 1.2;
+/** 树后面：每隔多少秒换一种画法，好在同一个机位上对比。 */
+export const COVER_LOOK_SECONDS = 4;
+/** 三种画法：套件自带的材质 / 淡化材质但不开洞（应该和前一种看不出差别）/ 开洞（平时游戏里的样子）。 */
+export const COVER_LOOKS = ['imported', 'off', 'on'] as const;
+export type CoverLook = (typeof COVER_LOOKS)[number];
+export const COVER_LOOK_NAMES: Readonly<Record<CoverLook, string>> = { imported: '套件自带材质', off: '淡化材质，不开洞', on: '淡化材质，开洞' };
+/** 树后面那一档：第 tick 步时是哪种画法。 */
+export function showcaseCoverLook(tick: number): CoverLook {
+  return COVER_LOOKS[Math.floor(Math.max(0, tick) / (COVER_LOOK_SECONDS * TICKS_PER_SECOND)) % COVER_LOOKS.length]!;
+}
+
+/**
+ * 每一档的镜头距离（米）。前九档固定 26 米：它们是按 26 米摆的，要和以前的截图比得上；后来滚轮的上限放到了 48 米，跟着上限走的话展品会小得看不清。
+ * 树后面那一档用平时玩的默认距离：要看的就是平时玩的时候看不看得见人。
+ */
+export function showcaseDistance(stage: number): number {
+  return stage === COVER_STAGE ? DEFAULT_DISTANCE : 26;
+}
+
 /** 树林里：数“这棵树周围多少米以内有几棵树”。 */
 export const GROVE_RADIUS = 12;
 /** 古林是哪个环带（terrain-mesh.ts 的 groundRing：0 = 外环苍翠古林；这个环带的树才会换成橡树，见 env-rules.ts 的 TREE_RULES）。 */
@@ -93,6 +117,36 @@ export function pickGroveTree(obstacles: readonly Obstacle[]): Obstacle | null {
     }
   }
   return best;
+}
+
+/** 树后面那一档：站在这棵树北边的哪个 z。 */
+export function coverStandZ(tree: Obstacle): number {
+  return tree.z + tree.r + COVER_STAND_OFF;
+}
+
+/** 树后面那一档，除主角外的几个站位要离主角多近才在画面里（默认镜头距离、16:9；屏幕左右 / 往上 / 往下，米）。 */
+const COVER_VIEW = { side: 14, up: 9, down: 7 } as const;
+
+/**
+ * 树后面那一档的站位：第 0 个是主角（古林里最密的那棵树的北边），后面是附近别的树的北边，近的在前。
+ * 只要古林里的树、在画面里、站得下人（不在别的障碍的碰撞圆里）、并且和已经选好的站位隔开 2.5 米以上的。
+ */
+export function coverSpots(obstacles: readonly Obstacle[]): { x: number; z: number; tree: Obstacle }[] {
+  const first = pickGroveTree(obstacles);
+  if (first === null) return [];
+  const hero = { x: first.x, z: coverStandZ(first), tree: first };
+  const out = [hero];
+  const near = obstacles
+    .filter((o) => o.kind === 'tree' && o !== first && groundRing(o.x, o.z) === GROVE_RING)
+    .map((tree) => ({ x: tree.x, z: coverStandZ(tree), tree }))
+    .filter((p) => Math.abs(p.x - hero.x) < COVER_VIEW.side && p.z - hero.z < COVER_VIEW.up && hero.z - p.z < COVER_VIEW.down)
+    .sort((a, b) => Math.hypot(a.x - hero.x, a.z - hero.z) - Math.hypot(b.x - hero.x, b.z - hero.z));
+  for (const p of near) {
+    if (obstacles.some((o) => Math.hypot(o.x - p.x, o.z - p.z) < o.r + 0.6)) continue;
+    if (out.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 2.5)) continue;
+    out.push(p);
+  }
+  return out;
 }
 
 /** 凋零风暴边那一档把圈临时收到多大（米）：圈的边落在外圈草甸上（正常对局里圈边大多在草地 / 沙地上，不在悬崖边），离下一圈 6 米。 */
@@ -134,6 +188,42 @@ export class Showcase {
     return this.cz + sz;
   }
 
+  /** 树后面那一档现在该用哪种画法；别的档位和平时一律是 'on'。 */
+  coverLook(tick: number): CoverLook {
+    return this.stage === COVER_STAGE ? showcaseCoverLook(tick) : 'on';
+  }
+
+  /** 让一个角色面向镜头站好（不再由 AI 控制），穿上 rarity 那一档的装备。 */
+  private pose(state: MatchState, f: Fighter, rarity: number, x: number, z: number, yaw: number): void {
+    f.isBot = false;
+    f.goal = 'human';
+    f.gear = SLOTS.map((slot) => (rarity < 0 ? null : baseItem(slot, rarity as Rarity, state.nextItemUid++))) as Gear;
+    refreshFighterStats(f, 'ratio');
+    f.hp = f.stats.maxHp;
+    this.pins.push({ body: f, x, z, yaw });
+  }
+
+  /** 树后面：主角、1 号角色、棘妖、狼、兽人、烬鳞龙裔依次站到几棵树的北边（树不够就少站几个）。 */
+  private arrangeCover(state: MatchState): void {
+    const spots = coverSpots(state.map.obstacles);
+    const hero = state.fighters[0]!;
+    const lead = spots[0] ?? { x: hero.x, z: hero.z };
+    this.cx = lead.x;
+    this.cz = lead.z;
+    this.pose(state, hero, FIGHTER_RARITY[0]!, lead.x, lead.z, Math.PI);
+    const second = state.fighters[1];
+    if (spots[1] !== undefined && second !== undefined) this.pose(state, second, FIGHTER_RARITY[1]!, spots[1].x, spots[1].z, Math.PI);
+    for (let i = 2; i < spots.length && i - 1 < BOSS_TIER; i += 1) {
+      const spot = spots[i]!;
+      const m = state.monsters.find((each) => each.tier === i - 1 && each.alive);
+      if (m === undefined) continue;
+      m.homeX = spot.x;
+      m.homeZ = spot.z;
+      this.pins.push({ body: m, x: spot.x, z: spot.z, yaw: Math.PI });
+    }
+    this.pin();
+  }
+
   /** 把展台摆出来。 */
   arrange(state: MatchState, stage: number): void {
     const hero = state.fighters[0];
@@ -141,6 +231,10 @@ export class Showcase {
     this.stage = stage;
     this.pins = [];
     this.boss = null;
+    if (stage === COVER_STAGE) {
+      this.arrangeCover(state);
+      return;
+    }
     const ring = STAGE_RING[stage] ?? 0;
     if (stage === EDGE_STAGE) {
       // 凋零风暴边：还没开始缩圈时把圈临时收小（只在展台里；开始缩以后规则层会接管半径），站在圈的最北边、圈里 4 米，亮边就在画面上半部。
@@ -185,13 +279,8 @@ export class Showcase {
       const f = state.fighters[i];
       if (f === undefined) continue;
       const rarity = FIGHTER_RARITY[i]!;
-      f.isBot = false;
-      f.goal = 'human';
-      f.gear = SLOTS.map((slot) => (rarity < 0 ? null : baseItem(slot, rarity as Rarity, state.nextItemUid++))) as Gear;
-      refreshFighterStats(f, 'ratio');
-      f.hp = f.stats.maxHp;
       const spot = FIGHTER_SPOT[i]!;
-      this.pins.push({ body: f, x: this.wx(spot[0]), z: this.wz(spot[1]), yaw: Math.PI + (i === 0 ? 0 : spot[0] * 0.06) });
+      this.pose(state, f, rarity, this.wx(spot[0]), this.wz(spot[1]), Math.PI + (i === 0 ? 0 : spot[0] * 0.06));
     }
 
     // 特效台：只站角色。
@@ -254,7 +343,8 @@ export class Showcase {
    * 这些事件是“假的”：只借用事件的形状让特效层画出来，模拟状态不变。
    */
   fxEvents(state: MatchState): SimEvent[] {
-    if (this.stage === 0) return [];
+    // 树后面那一档不放特效：要比的是树。
+    if (this.stage === 0 || this.stage === COVER_STAGE) return [];
     if (this.stage === FX_STAGE) return state.tick % FX_STAGE_PERIOD === 0 ? this.allFx(state) : [];
     if (state.tick % FX_PERIOD !== 0) return [];
     const hero = state.fighters[0];

@@ -351,6 +351,40 @@ export const DECOR_RULES: readonly DecorRule[] = [
   { slot: 'env.plains_kit', node: 'cartwheel_a', replaces: 'path-side', ring: 1, size: 0.6 },
 ];
 
+// ── 挡住人时淡化 ─────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * 哪些节点挡住人的时候会变半透明（怎么变见 fade-cut.ts，材质见 fade-materials.ts）。一个套件一行。
+ *  - 新套件到货不用写代码：节点在这里登记过，到货那一刻就会换上淡化材质；没登记的节点一直用套件自带的材质。
+ *  - 每行恰好多 1 个材质（树干和树冠合用，它们本来就共用一套贴图）；一行里的节点必须用同一套贴图，不然这个套件不换（控制台有一行 [fade]）。
+ *  - 只登记“高过人、人又走得到它背后”的东西。石头和废墟实测挡不住人，登记了也只是白算。
+ * shape = 判断“挡没挡住人”时把它当成什么形状：不写 = 树冠（椭球），'box' = 方方正正的一大块（整个包围盒）。
+ * metallic = 贴图里的金属度整体乘多少，不写 = 照套件自带材质的。桦树的贴图把树皮和叶子标成了两到四成金属（会发灰发亮），木头不该有金属，直接归零。
+ */
+export interface FadeRule {
+  readonly slot: EnvSlotId;
+  readonly nodes: readonly string[];
+  readonly shape?: 'box';
+  readonly metallic?: number;
+}
+export const FADE_RULES: readonly FadeRule[] = [
+  { slot: 'env.forest_kit', nodes: ['oak_a', 'oak_b', 'oak_c'] },
+  { slot: 'env.plains_kit', nodes: ['birch_a', 'birch_b'], metallic: 0 },
+  { slot: 'env.ruins_kit', nodes: ['frostpine_a', 'frostpine_b'] },
+  // 王座外圈的残拱有 9 米高，身后 7 米内的人都会被挡住。
+  { slot: 'env.throne_landmark', nodes: ['arch_ring_segment'], shape: 'box' },
+];
+
+/** 查一个套件的淡化规则；没有返回 null。 */
+export function fadeRule(slot: EnvSlotId): FadeRule | null {
+  return FADE_RULES.find((rule) => rule.slot === slot) ?? null;
+}
+
+/** 这个节点挡住人时会不会淡化。 */
+export function isFadeNode(slot: EnvSlotId, node: string): boolean {
+  return fadeRule(slot)?.nodes.includes(node) === true;
+}
+
 const NODE_INDEX = new Map<string, EnvNodeDef>(ENV_NODES.map((def) => [`${def.slot}|${def.node}`, def]));
 
 /** 查一个节点的登记；没登记返回 null。 */

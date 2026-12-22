@@ -47,11 +47,12 @@ import { MatchDriver } from './match-driver.ts';
 import { MonsterView } from './monster-view.ts';
 import { clearMoveGoal, createLatch, createMoveGoal, latchKeys, setMoveGoal, takeFighterInput, type KeyReader } from './player-input.ts';
 import { PowerAuraView } from './power-aura.ts';
-import { CAMERA_FOV, CAMERA_YAW_SIM, MAX_DISTANCE, chooseCameraTarget, createCameraRig, resetCamera, stepCamera, visibleGroundRadius } from './royale-camera.ts';
-import { Showcase } from './showcase.ts';
+import { CAMERA_FOV, CAMERA_YAW_SIM, chooseCameraTarget, createCameraRig, resetCamera, stepCamera, visibleGroundRadius } from './royale-camera.ts';
+import { COVER_LOOK_NAMES, COVER_STAGE, Showcase, showcaseDistance, type CoverLook } from './showcase.ts';
 import { createProjector, screenToGround, type CameraPose, type Projector } from './screen-projection.ts';
 import { StatusView } from './status-view.ts';
 import { createHeightField, createTerrain } from './terrain-mesh.ts';
+import { TreeFade } from './tree-fade.ts';
 
 /** HUD 状态的发送间隔（秒）：约每秒 15 次。 */
 const HUD_INTERVAL = 1 / 15;
@@ -110,6 +111,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       // 场景摆设的总管：障碍、地面装饰和地标的立体构件。环境套件（env.*）到货的部分用美术模型画，其余用代码拼的占位（见 env-props.ts）。
       const props = createEnvProps(world, assets, materials.scenery, field, driver.state.map.obstacles, landmark);
       yield () => props.dispose();
+      /** 树挡住人时变半透明：这一帧要露出来的是谁（见 tree-fade.ts）。 */
+      const treeFade = new TreeFade(props);
       const actors = new ActorView(world, assets, materials, field);
       yield () => actors.dispose();
       const monsters = new MonsterView(world, assets, materials, field);
@@ -136,12 +139,14 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       // 模型登记处（和各画面模块共用同一个）：只为了把美术模型占的实体和材质算进预算。
       const models = acquireModelRegistry(world, assets);
       yield () => models.release();
+      /** 全部材质：公共的 + 美术模型的（自带的和染色的）+ 树木淡化的（每个带树的套件 1 个）。 */
+      const materialCount = () => materials.count + models.registry.materialCount + props.materialCount;
       const budget = () => ({
         meshEntities:
           terrain.entities.length + props.meshEntityCount + landmark.entities.length + clouds.entities.length + actors.meshEntityCount +
           monsters.meshEntityCount + auras.meshEntityCount + loot.meshEntityCount + bags.meshEntityCount + highlight.meshEntityCount +
           status.meshEntityCount + circle.meshEntityCount + fx.meshEntityCount + models.registry.meshEntityCount,
-        materials: materials.count + models.registry.materialCount,
+        materials: materialCount(),
       });
       const budgetWatch = createBudgetWatch({ meshEntities: MESH_ENTITY_BUDGET, materials: MATERIAL_BUDGET });
       // 刀光的方向和“跟着人走”的特效要知道角色在画面上的位置。
@@ -151,6 +156,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       /** 展台调试模式（?showcase=N，默认关）：见 showcase.ts。 */
       const showcase = new Showcase();
       let showcaseWanted = 0;
+      /** 展台第 10 档上一帧用的是哪种画法（换的时候在控制台留一行，截图才知道拍到的是哪一种）。 */
+      let coverLook: CoverLook = 'on';
       const latch = createLatch();
       /** “朝指针走”的目的地（按住 / 点一下左键设定）。 */
       const goal = createMoveGoal();
@@ -188,6 +195,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         const state = driver.state;
         if (rebuildScenery) props.beginMatch(state.map.obstacles);
         showcase.reset();
+        treeFade.reset();
         actors.beginMatch(state);
         monsters.beginMatch(state);
         loot.reset();
@@ -313,12 +321,11 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           }
           if (restarted) enterMatch(true);
           if (showcaseWanted > 0) {
-            // 展台：把展品摆到主角身边，镜头拉到滚轮允许的最远，直接跳过去。
+            // 展台：把展品摆到主角身边，镜头拉到这一档规定的距离，直接跳过去。
             showcase.arrange(driver.state, showcaseWanted);
+            rig.distanceGoal = rig.distance = showcaseDistance(showcaseWanted);
             showcaseWanted = 0;
             actors.beginMatch(driver.state);
-            rig.distanceGoal = MAX_DISTANCE;
-            rig.distance = MAX_DISTANCE;
             rig.snap = true;
           }
           const self = driver.state.fighters[0];
@@ -368,7 +375,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           // 接了美术模型以后，每隔几秒核一次预算；超了在控制台留一行警告（无界面截图的记录里看得到），只报一次。
           // 材质数现在会上下浮动（品质染色 / 首领热度按使用借还），所以每帧记峰值、核对时比峰值；
           // “接了美术模型”看槽位而不是此刻场上有没有模型实例：战士槽位失效、实例全拆掉时正是材质最容易超的时候（见 budget-watch.ts）。
-          const over = budgetWatch.frame(materials.count + models.registry.materialCount, () => ({ meshEntities: budget().meshEntities, hasModels: models.registry.hasModelSlots }));
+          const over = budgetWatch.frame(materialCount(), () => ({ meshEntities: budget().meshEntities, hasModels: models.registry.hasModelSlots }));
           if (over !== null) {
             console.warn(`[budget] 超出预算：带网格的实体 ${over.meshEntities} / ${MESH_ENTITY_BUDGET}，材质（这几秒里的峰值）${over.materials} / ${MATERIAL_BUDGET}（此刻美术模型占实体 ${models.registry.meshEntityCount}、材质 ${models.registry.materialCount}）。处理办法见 docs/asset-list.md 第 7 节。`);
           }
@@ -417,11 +424,24 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           environment.update(target.x, target.z, time.delta);
           cloudShadow.update(time.elapsed);
           glowLights.update(state.loot, state.bags, target.x, target.y, target.z, time.elapsed);
+          // 镜头这一帧是不是跳过去的（stepCamera 会清掉这个标记，先记下来）。
+          const jumped = rig.snap;
           stepCamera(rig, target.x, target.y, target.z, time.delta, wheel);
           wheel = 0;
           setTransformLookAt(world, environment.camera, rig.eye, rig.look).unwrap();
           pose = { eye: [rig.eye[0], rig.eye[1], rig.eye[2]], look: [rig.look[0], rig.look[1], rig.look[2]], fovY: CAMERA_FOV, aspect };
           project = createProjector(pose);
+          // 树挡住人就变半透明：要用这一帧镜头的真实位置，所以放在镜头之后。展台第 10 档会轮流关掉它做对比，平时一直开着。
+          const look = showcase.coverLook(state.tick);
+          if (look !== coverLook && showcase.stage === COVER_STAGE) console.info(`[showcase] 树后面，现在的画法：${COVER_LOOK_NAMES[look]}（第 ${state.tick} 步）`);
+          coverLook = look;
+          props.showFadeMaterials(look !== 'imported');
+          treeFade.enabled = look === 'on';
+          treeFade.update({
+            state, fighters: actors.fighters, monsters: monsters.monsters, targetId: rig.targetId,
+            loot: mark === null || lootFocus.kind === 'none' ? null : { kind: lootFocus.kind, id: lootFocus.id, x: mark.x, y: field.sample(mark.x, mark.z), z: mark.z },
+            eye: rig.eye, project, dt: time.delta, snap: jumped,
+          });
         },
       });
       world.addSystem(Update, viewSystem).unwrap();
@@ -514,6 +534,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
               kits: [...props.kitSlots], claimedObstacles: props.claimedObstacles, claimedDecor: props.claimedDecor,
               instanceEntities: props.instanceEntityCount, instances: props.instanceCount, placeholderEntities: props.placeholderEntities.length,
             },
+            // 树挡住人就变半透明：哪几个套件的树会淡化、一共多少棵、这一帧有几个人被挡住（不含镜头跟着的人）、8 个名额各给了谁（-1 = 空着）和淡入淡出的进度。
+            treeFade: { kits: [...props.fadeSlots], trees: props.fadeOccluders.count, wanted: treeFade.lastWanted, slots: treeFade.slots.map(({ key, strength }) => ({ key, strength })) },
           };
         },
       });

@@ -10,7 +10,11 @@ import { createMatch, NO_INPUT, stepMatch } from '../../sim/match.ts';
 import { generateMap } from '../../sim/map.ts';
 import type { Obstacle } from '../../sim/types.ts';
 import { pickObstacleRule } from '../env-plan-obstacles.ts';
-import { BOSS_LOOK_GENERATIONS, BOSS_LOOK_SECONDS, GROVE_RADIUS, GROVE_STAND_OFF, groveStandZ, MONSTER_SPOT, pickGroveTree, Showcase, showcaseBossGeneration } from '../showcase.ts';
+import { DEFAULT_DISTANCE } from '../royale-camera.ts';
+import {
+  BOSS_LOOK_GENERATIONS, BOSS_LOOK_SECONDS, COVER_LOOK_SECONDS, COVER_LOOKS, COVER_STAGE, COVER_STAND_OFF, coverSpots, GROVE_RADIUS, GROVE_STAND_OFF, groveStandZ,
+  MONSTER_SPOT, pickGroveTree, Showcase, showcaseBossGeneration, showcaseCoverLook, showcaseDistance,
+} from '../showcase.ts';
 import { groundRing } from '../terrain-mesh.ts';
 
 describe('展台：网址参数和消息', () => {
@@ -283,5 +287,60 @@ describe('展台：树林里（showcase=9）落在古林环带里最密的树丛
     const showcase = new Showcase();
     showcase.arrange(state, 9);
     expect([state.fighters[0]!.x, state.fighters[0]!.z]).toEqual(before);
+  });
+});
+
+describe('展台：树后面（showcase=10）和各档的镜头距离', () => {
+  it('前九档的镜头固定 26 米（它们是按 26 米摆的；滚轮上限放到 48 米以后不能跟着变远），树后面那一档用平时玩的默认距离', () => {
+    for (let stage = 1; stage < COVER_STAGE; stage += 1) expect(showcaseDistance(stage), `第 ${stage} 档`).toBe(26);
+    expect(showcaseDistance(COVER_STAGE)).toBe(DEFAULT_DISTANCE);
+    expect(COVER_STAGE).toBe(SHOWCASE_STAGES);
+  });
+
+  it('每隔几秒换一种画法：自带材质 → 不开洞 → 开洞 → 再从头；别的档位和没开展台时一直是“开洞”（平时的样子）', () => {
+    const at = (seconds: number) => showcaseCoverLook(seconds * TICKS_PER_SECOND);
+    expect(COVER_LOOKS.map((_, i) => at(i * COVER_LOOK_SECONDS + 0.5))).toEqual(['imported', 'off', 'on']);
+    expect(at(COVER_LOOKS.length * COVER_LOOK_SECONDS)).toBe('imported');
+    const showcase = new Showcase();
+    const state = createMatch({ seed: 11 });
+    expect(showcase.coverLook(0)).toBe('on');
+    showcase.arrange(state, 9);
+    expect([0, 300, 600].map((tick) => showcase.coverLook(tick))).toEqual(['on', 'on', 'on']);
+    showcase.arrange(state, COVER_STAGE);
+    expect(showcase.coverLook(0)).toBe('imported');
+    showcase.reset();
+    expect(showcase.coverLook(0)).toBe('on');
+  });
+
+  it('站位：主角在古林最密的那棵树正北、贴着碰撞圆 1.2 米；另一个角色和几只怪各站在附近另一棵树的正北；都钉住；散件一个没有、特效也不放', () => {
+    for (const seed of [20261214, 20261221, 20261211, 7]) {
+      const state = createMatch({ seed });
+      const showcase = new Showcase();
+      showcase.arrange(state, COVER_STAGE);
+      const tree = pickGroveTree(state.map.obstacles)!, hero = state.fighters[0]!;
+      expect([hero.x, hero.z]).toEqual([tree.x, tree.z + tree.r + COVER_STAND_OFF]);
+      const spots = coverSpots(state.map.obstacles);
+      expect(spots.length).toBeGreaterThanOrEqual(4);
+      expect(new Set(spots.map((spot) => spot.tree)).size).toBe(spots.length);
+      for (const { x, z, tree: own } of spots) {
+        expect(groundRing(own.x, own.z)).toBe(0);
+        expect([x, z]).toEqual([own.x, own.z + own.r + COVER_STAND_OFF]);
+        // 站得下人：不在任何障碍的碰撞圆里。
+        for (const o of state.map.obstacles) expect(Math.hypot(o.x - x, o.z - z)).toBeGreaterThan(o.r + 0.5);
+      }
+      const second = state.fighters[1]!;
+      expect([second.x, second.z]).toEqual([spots[1]!.x, spots[1]!.z]);
+      // 五档普通怪各一只（站位多出来就空着）。
+      const bodies = spots.slice(2, 2 + BOSS_TIER - 1).map((spot, i) => state.monsters.find((m) => m.tier === i + 1 && Math.hypot(m.x - spot.x, m.z - spot.z) < 0.01));
+      expect(bodies.every((m) => m !== undefined)).toBe(true);
+      for (let i = 0; i < 120; i += 1) {
+        stepMatch(state, [NO_INPUT]);
+        showcase.pin(state.tick);
+        expect(showcase.fxEvents(state)).toEqual([]);
+      }
+      expect([hero.x, hero.z]).toEqual([tree.x, tree.z + tree.r + COVER_STAND_OFF]);
+      bodies.forEach((m, i) => expect([m!.x, m!.z]).toEqual([spots[i + 2]!.x, spots[i + 2]!.z]));
+      expect(hero.hp).toBe(hero.stats.maxHp);
+    }
   });
 });

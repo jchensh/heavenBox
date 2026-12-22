@@ -22,7 +22,12 @@
  * 退回占位的粒度是“每种摆设的每一处”：缺节点、太高放不进、原点出界、废墟部件放不进碰撞圆、地标构件会挡住首领场地，都只影响那一处
  *（废墟是那一组部件顶替的段落），原因在控制台留一行 [env]（每个节点每种原因只报一次）。
  * 预算：meshEntityCount = 占位块的实体 + 实例实体，根插件把它算进“带网格的实体 ≤ 900”（地标的实体由根插件自己数）；
- * 套件自带的材质由模型登记处算进材质那一条。这里不新建任何材质。
+ * 套件自带的材质由模型登记处算进材质那一条；这里只多出“每个带树的套件 1 个淡化材质”（materialCount），根插件也要算进去。
+ *
+ * 挡住人时淡化（fade-materials.ts）：套件里登记过的节点（env-rules.ts 的 FADE_RULES）换装时直接换上淡化材质，和换装是同一帧——
+ * 所以要等淡化材质也有了结果才换装，不会先用自带材质亮相、打着打着再换一次。淡化材质加载失败，或者套件都到齐了它还迟迟没有结果
+ *（最多再等 FADE_WAIT_MS），就用自带的，照样换装——少一个效果可以，不能让整张地图的模型都等着它。
+ * 代码拼的占位树不淡化：它们和石头、废墟拼在同一块网格里、共用公共材质，而每种树都会有美术模型，不值得为过渡状态再改那一个材质。
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import type { EntityHandle, World } from '@forgeax/engine/ecs';
@@ -34,7 +39,10 @@ import { planDecorProps } from './env-plan-decor.ts';
 import { planLandmark } from './env-plan-landmark.ts';
 import { mergeBatches, mergeReports, planObstacles, type FitReport, type PlanContext, type PropBatch, type SceneryClaims } from './env-plan-obstacles.ts';
 import { planRuins } from './env-plan-ruins.ts';
-import { ENV_ENTITY_CAP, ENV_SLOTS, type EnvSlotId } from './env-rules.ts';
+import { ENV_ENTITY_CAP, ENV_SLOTS, FADE_RULES, isFadeNode, type EnvSlotId } from './env-rules.ts';
+import type { FadePoint } from './fade-cut.ts';
+import { FadeMaterials } from './fade-materials.ts';
+import { buildFadeOccluders, NO_OCCLUDERS, type FadeOccluders } from './fade-occluders.ts';
 import { planDecor, type DecorItem } from './ground-decor.ts';
 import type { LandmarkPartId } from './landmark-layout.ts';
 import type { MaterialHandle } from './materials.ts';
@@ -45,6 +53,8 @@ import { groundRing, type HeightField } from './terrain-mesh.ts';
 export interface EnvProps {
   /** 这条线现在占多少个带网格的实体（占位块 + 实例实体）。 */
   readonly meshEntityCount: number;
+  /** 这条线自己新建了多少个材质（每个带树的套件 1 个淡化材质；套件自带的由模型登记处数）。 */
+  readonly materialCount: number;
   /** 其中占位块（摆设块 + 装饰块）的实体，按建的先后。 */
   readonly placeholderEntities: readonly EntityHandle[];
   /** 其中实例实体有几个（= 现在有几种摆设在用美术模型）。 */
@@ -67,6 +77,14 @@ export interface EnvProps {
   readonly lastSwapMs: number;
   /** 换装以后还有几块占位装饰等着重画（每帧重画一块，见 refresh）。 */
   readonly pendingRebuilds: number;
+  /** 哪些套件的树配上了淡化材质。 */
+  readonly fadeSlots: readonly EnvSlotId[];
+  /** 这一局会挡住人的树（给“谁被挡住了”的判断用；换装和重开时重算）。 */
+  readonly fadeOccluders: FadeOccluders;
+  /** 把这一帧要露出来的人写进淡化材质（每帧调一次；没有套件时什么也不做）。 */
+  writeFade(points: readonly FadePoint[]): void;
+  /** 只给展台对比画面用：false = 树暂时换回套件自带的材质，true = 换上淡化材质（平时一直是 true）。 */
+  showFadeMaterials(on: boolean): void;
   /** 某种摆设的实例实体（没有返回 null；测试 / 调试用）。 */
   instanceEntity(slot: EnvSlotId, node: string): EntityHandle | null;
   /** 新的一局：按这一局的障碍重新摆。 */
@@ -77,6 +95,9 @@ export interface EnvProps {
 }
 
 const now = (): number => globalThis.performance?.now() ?? 0;
+
+/** 套件都到齐以后，最多再等淡化材质多少毫秒。它比套件小得多，又和套件同时开始下载，正常情况下早就到了。 */
+export const FADE_WAIT_MS = 5000;
 
 const REASONS: readonly (readonly [keyof Pick<FitReport, 'missing' | 'tooTall' | 'badOrigin' | 'degenerate' | 'noRoom' | 'blocked'>, string])[] = [
   ['missing', '文件里没有这个节点（或它读不出来）'],
@@ -115,6 +136,12 @@ export function createEnvProps(
   const registry = models.registry;
   const backend = new EnvInstances(world);
   const kits = new Map<EnvSlotId, KitNodes>();
+  const fades = new FadeMaterials(assets);
+  /** 换上淡化材质的节点原来用的自带材质（键 = 槽位|节点）：展台对比画面时要换回去。 */
+  const imported = new Map<string, readonly MaterialHandle[]>();
+  let fadeShown = true;
+  /** 从什么时候开始只差淡化材质了（毫秒；-1 = 没在等）。 */
+  let fadeWaitFrom = -1;
   /** 矩阵核对没过的节点（不该发生；发生了就整种退回占位）。 */
   const broken = new Set<string>();
   /** 已经在控制台报过的（节点 | 原因）。 */
@@ -177,6 +204,32 @@ export function createEnvProps(
     }
   };
 
+  /** 有带树的套件正要到货：先把淡化材质准备好。 */
+  const prepareFade = () => {
+    if (FADE_RULES.some(({ slot }) => !kits.has(slot) && (registry.status(slot) === 'loading' || registry.ready(slot)))) fades.request();
+  };
+  /** 把一个刚取出来的套件里登记过的节点换上淡化材质（全部材质位都用它）；配不出来就原样返回。 */
+  const dressKit = (kit: KitNodes): KitNodes => {
+    const material = fades.adopt(kit);
+    if (material === null) return kit;
+    const nodes = new Map<string, KitNode>();
+    for (const [name, each] of kit.nodes) {
+      const fade = isFadeNode(kit.slot, name);
+      if (fade) imported.set(`${kit.slot}|${name}`, each.materials);
+      nodes.set(name, fade ? { ...each, materials: each.materials.map(() => material) } : each);
+    }
+    return { ...kit, nodes };
+  };
+  /** 按 fadeShown 给已经建好的树挂淡化材质或自带材质。 */
+  const paintFade = () => {
+    for (const [key, materials] of imported) {
+      const [slot, name] = key.split('|') as [EnvSlotId, string];
+      const fade = fades.of(slot);
+      if (fade !== null) backend.paint(slot, name, fadeShown ? materials.map(() => fade) : materials);
+    }
+  };
+  prepareFade();
+
   let current = plan();
   let scenery: SceneryView = createScenery(world, assets, material, field, obstacles, current.claims, decorItems);
   landmark?.applyClaims(current.landmark);
@@ -188,10 +241,13 @@ export function createEnvProps(
   };
   let claimed = count(current.claims.obstacles);
   let claimedDecor = count(current.claims.decor);
+  let occluders: FadeOccluders = NO_OCCLUDERS;
 
   /** 把实例实体、占位摆设和占位地标对上 next 这份规划。rebuildAll = 占位整套重建（换了地图）。 */
   const apply = (next: EnvPlan, rebuildAll: boolean) => {
     backend.sync(next.batches, node);
+    // 新建的实体挂的是淡化材质；展台正在看自带材质的话换回去。
+    if (!fadeShown) paintFade();
     if (rebuildAll) {
       scenery.dispose();
       scenery = createScenery(world, assets, material, field, obstacles, next.claims, decorItems);
@@ -203,6 +259,8 @@ export function createEnvProps(
     current = next;
     claimed = count(next.claims.obstacles);
     claimedDecor = count(next.claims.decor);
+    // 只有换上了淡化材质的套件才需要判断“谁被它的树挡住了”。
+    occluders = fades.slots.length === 0 ? NO_OCCLUDERS : buildFadeOccluders(next.batches.filter((batch) => fades.of(batch.slot) !== null), lookup);
     report(next.reports);
   };
 
@@ -213,6 +271,23 @@ export function createEnvProps(
   return {
     get meshEntityCount() {
       return scenery.entities.length + backend.entityCount;
+    },
+    get materialCount() {
+      return fades.count;
+    },
+    get fadeSlots() {
+      return fades.slots;
+    },
+    get fadeOccluders() {
+      return occluders;
+    },
+    writeFade(points) {
+      if (!disposed) fades.write(points);
+    },
+    showFadeMaterials(on) {
+      if (disposed || on === fadeShown) return;
+      fadeShown = on;
+      paintFade();
     },
     get placeholderEntities() {
       return scenery.entities;
@@ -265,8 +340,15 @@ export function createEnvProps(
       scenery.step();
       const state = signature();
       if (state === seen) return;
-      // 还有套件在加载：等全部有了结果再换（只换一次）。
+      prepareFade();
+      // 还有套件（或给它们的树用的淡化材质）在加载：等全部有了结果再换（只换一次）。
       if (ENV_SLOTS.some((slot) => registry.status(slot) === 'loading')) return;
+      if (fades.pending) {
+        if (fadeWaitFrom < 0) fadeWaitFrom = now();
+        if (now() - fadeWaitFrom < FADE_WAIT_MS) return;
+        fades.giveUp(`等了 ${FADE_WAIT_MS / 1000} 秒还没有结果`);
+      }
+      fadeWaitFrom = -1;
       const started = now();
       const arrived: string[] = [];
       for (const slot of ENV_SLOTS) {
@@ -275,17 +357,21 @@ export function createEnvProps(
         if (ready && have === undefined) {
           const kit = readKitNodes(world, assets, registry, slot);
           if (kit === null) continue;
-          kits.set(slot, kit);
+          kits.set(slot, dressKit(kit));
           arrived.push(`${slot}（节点 ${[...kit.nodes.keys()].join('、') || '无'}）`);
           for (const note of kit.notes) console.info(`[env] ${slot}：${note}`);
         } else if (!ready && have !== undefined) {
-          // 失效：先让实例实体放开这个套件的网格，再归还引用。
+          // 失效：先让实例实体放开这个套件的网格和材质，再归还引用。
           kits.delete(slot);
           backend.sync(current.batches.filter((batch) => batch.slot !== slot), node);
+          for (const name of have.nodes.keys()) imported.delete(`${slot}|${name}`);
+          fades.drop(slot);
           have.release();
           console.warn(`[env] ${slot} 用不了了（${registry.status(slot)}）：它负责的摆设退回占位模型。`);
         }
       }
+      // 到货的都配完了：公用的那一个淡化材质可以还了。
+      fades.settle();
       // 取节点时实例化可能失败（登记处会把槽位标成 failed），所以签名在取完以后再记。
       seen = signature();
       apply(plan(), false);
@@ -302,8 +388,10 @@ export function createEnvProps(
     dispose() {
       if (disposed) return;
       disposed = true;
-      // 顺序：先删实例实体（它们挂着套件的网格），再归还网格引用，最后还登记处的租约。
+      // 顺序：先删实例实体（它们挂着套件的网格和淡化材质），再归还材质和网格引用，最后还登记处的租约。
       backend.dispose();
+      fades.dispose();
+      imported.clear();
       for (const kit of kits.values()) kit.release();
       kits.clear();
       scenery.dispose();

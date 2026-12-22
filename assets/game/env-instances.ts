@@ -2,7 +2,7 @@
  * 环境摆设的“实例化”后端：一种摆设（套件里的一个节点）一个实体，它的每一处摆放是这个实体上的一个实例矩阵（引擎的 Instances 组件）。
  * 全图二百多棵树、一百来块石头只占十来个实体；重开一局只是把矩阵整列换掉，不用重拼网格。
  *
- * 实体上有：Transform（原点、不转不缩）+ MeshFilter（节点的网格）+ MeshRenderer（节点各材质位用的套件自带材质）+ Instances + ShadowParticipation。
+ * 实体上有：Transform（原点、不转不缩）+ MeshFilter（节点的网格）+ MeshRenderer（节点各材质位用的套件自带材质；会淡化的树换成淡化材质，见 env-props.ts）+ Instances + ShadowParticipation。
  * 不加 Mobility：静态阴影缓存没开，实例化的投影者本来也只走动态阴影层。
  *
  * 引擎的 ECS 不核对实例矩阵（长度不对、含 NaN 的数组照样写得进去），要到渲染器才报错、整种摆设消失；所以这里写之前自己核一遍，不合格就抛错。
@@ -82,6 +82,12 @@ export class EnvInstances {
       world.despawn(entry.entity).unwrap();
       this.entries.delete(key);
     }
+  }
+
+  /** 只换一种摆设的材质，网格和矩阵都不动（没有这种摆设就什么也不做）。展台对比画面用。 */
+  paint(slot: EnvSlotId, node: string, materials: readonly KitNode['materials'][number][]): void {
+    const entry = this.entries.get(keyOf(slot, node));
+    if (entry !== undefined && !this.disposed) this.world.set(entry.entity, MeshRenderer, { materials: [...materials] }).unwrap();
   }
 
   /** 现在有几个实例实体（预算统计用）。 */

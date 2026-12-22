@@ -6,9 +6,11 @@
  *  - hero-session.test.ts 量的是“环境套件之前”的账（索引里拿掉正式环境套件）：材质开局 24、最坏 31；实体开局 666、最坏 757；
  *  - env-session.test.ts 守的是“占位那一头”和四个试验套件；
  *  - 这里把古林接上以后的数钉死，并且和上面那本账逐项对上：
- *      材质 = 之前的 + 套件自带的 2 个（forest / forest_leaf）          → 开局 26、最坏 33 / 60；
+ *      材质 = 之前的 + 套件自带的 2 个（forest / forest_leaf）+ 橡树的淡化材质 1 个 → 开局 27、最坏 34 / 60；
  *      实体 = 之前的 + 9 个实例实体（古林用上的 9 种摆设）− 空掉的占位块 → 这张地图上开局 666 + 9 − 3 = 672、最坏 757 + 9 − 3 = 763 / 900。
  *    “空掉的占位块”：一块摆设块里的东西全让给了模型时，那一块不建实体（哪张地图空几块不一定，所以最坏按“一块都不空”算是 766）。
+ * 2026-12-22 材质从 26 / 33 变成 27 / 34：树挡住人就变半透明，每个带树的套件多 1 个淡化材质（fade-materials.ts）；实体一个不多。
+ * 正式运行时那个材质从资源包加载，这里没有资源包，用同一份图纸现建一个顶替（fade-fixtures.ts 的 memoryFadeSource）——不顶替的话它会加载失败、树退回自带材质，数就少 1 个，不是真实现状。
  * 实体数一律写等式，做法和 env-session.test.ts 一样：拿一局“没有环境套件”的对照局走到同一步，逐项对。
  *
  * 证明不了的：真机上按资产编号从资源包加载、贴图、帧率、画面的样子（靠构建 + 无界面截图）。
@@ -25,12 +27,14 @@ import { TICKS_PER_SECOND } from '../../sim/config.ts';
 import { ENTITIES_RESERVED_AFTER_ENV, ENTITIES_WORST_BEFORE_ENV, ENV_ENTITY_CAP, ENV_SLOTS, envRuleNodes } from '../env-rules.ts';
 import { acquireModelRegistry, setModelRegistryOverride, type ModelRegistry } from '../model-registry.ts';
 import { MODEL_SLOT_IDS, MONSTER_TIER_SLOTS } from '../model-slots.ts';
+import { setFadeMaterialSource } from '../fade-materials.ts';
 import { MATERIAL_BUDGET, MESH_ENTITY_BUDGET } from '../royale.pack.ts';
 import { BOSS_LOOK_GENERATIONS, BOSS_LOOK_SECONDS } from '../showcase.ts';
 import { assetWorld } from './asset-world.ts';
 import { importedWithoutEnvKits } from './env-probe-tools.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
 import { wear } from './loot-fixtures.ts';
+import { memoryFadeSource } from './fade-fixtures.ts';
 import { disposeHarnesses, install, type Harness, type RoyaleRead } from './royale-harness.ts';
 
 const HERO = 'characters/hero_warrior.glb';
@@ -43,6 +47,8 @@ const DELIVERED = ['character.hero', 'monster.thornling', 'monster.ember_dragon'
 const FOREST_ENTITIES = 9;
 /** 古林套件自带的材质（forest / forest_leaf）。 */
 const FOREST_MATERIALS = 2;
+/** 橡树的淡化材质：树干和树冠合用 1 个。 */
+const FADE_MATERIALS = 1;
 /** “环境套件之前”的材质账（hero-session.test.ts 钉的）：开局 24；镶边染色同一刻最多 6 个、首领热度最多 1 个，最坏 31。 */
 const MATERIALS_BEFORE_ENV = 24;
 const RARITY_TINTS_MAX = 6;
@@ -67,6 +73,7 @@ const cleanups: (() => void)[] = [];
 afterEach(() => {
   for (const fn of cleanups.splice(0).reverse()) fn();
   setModelRegistryOverride(null);
+  setFadeMaterialSource(null);
   disposeHarnesses();
 });
 
@@ -80,6 +87,7 @@ async function installReal(forest: boolean): Promise<Harness> {
   const files: Record<string, Uint8Array> = { [HERO]: bytes(HERO), [THORNLING]: bytes(THORNLING), [DRAGON]: bytes(DRAGON) };
   if (forest) files[FOREST] = bytes(FOREST);
   setModelRegistryOverride({ imported: forest ? IMPORTED_MODELS : importedWithoutEnvKits(), source: (assets) => createGlbMemorySource(assets, files) });
+  setFadeMaterialSource(memoryFadeSource);
   const base = assetWorld();
   await createWorldContext(base.world, [renderComponentsPlugin(), scenePlugin(), animationPlugin()]);
   const h = install({ base });
@@ -108,7 +116,7 @@ function registryOf(h: Harness): ModelRegistry {
 }
 
 describe('真实现状的预算：战士、棘妖、古龙和古林套件都用美术模型', () => {
-  it('开局：古林接上 9 种摆设；材质 26 / 60（之前的 24 + 套件自带的 2）、最坏 33；带网格的实体 = 之前的 + 9 个实例实体 − 3 块空掉的占位块，最坏 763 / 900；重开一局不涨；环境上限那条等式照旧成立', async () => {
+  it('开局：古林接上 9 种摆设；材质 27 / 60（之前的 24 + 套件自带的 2 + 淡化材质 1）、最坏 34；带网格的实体 = 之前的 + 9 个实例实体 − 3 块空掉的占位块，最坏 763 / 900；重开一局不涨；环境上限那条等式照旧成立', async () => {
     const plain = await installReal(false);
     const h = await installReal(true);
     await sameTick(plain, h);
@@ -131,12 +139,12 @@ describe('真实现状的预算：战士、棘妖、古龙和古林套件都用�
     // 占位块：32 块里空了 3 块（那几块摆设块里只有古林的树和石头，全让给了模型）。
     expect(read.envProps.placeholderEntities).toBe(32 - FREED_BLOCKS);
 
-    // ── 材质：只多套件自带的 2 个；程序这边没有为套件复制、染色任何材质。
+    // ── 材质：多套件自带的 2 个，加橡树的淡化材质 1 个；没有别的。
     expect(base.materials).toBe(MATERIALS_BEFORE_ENV);
-    expect(read.materials).toBe(base.materials + FOREST_MATERIALS);
-    expect(read.materials).toBe(26);
+    expect(read.materials).toBe(base.materials + FOREST_MATERIALS + FADE_MATERIALS);
+    expect(read.materials).toBe(27);
     const materialsWorst = read.materials + RARITY_TINTS_MAX + BOSS_HEAT_MAX;
-    expect(materialsWorst).toBe(33);
+    expect(materialsWorst).toBe(34);
     expect(materialsWorst).toBeLessThanOrEqual(MATERIAL_BUDGET);
     // 顶点色染色照旧一处没退回；套件的材质不在染色账上。
     expect([registry.vertexTintFallbacks, registry.vertexTintBlocked, registry.tintMaterialCount]).toEqual([0, [], 0]);
@@ -190,11 +198,11 @@ describe('真实现状的预算：战士、棘妖、古龙和古林套件都用�
     expect(registry.baseMaterialCount).toBe(4 + 1 + 1 + FOREST_MATERIALS);
   });
 
-  it('最坏情况（实测）：同一刻 7 档品质的装备都有人穿着、首领烧着热度——材质 33 / 60，余量 27；带网格的实体最坏 763 / 900；重开后回到开局的数', async () => {
+  it('最坏情况（实测）：同一刻 7 档品质的装备都有人穿着、首领烧着热度——材质 34 / 60，余量 26；带网格的实体最坏 763 / 900；重开后回到开局的数', async () => {
     const h = await installReal(true);
     const registry = registryOf(h);
     const start = h.read();
-    expect(start.materials).toBe(26);
+    expect(start.materials).toBe(27);
     const worstAtStart = entitiesWorstAt(start);
     expect(worstAtStart).toBe(ENTITIES_WORST_BEFORE_ENV + FOREST_ENTITIES - FREED_BLOCKS);
     // 和 hero-session.test.ts 的“最坏情况”同一个摆法：借展台把首领的 6 代轮一遍，同时让 5～7 号战士穿上展台上没有的那几档。
@@ -224,17 +232,17 @@ describe('真实现状的预算：战士、棘妖、古龙和古林套件都用�
       // 环境这条线在一局里不变：9 个实例实体、29 块占位。
       expect([read.envProps.instanceEntities, read.envProps.placeholderEntities]).toEqual([FOREST_ENTITIES, 32 - FREED_BLOCKS]);
     }
-    // 材质：开局 26 + 6 个镶边染色 + 1 个首领热度 = 33，一个不多。
+    // 材质：开局 27 + 6 个镶边染色 + 1 个首领热度 = 34，一个不多。
     expect(peakTints).toBe(RARITY_TINTS_MAX + BOSS_HEAT_MAX);
     expect(peakMaterials).toBe(start.materials + RARITY_TINTS_MAX + BOSS_HEAT_MAX);
-    expect(peakMaterials).toBe(33);
+    expect(peakMaterials).toBe(34);
     expect(peakMaterials).toBeLessThanOrEqual(MATERIAL_BUDGET);
     // 实体：展台把散件、遗物、六种怪和首领都摆出来了，最坏（怪物模型池全满）也还是开局那个数。
     expect(peakWorstEntities).toBe(worstAtStart);
     expect(peakEntities).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
     expect([registry.vertexTintFallbacks, registry.vertexTintBlocked]).toEqual([0, []]);
     console.log(`[预算·真实现状·最坏情况实测] 材质 ${peakMaterials} / ${MATERIAL_BUDGET}（余量 ${MATERIAL_BUDGET - peakMaterials}）；这时带网格的实体 ${peakEntities} / ${MESH_ENTITY_BUDGET}，怪物模型池全满时 ${peakWorstEntities}`);
-    // 重开一局：借的材质全部归还，回到开局的 26；古林的实例实体还是 9 个。
+    // 重开一局：借的材质全部归还，回到开局的 27；古林的实例实体还是 9 个。
     h.send({ type: 'br-command', kind: 'restart' });
     await h.frame(20);
     const again = h.read();
@@ -243,12 +251,12 @@ describe('真实现状的预算：战士、棘妖、古龙和古林套件都用�
     expect([again.envProps.kits, again.envProps.instanceEntities]).toEqual([['env.forest_kit'], FOREST_ENTITIES]);
   });
 
-  it('AI 接管 + 16 倍速打完一整局：不报错；材质全程不超过 33、带网格的实体最坏全程就是 763；重开后回到开局的数', async () => {
+  it('AI 接管 + 16 倍速打完一整局：不报错；材质全程不超过 34、带网格的实体最坏全程就是 763；重开后回到开局的数', async () => {
     const h = await installReal(true);
     const registry = registryOf(h);
     const start = h.read();
     const worstAtStart = entitiesWorstAt(start);
-    expect([start.materials, worstAtStart]).toEqual([26, ENTITIES_WORST_BEFORE_ENV + FOREST_ENTITIES - FREED_BLOCKS]);
+    expect([start.materials, worstAtStart]).toEqual([27, ENTITIES_WORST_BEFORE_ENV + FOREST_ENTITIES - FREED_BLOCKS]);
     h.send({ type: 'br-command', kind: 'autopilot', value: 1 });
     h.send({ type: 'br-command', kind: 'timescale', value: 16 });
     await h.frame(2);
