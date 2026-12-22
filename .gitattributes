@@ -1,0 +1,3 @@
+# 着色器一律用 Unix 换行（LF）。Windows 上 git 默认会在检出时换成 CRLF，引擎解析 .wgsl 的 #import 名单时不认 CR，
+# 整个着色器编译失败，用它的东西（现在是所有会变半透明的树）直接从画面上消失。有测试守着：assets/game/__tests__/shader-line-endings.test.ts。
+*.wgsl text eol=lf
