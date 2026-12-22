@@ -48,6 +48,9 @@ export interface LabelSources {
  * 这样根插件 royale.pack.ts 一行都不用改，而且框和标签一定是同一帧的镜头。以后要改成直接传参数也很容易。
  */
 const labelViews = new WeakMap<readonly HudLabel[], number[]>();
+/** 同一个办法：自己脚下的屏幕位置（HudState.self.screen）。往镜头方向让开这么多米，正好在脚边的地上，镜头远近都对得准。 */
+const selfScreens = new WeakMap<readonly HudLabel[], { sx: number; sy: number }>();
+const FOOT_OFFSET = 1.15;
 
 const round1 = (v: number) => Math.round(v * 10) / 10;
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -106,6 +109,13 @@ export function buildLabels(state: MatchState, anchors: LabelSources, project: P
   const labels = ranked.slice(0, LABEL_LIMIT).map((r) => r.label);
   const view = project.pose === undefined ? null : viewGroundCorners(project.pose, anchors.fighters[skipFighterId]?.y ?? 0);
   if (view !== null) labelViews.set(labels, view.map(round1));
+  const me = anchors.fighters[0];
+  if (project.pose !== undefined && me !== undefined && self?.alive === true) {
+    const { eye, look } = project.pose;
+    const bx = eye[0] - look[0], bz = eye[2] - look[2], k = FOOT_OFFSET / (Math.hypot(bx, bz) || 1);
+    const p = project(me.x + bx * k, me.y, me.z + bz * k);
+    if (p.onScreen) selfScreens.set(labels, { sx: round3(p.sx), sy: round3(p.sy) });
+  }
   return labels;
 }
 
@@ -150,6 +160,7 @@ export function buildHudState(
   for (const b of state.bags) if (b.alive) bags.push(round1(b.x), round1(b.z), bestRarity(b.items));
   const reach = lootReach(state, self);
   const view = labelViews.get(labels);
+  const screen = selfScreens.get(labels);
   const realm = realmProgress(self.exp);
   const circle = state.circle;
   const winner = state.winnerId >= 0 ? state.fighters[state.winnerId] : undefined;
@@ -186,6 +197,7 @@ export function buildHudState(
       yaw: round3(self.yaw),
       cameraYaw: round3(cameraYaw),
       outsideCircle: self.outsideCircle,
+      ...(screen === undefined ? {} : { screen }),
       rank: self.rank,
       killedBy: self.killedBy,
       autoDismantleBelow: self.autoDismantleBelow,

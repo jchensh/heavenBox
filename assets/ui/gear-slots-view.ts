@@ -1,6 +1,7 @@
 /**
  * 底部面板的四个装备格（武器 / 头盔 / 铠甲 / 靴子）。
- * 每格常显：品质名（按 8 档品质上色，烬冠档循环变色）、主属性（“攻击 104”）、词条简写（“暴4.5% 眩2.1%”）。
+ * 每格常显：部位图标（底色按品质）和品质名（按 8 档品质上色，烬冠档循环变色）；
+ * 主属性（“攻击 104”）和词条简写（“暴4.5% 眩2.1%”）平时收着，打开设置面板时列在格子上方（hud-view 给 .status 加 detail）。
  * 身上的装备现在是完整数据（HudState.self.gear），不再只是一个品质数字。换上更强的那一格按品质色闪一下。
  */
 import { SLOTS } from '../sim/config.ts';
@@ -22,6 +23,8 @@ export interface GearSlotsView {
   update(gear: readonly (Item | null)[] | undefined): void;
   /** 这个部位刚换上了更强的：闪一下。 */
   flash(slot: Slot): void;
+  /** 对比窗口正在比哪个部位：那一格亮起来（null = 没在比）。 */
+  compare(slot: Slot | null): void;
   reset(): void;
 }
 
@@ -57,6 +60,13 @@ export function createGearSlotsView(part: (name: SlotPartName) => HTMLElement): 
     flash(slot) {
       const target = slots[SLOTS.indexOf(slot)];
       if (target) replayAnimation(target.box, 'sa', 'sb');
+    },
+    compare(slot) {
+      const index = slot === null ? -1 : SLOTS.indexOf(slot);
+      for (let i = 0; i < slots.length; i++) {
+        const box = slots[i]!.box;
+        if (box.classList.contains('cmp') !== (i === index)) box.classList.toggle('cmp', i === index);
+      }
     },
     reset() {
       for (const slot of slots) slot.shown = null;

@@ -2,6 +2,7 @@
  * “按 F 拾取 / 搜刮”提示条：屏幕底部正中、状态面板的上方。HudState.self.lootPrompt 不为 null 时显示。
  * 颜色跟够得着的最高品质走；整条可以用鼠标点（等同按一下 F），点完失焦。
  */
+import { SLOTS } from '../sim/config.ts';
 import type { HudCommand, HudLootPrompt } from '../shared/royale-protocol.ts';
 import { blurButton, setText } from './dom-util.ts';
 import { lootPromptTexts } from './loot-prompt.ts';
@@ -58,6 +59,8 @@ export function createLootPromptView(
       box.setAttribute('aria-label', texts.text);
       box.classList.toggle('auto', prompt.willAutoDismantle);
       box.classList.toggle('bag', prompt.sourceKind === 'bag');
+      // 左边的图标：散件画它的部位，遗物画一只口袋
+      for (const slot of SLOTS) box.classList.toggle(`ic-${slot}`, prompt.sourceKind !== 'bag' && prompt.slot === slot);
       applyRarity(box, texts.rarity);
       setVisible(true);
     },

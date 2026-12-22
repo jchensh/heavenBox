@@ -353,8 +353,9 @@ describe('伤害数字的大小', () => {
     port.deliver(ev({ kind: 'damage', amount: 50, dealtBySelf: true, sx: 0.5, sy: 0.5, skill: false }));
     port.deliver(ev({ kind: 'damage', amount: 450, dealtBySelf: true, sx: 0.5, sy: 0.5, skill: true }));
     const [small, big] = parts.floaters!.children;
-    expect(small!.style.getPropertyValue('font-size')).toBe('18px');
-    expect(Number.parseInt(big!.style.getPropertyValue('font-size'), 10)).toBeGreaterThanOrEqual(30);
+    // 字号跟着窗口缩放：写成 calc(var(--fx-u) * N)
+    expect(small!.style.getPropertyValue('font-size')).toBe('calc(var(--fx-u) * 18)');
+    expect(Number(/\* (\d+)\)$/.exec(big!.style.getPropertyValue('font-size'))![1])).toBeGreaterThanOrEqual(30);
     expect(big!.className).toBe('floater skill big fa');
   });
 });

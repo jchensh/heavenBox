@@ -41,8 +41,9 @@ describe('对比窗口：显示', () => {
     // 左栏：空部位
     expect(parts['loot-old']!.classList.contains('empty')).toBe(true);
     expect(parts['loot-old']!.allText).toBe('身上|空|武器|这个部位还没有装备');
-    // 右栏：品质色的名字框 + 逐项属性和箭头
-    expect(parts['loot-new']!.allText).toBe('地上|紫晶|武器|评分 177|攻击|+110|↑ +110|暴击|+4.5%|↑ +4.5%');
+    // 右栏：品质色的名字框 + 一张表，每项写“原来 › 现在 ↑ 变化”（身上没穿，原来都是“—”）
+    expect(parts['loot-new']!.allText).toBe('地上|紫晶|武器|评分 177|攻击|—|›|+110|↑ +110|暴击|—|›|+4.5%|↑ +4.5%');
+    expect(parts['loot-new']!.find('loot-icon')!.className).toBe('loot-icon ic-weapon');
     const frame = parts['loot-new']!.find('loot-name')!;
     expect(frame.style.getPropertyValue('--fx-q')).toBe('#b455ff');
     expect(parts['loot-new']!.find('loot-row')!.className).toBe('loot-row up');

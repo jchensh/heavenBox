@@ -1,6 +1,6 @@
 /** 对比窗口（“搜刮”窗口）的排版模型：左右两栏、逐项箭头和差值、空部位、战力变化、排队件数、按钮上的余烬。 */
 import { describe, expect, it } from 'vitest';
-import { lootCountText, lootPanelModel, lootPowerText, lootTakenText, lootTitle, LOOT_MOVE_HINT } from '../loot-panel.ts';
+import { betterChoice, lootCountText, lootPanelModel, lootPowerText, lootTakenText, lootTitle, LOOT_MOVE_HINT } from '../loot-panel.ts';
 import { makeItem, makeLooting, zeroDelta } from './fixtures.ts';
 
 describe('对比窗口：两栏内容', () => {
@@ -78,6 +78,18 @@ describe('对比窗口：两个选择的完整结果', () => {
     expect(m.replace).toEqual({ label: '替换 [1]', sub: '旧装备分解 +68 余烬', power: '战力 +120 ↑', powerDir: 'up', realm: '晋升 骑士·初阶' });
     // 连升两层：只写最后到的那一层
     expect(m.dismantle).toEqual({ label: '分解 [2]', sub: '+110 余烬', power: '战力 +55 ↑', powerDir: 'up', realm: '晋升 骑士·中阶' });
+  });
+  it('哪个按钮烧热：战力涨得多的那个；一样多、都不涨就都不亮；没有完整结果时只看替换涨不涨', () => {
+    const out = (replace: number, dismantle: number) => {
+      const one = (powerDelta: number) => ({ exp: 0, realmLevel: 0, realmUps: 0, power: 300 + powerDelta, powerDelta });
+      return betterChoice(makeLooting({ outcomes: { replace: one(replace), dismantle: one(dismantle) } }));
+    };
+    expect(out(326, 47)).toBe('replace');
+    expect(out(-10, 55)).toBe('dismantle');
+    expect(out(20, 20)).toBeNull();
+    expect(out(-74, 0)).toBeNull();
+    expect(betterChoice(makeLooting({ powerDelta: 132 }))).toBe('replace');
+    expect(betterChoice(makeLooting({ powerDelta: -5 }))).toBeNull();
   });
   it('不晋升就不写那一行；战力不变、会跌也照实写', () => {
     const m = lootPanelModel(makeLooting({ outcomes: { replace: { ...none, powerDelta: -40 }, dismantle: none } }));

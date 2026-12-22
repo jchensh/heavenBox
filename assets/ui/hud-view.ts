@@ -21,6 +21,7 @@
  *    顶部横幅只有一条，谁后来谁顶掉前面的，所以首领横幅亮着的头几秒（BOSS_BANNER_HOLD_MS）里普通横幅
  *    （击败玩家 / 稀有掉落 / 风暴 / 威名晋升）不顶它——它们各自还有战报、提示条、风暴状态行和声音，不会丢信息。
  *    首领死着、还会有下一代时，风暴状态行后面接一句“烬冠古龙·三代 02:10 后降临”。战报里的首领消息见 hud-store.ts。
+ *  - 顶部的风暴牌（storm-view.ts）把状态行拆成小字状态和大字倒计时；主角脚下另有一条小血条和两颗技能灯（foot-view.ts）。
  *  - 王冠决战（只剩两人）：状态行改成“王冠决战 00:08 后风暴收拢 · 对手 布兰德 43 米”，每进入新的一步出横幅、响一声（文字见 showdown-format.ts）。
  */
 import { BOSS_TIER, SKILLS } from '../sim/config.ts';
@@ -28,6 +29,7 @@ import { createAttrsView, ATTR_PARTS } from './attrs-view.ts';
 import { clampAutoDismantle, loadAutoDismantle, saveAutoDismantle, type StorageLike } from './auto-dismantle-setting.ts';
 import { isHudMessage, type HudCommand, type HudEvent, type HudState } from '../shared/royale-protocol.ts';
 import { createDamageView } from './damage-view.ts';
+import { createFootView, FOOT_PARTS } from './foot-view.ts';
 import { replayAnimation, requirePart, setStyle, setText } from './dom-util.ts';
 import { createGearSlotsView, SLOT_PARTS } from './gear-slots-view.ts';
 import {
@@ -50,6 +52,7 @@ import { createResultView, RESULT_PARTS } from './result-view.ts';
 import { createSettingsView, SETTINGS_PARTS } from './settings-view.ts';
 import type { Sfx } from './sfx.ts';
 import { showdownBannerText, showdownLine, showdownSuffix } from './showdown-format.ts';
+import { createStormView, STORM_PARTS } from './storm-view.ts';
 import { createStreakView, STREAK_PARTS } from './streak-view.ts';
 import { createUiPointerTracker, trackHover } from './ui-pointer.ts';
 import { createUpgradeBannerView, UPGRADE_PARTS } from './upgrade-banner-view.ts';
@@ -58,8 +61,8 @@ import { parseShowcaseStage, type ShowcaseMessage } from '../shared/showcase-mes
 
 /** HUD 需要的全部 data-ui-part（hud.ui.html 里每个都要有且只出现一次；有测试检查）。 */
 export const HUD_PARTS = [
-  'vignette', 'loot-labels', 'labels', 'floaters',
-  'alive', 'timer', 'circle-dmg', 'circle-line', 'warn', 'banner',
+  'vignette', 'loot-labels', ...FOOT_PARTS, 'labels', 'floaters',
+  ...STORM_PARTS, 'alive', 'timer', 'circle-dmg', 'circle-line', 'warn', 'banner',
   'minimap', 'feed', 'toasts', 'hint',
   ...UPGRADE_PARTS, ...STREAK_PARTS, ...POWER_PARTS, ...REALM_PARTS, ...ATTR_PARTS,
   ...SETTINGS_PARTS, ...LOOT_PARTS, ...PROMPT_PARTS,
@@ -69,6 +72,8 @@ export const HUD_PARTS = [
   ...RESULT_PARTS,
 ] as const;
 
+/** 一下掉了这么多血（占最大生命的比例）以上，血槽闪一下。 */
+export const BIG_HIT_FRACTION = 0.2;
 /** 开局操作说明显示多久（按比赛时间算，秒）。 */
 export const HINT_SECONDS = 8;
 /** 连点按钮时，两次重开命令之间至少隔这么久（毫秒）。 */
@@ -129,7 +134,10 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
 
   const store = createHudStore();
   const minimap = createMinimapView(part('minimap'), env.devicePixelRatio ?? 1);
-  const labels = createLabelsView(part('labels'));
+  const labelsLayer = part('labels');
+  const labels = createLabelsView(labelsLayer);
+  const foot = createFootView(part);
+  const storm = createStormView(part);
   const damage = createDamageView(part('floaters'));
   const killfeed = createKillfeedView(part('feed'), part('toasts'));
   const power = createPowerView(part);
@@ -190,6 +198,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
   let debugSentFor = -1;
   let seenPulse = 0;
   let prevCooling = [false, false];
+  let prevHpFraction = 1;
   let wonPlayedFor = -1;
 
   /** 这个时刻之前，不带 holdMs 的横幅不显示（首领横幅正亮着）。 */
@@ -216,6 +225,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     // 王冠决战里不会再有下一代，这半句换成“对手 布兰德 43 米”。
     const suffix = showdown !== null ? showdownSuffix(showdown) : state.phase === 'running' ? bossReturnSuffix(state.boss) : '';
     setText(el.circleLine, suffix ? `${line.text}  ·  ${suffix}` : line.text);
+    storm.update(circle, showdown, line.mode, suffix);
     el.circleLine.classList.toggle('soon', line.mode === 'soon');
     el.circleLine.classList.toggle('shrinking', line.mode === 'shrinking' || line.mode === 'closed');
 
@@ -233,6 +243,11 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     const level = hpLevel(frac);
     hpBox?.classList.toggle('mid', level === 'mid');
     hpBox?.classList.toggle('low', level === 'low' && self.alive);
+    el.vignette.classList.toggle('low', level === 'low' && self.alive && state.result === null);
+    if (hpBox && prevHpFraction - frac >= BIG_HIT_FRACTION) replayAnimation(hpBox, 'ha', 'hb');
+    prevHpFraction = frac;
+    statusBox?.classList.toggle('stunned', self.alive && self.stunned);
+    foot.update(self, labelsLayer.clientWidth, labelsLayer.clientHeight, self.alive && state.result === null);
     statusBox?.classList.toggle('dead', !self.alive);
 
     // 战力：涨了就滚上去、闪一下并冒出 +N；威名、进度条、排名一起刷新；升段时出横幅
@@ -259,6 +274,9 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     const looting = self.alive && state.result === null ? (self.looting ?? null) : null;
     // 设置面板和对比窗口在同一个角上：窗口一开就把设置面板收起，免得盖住窗口。
     if (looting !== null) settings.close();
+    // 设置面板开着时，左下角把每件装备的属性列出来；对比窗口开着时，正在比的那一格亮起来。
+    statusBox?.classList.toggle('detail', settings.open);
+    gear.compare(looting === null ? null : looting.item.slot);
     lootPanel.update(looting);
     lootPrompt.update(self.alive && looting === null && state.result === null ? (self.lootPrompt ?? null) : null);
     lootLabels.update(state.result === null ? state.lootLabels : []);
@@ -414,6 +432,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
       wonPlayedFor = -1;
       bannerHoldUntil = -Infinity;
       prevCooling = [false, false];
+      prevHpFraction = 1;
+      foot.clear();
       pointer.leave('restart');
       // 引擎在新开一局时把“指针在界面上”复位成 0：指针其实还压着（比如设置按钮）就补发一条。
       pointer.resync();

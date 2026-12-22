@@ -97,6 +97,14 @@ export function lootPowerText(powerDelta: number): { text: string; dir: DeltaDir
   return { text: '战力 不变', dir: 'same' };
 }
 
+/** 哪个选择让战力涨得更多；一样多、或者两个都不涨为 null。引擎没给完整结果时只看“替换”涨不涨。 */
+export function betterChoice(looting: Pick<HudLooting, 'outcomes' | 'powerDelta'>): 'replace' | 'dismantle' | null {
+  const replace = int(looting.outcomes?.replace.powerDelta ?? looting.powerDelta);
+  const dismantle = int(looting.outcomes?.dismantle.powerDelta ?? 0);
+  if (Math.max(replace, dismantle) <= 0 || replace === dismantle) return null;
+  return replace > dismantle ? 'replace' : 'dismantle';
+}
+
 /** “还有 N 件”。 */
 export function lootCountText(remaining: number): string {
   const n = int(remaining);

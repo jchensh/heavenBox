@@ -16,7 +16,7 @@ import type { HudEvent } from '../shared/royale-protocol.ts';
 import { setStyle, setText } from './dom-util.ts';
 
 export const FLOATER_COUNT = 24;
-/** 1 倍大小的字号（像素）。 */
+/** 1 倍大小的字号（1600 × 900 窗口里的像素）。 */
 export const FLOATER_BASE_PX = 20;
 export const DAMAGE_SCALE_MIN = 0.8;
 export const DAMAGE_SCALE_MAX = 2.2;
@@ -105,7 +105,8 @@ export function createDamageView(layer: HTMLElement): DamageView {
     const animA = !node.classList.contains('fa');
     node.className = `${cls} ${animA ? 'fa' : 'fb'}`;
     setText(node, text);
-    setStyle(node, 'font-size', `${px}px`);
+    // 跟着窗口缩放（--fx-u 见 hud.ui.css 开头）：1600 × 900 窗口里正好是 px 像素
+    setStyle(node, 'font-size', `calc(var(--fx-u) * ${px})`);
     setStyle(node, 'left', `calc(${(sx * 100).toFixed(2)}% + ${floaterOffset(index)}px)`);
     setStyle(node, 'top', `${(sy * 100).toFixed(2)}%`);
   };

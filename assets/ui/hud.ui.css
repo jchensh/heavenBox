@@ -1,71 +1,68 @@
 /*
- * 烬冠之争 HUD：西方史诗奇幻皮肤（第 5 轮，规格见 docs/art-direction.md 第 10 节）。
- * 样子：深石板 / 皮革底的面板 + 2px 古铜边 + 1px 旧金内线 + 四角的金属包角（伪元素里用斜向渐变画的小三角）；
- *       上亮下暗的金属按钮（按下整体下移 1px，没有弹跳）；标题和数字用衬线字，带“刻进去”的上暗下亮描边；
- *       血条是打铁炉里的量规（方头、古铜框、带刻度）；品质色只出现在边框、名字和底边上，面板底保持深色；
- *       对比窗口 = 金属框里嵌两块羊皮纸；结算 = 一面燕尾旗。
- * 布局（和上一轮一样，没有动）：顶部正中 存活 / 计时 / 风暴伤害，下面依次是风暴状态行（首领死着时后面接“下一代 mm:ss 后降临”）、
- *       风暴警告、一条横幅（击败玩家 / 稀有掉落 / 风暴 / 威名晋升 / 首领降临：同一时刻只有一条，是顶部这一摞里的一行，不单独定位）；
- *       右上小地图，下面击杀播报（含首领降临 / 被打死）和装备提示；
- *       底部正中 战力（数字 + 威名 + 排名 + 阶位和余烬条）+ 属性 + 血条 + 装备格 + 技能，它的上方是“按 F 拾取”提示条；
- *       屏幕中间偏上是“战力 +N”升级横幅（跨大阶时换成更隆重的“晋封”样式）；
- *       左边：左上角设置齿轮和它的小面板，往下是连杀计数，左侧上下居中是对比窗口（“搜刮”窗口）——
- *       镜头是俯视的、主角在屏幕正中，所以窗口贴边放、宽度不大，不挡主角和他周围；
- *       全屏三层：掉落物小标签（loot-labels）、头顶标签（labels）和伤害飘字 / 一击必杀（floaters）；最上面是结算界面。
- * 层叠顺序（都在挂载点这一个层叠上下文里，从下到上）：
- *   暗角 0 → 掉落物标签 / 头顶标签 1 → 伤害飘字 2 → 各面板 3 → 升级横幅 4 → 对比窗口（连同盖在它上面的“已被拿走”）/ 拾取提示 / 设置按钮 5 → 设置面板 6 → 结算 10。
- *   标签层和飘字层自带 z-index，所以它们各自是一个封闭的层叠上下文：
- *   标签节点上按距离写的 z-index（1～1000）只在标签层内部排先后，盖不到面板和结算界面上。
- * 裁切：边框和投影都是 border / box-shadow。带 overflow: hidden 的只有全屏的三个层、各种进度条的槽、
- *   升级横幅卡片、“已被拿走”条和小地图画布；带 clip-path 的（威名旗、阶位盾、技能盾、“北”字盾、结算旗）
- *   不靠外投影，边框是“外层金属色 + 里面缩一圈的底色”叠出来的。
+ * 烬冠之争 HUD：「余烬铸铁」皮肤（2026-12-22 换的，方案见 docs/ui-design.md，规格见 docs/art-direction.md 第 10 节）。
+ * 一句话：锻打的黑铁，热的 = 能用 / 变强了，冷的 = 用不了。发光的余烬色只给四样东西：
+ *   能用的技能、余烬进度、战力提升的瞬间、更划算的那个按钮；别处不发光，免得和岩浆、龙焰混在一起。
+ * 布局：
+ *   顶部正中 风暴牌（状态 + 大字倒计时 + 七颗轮次菱形），左翼存活、右翼已进行时间和风暴伤害；下面依次是
+ *     附注（首领几时回来 / 对手多远）、风暴警告、一条横幅（同一时刻只有一条，不单独定位）；
+ *   右上 小地图，下面战报和装备提示；
+ *   底部正中 .vital：血槽，两端是两个技能，下面是阶位和余烬条；它的上方是“按 F”提示条；
+ *   左下角 .me：战力、威名、排名、四个装备格、十项属性；它的上方是操作说明 / 对比窗口；
+ *   主角脚下 .foot：一条小血条和两颗技能灯（位置由引擎发来：镜头跟随有滞后，主角不总在屏幕正中）；
+ *   中间偏上 “战力 +N”横幅；左上角 设置齿轮、连杀；最上面是结算。
+ * 尺寸：全部写成 calc(var(--fx-u) * N)，N 是 1600 × 900 窗口里的像素；--fx-u 跟着窗口缩放（0.8～2.4 倍）。
+ *   字号用 max(12px, …) 兜底，小窗口里也看得清。小地图的边长单独算（见 .side）。
+ * 图片：都在 art/ 里（两倍图，WebP）。引擎的 UI 校验不认 border-image，所以铁框是九块小图拼的（搜“铁框”）；
+ *   图标的品质色由程序染，图里不带文字。引擎打包时会自动收走样式里引用到的图，不用另外登记。
+ * 层叠（都在挂载点这一个层叠上下文里，从下到上）：
+ *   暗角 0 → 掉落物标签 / 脚下小血条 / 头顶标签 1 → 伤害飘字 2 → 各面板 3 → 升级横幅 4 → 对比窗口 / 拾取提示 / 设置按钮 5 → 设置面板 6 → 结算 10。
+ *   标签层和飘字层自带 z-index，各自是封闭的层叠上下文：标签节点上按距离写的 z-index（1～1000）只在层内排先后，盖不到面板上。
  * 鼠标：镜头是固定俯视角，鼠标不锁定。整层不接收鼠标（会继承），点击都落到下面的游戏画面上；
  *   能点的只有这几样：结算的“再来一局”、对比窗口的“替换 / 分解”两个按钮、拾取提示条、设置齿轮和设置面板。
  *   对比窗口本身不拦鼠标（点它 = 点地面 = 走开关窗），所以两个按钮做得很大。
  * 品质颜色：JS 把 config.RARITY_COLORS 写进 --fx-q；彩色档（烬冠）加类名 q-rainbow，由关键帧在 RAINBOW_COLORS 之间循环变色
- *   （变的是 border-color 和 color；底边、光晕用 currentColor 画，所以也跟着变）。
- * 不用 backdrop-filter / text-overflow / will-change（引擎 UI 校验不允许）；不引入图片和网络字体，只用本机字体。
+ *   （变的是 border-color 和 color；要跟着变的地方用 currentColor 画）。
+ * 动画只动透明度、位移和颜色，不动布局。不用 backdrop-filter / text-overflow / will-change（引擎 UI 校验不允许）。
  */
 :host {
-  /* 文字暗边：1px 暗边 + 柔和投影（st1）；压在游戏画面上的大字再多描一圈（st2）；刻字效果（eng）：上暗下亮 */
-  --fx-st1: 0 1px 0 #0d0b09, 0 0 6px rgb(0 0 0 / 60%);
-  --fx-st2: 1px 0 0 #0d0b09, -1px 0 0 #0d0b09, 0 1px 0 #0d0b09, 0 -1px 0 #0d0b09, 0 2px 5px rgb(0 0 0 / 75%);
-  --fx-st3: 2px 0 0 #0d0b09, -2px 0 0 #0d0b09, 0 2px 0 #0d0b09, 0 -2px 0 #0d0b09, 1px 1px 0 #0d0b09, -1px 1px 0 #0d0b09, 1px -1px 0 #0d0b09, -1px -1px 0 #0d0b09, 0 3px 7px rgb(0 0 0 / 85%);
-  --fx-eng: 0 -1px 0 #3a2a10, 0 1px 0 rgb(255 238 180 / 28%), 0 2px 4px rgb(0 0 0 / 55%);
-  /* 数字（衬线数字，汉字落到正文字体）和大标题（衬线汉字） */
-  --fx-num: "Palatino Linotype", "Book Antiqua", Georgia, "Microsoft YaHei", "PingFang SC", "Noto Sans SC", serif;
-  --fx-title: "Palatino Linotype", "Book Antiqua", Georgia, "Songti SC", "STZhongsong", "SimSun", "Noto Serif CJK SC", serif;
-  /* 面板：底色、双层边框的阴影、四角包角（左上 / 右上 / 右下 / 左下四个金色小三角） */
-  --fx-panel: linear-gradient(180deg, rgb(44 42 46 / 92%), rgb(25 24 27 / 92%));
-  --fx-frame: inset 0 0 0 1px rgb(217 180 90 / 70%), inset 0 2px 0 rgb(255 255 255 / 7%), inset 0 -12px 18px rgb(0 0 0 / 32%), 0 0 0 1px #0a0908, 0 6px 14px rgb(0 0 0 / 45%);
-  --fx-caps: linear-gradient(135deg, #f6e7ab 0px, #d9b45a 4px, #7a5a1e 7px, rgb(0 0 0 / 0%) 7.5px) 0 0 / 14px 14px no-repeat,
-    linear-gradient(225deg, #f6e7ab 0px, #d9b45a 4px, #7a5a1e 7px, rgb(0 0 0 / 0%) 7.5px) 100% 0 / 14px 14px no-repeat,
-    linear-gradient(315deg, #e8cf7a 0px, #b8862a 4px, #5e430f 7px, rgb(0 0 0 / 0%) 7.5px) 100% 100% / 14px 14px no-repeat,
-    linear-gradient(45deg, #e8cf7a 0px, #b8862a 4px, #5e430f 7px, rgb(0 0 0 / 0%) 7.5px) 0 100% / 14px 14px no-repeat;
+  /* 1 个设计单位：1600 × 900 窗口里正好 1 像素 */
+  --fx-u: max(0.8px, min(calc(100vw / 1600), calc(100vh / 900), 2.4px));
+  /* 文字暗边：普通（st1）；压在游戏画面上的大字（st2）；飘字（st3） */
+  --fx-st1: 0 1px 0 #000, 0 0 5px rgb(0 0 0 / 85%), 0 0 13px rgb(0 0 0 / 50%);
+  --fx-st2: 0 0 3px #000, 0 1px 2px #000, 0 0 9px rgb(0 0 0 / 90%);
+  --fx-st3: 0 0 2px #000, 0 2px 3px #000, 1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000;
+  /* 数字（衬线数字，汉字落到宋体）和大标题（宋体） */
+  --fx-num: "Palatino Linotype", "Book Antiqua", Georgia, "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STZhongsong", serif;
+  --fx-title: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STZhongsong", "SimSun", "Noto Serif CJK SC", serif;
+  /* 骨白 / 次要字 / 余烬 / 白热 */
+  --fx-bone: #efe6d4;
+  --fx-dim: #a9a294;
+  --fx-ember: #ff9a3c;
+  --fx-hot: #ffd27a;
   display: block;
-  color: #f2e6c9;
-  font: 600 14px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+  color: var(--fx-bone);
+  font: 600 max(12px, calc(var(--fx-u) * 14))/1.35 "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+  font-variant-numeric: lining-nums tabular-nums;
   user-select: none;
   pointer-events: none;
 }
 
-.key { color: #a89b80; font-size: 12px; font-weight: 600; letter-spacing: 0.12em; }
-/* 键帽：羊皮纸色的小方块，深褐边 */
+.key { color: var(--fx-dim); font-weight: 400; }
+/* 键帽：旧骨片，铁边 */
 kbd {
   display: inline-block;
-  min-width: 20px;
-  padding: 0 6px;
-  margin: 0 2px;
+  min-width: calc(var(--fx-u) * 20);
+  padding: 0 calc(var(--fx-u) * 6);
+  margin: 0 calc(var(--fx-u) * 2);
   box-sizing: border-box;
-  border: 1px solid #3a2c1c;
-  border-radius: 3px;
-  background: linear-gradient(180deg, #f1e4c2, #cdb98a);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 55%), 0 1px 0 1px #0d0b09;
-  color: #3a2c1c;
+  border-radius: calc(var(--fx-u) * 3);
+  background: linear-gradient(180deg, #e9dfca, #b3a68a);
+  box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) #4a4d55, 0 calc(var(--fx-u) * 2) calc(var(--fx-u) * 4) rgb(0 0 0 / 80%);
+  color: #1b1510;
   font: inherit;
-  font-size: 12px;
+  font-size: max(12px, calc(var(--fx-u) * 12));
   font-weight: 700;
-  line-height: 16px;
+  line-height: 1.5;
   text-align: center;
   text-shadow: none;
 }
@@ -76,11 +73,59 @@ kbd {
    所以凡是“既可能带 q-rainbow、自己又有别的动画”的元素（装备格、提示条、升级横幅），
    都在各自的规则后面补一条“两段动画一起挂”的写法（搜 q-rainbow 能看到）。hud-ui-source.test 会检查这一点。 */
 
+/* ---------- 铁框：九块小图拼成（四角、四边、底），--fx-c = 角的边长。冷铁 iron-*，烧热 hot-* ---------- */
+.loot, .settings, .hint, .result-grid, .loot-btn, .settings-btn, .prompt, .restart {
+  background:
+    url("art/iron-tl.webp") 0 0 / var(--fx-c) var(--fx-c) no-repeat,
+    url("art/iron-tr.webp") 100% 0 / var(--fx-c) var(--fx-c) no-repeat,
+    url("art/iron-bl.webp") 0 100% / var(--fx-c) var(--fx-c) no-repeat,
+    url("art/iron-br.webp") 100% 100% / var(--fx-c) var(--fx-c) no-repeat,
+    url("art/iron-t.webp") 50% 0 / calc(100% - var(--fx-c) * 2 + 1px) var(--fx-c) no-repeat,
+    url("art/iron-b.webp") 50% 100% / calc(100% - var(--fx-c) * 2 + 1px) var(--fx-c) no-repeat,
+    url("art/iron-l.webp") 0 50% / var(--fx-c) calc(100% - var(--fx-c) * 2 + 1px) no-repeat,
+    url("art/iron-r.webp") 100% 50% / var(--fx-c) calc(100% - var(--fx-c) * 2 + 1px) no-repeat,
+    url("art/iron-c.webp") 50% 50% / calc(100% - var(--fx-c) * 2 + 2px) calc(100% - var(--fx-c) * 2 + 2px) no-repeat;
+}
+.loot-btn.hot, .restart {
+  background:
+    url("art/hot-tl.webp") 0 0 / var(--fx-c) var(--fx-c) no-repeat,
+    url("art/hot-tr.webp") 100% 0 / var(--fx-c) var(--fx-c) no-repeat,
+    url("art/hot-bl.webp") 0 100% / var(--fx-c) var(--fx-c) no-repeat,
+    url("art/hot-br.webp") 100% 100% / var(--fx-c) var(--fx-c) no-repeat,
+    url("art/hot-t.webp") 50% 0 / calc(100% - var(--fx-c) * 2 + 1px) var(--fx-c) no-repeat,
+    url("art/hot-b.webp") 50% 100% / calc(100% - var(--fx-c) * 2 + 1px) var(--fx-c) no-repeat,
+    url("art/hot-l.webp") 0 50% / var(--fx-c) calc(100% - var(--fx-c) * 2 + 1px) no-repeat,
+    url("art/hot-r.webp") 100% 50% / var(--fx-c) calc(100% - var(--fx-c) * 2 + 1px) no-repeat,
+    url("art/hot-c.webp") 50% 50% / calc(100% - var(--fx-c) * 2 + 2px) calc(100% - var(--fx-c) * 2 + 2px) no-repeat;
+}
+
+/* ---------- 物品图标：类名 ic-部位；用的地方：装备格、对比窗口、拾取提示 ---------- */
+.ic-weapon .slot-icon::after, .loot-icon.ic-weapon::after, .prompt.ic-weapon .prompt-body::before { background-image: url("art/i-weapon.webp"); }
+.ic-helmet .slot-icon::after, .loot-icon.ic-helmet::after, .prompt.ic-helmet .prompt-body::before { background-image: url("art/i-helmet.webp"); }
+.ic-armor .slot-icon::after, .loot-icon.ic-armor::after, .prompt.ic-armor .prompt-body::before { background-image: url("art/i-armor.webp"); }
+.ic-boots .slot-icon::after, .loot-icon.ic-boots::after, .prompt.ic-boots .prompt-body::before { background-image: url("art/i-boots.webp"); }
+.prompt.bag .prompt-body::before { background-image: url("art/i-bag.webp"); }
+/* 图标底座：铁格子 + 品质色的内光和细边，图标压在最上面 */
+.slot-icon, .loot-icon { position: relative; display: block; background: url("art/slot.webp") center / 100% 100% no-repeat; }
+.slot-icon::before, .loot-icon::before {
+  content: "";
+  position: absolute;
+  left: 15%;
+  top: 15%;
+  right: 15%;
+  bottom: 15%;
+  border-radius: calc(var(--fx-u) * 5);
+  background: radial-gradient(circle at 50% 62%, currentColor, rgb(0 0 0 / 0%) 74%);
+  box-shadow: inset 0 0 0 calc(var(--fx-u) * 1.5) currentColor;
+  opacity: 0.62;
+}
+.slot-icon::after, .loot-icon::after { content: ""; position: absolute; left: 10%; top: 10%; right: 10%; bottom: 10%; background-position: center; background-size: contain; background-repeat: no-repeat; }
+
 /* ---------- 全屏：调色层（代替后期里没有的暗角 / 分级）。三层叠在一起：
-   ① 画面上沿（= 远处）罩一层带蓝的薄雾，往下到四成高淡没：固定俯视镜头里“越靠上越远”，这就是空气透视；
+   ① 画面上沿（= 远处）罩一层带蓝的薄雾，往下到三成高淡没：固定俯视镜头里“越靠上越远”，这就是空气透视；
    ② 左上角（太阳的方向）一片很淡的暖金，右下角一片很淡的冷蓝：暖光冷影；
    ③ 四角压暗的暗角。
-   人在凋零风暴里时再叠一层发灰的风暴紫（::after）。都是普通的半透明渐变，不用混合模式。 ---------- */
+   在凋零风暴里：叠一层发灰的风暴紫（::after）。血量低于四分之一：四边泛红（::before）。都是普通的半透明渐变，不用混合模式。 ---------- */
 .vignette {
   position: absolute;
   left: 0;
@@ -89,22 +134,15 @@ kbd {
   height: 100%;
   z-index: 0;
   background:
-    radial-gradient(ellipse at center, rgb(10 8 6 / 0%) 55%, rgb(10 8 6 / 14%) 82%, rgb(10 8 6 / 36%) 100%),
+    radial-gradient(ellipse at center, rgb(8 6 6 / 0%) 54%, rgb(8 6 6 / 15%) 80%, rgb(8 6 6 / 40%) 100%),
     radial-gradient(ellipse at 12% 0%, rgb(255 196 120 / 12%) 0%, rgb(255 196 120 / 0%) 50%),
     radial-gradient(ellipse at 100% 100%, rgb(40 70 110 / 12%) 0%, rgb(40 70 110 / 0%) 55%),
     linear-gradient(180deg, rgb(168 190 212 / 10%) 0%, rgb(168 190 212 / 4%) 14%, rgb(168 190 212 / 0%) 30%);
 }
-.vignette::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  background: radial-gradient(ellipse at center, rgb(70 58 100 / 0%) 40%, rgb(70 58 100 / 34%) 76%, rgb(30 24 44 / 72%) 100%);
-  transition: opacity 0.35s ease-out;
-}
+.vignette::before, .vignette::after { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 0.35s ease-out; }
+.vignette::before { background: radial-gradient(ellipse at center, rgb(150 14 8 / 0%) 52%, rgb(150 14 8 / 26%) 80%, rgb(110 8 4 / 66%) 100%); }
+.vignette::after { background: radial-gradient(ellipse at center, rgb(70 58 100 / 0%) 40%, rgb(70 58 100 / 34%) 76%, rgb(30 24 44 / 72%) 100%); }
+.vignette.low::before { opacity: 1; animation: pulse 0.7s ease-in-out infinite alternate; }
 .vignette.on::after { opacity: 1; animation: pulse 1.1s ease-in-out infinite alternate; }
 
 /* ---------- 全屏：头顶标签 ---------- */
@@ -130,7 +168,7 @@ kbd {
   z-index: 1;
   isolation: isolate;
 }
-/* 掉落物小标签：深色小铭牌，品质色的细边和 2px 底边 */
+/* 掉落物小标签：深色小铭牌，品质色的字和底边。按 F 会先处理的那个更大更亮；键帽只在屏幕下方的提示条上出现一次 */
 .loot-label {
   position: absolute;
   left: 0;
@@ -142,27 +180,22 @@ kbd {
   position: absolute;
   left: 0;
   bottom: 0;
-  display: flex;
-  align-items: center;
-  gap: 4px;
   transform: translate(-50%, 0);
-  padding: 1px 8px;
-  border: 1px solid;
-  border-bottom-width: 2px;
-  border-radius: 3px;
-  background: rgb(22 20 22 / 88%);
-  box-shadow: 0 0 0 1px #0a0908, 0 2px 4px rgb(0 0 0 / 50%);
+  padding: calc(var(--fx-u) * 1) calc(var(--fx-u) * 9);
+  border-bottom: calc(var(--fx-u) * 2) solid;
+  background: linear-gradient(90deg, rgb(9 9 11 / 40%), rgb(9 9 11 / 88%) 22%, rgb(9 9 11 / 88%) 78%, rgb(9 9 11 / 40%));
   color: inherit;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: max(12px, calc(var(--fx-u) * 12));
+  font-weight: 700;
   white-space: nowrap;
-  text-shadow: 0 1px 0 #0d0b09;
+  text-shadow: 0 1px 1px #000;
 }
 .loot-label-text { color: inherit; }
 .loot-label-key { display: none; }
-.loot-label.reach .loot-label-in { padding: 3px 11px 3px 5px; border-width: 2px; border-bottom-width: 3px; background: rgb(22 20 22 / 96%); font-size: 14px; box-shadow: 0 0 0 1px #0a0908, 0 2px 4px rgb(0 0 0 / 50%), 0 0 12px 1px var(--fx-q, #cfc7b4); }
-.loot-label.reach .loot-label-key { display: inline-block; }
-.loot-label.bag .loot-label-in { border-style: dashed; }
+.loot-label.reach .loot-label-in { padding: calc(var(--fx-u) * 3) calc(var(--fx-u) * 13); font-size: max(12px, calc(var(--fx-u) * 15)); box-shadow: 0 0 calc(var(--fx-u) * 14) rgb(0 0 0 / 60%), 0 calc(var(--fx-u) * 3) calc(var(--fx-u) * 12) calc(var(--fx-u) * -3) var(--fx-q, #cfc7b4); }
+.loot-label.bag .loot-label-in { border-bottom-style: dashed; }
+
+/* 名牌：第一行 骷髅 / 可击杀 + 名字 + 战力，第二行血条，第三行小字（阶位、搜刮中、眩晕） */
 .label {
   position: absolute;
   left: 0;
@@ -176,114 +209,112 @@ kbd {
   position: absolute;
   left: 0;
   bottom: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: auto auto auto;
+  justify-content: center;
+  justify-items: center;
   align-items: center;
-  gap: 2px;
+  column-gap: calc(var(--fx-u) * 5);
   transform: translate(-50%, 0);
   white-space: nowrap;
-  text-shadow: var(--fx-st2);
+  text-shadow: var(--fx-st1);
 }
-/* “危险 / 可击杀”小牌子：一小块上了漆的铁牌 */
-.label-tag {
-  display: none;
-  padding: 0 8px;
-  border: 1px solid #0d0b09;
-  border-radius: 2px;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  color: #f2e6c9;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 22%), 0 1px 3px rgb(0 0 0 / 60%);
-  text-shadow: 0 1px 0 #0d0b09;
-}
-.label.danger .label-tag { display: block; background: linear-gradient(180deg, #c8553f, #96301f); animation: pulse 0.6s ease-in-out infinite alternate; }
-.label.prey .label-tag { display: block; background: linear-gradient(180deg, #7fae4a, #4f7f2a); }
-.label-name { font-size: 13px; font-weight: 600; color: #f2e6c9; }
-.label-power { font-family: var(--fx-num); font-size: 15px; font-weight: 700; font-variant-numeric: lining-nums tabular-nums; letter-spacing: 0.03em; }
-/* 头顶血条：方头的小量规，古铜细框；敌人暗红、怪物橙（烬鳞龙裔 / 烬冠禁卫偏红、偏金）、首领是龙焰的橙红 */
+.label-tag { display: none; grid-row: 1; grid-column: 1; font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 700; }
+/* 危险：一枚烧红的骷髅（字还在，只是不显示：读屏和测试要用） */
+.label.danger .label-tag { display: block; width: calc(var(--fx-u) * 24); height: calc(var(--fx-u) * 24); font-size: 0; background: url("art/i-skull.webp") center / contain no-repeat; animation: pulse 0.6s ease-in-out infinite alternate; }
+.label.prey .label-tag { display: block; color: #8fe07a; }
+.label-name { grid-row: 1; grid-column: 2; font-size: max(12px, calc(var(--fx-u) * 14)); font-weight: 600; color: var(--fx-bone); }
+.label-power { grid-row: 1; grid-column: 3; font-family: var(--fx-num); font-size: max(12px, calc(var(--fx-u) * 21)); line-height: 1.15; font-weight: 700; }
 .label-bar {
-  width: 66px;
-  height: 9px;
+  grid-row: 2;
+  grid-column: 1 / 4;
+  width: calc(var(--fx-u) * 98);
+  height: calc(var(--fx-u) * 9);
   box-sizing: border-box;
-  border: 1px solid #6b5530;
-  border-radius: 2px;
-  background: #120f0d;
-  box-shadow: 0 0 0 1px #0a0908, 0 2px 3px rgb(0 0 0 / 55%);
+  background: #0b0809;
+  box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) #6b6e76, 0 calc(var(--fx-u) * 2) calc(var(--fx-u) * 4) rgb(0 0 0 / 60%);
   overflow: hidden;
 }
-.label-fill { width: 100%; height: 100%; background: linear-gradient(180deg, #de6a5c 0%, #c0392f 45%, #8f2219 100%); transform-origin: 0 50%; }
-.label-state { display: none; font-size: 12px; font-weight: 600; color: var(--fx-q, #b8c0c8); }
+.label-fill { width: 100%; height: 100%; background: linear-gradient(180deg, #ff8068, #c22a20); transform-origin: 0 50%; }
+.label-state { display: none; grid-row: 3; grid-column: 1 / 4; padding-top: calc(var(--fx-u) * 2); font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 600; line-height: 1.2; color: var(--fx-q, #b8c0c8); }
 .label.fighter .label-state { display: block; }
-.label.looting .label-state { color: #9ccf62; }
-.label.stunned .label-state { color: #e8cf7a; }
+.label.looting .label-state { color: #8fe07a; }
+.label.stunned .label-state { color: #ffe08a; }
 .label.stunned .label-fill { background: #e0b84e; }
-.label.looting .label-bar { border-color: #7fae4a; }
-.label.monster .label-name { font-size: 12px; font-weight: 600; color: #e6cfa0; }
+.label.looting .label-bar { box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) #8fe07a; }
+.label.stronger .label-power { color: #ff7d66; }
+.label.weaker .label-power { color: #8fe07a; }
+.label.equal .label-power { color: var(--fx-bone); }
+.label.danger .label-bar { box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) #ff6a50, 0 0 calc(var(--fx-u) * 12) calc(var(--fx-u) * 2) rgb(255 60 30 / 70%); }
+.label.targeted .label-name { color: var(--fx-hot); }
+.label.targeted .label-bar { box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) #f0dfc4, 0 0 calc(var(--fx-u) * 9) calc(var(--fx-u) * 1) rgb(255 210 122 / 75%); }
+.label.danger.targeted .label-bar { box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) #ffc0a8, 0 0 calc(var(--fx-u) * 14) calc(var(--fx-u) * 3) rgb(255 60 30 / 80%); }
+.label.monster .label-name { grid-column: 1 / 4; font-size: max(12px, calc(var(--fx-u) * 12)); color: #ecd9b4; }
 .label.monster .label-power { display: none; }
-.label.monster .label-bar { width: 50px; height: 8px; }
-.label.monster .label-fill { background: linear-gradient(180deg, #efb066 0%, #d9862e 45%, #a35f17 100%); }
+.label.monster .label-bar { width: calc(var(--fx-u) * 56); height: calc(var(--fx-u) * 7); box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) #56504a; }
+.label.monster .label-fill { background: linear-gradient(180deg, #ffc07a, #d8772a); }
 /* 五档普通怪：只留一条细血条（数量多，不带投影）。档位越高血条一点点变宽、框换颜色，不看名字也认得出：
-   棘妖 / 荒牙狼 = 最细的古铜框；灰疤兽人 = 亮铜框；烬鳞龙裔 = 余烬红框、血条偏红；烬冠禁卫 = 淡金框外加一圈暗金线、血条是金红色。
-   （选中的目标另有金框 + 光晕，写在最后，会盖过这里的框色。） */
+   棘妖 / 荒牙狼 = 最细的暗铁框；灰疤兽人 = 亮铜框；烬鳞龙裔 = 余烬红框、血条偏红；烬冠禁卫 = 淡金框外加一圈暗金线。
+   （选中的目标另有亮框 + 光晕，写在最后，会盖过这里的框色。） */
 .label.mini .label-name { display: none; }
-.label.mini .label-bar { width: 36px; height: 6px; box-shadow: 0 0 0 1px #0a0908; }
-.label.mini.tier-3 .label-bar { width: 46px; height: 7px; border-color: #c08a4a; }
-.label.mini.tier-4 .label-bar { width: 50px; height: 7px; border-color: #d9694a; }
-.label.mini.tier-5 .label-bar { width: 54px; height: 8px; border-color: #f0dc9a; box-shadow: 0 0 0 1px #7a5a1e, 0 0 0 2px #0a0908; }
-.label.tier-4 .label-fill { background: linear-gradient(180deg, #f08a5a 0%, #d2552a 45%, #8f2f17 100%); }
-.label.tier-5 .label-fill { background: linear-gradient(180deg, #ffc266 0%, #e2722a 45%, #9a3a14 100%); }
-.label.tier-3 .label-name { color: #e0a060; font-size: 13px; }
-.label.tier-4 .label-name { color: #f08a5a; font-size: 13px; font-weight: 700; }
-.label.tier-5 .label-name { color: #f0dc9a; font-size: 14px; font-weight: 700; }
-/* 首领（烬冠古龙，名字带代数）：衬线大字 + 最宽的血条 */
-.label.boss .label-name { font-family: var(--fx-title); color: #f0c75e; font-size: 17px; font-weight: 700; letter-spacing: 0.08em; }
-.label.boss .label-bar { width: 120px; height: 12px; border-color: #d9b45a; }
-.label.boss .label-fill { background: linear-gradient(180deg, #ff9a4a 0%, #d8481f 45%, #8e2a1f 100%); }
-.label.stronger .label-power { color: #e2664f; }
-.label.weaker .label-power { color: #9ccf62; }
-.label.equal .label-power { color: #f2e6c9; }
-.label.fighter .label-name { font-size: 14px; }
-.label.fighter .label-power { font-size: 18px; }
-.label.fighter .label-bar { width: 78px; height: 10px; }
-.label.danger .label-name { color: #f0a493; }
-.label.targeted .label-name { color: #e8cf7a; }
-.label.targeted .label-bar { border-color: #e8cf7a; box-shadow: 0 0 0 1px #0a0908, 0 0 7px 1px rgb(232 207 122 / 85%); }
+.label.monster.mini .label-bar { width: calc(var(--fx-u) * 40); height: calc(var(--fx-u) * 6); box-shadow: 0 0 0 1px #000; }
+.label.monster.mini.tier-3 .label-bar { width: calc(var(--fx-u) * 50); height: calc(var(--fx-u) * 7); box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) #a8763e; }
+.label.monster.mini.tier-4 .label-bar { width: calc(var(--fx-u) * 54); height: calc(var(--fx-u) * 7); box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) #d9694a; }
+.label.monster.mini.tier-5 .label-bar { width: calc(var(--fx-u) * 58); height: calc(var(--fx-u) * 8); box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) #f0dc9a, 0 0 0 calc(var(--fx-u) * 3) #7a5a1e; }
+.label.tier-4 .label-fill { background: linear-gradient(180deg, #ff9a6a, #c94a22); }
+.label.tier-5 .label-fill { background: linear-gradient(180deg, #ffc266, #d25a20); }
+.label.tier-3 .label-name { color: #e8ab68; }
+.label.tier-4 .label-name { color: #ff9a6a; font-weight: 700; }
+.label.tier-5 .label-name { color: #f0dc9a; font-weight: 700; }
+/* 首领（烬冠古龙，名字带代数）：宋体大字 + 最宽的血条 */
+.label.boss .label-name { font-family: var(--fx-title); color: #ffb05a; font-size: max(12px, calc(var(--fx-u) * 19)); font-weight: 700; letter-spacing: 0.08em; }
+.label.monster.boss .label-bar { width: calc(var(--fx-u) * 170); height: calc(var(--fx-u) * 13); box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) #8a6a3a, 0 0 calc(var(--fx-u) * 14) rgb(255 90 30 / 45%); }
+.label.boss .label-fill { background: linear-gradient(180deg, #ffa04e, #d8481f 45%, #8e2a1f); }
+.label.monster.targeted .label-bar { box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) #f0dfc4, 0 0 calc(var(--fx-u) * 9) calc(var(--fx-u) * 1) rgb(255 210 122 / 75%); }
 
-/* ---------- 全屏：伤害飘字（衬线数字：普通 = 象牙白；暴击 = 金色；治疗 = 绿；自己挨打 = 亮一点的朱红；都带 2px 暗边 + 暗晕，草地上也读得清） ---------- */
+/* ---------- 主角脚下的小血条 + 两颗技能灯（左 = 突进，右 = 回旋；亮着 = 能用） ---------- */
+.foot { position: absolute; left: 0; top: 0; z-index: 1; display: none; transition: transform 0.07s linear; }
+.foot.on { display: block; }
+.foot.snap { transition: none; }
+.foot-bar { position: absolute; left: calc(var(--fx-u) * -42); top: 0; width: calc(var(--fx-u) * 84); height: calc(var(--fx-u) * 8); background: #0b0809; box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000, 0 0 0 calc(var(--fx-u) * 2.5) rgb(200 190 170 / 45%); overflow: hidden; }
+.foot-fill { width: 100%; height: 100%; background: linear-gradient(180deg, #ff7a5c, #c4231b); transform-origin: 0 50%; }
+.foot.low .foot-fill { background: #ffb0a0; animation: pulse 0.35s ease-in-out infinite alternate; }
+.foot-pip { position: absolute; top: 0; left: calc(var(--fx-u) * -60); width: calc(var(--fx-u) * 8); height: calc(var(--fx-u) * 8); transform: rotate(45deg); background: #3a3d44; box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000; }
+.foot-bar + .foot-pip { left: calc(var(--fx-u) * 52); }
+.foot-pip.ready { background: #ffb04a; box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000, 0 0 calc(var(--fx-u) * 9) calc(var(--fx-u) * 2) #ff7a1e; }
+
+/* ---------- 全屏：伤害飘字（骨白 = 打出的；暴击 = 白热的金；治疗 = 绿；自己挨打 = 朱红；都带暗边，草地上也读得清） ---------- */
 .floater {
   position: absolute;
   font-family: var(--fx-num);
   font-size: 27px;
   font-weight: 700;
-  font-variant-numeric: lining-nums tabular-nums;
-  color: #f7eed8;
+  color: #fbf5e6;
   opacity: 0;
   white-space: nowrap;
   text-shadow: var(--fx-st3);
 }
-.floater.taken { color: #ff7d66; }
-.floater.skill { color: #e9b765; }
-.floater.taken.skill { color: #ff7d66; }
-.floater.big { color: #f6e7ab; }
-.floater.taken.big { color: #e9705c; }
-/* 暴击：金色大字；闪避：冷钢色斜体；吸血回血：绿色 +N；眩晕：淡金 */
-.floater.crit { color: #f0c75e; }
-.floater.taken.crit { color: #e23a2c; }
-.floater.stun { color: #e8cf7a; }
-.floater.taken.stun { color: #e9705c; }
-.floater.dodge { color: #b9cbd8; font-style: italic; letter-spacing: 0.1em; }
+.floater.taken { color: #ff6a55; }
+.floater.skill { color: #ffc27a; }
+.floater.taken.skill { color: #ff6a55; }
+.floater.big { color: #ffe6a8; }
+.floater.taken.big { color: #ff5a44; }
+.floater.crit { color: #ffd06a; }
+.floater.taken.crit { color: #ff3b28; }
+.floater.stun { color: #ffe08a; }
+.floater.taken.stun { color: #ff6a55; }
+.floater.dodge { color: #b9cbd8; letter-spacing: 0.1em; }
 .floater.dodge.taken { color: #d5e2ea; }
-.floater.heal { color: #9ccf62; }
+.floater.heal { color: #8fe07a; }
 .floater.fa { animation: float-a 0.9s ease-out forwards; }
 .floater.fb { animation: float-b 0.9s ease-out forwards; }
 .kill-pop {
   position: absolute;
   font-family: var(--fx-title);
-  font-size: 16px;
+  font-size: max(12px, calc(var(--fx-u) * 15));
   font-weight: 700;
   letter-spacing: 0.12em;
-  color: #f0c75e;
+  color: #ffc27a;
   opacity: 0;
   white-space: nowrap;
   text-shadow: var(--fx-st2);
@@ -291,86 +322,63 @@ kbd {
 .kill-pop.oa { animation: pop-a 0.7s ease-out forwards; }
 .kill-pop.ob { animation: pop-b 0.7s ease-out forwards; }
 
-/* ---------- 顶部正中：三块铭牌，计时的那块最大、带包角 ---------- */
+/* ---------- 顶部正中：风暴牌 ---------- */
 .top {
   position: absolute;
-  top: 30px;
+  top: 0;
   left: 50%;
+  width: calc(var(--fx-u) * 350);
   transform: translate(-50%, 0);
   z-index: 3;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 9px;
+  gap: calc(var(--fx-u) * 5);
   white-space: nowrap;
 }
-.top-row { display: flex; align-items: center; gap: 10px; }
-.pill {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 3px 14px;
-  border: 2px solid #6b5530;
-  border-radius: 4px;
-  background: var(--fx-panel);
-  box-shadow: var(--fx-frame);
-}
-.pill strong { font-family: var(--fx-num); font-size: 20px; font-weight: 700; font-variant-numeric: lining-nums tabular-nums; text-shadow: var(--fx-eng); }
-.pill.alive strong { color: #d9b45a; }
-.pill.clock { padding: 4px 26px; }
-.pill.clock::before { content: ""; position: absolute; left: -3px; top: -3px; right: -3px; bottom: -3px; background: var(--fx-caps); }
-.pill.clock strong { font-size: 30px; letter-spacing: 0.06em; color: #f2e6c9; }
-.pill.dmg strong { color: #b3a8c8; }
-/* 风暴状态行：一条羊皮纸签 */
-.circle-line {
-  padding: 2px 18px;
-  border: 1px solid #6b5530;
-  border-radius: 2px;
-  background: linear-gradient(180deg, #eadbb6, #d8c59a);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 25%), 0 0 0 1px #0a0908, 0 3px 8px rgb(0 0 0 / 45%);
-  font-size: 13px;
-  font-weight: 700;
-  font-variant-numeric: lining-nums tabular-nums;
-  color: #3a2c1c;
-}
-/* 快收拢了：变成警告金，每秒暗一下；正在收拢：风暴紫底一直明暗 */
-.circle-line.soon { background: linear-gradient(180deg, #e0b84e, #b8862a); color: #2a1c08; animation: beat 1s ease-out infinite; }
-.circle-line.shrinking { border-color: #8f88a6; background: linear-gradient(180deg, #5d4f7c, #332b47); color: #f2e6c9; text-shadow: 0 1px 0 #0d0b09; animation: pulse 0.7s ease-in-out infinite alternate; }
-.warn {
-  display: none;
-  margin-top: 2px;
-  padding: 6px 28px;
-  border: 2px solid #8f88a6;
-  border-radius: 4px;
-  background: linear-gradient(180deg, #5d4f7c, #2a2338);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 20%), inset 0 -8px 12px rgb(0 0 0 / 30%), 0 0 0 1px #0a0908, 0 0 18px rgb(93 79 124 / 70%);
-  color: #f2e6c9;
-  font-family: var(--fx-title);
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-shadow: var(--fx-st1);
-}
+.plate { position: relative; width: calc(var(--fx-u) * 350); height: calc(var(--fx-u) * 118); box-sizing: border-box; padding-top: calc(var(--fx-u) * 6); background: url("art/plate.webp") center / 100% 100% no-repeat; text-align: center; }
+.storm-state { display: block; font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 400; line-height: 1.3; letter-spacing: 0.06em; color: #c6bdab; text-shadow: 0 1px 1px #000; }
+.storm-time { display: block; font-family: var(--fx-num); font-size: calc(var(--fx-u) * 39); line-height: 1.04; font-weight: 700; letter-spacing: 0.04em; color: #f6eedd; text-shadow: 0 calc(var(--fx-u) * 2) calc(var(--fx-u) * 2) #000; }
+.storm-pips { display: flex; justify-content: center; gap: calc(var(--fx-u) * 6); margin-top: 0; }
+.storm-pip { width: calc(var(--fx-u) * 5); height: calc(var(--fx-u) * 5); transform: rotate(45deg); background: #24262c; box-shadow: 0 0 0 1px #5b5d66; }
+.storm-pip.on { background: #9a72ff; box-shadow: 0 0 0 1px #d9c8ff, 0 0 calc(var(--fx-u) * 7) #8a4dff; }
+/* 15 秒内：余烬色，每秒一跳；正在收拢：风暴紫 */
+.plate.soon .storm-time { color: var(--fx-hot); text-shadow: 0 0 calc(var(--fx-u) * 14) rgb(255 120 30 / 90%), 0 calc(var(--fx-u) * 2) calc(var(--fx-u) * 2) #000; animation: beat 1s ease-out infinite; }
+.plate.shrinking .storm-state { color: #cdbcff; }
+.plate.shrinking .storm-time { color: #e9e0ff; text-shadow: 0 0 calc(var(--fx-u) * 14) #7b4dff, 0 calc(var(--fx-u) * 2) calc(var(--fx-u) * 2) #000; }
+.plate.duel .storm-state { color: #ffd98a; font-weight: 700; }
+/* 左右两翼：存活 / 已进行时间和风暴伤害 */
+.wing { position: absolute; top: calc(var(--fx-u) * 11); height: calc(var(--fx-u) * 40); display: flex; align-items: center; gap: calc(var(--fx-u) * 8); padding: 0 calc(var(--fx-u) * 17); text-shadow: var(--fx-st1); }
+.wing.alive { right: calc(100% - calc(var(--fx-u) * 11)); padding-left: calc(var(--fx-u) * 34); background: linear-gradient(90deg, rgb(10 10 12 / 0%), rgb(10 10 12 / 74%) 34%); }
+.wing.clock { left: calc(100% - calc(var(--fx-u) * 11)); padding-right: calc(var(--fx-u) * 34); background: linear-gradient(270deg, rgb(10 10 12 / 0%), rgb(10 10 12 / 74%) 34%); }
+.wing .key { font-size: max(12px, calc(var(--fx-u) * 12)); }
+.wing strong { font-family: var(--fx-num); font-weight: 700; }
+.wing.alive strong { font-size: max(12px, calc(var(--fx-u) * 22)); }
+.wing.clock strong { font-size: max(12px, calc(var(--fx-u) * 17)); color: #cfc6b4; }
+.dmg { font-size: max(12px, calc(var(--fx-u) * 12)); }
+.dmg b { margin-left: calc(var(--fx-u) * 4); font-weight: 600; color: #b9a6ec; }
+/* 完整的一句状态（“第 2/7 轮  01:30 后风暴收拢”）：画面上已经拆成牌子上的状态和大字，这里只留给读屏软件 */
+.circle-line { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
+/* 附注：首领几时回来 / 决战对手多远 */
+.storm-note { display: none; padding: calc(var(--fx-u) * 1) calc(var(--fx-u) * 26) calc(var(--fx-u) * 2); background: linear-gradient(90deg, rgb(10 10 12 / 0%), rgb(10 10 12 / 74%) 20%, rgb(10 10 12 / 74%) 80%, rgb(10 10 12 / 0%)); font-size: max(12px, calc(var(--fx-u) * 13)); color: #ffc27a; text-shadow: var(--fx-st1); }
+.storm-note.on { display: block; }
+.warn { display: none; padding: calc(var(--fx-u) * 2) calc(var(--fx-u) * 46) calc(var(--fx-u) * 4); background: linear-gradient(90deg, rgb(52 34 92 / 0%), rgb(52 34 92 / 88%) 22%, rgb(52 34 92 / 88%) 78%, rgb(52 34 92 / 0%)); color: #f0e9ff; font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 21)); font-weight: 700; letter-spacing: 0.04em; text-shadow: var(--fx-st2); }
 .warn.on { display: block; animation: pulse 0.6s ease-in-out infinite alternate; }
 .banner {
   opacity: 0;
-  margin-top: 4px;
-  padding: 2px 70px;
-  background: linear-gradient(90deg, rgb(20 18 20 / 0%), rgb(20 18 20 / 78%) 25%, rgb(20 18 20 / 78%) 75%, rgb(20 18 20 / 0%));
+  padding: calc(var(--fx-u) * 1) calc(var(--fx-u) * 70) calc(var(--fx-u) * 3);
+  background: linear-gradient(90deg, rgb(8 7 8 / 0%), rgb(8 7 8 / 78%) 25%, rgb(8 7 8 / 78%) 75%, rgb(8 7 8 / 0%));
   font-family: var(--fx-title);
-  font-size: 26px;
+  font-size: max(12px, calc(var(--fx-u) * 24));
   font-weight: 700;
-  letter-spacing: 0.1em;
-  color: #f2e6c9;
+  letter-spacing: 0.08em;
+  color: var(--fx-bone);
   text-shadow: var(--fx-st2);
 }
-.banner.gold { color: #f0c75e; }
+.banner.gold { color: var(--fx-hot); }
 .banner.ba { animation: banner-a 2.8s ease-out forwards; }
 .banner.bb { animation: banner-b 2.8s ease-out forwards; }
-/* 首领的消息（新一代降临 / 自己打死了首领）：龙焰色的字、底带偏暗红、停留更久。
-   只换颜色和时长，不改字号 / 内外边距 / 定位：它还是顶部那一摞里的同一行，那一摞的高度不变，
-   所以和下面的升级横幅（.upgrade，z-index 4，top 190px 起）、左边的连杀（.streak，left 26px）的相对位置跟普通横幅完全一样。 */
+/* 首领的消息（新一代降临 / 自己打死了首领）：龙焰色的字、底带偏暗红、停留更久；只换颜色和时长，高度不变 */
 .banner.boss { color: #ff9a4a; background: linear-gradient(90deg, rgb(40 12 8 / 0%), rgb(40 12 8 / 82%) 25%, rgb(40 12 8 / 82%) 75%, rgb(40 12 8 / 0%)); }
 .banner.boss.ba { animation: banner-a 4s ease-out forwards; }
 .banner.boss.bb { animation: banner-b 4s ease-out forwards; }
@@ -378,166 +386,113 @@ kbd {
 /* ---------- 右上：小地图 + 战报 ---------- */
 .side {
   position: absolute;
-  top: 16px;
-  right: 16px;
+  top: calc(var(--fx-u) * 16);
+  right: calc(var(--fx-u) * 16);
   z-index: 3;
-  /* 小地图的边长跟着窗口走：主要看高度（900 高 → 284，1080 高 → 349），窄窗口再受宽度限制，150～420 之间；900 宽以内的窄窗口固定 150（见文件末尾的 @media）。
-     上限 420 是因为 HUD 其他部分是固定大小，4K 屏上小地图不能独大。
-     往下的战报最多 5 + 3 条，1280 × 720 的窗口里也不会压到底部的状态面板。 */
+  /* 小地图的边长跟着窗口走：主要看高度（900 高 → 284，1080 高 → 349），窄窗口再受宽度限制，150～420 之间；900 宽以内的窄窗口固定 150（见文件末尾的 @media）。 */
   --fx-map: max(150px, min(36vh - 40px, 20vw, 420px));
-  width: max(240px, var(--fx-map) + 6px);
+  width: max(240px, var(--fx-map) + calc(var(--fx-u) * 44));
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 14px;
+  gap: calc(var(--fx-u) * 8);
 }
-/* 小地图：圆形，古铜环（外暗线 + 铜环 + 旧金内线），上方一块“北”字小盾 */
-.map {
-  position: relative;
-  flex: none;
-  width: var(--fx-map);
-  height: var(--fx-map);
-  margin: 6px 6px 0 0;
-  box-sizing: border-box;
-  border: 5px solid #6b5530;
-  border-radius: 50%;
-  background: #120f0d;
-  box-shadow: inset 0 0 0 1px #d9b45a, inset 0 0 14px 4px rgb(0 0 0 / 60%), 0 0 0 1px #e8cf7a, 0 0 0 3px #3a2a10, 0 0 0 4px #0a0908, 0 8px 16px rgb(0 0 0 / 50%);
-}
+/* 小地图：画布外面套一圈锻铁环（图片比画布大一成半，内沿正好压住画布的边） */
+.map { position: relative; flex: none; width: var(--fx-map); height: var(--fx-map); margin: calc(var(--fx-map) * 0.075) calc(var(--fx-map) * 0.075) calc(var(--fx-map) * 0.085) 0; box-sizing: border-box; border-radius: 50%; background: #0b0a0c; }
+.map::after { content: ""; position: absolute; left: -7.6%; top: -7.6%; width: 115.2%; height: 115.2%; background: url("art/mapring.webp") center / 100% 100% no-repeat; }
 .map-canvas { width: 100%; height: 100%; border-radius: 50%; overflow: hidden; }
 .map-canvas canvas { display: block; width: 100%; height: 100%; }
-.map-n {
-  position: absolute;
-  top: -15px;
-  left: 50%;
-  width: 22px;
-  height: 25px;
-  margin-left: -11px;
-  box-sizing: border-box;
-  padding-top: 2px;
-  background: linear-gradient(180deg, #f6e7ab, #d9b45a 45%, #8a6a2a);
-  clip-path: polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%);
-  color: #2a1c08;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 15px;
-  text-align: center;
-}
-.feed, .toasts { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; width: 100%; }
-/* 击杀播报 / 提示条：深色的小条，右边一道旧金竖线；从右边淡入 */
+.map-n { position: absolute; z-index: 1; top: 1.5%; left: 50%; transform: translate(-50%, 0); font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 700; line-height: 1; color: #f0dfc4; text-shadow: var(--fx-st2); }
+.feed, .toasts { display: flex; flex-direction: column; align-items: flex-end; gap: calc(var(--fx-u) * 5); width: 100%; }
+/* 击杀播报 / 提示条：从右往左淡出的深色条，右边一道竖线；从右边淡入 */
 .feed-row, .toast {
   max-width: 100%;
-  padding: 2px 10px 2px 12px;
+  padding: calc(var(--fx-u) * 3) calc(var(--fx-u) * 12) calc(var(--fx-u) * 3) calc(var(--fx-u) * 34);
   box-sizing: border-box;
-  border: 1px solid #0a0908;
-  border-right: 3px solid #6b5530;
-  border-radius: 2px;
-  background: linear-gradient(270deg, rgb(25 24 27 / 92%), rgb(34 32 36 / 78%));
-  box-shadow: 0 2px 5px rgb(0 0 0 / 40%);
-  font-size: 13px;
+  border-right: calc(var(--fx-u) * 3) solid #5b5e67;
+  background: linear-gradient(270deg, rgb(9 9 11 / 86%), rgb(9 9 11 / 58%) 70%, rgb(9 9 11 / 0%));
+  font-size: max(12px, calc(var(--fx-u) * 13));
   text-align: right;
+  text-shadow: var(--fx-st1);
   overflow-wrap: anywhere;
   transition: opacity 0.9s linear;
   animation: slide-in 0.16s ease-out;
 }
-.feed-row.self { border-right-color: #e8cf7a; background: linear-gradient(270deg, rgb(122 85 18 / 94%), rgb(58 42 16 / 84%)); color: #f6e7ab; }
-.feed-row.circle { border-right-color: #8f88a6; background: linear-gradient(270deg, rgb(52 44 70 / 94%), rgb(30 26 40 / 84%)); }
-/* 首领的战报（新一代降临 / 被打死）：龙焰色竖线 + 暗红底 */
-.feed-row.boss { border-right-color: #ff8a2a; background: linear-gradient(270deg, rgb(110 36 16 / 94%), rgb(52 22 14 / 84%)); color: #ffd9b0; }
+.feed-row.self { border-right-color: var(--fx-ember); color: #ffe2b0; }
+.feed-row.circle { border-right-color: #9a72ff; }
+.feed-row.boss { border-right-color: #ff7a2e; background: linear-gradient(270deg, rgb(74 22 8 / 92%), rgb(44 14 6 / 66%) 70%, rgb(44 14 6 / 0%)); color: #ffd9b0; }
 .feed-row.fade, .toast.fade { opacity: 0; }
-.toast { border-right-color: var(--fx-q, #a89b80); }
+.toast { border-right-color: var(--fx-q, #5b5e67); }
 .toast b { color: var(--fx-q, #d9cdb4); }
-.toast.plain { color: #a89b80; }
+.toast.plain { color: var(--fx-dim); }
 .toast.q-rainbow b { color: inherit; }
 .toast.q-rainbow { animation: slide-in 0.16s ease-out, rainbow 2.8s linear infinite; }
 
-/* ---------- 左下：开局操作说明（放在底部状态面板的上沿之上：面板变宽后窄窗口里会伸到左边来） ---------- */
+/* ---------- 左侧、装备格上方：开局操作说明 ---------- */
 .hint {
+  --fx-c: calc(var(--fx-u) * 24);
   position: absolute;
-  left: 16px;
-  bottom: 232px;
+  left: calc(var(--fx-u) * 18);
+  bottom: max(214px, calc(var(--fx-u) * 236));
   z-index: 3;
   display: none;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 16px 12px;
-  border: 2px solid #6b5530;
-  border-radius: 5px;
-  background: var(--fx-panel);
-  box-shadow: var(--fx-frame);
-  font-size: 13px;
+  gap: calc(var(--fx-u) * 6);
+  padding: calc(var(--fx-u) * 18) calc(var(--fx-u) * 26) calc(var(--fx-u) * 20);
+  font-size: max(12px, calc(var(--fx-u) * 13));
   font-weight: 400;
-  color: #f2e6c9;
 }
-.hint::before { content: ""; position: absolute; left: -3px; top: -3px; right: -3px; bottom: -3px; background: var(--fx-caps); }
-.hint strong { padding-bottom: 4px; border-bottom: 1px solid rgb(217 180 90 / 45%); font-family: var(--fx-title); color: #d9b45a; font-size: 16px; letter-spacing: 0.16em; text-shadow: var(--fx-eng); }
+.hint strong { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 17)); letter-spacing: 0.1em; }
 .hint.on { display: flex; animation: slide-left 0.16s ease-out; }
 
-/* ---------- 中间偏上：“战力 +N”升级横幅 ---------- */
+/* ---------- 中间偏上：“战力 +N”升级横幅。贴在顶部那一摞的正下方、主角头顶的战斗区域之上 ---------- */
 .upgrade {
   position: absolute;
   left: 0;
-  /* 贴在顶部那一摞的正下方、主角头顶的战斗区域之上（第 5 轮返修：原来在 26% 处，正好盖住主角上方正在打的怪）。
-     平时顶部那一摞只到 165px 左右（倒计时 + 风暴状态 + 威名晋升），横幅放在 190px；横幅本身缩小了三成，底边离主角头顶还有八十多像素。
-     只有“人在风暴里 + 威名晋升 + 战力提升”三件事同时发生时，它会和上面那条晋升提示重叠十来个像素（那一摞最低到 220px）。 */
-  top: max(15%, 190px);
+  top: calc(var(--fx-u) * 164);
   width: 100%;
   z-index: 4;
   display: none;
   justify-content: center;
 }
 .upgrade.on { display: flex; }
-/* 横幅：中间一条深色横带，上下各一条细线（颜色 = 品质色，用 currentColor 画，彩色档会跟着变），两端渐隐 */
+/* 站在风暴里时顶上多一行警告，横幅再往下让一行 */
+.top:has(.warn.on) ~ .upgrade { top: calc(var(--fx-u) * 204); }
+/* 横幅：中间一条黑带，上下各一道火线从中间向两边拉开 */
 .upgrade-card {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  min-width: 400px;
-  padding: 5px 84px 7px;
+  min-width: calc(var(--fx-u) * 460);
+  padding: calc(var(--fx-u) * 3) calc(var(--fx-u) * 110) calc(var(--fx-u) * 7);
   box-sizing: border-box;
-  border: 0 solid var(--fx-q, #d9b45a);
-  background: linear-gradient(90deg, rgb(0 0 0 / 0%), currentColor 24%, currentColor 76%, rgb(0 0 0 / 0%)) 0 0 / 100% 2px no-repeat,
-    linear-gradient(90deg, rgb(0 0 0 / 0%), currentColor 24%, currentColor 76%, rgb(0 0 0 / 0%)) 0 100% / 100% 2px no-repeat,
-    linear-gradient(90deg, rgb(20 18 20 / 0%), rgb(20 18 20 / 80%) 22%, rgb(20 18 20 / 80%) 78%, rgb(20 18 20 / 0%));
-  color: var(--fx-q, #d9b45a);
+  border: 0 solid var(--fx-q, #ff9a3c);
+  background: linear-gradient(90deg, rgb(8 6 6 / 0%), rgb(8 6 6 / 84%) 24%, rgb(8 6 6 / 84%) 76%, rgb(8 6 6 / 0%));
+  color: var(--fx-q, #ff9a3c);
   white-space: nowrap;
-  overflow: hidden;
   opacity: 0;
 }
+.upgrade-card::before, .upgrade-card::after { content: ""; position: absolute; left: 0; width: 100%; height: calc(var(--fx-u) * 2); background: linear-gradient(90deg, rgb(255 154 60 / 0%), #ff9a3c 30%, #fff0cc 50%, #ff9a3c 70%, rgb(255 154 60 / 0%)); box-shadow: 0 0 calc(var(--fx-u) * 10) rgb(255 122 30 / 55%); }
+.upgrade-card::before { top: 0; }
+.upgrade-card::after { bottom: 0; }
 .upgrade-card.ua { animation: upgrade-a 2.6s ease-out forwards; }
 .upgrade-card.ub { animation: upgrade-b 2.6s ease-out forwards; }
+.upgrade-card.ua::before, .upgrade-card.ua::after { animation: line-a 0.35s ease-out; }
+.upgrade-card.ub::before, .upgrade-card.ub::after { animation: line-b 0.35s ease-out; }
 .upgrade-card.q-rainbow.ua { animation: upgrade-a 2.6s ease-out forwards, rainbow 2.8s linear infinite; }
 .upgrade-card.q-rainbow.ub { animation: upgrade-b 2.6s ease-out forwards, rainbow 2.8s linear infinite; }
 .upgrade-card.q-rainbow .upgrade-items { color: inherit; }
-.upgrade-sweep {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 35%;
-  height: 100%;
-  background: linear-gradient(100deg, rgb(255 236 170 / 0%), rgb(255 236 170 / 22%), rgb(255 236 170 / 0%));
-  transform: translate(-120%, 0);
-}
-.upgrade-card.ua .upgrade-sweep { animation: sweep-a 0.9s ease-out 0.15s; }
-.upgrade-card.ub .upgrade-sweep { animation: sweep-b 0.9s ease-out 0.15s; }
-.upgrade-title {
-  position: relative;
-  font-family: var(--fx-title);
-  font-size: 30px;
-  line-height: 1.15;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  font-variant-numeric: lining-nums tabular-nums;
-  color: #f0c75e;
-  text-shadow: var(--fx-eng);
-}
-.upgrade-total { position: relative; white-space: pre; font-size: 13px; color: #f2e6c9; font-variant-numeric: lining-nums tabular-nums; text-shadow: var(--fx-st1); }
-.upgrade-stats { position: relative; white-space: pre; font-size: 17px; font-weight: 700; color: #9ccf62; font-variant-numeric: lining-nums tabular-nums; text-shadow: var(--fx-st1); }
-.upgrade-items { position: relative; white-space: pre; font-size: 14px; font-weight: 600; color: var(--fx-q, #d9cdb4); text-shadow: var(--fx-st1); }
+.upgrade-title { position: relative; font-family: var(--fx-num); font-size: max(12px, calc(var(--fx-u) * 38)); line-height: 1.2; font-weight: 700; letter-spacing: 0.04em; color: #ffd28c; text-shadow: 0 0 calc(var(--fx-u) * 18) rgb(255 120 30 / 90%), 0 calc(var(--fx-u) * 2) calc(var(--fx-u) * 2) #000; }
+.upgrade-card.ua .upgrade-title { animation: cool-a 0.9s ease-out; }
+.upgrade-card.ub .upgrade-title { animation: cool-b 0.9s ease-out; }
+/* 当前战力：左下角的大数字正在滚，普通横幅里不再重复；晋封时才写 */
+.upgrade-total { display: none; position: relative; white-space: pre; font-size: max(12px, calc(var(--fx-u) * 14)); text-shadow: var(--fx-st1); }
+.upgrade-stats { position: relative; white-space: pre; font-size: max(12px, calc(var(--fx-u) * 15)); font-weight: 700; color: #a8e694; text-shadow: var(--fx-st1); }
+.upgrade-items { position: relative; white-space: pre; font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 600; color: var(--fx-q, #d9cdb4); text-shadow: var(--fx-st1); }
 
-/* 跨大阶（“晋封！领主”）：更大的字、背后一团放射状的淡金光、停留更久。仍在屏幕上半部分，不挡正中的主角。 */
+/* 跨大阶（“晋封！领主”）：王冠 + 更大的字 + 背后一团火光、停留更久。仍在屏幕上半部分，不挡正中的主角。 */
+.upgrade.major { top: calc(var(--fx-u) * 122); }
 .upgrade.major::before {
   content: "";
   position: absolute;
@@ -545,97 +500,87 @@ kbd {
   top: -40%;
   width: 70%;
   height: 180%;
-  background: radial-gradient(ellipse at center, var(--fx-q, #f0c75e) 0%, rgb(240 199 94 / 0%) 68%);
+  background: radial-gradient(ellipse at center, rgb(255 130 40 / 90%) 0%, rgb(255 130 40 / 0%) 66%);
   opacity: 0;
   animation: major-band 3.8s ease-out forwards;
 }
-.upgrade.major .upgrade-card { min-width: 640px; padding: 12px 140px 16px; }
-.upgrade.major .upgrade-title { font-size: 54px; line-height: 1.15; letter-spacing: 0.16em; color: #f6e7ab; }
-.upgrade.major .upgrade-total { font-size: 19px; font-weight: 700; color: #f0c75e; }
-.upgrade.major .upgrade-stats { font-size: 19px; }
+.upgrade.major .upgrade-card { min-width: calc(var(--fx-u) * 700); padding: calc(var(--fx-u) * 6) calc(var(--fx-u) * 150) calc(var(--fx-u) * 10); }
+.upgrade.major .upgrade-title { padding-left: 1.3em; font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 50)); letter-spacing: 0.12em; color: #ffe0a0; background: url("art/crown.webp") 0 50% / 1.15em 1.15em no-repeat; }
+.upgrade.major .upgrade-total { display: block; color: #ffd98a; font-weight: 700; }
 .upgrade-card.ma { animation: major-a 3.8s ease-out forwards; }
 .upgrade-card.mb { animation: major-b 3.8s ease-out forwards; }
 .upgrade-card.q-rainbow.ma { animation: major-a 3.8s ease-out forwards, rainbow 2.8s linear infinite; }
 .upgrade-card.q-rainbow.mb { animation: major-b 3.8s ease-out forwards, rainbow 2.8s linear infinite; }
-.upgrade-card.ma .upgrade-sweep { animation: sweep-a 0.9s ease-out 0.15s 2; }
-.upgrade-card.mb .upgrade-sweep { animation: sweep-b 0.9s ease-out 0.15s 2; }
 
-/* ---------- 左上角：设置齿轮（古铜小方钮）+ 小面板 ---------- */
+/* ---------- 左上角：设置齿轮 + 小面板 ---------- */
 .settings-btn {
+  --fx-c: calc(var(--fx-u) * 14);
   position: absolute;
-  left: 16px;
-  top: 16px;
+  left: calc(var(--fx-u) * 18);
+  top: calc(var(--fx-u) * 16);
   z-index: 5;
   pointer-events: auto;
   cursor: pointer;
-  width: 42px;
-  height: 40px;
+  width: calc(var(--fx-u) * 46);
+  height: calc(var(--fx-u) * 46);
   padding: 0;
-  border: 2px solid #6b5530;
-  border-radius: 4px;
-  background: linear-gradient(180deg, #4a443c, #2a2622 55%, #1c1917);
-  box-shadow: inset 0 0 0 1px rgb(217 180 90 / 70%), inset 0 2px 0 rgb(255 255 255 / 12%), 0 0 0 1px #0a0908, 0 4px 8px rgb(0 0 0 / 45%);
-  color: #e8cf7a;
+  border: 0;
+  color: #c9c0ae;
   font: inherit;
-  font-size: 22px;
+  font-size: calc(var(--fx-u) * 23);
   line-height: 1;
-  text-shadow: var(--fx-eng);
-  transition: transform 0.1s ease-out;
+  text-shadow: 0 calc(var(--fx-u) * 2) calc(var(--fx-u) * 2) #000;
 }
-.settings-btn:hover { background: linear-gradient(180deg, #5c5448, #36312b 55%, #231f1c); color: #f6e7ab; }
-.settings-btn:active { transform: translate(0, 1px); box-shadow: inset 0 0 0 1px rgb(217 180 90 / 70%), inset 0 2px 5px rgb(0 0 0 / 55%), 0 0 0 1px #0a0908; }
+.settings-btn:hover { color: var(--fx-hot); }
+.settings-btn:active { transform: translate(0, 1px); }
 .settings {
+  --fx-c: calc(var(--fx-u) * 26);
   position: absolute;
-  left: 16px;
-  top: 70px;
+  left: calc(var(--fx-u) * 18);
+  top: calc(var(--fx-u) * 70);
   z-index: 6;
   pointer-events: auto;
-  width: 236px;
+  width: calc(var(--fx-u) * 280);
   display: none;
   flex-direction: column;
-  gap: 7px;
-  padding: 10px 13px 14px;
+  gap: calc(var(--fx-u) * 8);
+  padding: calc(var(--fx-u) * 20) calc(var(--fx-u) * 24) calc(var(--fx-u) * 22);
   box-sizing: border-box;
-  border: 2px solid #6b5530;
-  border-radius: 5px;
-  background: linear-gradient(180deg, rgb(44 42 46 / 98%), rgb(25 24 27 / 98%));
-  box-shadow: var(--fx-frame);
 }
-.settings::before { content: ""; position: absolute; left: -3px; top: -3px; right: -3px; bottom: -3px; background: var(--fx-caps); }
 .settings.on { display: flex; animation: pop-in 0.16s ease-out; }
-.settings-title { padding-bottom: 4px; border-bottom: 1px solid rgb(217 180 90 / 45%); font-family: var(--fx-title); color: #d9b45a; font-size: 17px; letter-spacing: 0.2em; text-shadow: var(--fx-eng); }
-.settings-now { font-size: 14px; font-weight: 700; }
-.settings-tip { font-size: 11px; font-weight: 400; color: #a89b80; }
-.settings-options { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 7px; padding: 1px; }
-/* 档位小按钮：深色小铁牌，品质色的细边和底边；选中的是金色 */
+.settings-title { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 18)); letter-spacing: 0.1em; }
+.settings-now { font-size: max(12px, calc(var(--fx-u) * 14)); font-weight: 700; color: var(--fx-hot); }
+.settings-tip { font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; line-height: 1.45; color: var(--fx-dim); }
+.settings-options { display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--fx-u) * 7); }
+/* 档位小按钮：黑铁片，品质色的左边；选中的烧热 */
 .settings-option {
   pointer-events: auto;
   cursor: pointer;
-  padding: 4px 4px;
-  border: 1px solid var(--fx-q, #6b5530);
-  border-bottom-width: 2px;
-  border-radius: 3px;
-  background: linear-gradient(180deg, #3a3639, #242124);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 10%), 0 0 0 1px #0a0908;
-  color: #f2e6c9;
+  padding: calc(var(--fx-u) * 5) calc(var(--fx-u) * 4);
+  border: 0;
+  border-left: calc(var(--fx-u) * 3) solid var(--fx-q, #6b6e76);
+  background: linear-gradient(180deg, #2b2e35, #16181c);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 0 0 1px #000;
+  color: var(--fx-bone);
   font: inherit;
-  font-size: 12px;
+  font-size: max(12px, calc(var(--fx-u) * 12));
   text-align: center;
 }
-.settings-option:hover { background: linear-gradient(180deg, #4a4548, #2e2a2d); }
+.settings-option:hover { background: linear-gradient(180deg, #3c4049, #212429); }
 .settings-option:active { transform: translate(0, 1px); }
-.settings-option.active { background: linear-gradient(180deg, #e0b84e, #b8862a 60%, #8a6418); color: #2a1c08; font-weight: 700; }
+.settings-option.active { background: linear-gradient(180deg, #7a2a08, #c4500e); box-shadow: inset 0 0 0 calc(var(--fx-u) * 1.5) var(--fx-ember), 0 0 calc(var(--fx-u) * 10) rgb(255 110 30 / 60%); color: #fff0d0; font-weight: 700; }
 
-/* ---------- 左侧上下居中：对比窗口（“搜刮”窗口）：金属框里嵌两块羊皮纸 ---------- */
-/* 外面套一层只管摆位置的框：贴左边，占“设置按钮以下、底部状态面板以上”这一段，窗口在里面上下居中。
-   这样窗口永远不会压到底部面板上（窄窗口里底部面板会伸到左边来），也不用 transform 居中。 */
+/* ---------- 左侧上下居中：对比窗口（“搜刮”窗口） ---------- */
+/* 外面套一层只管摆位置的框：贴左边，占“设置按钮以下、左下角装备格以上”这一段，窗口在里面上下居中。
+   这样窗口永远不会压到装备格上，也不用 transform 居中。 */
 .loot-wrap {
   position: absolute;
-  left: 14px;
-  top: 66px;
-  bottom: 236px;
+  left: calc(var(--fx-u) * 14);
+  top: calc(var(--fx-u) * 66);
+  /* 左下角那一块的高度；小窗口里字号到了下限，那一块不会再变矮，所以有个像素下限 */
+  bottom: max(214px, calc(var(--fx-u) * 232));
   z-index: 5;
-  width: 372px;
+  width: calc(var(--fx-u) * 396);
   max-width: 34%;
   min-width: 290px;
   display: flex;
@@ -643,80 +588,58 @@ kbd {
   justify-content: center;
 }
 .loot {
+  --fx-c: calc(var(--fx-u) * 27);
   position: relative;
   width: 100%;
   display: none;
   flex-direction: column;
-  gap: 7px;
-  padding: 8px 11px 10px;
+  padding: calc(var(--fx-u) * 17) calc(var(--fx-u) * 23) calc(var(--fx-u) * 13);
   box-sizing: border-box;
-  border: 2px solid #6b5530;
-  border-radius: 5px;
-  background: linear-gradient(180deg, rgb(44 42 46 / 96%), rgb(25 24 27 / 96%));
-  box-shadow: var(--fx-frame);
+  text-shadow: 0 1px 1px #000;
 }
-.loot::before { content: ""; position: absolute; left: -3px; top: -3px; right: -3px; bottom: -3px; background: var(--fx-caps); }
 .loot.on { display: flex; }
 .loot.la { animation: loot-a 0.16s ease-out; }
 .loot.lb { animation: loot-b 0.16s ease-out; }
-/* 挨打：边框闪红（窗口不关）。闪红动画和入场动画（la / lb）写在同一条 animation 里一起挂：
+/* 挨打：窗口闪红（窗口不关）。闪红动画和入场动画（la / lb）写在同一条 animation 里一起挂：
    如果只写 hit-flash，闪完摘掉 hit 的那一刻浏览器会把 la / lb 当成“新动画”再播一遍入场，窗口就会一抖一抖。 */
-.loot.hit { border-color: #c8553f; box-shadow: inset 0 0 0 1px rgb(217 180 90 / 70%), inset 0 -12px 18px rgb(0 0 0 / 32%), 0 0 0 1px #0a0908, 0 0 26px 5px rgb(200 60 40 / 85%); }
+.loot.hit { box-shadow: inset 0 0 0 calc(var(--fx-u) * 3) #ff4a34, 0 0 calc(var(--fx-u) * 30) calc(var(--fx-u) * 7) rgb(255 60 34 / 85%); }
 .loot.hit.la { animation: loot-a 0.16s ease-out, hit-flash 0.22s ease-in-out infinite alternate; }
 .loot.hit.lb { animation: loot-b 0.16s ease-out, hit-flash 0.22s ease-in-out infinite alternate; }
-.loot-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding-bottom: 4px; border-bottom: 1px solid rgb(217 180 90 / 45%); }
-.loot-title { font-family: var(--fx-title); font-size: 17px; color: #d9b45a; letter-spacing: 0.1em; text-shadow: var(--fx-eng); }
-.loot-count { font-size: 12px; font-weight: 600; color: #a89b80; font-variant-numeric: lining-nums tabular-nums; white-space: nowrap; }
-.loot-cols { display: flex; align-items: stretch; gap: 6px; }
-/* 两栏：两块羊皮纸（深褐字） */
-.loot-col {
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 5px 7px 7px;
-  box-sizing: border-box;
-  border: 1px solid #6b5530;
-  border-radius: 3px;
-  background: linear-gradient(180deg, #eadbb6, #dccaa0);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 22%), inset 0 0 14px rgb(122 85 18 / 28%), 0 0 0 1px #0a0908;
-  color: #3a2c1c;
-}
-.loot-col.empty { background: linear-gradient(180deg, #cbbd9c, #b9aa88); }
-.loot-arrow { align-self: center; color: #d9b45a; font-size: 18px; font-weight: 700; text-shadow: var(--fx-eng); }
-.loot-col-head { font-size: 11px; font-weight: 700; color: #7a6744; letter-spacing: 0.2em; }
-/* 品质铭牌：品质名 + 部位。深色底，品质色的细边、名字和 3px 底边（彩色档会跟着变） */
-.loot-name {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 6px;
-  margin: 1px 0 2px;
-  padding: 2px 7px;
-  border: 1px solid var(--fx-q, #6b5530);
-  border-bottom-width: 3px;
-  border-radius: 3px;
-  background: linear-gradient(180deg, #2c2a2e, #19181b);
-  box-shadow: 0 0 0 1px #0a0908;
-  color: var(--fx-q, #a89b80);
-}
-.loot-q { font-family: var(--fx-title); color: inherit; font-size: 17px; font-weight: 700; letter-spacing: 0.1em; text-shadow: 0 1px 0 #0d0b09; }
-.loot-slot { font-size: 12px; font-weight: 600; color: #f2e6c9; }
-.loot-score { font-size: 11px; font-weight: 600; color: #7a6744; font-variant-numeric: lining-nums tabular-nums; }
-.loot-empty { padding: 14px 0; font-size: 12px; font-weight: 600; color: #7a6744; text-align: center; }
-.loot-row { display: flex; align-items: baseline; gap: 5px; font-size: 13px; font-variant-numeric: lining-nums tabular-nums; }
-.loot-row-name { color: #6b5a40; font-weight: 600; }
-.loot-row-val { color: #3a2c1c; font-weight: 700; }
-.loot-row-d { margin-left: auto; font-size: 12px; font-weight: 700; white-space: nowrap; }
-.loot-row.up .loot-row-d { color: #2f6b1a; }
-.loot-row.down .loot-row-d, .loot-row.down .loot-row-val { color: #96301f; }
-.loot-power { font-family: var(--fx-num); font-size: 24px; line-height: 1.25; font-weight: 700; text-align: center; font-variant-numeric: lining-nums tabular-nums; color: #f2e6c9; text-shadow: var(--fx-eng); }
-.loot-power.up { color: #9ccf62; }
-.loot-power.down { color: #e2664f; }
-.loot-btns { display: flex; gap: 10px; padding: 0 1px 2px; }
-/* 两个大按钮：替换 = 绿，分解 = 蓝；上亮下暗的金属渐变，按下整体下移 1px */
+.loot-head { display: flex; justify-content: space-between; align-items: baseline; gap: calc(var(--fx-u) * 8); }
+.loot-title { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 20)); font-weight: 700; }
+.loot-count { font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 400; color: var(--fx-dim); white-space: nowrap; }
+/* 左边身上的、右边地上的，中间写换上后战力变多少；下面一张表：每项 原来 → 现在 ↑ 变化 */
+.loot-cols { position: relative; }
+.loot-col { display: flex; flex-direction: column; align-items: center; }
+.loot-old { position: absolute; left: 0; top: 0; width: calc(var(--fx-u) * 112); }
+.loot-new { align-items: flex-end; min-height: calc(var(--fx-u) * 132); }
+.loot-col-head, .loot-score { width: calc(var(--fx-u) * 112); font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; line-height: 1.3; color: var(--fx-dim); text-align: center; }
+.loot-name { width: calc(var(--fx-u) * 112); display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; column-gap: calc(var(--fx-u) * 3); color: var(--fx-q, #6b6e76); line-height: 1.25; }
+.loot-icon { flex: none; width: calc(var(--fx-u) * 82); height: calc(var(--fx-u) * 82); margin: 0 calc(var(--fx-u) * 14); }
+.loot-q { font-family: var(--fx-title); color: inherit; font-size: max(12px, calc(var(--fx-u) * 18)); font-weight: 700; }
+.loot-slot { font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 600; color: var(--fx-bone); }
+.loot-col.empty .loot-icon::after { opacity: 0.22; }
+/* 写在一行里（比图标宽，往右伸到中间那块的下面），折行会压到下面的表 */
+.loot-empty { align-self: flex-start; padding: calc(var(--fx-u) * 2) 0 0 calc(var(--fx-u) * 4); font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; line-height: 1.3; color: var(--fx-dim); white-space: nowrap; }
+.loot-verdict { position: absolute; left: calc(var(--fx-u) * 112); right: calc(var(--fx-u) * 112); top: calc(var(--fx-u) * 28); display: flex; flex-direction: column; align-items: center; }
+.loot-verdict-key { font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; color: var(--fx-dim); }
+.loot-power { font-family: var(--fx-num); font-size: max(12px, calc(var(--fx-u) * 21)); line-height: 1.35; font-weight: 700; white-space: nowrap; }
+.loot-power.up { color: #ffc676; text-shadow: 0 0 calc(var(--fx-u) * 16) rgb(255 130 40 / 80%), 0 calc(var(--fx-u) * 2) calc(var(--fx-u) * 2) #000; }
+.loot-power.down { color: #ff7d66; }
+.loot-arrow { font-size: max(12px, calc(var(--fx-u) * 20)); line-height: 1; color: #77715f; }
+.loot-row { align-self: stretch; display: grid; grid-template-columns: 1.1fr 1.2fr 0.5fr 1.2fr 1.3fr; align-items: baseline; border-top: 1px solid rgb(255 255 255 / 9%); font-size: max(12px, calc(var(--fx-u) * 14)); line-height: 1.6; }
+.loot-score + .loot-row { margin-top: calc(var(--fx-u) * 8); }
+.loot-row-name { font-weight: 400; color: var(--fx-dim); }
+.loot-row-old { font-weight: 400; color: #bdb5a5; text-align: right; }
+.loot-row-to { font-weight: 400; color: #77715f; text-align: center; }
+.loot-row-val { font-weight: 700; }
+.loot-row-d { font-weight: 700; text-align: right; white-space: nowrap; }
+.loot-row.up .loot-row-d { color: #8fe07a; }
+.loot-row.down .loot-row-d { color: #ff7d66; }
+.loot-btns { display: flex; gap: calc(var(--fx-u) * 8); margin: calc(var(--fx-u) * 9) calc(var(--fx-u) * -7) 0; }
+/* 两个大按钮：更划算的那个烧热（hot，由 loot-panel-view 按战力变化定），另一个是冷铁；按下整体下移 1px */
 .loot-btn {
+  --fx-c: calc(var(--fx-u) * 16);
   flex: 1 1 0;
   pointer-events: auto;
   cursor: pointer;
@@ -725,33 +648,26 @@ kbd {
   align-items: center;
   /* 两个按钮等高、都从上往下排：名字、战力、余烬各在同一行上，左右好比较（会晋升的那个多一行） */
   justify-content: flex-start;
-  gap: 1px;
-  min-height: 56px;
-  padding: 4px 4px 5px;
-  border: 1px solid #0d0b09;
-  border-radius: 3px;
-  color: #f2e6c9;
+  min-height: calc(var(--fx-u) * 86);
+  padding: calc(var(--fx-u) * 8) calc(var(--fx-u) * 6) calc(var(--fx-u) * 10);
+  border: 0;
+  color: var(--fx-bone);
   font: inherit;
-  text-shadow: var(--fx-st1);
+  text-shadow: 0 1px 2px #000;
   transition: transform 0.1s ease-out;
 }
-.loot-btn.replace { background: linear-gradient(180deg, #7fae4a, #4f7f2a 45%, #2f5218); box-shadow: inset 0 0 0 1px rgb(217 180 90 / 60%), inset 0 2px 0 rgb(255 255 255 / 28%), 0 3px 6px rgb(0 0 0 / 50%); }
-.loot-btn.dismantle { background: linear-gradient(180deg, #5a86b8, #345a8c 45%, #1f3a5e); box-shadow: inset 0 0 0 1px rgb(217 180 90 / 60%), inset 0 2px 0 rgb(255 255 255 / 28%), 0 3px 6px rgb(0 0 0 / 50%); }
-.loot-btn.replace:hover { background: linear-gradient(180deg, #93c25c, #5c9033 45%, #38611d); }
-.loot-btn.dismantle:hover { background: linear-gradient(180deg, #6d9aca, #40699e 45%, #26456e); }
-.loot-btn.replace:active { transform: translate(0, 1px); box-shadow: inset 0 0 0 1px rgb(217 180 90 / 60%), inset 0 3px 6px rgb(0 0 0 / 50%); }
-.loot-btn.dismantle:active { transform: translate(0, 1px); box-shadow: inset 0 0 0 1px rgb(217 180 90 / 60%), inset 0 3px 6px rgb(0 0 0 / 50%); }
-/* 还不能按（刚弹出来的保护时间）：冷铁灰，没有高光 */
-.loot-btn.wait, .loot-btn.wait:hover, .loot-btn.wait:active { background: linear-gradient(180deg, #5c5856, #3c3937); box-shadow: inset 0 0 0 1px rgb(168 155 128 / 35%); transform: translate(0, 1px); color: #a89b80; cursor: default; }
-.loot-btn-label { font-family: var(--fx-title); font-size: 21px; font-weight: 700; letter-spacing: 0.14em; }
-/* 按下去以后战力变多少（已含晋升）；按钮底色是绿和蓝，涨的就用本来的象牙白，只有会跌的换成浅红 */
-.loot-btn-power { font-family: var(--fx-num); font-size: 14px; line-height: 1.2; font-weight: 700; font-variant-numeric: lining-nums tabular-nums; white-space: nowrap; }
-.loot-btn-power.down { color: #ffb3a0; }
-.loot-btn-sub { min-height: 14px; font-size: 11px; font-weight: 600; }
-.loot-btn-realm { font-size: 12px; line-height: 1.2; font-weight: 700; color: #ffd97a; white-space: nowrap; }
-.loot-btn.wait .loot-btn-power, .loot-btn.wait .loot-btn-realm { color: inherit; }
-.loot-hint { font-size: 11px; font-weight: 400; color: #a89b80; text-align: center; }
-/* “已被 某某 拿走”：只盖住窗口最上面的标题那一行（和窗口上边沿对齐、一行高），不挡下面的属性对比和战力变化——
+.loot-btn.hot { box-shadow: 0 0 calc(var(--fx-u) * 16) rgb(255 110 30 / 55%); }
+.loot-btn:hover .loot-btn-label { color: #ffe6b0; text-shadow: 0 0 calc(var(--fx-u) * 12) rgb(255 140 50 / 90%), 0 1px 2px #000; }
+.loot-btn:active { transform: translate(0, 1px); }
+/* 还不能按（刚弹出来的保护时间）：灰、没有光 */
+.loot-btn.wait { box-shadow: none; opacity: 0.55; cursor: default; }
+.loot-btn-label { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 20)); font-weight: 700; line-height: 1.3; letter-spacing: 0.06em; }
+.loot-btn-power { font-family: var(--fx-num); font-size: max(12px, calc(var(--fx-u) * 14)); line-height: 1.25; font-weight: 700; color: #ffce85; white-space: nowrap; }
+.loot-btn-power.down { color: #ff9a86; }
+.loot-btn-sub { font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; line-height: 1.3; color: #cfc6b4; }
+.loot-btn-realm { font-size: max(12px, calc(var(--fx-u) * 12)); line-height: 1.3; font-weight: 700; color: var(--fx-hot); white-space: nowrap; }
+.loot-hint { margin-top: calc(var(--fx-u) * 5); font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; line-height: 1.2; color: var(--fx-dim); text-align: center; }
+/* “已被 某某 拿走”：只盖住窗口最上面的标题那一行，不挡下面的属性对比和战力变化——
    窗口这时已经跳到下一件，玩家要在不暂停的游戏里马上做决定。窗口关了（没有下一件）时 .loot-stack 高度为 0，它就单独显示在原来窗口的中线上。 */
 .loot-stack { position: relative; width: 100%; }
 .loot-notice {
@@ -760,413 +676,191 @@ kbd {
   top: 0;
   z-index: 1;
   width: 100%;
-  height: 36px;
+  height: 40px;
   display: none;
-  padding: 5px 10px;
+  padding: 0 calc(var(--fx-u) * 10);
   box-sizing: border-box;
-  border: 2px solid #7a5512;
-  border-radius: 5px;
-  background: linear-gradient(180deg, #e0b84e, #b8862a 60%, #8a6418);
-  box-shadow: inset 0 0 0 1px rgb(255 238 180 / 45%), 0 0 0 1px #0a0908;
-  color: #2a1c08;
-  font-size: 15px;
-  line-height: 22px;
+  background: linear-gradient(180deg, #ffc46a, #d9741c);
+  box-shadow: inset 0 0 0 calc(var(--fx-u) * 2) rgb(255 240 200 / 55%), 0 0 0 1px #000, 0 0 calc(var(--fx-u) * 18) rgb(255 120 30 / 60%);
+  color: #1d0e04;
+  font-size: max(12px, calc(var(--fx-u) * 16));
+  line-height: 40px;
   white-space: nowrap;
   overflow: hidden;
   font-weight: 700;
   text-align: center;
-  letter-spacing: 0.06em;
   opacity: 0;
 }
 .loot-notice.on { display: block; }
 .loot-notice.na { animation: notice-a 1.8s ease-out forwards; }
 .loot-notice.nb { animation: notice-b 1.8s ease-out forwards; }
 
-/* ---------- 底部正中、状态面板上方：“按 F 拾取 / 搜刮”提示条（深色铭牌，品质色的边和底边） ---------- */
+/* ---------- 血槽上方居中：“按 F 拾取 / 搜刮”提示条（图标 + 品质色的字） ---------- */
 .prompt {
+  --fx-c: calc(var(--fx-u) * 15);
   position: absolute;
   left: 50%;
-  bottom: 234px;
+  bottom: calc(var(--fx-u) * 136);
   transform: translate(-50%, 0);
   z-index: 5;
   pointer-events: auto;
   cursor: pointer;
   display: none;
   align-items: center;
-  gap: 10px;
-  padding: 5px 20px 5px 9px;
-  border: 2px solid var(--fx-q, #a89b80);
-  border-bottom-width: 4px;
-  border-radius: 4px;
-  background: linear-gradient(180deg, rgb(44 42 46 / 96%), rgb(25 24 27 / 96%));
+  gap: calc(var(--fx-u) * 8);
+  padding: calc(var(--fx-u) * 7) calc(var(--fx-u) * 24) calc(var(--fx-u) * 8) calc(var(--fx-u) * 16);
+  border: 0;
   color: var(--fx-q, #d9cdb4);
   font: inherit;
   white-space: nowrap;
-  box-shadow: inset 0 2px 0 rgb(255 255 255 / 8%), 0 0 0 1px #0a0908, 0 5px 12px rgb(0 0 0 / 50%), 0 0 16px 1px var(--fx-q, rgb(0 0 0 / 0%));
 }
 .prompt.on { display: flex; }
-.prompt:hover { background: linear-gradient(180deg, rgb(58 55 60 / 96%), rgb(34 32 36 / 96%)); }
+.prompt:hover .prompt-text { text-shadow: 0 0 calc(var(--fx-u) * 12) currentColor, 0 1px 2px #000; }
 .prompt:active { transform: translate(-50%, 1px); }
-.prompt kbd { min-width: 34px; padding: 2px 8px; border-radius: 4px; font-size: 20px; line-height: 24px; animation: key-bob 0.7s ease-in-out infinite alternate; }
-.prompt-body { display: flex; flex-direction: column; align-items: flex-start; color: inherit; }
-.prompt-text { color: inherit; font-size: 18px; font-weight: 700; text-shadow: var(--fx-st1); }
-.prompt-sub { font-size: 12px; font-weight: 600; color: #f2e6c9; text-shadow: 0 1px 0 #0d0b09; }
-.prompt.auto { border-style: dashed; box-shadow: 0 0 0 1px #0a0908, 0 5px 12px rgb(0 0 0 / 50%); }
-.prompt.auto .prompt-text { color: #a89b80; }
+.prompt kbd { min-width: calc(var(--fx-u) * 34); padding: 0 calc(var(--fx-u) * 8); font-size: max(12px, calc(var(--fx-u) * 20)); line-height: 1.6; animation: key-bob 0.7s ease-in-out infinite alternate; }
+.prompt-body { position: relative; display: flex; flex-direction: column; align-items: flex-start; padding-left: calc(var(--fx-u) * 50); color: inherit; }
+.prompt-body::before { content: ""; position: absolute; left: 0; top: 50%; width: calc(var(--fx-u) * 44); height: calc(var(--fx-u) * 44); margin-top: calc(var(--fx-u) * -22); background-position: center; background-size: contain; background-repeat: no-repeat; }
+.prompt-text { color: inherit; font-size: max(12px, calc(var(--fx-u) * 18)); font-weight: 700; line-height: 1.35; text-shadow: 0 1px 2px #000; }
+.prompt-sub { font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; line-height: 1.3; color: var(--fx-bone); text-shadow: 0 1px 2px #000; }
+/* 会直接分解：字变灰、不发亮 */
+.prompt.auto .prompt-text { color: var(--fx-dim); }
+.prompt.auto .prompt-body::before { opacity: 0.45; }
 
-/* ---------- 左侧偏上：连杀 ---------- */
-.streak {
-  position: absolute;
-  left: 26px;
-  top: 96px;
-  z-index: 3;
-  display: none;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  white-space: nowrap;
-}
+/* ---------- 左上角：连杀（一簇火苗 + 数字；倒计时是一条余烬） ---------- */
+.streak { position: absolute; left: calc(var(--fx-u) * 20); top: calc(var(--fx-u) * 74); z-index: 3; display: none; flex-direction: column; align-items: flex-start; gap: calc(var(--fx-u) * 3); white-space: nowrap; }
 .streak.on { display: flex; }
 /* 对比窗口开着时把连杀让开（都在左边） */
 .streak.under { display: none; }
-.streak-count {
-  font-family: var(--fx-title);
-  font-size: 30px;
-  font-weight: 700;
-  font-style: italic;
-  letter-spacing: 0.06em;
-  font-variant-numeric: lining-nums tabular-nums;
-  color: #f2e6c9;
-  transform-origin: 0 50%;
-  text-shadow: var(--fx-st3);
-  /* 深色底板 + 左边一道金线：在灰石、沙地上也读得清（原来只有细描边的斜体字会“化”进地面）。 */
-  padding: 2px 16px 3px 12px;
-  border-left: 3px solid #d9b45a;
-  background: linear-gradient(90deg, rgb(20 18 20 / 86%), rgb(20 18 20 / 62%) 70%, rgb(20 18 20 / 0%));
-}
-.streak.lv-1 .streak-count { font-size: 36px; color: #f0c75e; }
-.streak.lv-2 .streak-count { font-size: 42px; color: #e9913a; }
-.streak.lv-3 .streak-count { font-size: 50px; color: #ff8a5c; }
+.streak-count { padding: calc(var(--fx-u) * 6) 0 calc(var(--fx-u) * 4) calc(var(--fx-u) * 42); background: url("art/i-flame.webp") 0 50% / calc(var(--fx-u) * 42) calc(var(--fx-u) * 42) no-repeat; font-family: var(--fx-num); font-size: max(12px, calc(var(--fx-u) * 24)); line-height: 1.3; font-weight: 700; color: #ffc27a; transform-origin: 0 50%; text-shadow: var(--fx-st2); }
+.streak.lv-1 .streak-count { font-size: max(12px, calc(var(--fx-u) * 27)); }
+.streak.lv-2 .streak-count { font-size: max(12px, calc(var(--fx-u) * 30)); color: #ffb05a; }
+.streak.lv-3 .streak-count { font-size: max(12px, calc(var(--fx-u) * 34)); color: #ff9a4a; }
 .streak-count.ka { animation: streak-a 0.3s ease-out; }
 .streak-count.kb { animation: streak-b 0.3s ease-out; }
-.streak-track {
-  width: 156px;
-  height: 9px;
-  box-sizing: border-box;
-  border: 1px solid #6b5530;
-  border-radius: 2px;
-  background: #120f0d;
-  box-shadow: 0 0 0 1px #0a0908, 0 2px 4px rgb(0 0 0 / 50%);
-  overflow: hidden;
-}
-.streak-fill { width: 100%; height: 100%; background: linear-gradient(180deg, #ffd35a 0%, #f2a03a 50%, #b8661a 100%); transform-origin: 0 50%; }
+.streak-track { width: calc(var(--fx-u) * 140); height: calc(var(--fx-u) * 5); margin-left: calc(var(--fx-u) * 6); background: #0b0809; box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) rgb(107 110 118 / 70%); overflow: hidden; }
+.streak-fill { width: 100%; height: 100%; background: url("art/ember.webp") 0 50% / calc(var(--fx-u) * 140) 100% no-repeat; transform-origin: 0 50%; }
 
-/* ---------- 底部正中：战力 + 血条 + 装备 + 技能 ---------- */
-.status {
-  position: absolute;
-  left: 50%;
-  bottom: 20px;
-  transform: translate(-50%, 0);
-  z-index: 3;
-  display: flex;
-  align-items: stretch;
-  gap: 12px;
-  padding: 9px 14px 10px;
-  border: 2px solid #6b5530;
-  border-radius: 6px;
-  /* 不透明：半透明的话地上的线条（风暴墙、小路）会从面板后面透出来 */
-  background: linear-gradient(180deg, #302d30, #1d1b1e 60%, #171517);
-  box-shadow: var(--fx-frame);
-  white-space: nowrap;
-}
-.status::before { content: ""; position: absolute; left: -3px; top: -3px; right: -3px; bottom: -3px; background: var(--fx-caps); }
-/* 面板上沿正中的一颗金色菱形钉 */
-.status::after { content: ""; position: absolute; left: 50%; top: -8px; width: 11px; height: 11px; margin-left: -6px; box-sizing: border-box; border: 1px solid #3a2a10; background: linear-gradient(135deg, #f6e7ab, #d9b45a 50%, #8a6a2a); box-shadow: 0 0 0 1px #0a0908; transform: rotate(45deg); }
-.status.dead { opacity: 0.55; }
-.power-box {
-  position: relative;
-  min-width: 164px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  padding: 0 14px 0 4px;
-  border-right: 1px solid rgb(217 180 90 / 32%);
-}
-.power-head { display: flex; align-items: center; gap: 8px; }
-/* 威名：一面两端燕尾的小旗，颜色随威名升级（钢灰 → 绿 → 蓝 → 紫 → 金） */
-.tier {
-  padding: 1px 16px;
-  background: linear-gradient(180deg, #8d949b, #5c636a);
-  clip-path: polygon(0 0, 100% 0, 94% 50%, 100% 100%, 0 100%, 6% 50%);
-  color: #f2e6c9;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  text-shadow: 0 1px 0 #0d0b09;
-}
-.tier.tier-1 { background: linear-gradient(180deg, #7fae4a, #2f5218); }
-.tier.tier-2 { background: linear-gradient(180deg, #5a86b8, #1f3a5e); }
-.tier.tier-3 { background: linear-gradient(180deg, #9a6fd0, #4a2a80); }
-.tier.tier-4 { background: linear-gradient(180deg, #f6e7ab, #d9b45a 40%, #8a6418); color: #2a1c08; text-shadow: 0 1px 0 rgb(255 238 180 / 50%); }
-.tier.ta { animation: tier-a 1.2s ease-out; }
-.tier.tb { animation: tier-b 1.2s ease-out; }
-.tier-track {
-  width: 100%;
-  height: 7px;
-  box-sizing: border-box;
-  border: 1px solid #6b5530;
-  border-radius: 2px;
-  background: #120f0d;
-  overflow: hidden;
-}
-.tier-fill {
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(180deg, #f6e7ab 0%, #d9b45a 50%, #8a6418 100%);
-  transform-origin: 0 50%;
-  transform: scaleX(0);
-  transition: transform 0.6s ease-out;
-}
-.tier-next { font-size: 11px; font-weight: 400; color: #a89b80; font-variant-numeric: lining-nums tabular-nums; }
-.power-rank { font-size: 12px; font-weight: 600; color: #f2e6c9; font-variant-numeric: lining-nums tabular-nums; }
-/* 战力：全场最大的旧金色衬线数字，刻字效果，字距略放宽 */
-.power {
-  font-family: var(--fx-num);
-  font-size: 46px;
-  line-height: 1;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  font-variant-numeric: lining-nums tabular-nums;
-  color: #d9b45a;
-  text-shadow: var(--fx-eng);
-}
-.power.rolling { color: #f6e7ab; }
-.power.pa { animation: power-a 0.25s ease-out; }
-.power.pb { animation: power-b 0.25s ease-out; }
-.power-delta {
-  position: absolute;
-  /* 冒在面板上沿的外面，不挡威名旗和数字 */
-  top: -36px;
-  left: 0;
-  width: 100%;
-  text-align: center;
-  opacity: 0;
-  font-family: var(--fx-num);
-  font-size: 24px;
-  font-weight: 700;
-  color: #9ccf62;
-  text-shadow: var(--fx-st2);
-}
+/* ---------- 我的状态：外层只管两块的层级和“淘汰后变暗”，自己不占地方 ---------- */
+.status { position: absolute; left: 0; bottom: 0; width: 100%; height: 0; z-index: 3; white-space: nowrap; }
+.status.dead { opacity: 0.5; }
+
+/* ---------- 左下角：战力、威名、装备格、十项属性 ---------- */
+/* 最底下空出 20 像素：引擎自己的调试小字（版本、帧率）固定显示在左下角，不能压在一起。
+   从下往上排的四行：小字、战力 + 威名、装备格、属性。用网格自己排，小窗口里字号到了下限也不会互相压住 */
+.me { position: absolute; left: 0; bottom: 0; width: calc(var(--fx-u) * 520); min-height: calc(var(--fx-u) * 264); box-sizing: border-box; padding: 0 0 20px calc(var(--fx-u) * 18); display: grid; grid-template-columns: auto 1fr; align-content: end; justify-items: start; column-gap: calc(var(--fx-u) * 22); background: radial-gradient(ellipse farthest-side at 0% 100%, rgb(6 6 8 / 90%), rgb(6 6 8 / 72%) 50%, rgb(6 6 8 / 0%) 100%); text-shadow: var(--fx-st1); }
+.self-name, .power-key { grid-row: 1; margin-left: calc(var(--fx-u) * 5); font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; line-height: 1.1; color: var(--fx-dim); }
+.power-key { grid-column: 1; }
+.self-name { grid-column: 2; margin-left: 0; }
+/* 战力：全场最大的数字，烧热的金 */
+.power { grid-row: 2; grid-column: 1; margin-left: calc(var(--fx-u) * 3); font-family: var(--fx-num); font-size: calc(var(--fx-u) * 50); line-height: 1; font-weight: 700; color: #ffc46a; text-shadow: 0 1px 0 #7a3a08, 0 calc(var(--fx-u) * 2) calc(var(--fx-u) * 2) #000, 0 0 calc(var(--fx-u) * 12) rgb(0 0 0 / 80%); }
+.power.rolling { color: #fff0cc; }
+.power.pa { animation: power-a 0.6s ease-out; }
+.power.pb { animation: power-b 0.6s ease-out; }
+.power-delta { grid-row: 1; grid-column: 1; align-self: end; height: 0; margin-left: calc(var(--fx-u) * 5); opacity: 0; font-family: var(--fx-num); font-size: max(12px, calc(var(--fx-u) * 25)); line-height: 1.2; font-weight: 700; color: #8fe07a; text-shadow: var(--fx-st2); transform: translate(0, -12px); }
 .power-delta.pa { animation: delta-a 1.4s ease-out forwards; }
 .power-delta.pb { animation: delta-b 1.4s ease-out forwards; }
-/* 阶位：盾形徽章 + 余烬条 + “余烬 30/100”；分解装备时上方冒“余烬 +N”落进余烬条 */
-.realm-box { position: relative; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 3px; margin-top: 3px; padding-top: 5px; border-top: 1px solid rgb(217 180 90 / 32%); }
-/* 盾形：底色 = 大阶的代表色（--fx-q），上亮下暗，深色字 */
-.realm {
-  padding: 1px 14px 6px;
-  background-color: var(--fx-q, #b8c0c8);
-  background-image: linear-gradient(180deg, rgb(255 255 255 / 38%), rgb(255 255 255 / 0%) 45%, rgb(0 0 0 / 30%));
-  clip-path: polygon(0 0, 100% 0, 100% 68%, 50% 100%, 0 68%);
-  color: #1d1710;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-}
-.realm.ra { animation: realm-a 1.1s ease-out; }
-.realm.rb { animation: realm-b 1.1s ease-out; }
-.realm.big.ra, .realm.big.rb { animation-duration: 1.8s; }
-.realm-track {
-  position: relative;
-  width: 100%;
-  height: 9px;
-  box-sizing: border-box;
-  border: 1px solid #6b5530;
-  border-radius: 2px;
-  background: #120f0d;
-  overflow: hidden;
-}
-/* 余烬条：炭火的橙到金；上半边盖一条淡淡的高光 */
-.realm-track::after { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 40%; background: rgb(255 255 255 / 18%); }
-.realm-fill {
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(90deg, #f2a03a, #ffd35a);
-  transform-origin: 0 50%;
-  transform: scaleX(0);
-  transition: transform 0.5s ease-out;
-}
-.realm-fill.ga { animation: fill-a 0.6s ease-out; }
-.realm-fill.gb { animation: fill-b 0.6s ease-out; }
-.realm-exp { font-size: 11px; font-weight: 400; color: #a89b80; font-variant-numeric: lining-nums tabular-nums; }
-.exp-gain {
-  position: absolute;
-  left: 0;
-  top: -6px;
-  width: 100%;
-  text-align: center;
-  opacity: 0;
-  font-size: 16px;
-  font-weight: 700;
-  color: #ffc45a;
-  font-variant-numeric: lining-nums tabular-nums;
-  text-shadow: var(--fx-st2);
-}
-.exp-gain.ea { animation: exp-a 1.1s ease-in forwards; }
-.exp-gain.eb { animation: exp-b 1.1s ease-in forwards; }
-.core { display: flex; flex-direction: column; gap: 6px; width: 476px; }
-/* 六个战斗属性：一点都没有的画暗，到上限的变金色 */
-.attrs { display: flex; justify-content: space-between; gap: 6px; font-size: 13px; font-weight: 400; color: #a89b80; }
-.attrs b { font-family: var(--fx-num); color: #f2e6c9; font-size: 14px; font-weight: 700; font-variant-numeric: lining-nums tabular-nums; }
-.attrs b.zero { color: #6f6656; font-weight: 400; }
-.attrs b.capped { color: #f0c75e; }
-.core-head { display: flex; justify-content: space-between; align-items: baseline; }
-.self-name { font-family: var(--fx-title); font-size: 16px; font-weight: 700; letter-spacing: 0.06em; color: #e8cf7a; text-shadow: var(--fx-eng); }
-.stats { display: flex; gap: 12px; font-size: 12px; font-weight: 400; color: #a89b80; }
-.stats b { font-family: var(--fx-num); color: #f2e6c9; font-size: 14px; font-weight: 700; font-variant-numeric: lining-nums tabular-nums; }
-.stat { position: relative; }
-/* 换上装备时属性旁边冒的绿色 +x（绝对定位，不挤动布局） */
-.stat-d {
-  position: absolute;
-  right: 0;
-  top: -18px;
-  opacity: 0;
-  font-size: 15px;
-  font-weight: 700;
-  color: #9ccf62;
-  font-variant-numeric: lining-nums tabular-nums;
-  text-shadow: var(--fx-st2);
-}
-.stat-d.da { animation: stat-a 1.8s ease-out forwards; }
-.stat-d.db { animation: stat-b 1.8s ease-out forwards; }
-/* 血条：锻造出来的量规。方头、古铜框、旧金外线，槽是近黑的；填充上亮下暗；每 10% 一道刻度；掉血时后面跟一条浅色残影 */
-.hp {
-  position: relative;
-  height: 22px;
-  border: 2px solid #6b5530;
-  border-radius: 3px;
-  background: #120f0d;
-  box-shadow: inset 0 0 0 1px #0a0908, 0 0 0 1px #d9b45a, 0 0 0 2px #0a0908, 0 2px 5px rgb(0 0 0 / 50%);
-  overflow: hidden;
-}
-.hp::after { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: linear-gradient(180deg, rgb(255 255 255 / 20%) 0%, rgb(255 255 255 / 0%) 45%, rgb(0 0 0 / 30%) 100%), repeating-linear-gradient(90deg, rgb(0 0 0 / 0%) 0%, rgb(0 0 0 / 0%) 9.6%, rgb(10 8 6 / 55%) 9.6%, rgb(10 8 6 / 55%) 10%); }
-.hp-lag, .hp-fill { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 50%; }
-.hp-lag { background: #e6d6b0; transition: transform 0.6s ease-out 0.15s; }
-.hp-fill { background: linear-gradient(180deg, #7cc655 0%, #5fae3f 50%, #3c7a26 100%); transition: transform 0.12s linear; }
-.hp.mid .hp-fill { background: linear-gradient(180deg, #ecc867 0%, #d9a52e 50%, #9c6f12 100%); }
-.hp.low .hp-fill { background: linear-gradient(180deg, #dc6a5a 0%, #c0392f 50%, #86231a 100%); }
-.hp.low { animation: pulse 0.5s ease-in-out infinite alternate; }
-.hp-text {
-  position: absolute;
-  left: 0;
-  top: 0;
-  z-index: 1;
-  width: 100%;
-  line-height: 22px;
-  text-align: center;
-  font-family: var(--fx-num);
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  font-variant-numeric: lining-nums tabular-nums;
-  text-shadow: var(--fx-st2);
-}
-.gear { display: flex; gap: 8px; padding: 1px 1px 2px; }
-/* 装备格：深色底的小铁牌，品质色的细边、品质名和 3px 底边；空格是暗铜边 */
-.slot {
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 58px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 3px 7px 3px;
-  box-sizing: border-box;
-  color: var(--fx-q, #6f6656);
-  /* 青铜外框 + 里面一道很细的品质色线（压在深色底上，再用内阴影罩暗一点），品质色只是点缀，不再是一圈霓虹。 */
-  border: 1px solid #6b5530;
-  border-bottom: 2px solid var(--fx-q, #4a3d28);
-  border-radius: 3px;
-  background: linear-gradient(180deg, #232124, #161516);
-  box-shadow: inset 0 2px 5px rgb(0 0 0 / 55%), inset 0 -1px 0 rgb(13 11 9 / 45%), 0 0 0 1px #0a0908, 0 0 0 0 rgb(255 255 255 / 0%);
-  font-size: 12px;
-}
-.slot-top { display: flex; justify-content: space-between; align-items: baseline; }
-.slot-name { color: #a89b80; font-weight: 600; }
+/* 战力数字右边：威名 + 排名，下面一条到下一段威名的细进度 */
+.rank-box { grid-row: 2; grid-column: 2; align-self: end; padding-bottom: calc(var(--fx-u) * 3); display: grid; grid-template-columns: auto auto; justify-content: start; align-items: baseline; column-gap: calc(var(--fx-u) * 9); row-gap: calc(var(--fx-u) * 3); }
+.tier { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 17)); line-height: 1.2; font-weight: 700; color: #b9bec6; }
+.tier.tier-1 { color: #8fd07a; }
+.tier.tier-2 { color: #7cb6f2; }
+.tier.tier-3 { color: #cba4ff; }
+.tier.tier-4 { color: var(--fx-hot); }
+.tier.ta { animation: tier-a 1.2s ease-out; }
+.tier.tb { animation: tier-b 1.2s ease-out; }
+.power-rank { font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 600; line-height: 1.2; }
+.tier-track { grid-column: 1 / 3; width: calc(var(--fx-u) * 150); height: calc(var(--fx-u) * 3); background: rgb(0 0 0 / 80%); box-shadow: 0 0 0 1px rgb(107 110 118 / 60%); overflow: hidden; }
+.tier-fill { width: 100%; height: 100%; background: #d9b27a; transform-origin: 0 50%; transform: scaleX(0); transition: transform 0.6s ease-out; }
+.tier-next { grid-column: 1 / 3; font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; line-height: 1.1; color: var(--fx-dim); }
+/* 装备格：铁格子 + 图标 + 品质名；空格是压暗的剪影 */
+.gear { grid-row: 3; grid-column: 1 / 3; margin-top: calc(var(--fx-u) * 2); display: flex; gap: calc(var(--fx-u) * 6); }
+.slot { position: relative; width: calc(var(--fx-u) * 78); color: var(--fx-q, #3a3d44); border: 0 solid; text-align: center; }
+.slot-icon { width: calc(var(--fx-u) * 78); height: calc(var(--fx-u) * 78); }
+.slot:not(.has) .slot-icon::after { opacity: 0.22; }
+/* 部位名：图标已经说明是哪个部位，只留给读屏软件 */
+.slot-name { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
+.slot b { display: block; margin-top: calc(var(--fx-u) * -1); font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 700; line-height: 1.2; color: var(--fx-q, #77715f); }
 .slot.q-rainbow b { color: inherit; }
-.slot-main { font-size: 11px; font-weight: 600; color: #f2e6c9; font-variant-numeric: lining-nums tabular-nums; white-space: normal; line-height: 1.25; }
-.slot-affix { font-size: 11px; font-weight: 400; color: #b9cbd8; font-variant-numeric: lining-nums tabular-nums; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
-.slot b { color: var(--fx-q, #6f6656); font-size: 14px; font-weight: 700; text-shadow: 0 1px 0 #0d0b09; }
-.slot.has { background: linear-gradient(180deg, #34313a, #1c1a1d); box-shadow: inset 0 1px 0 rgb(255 255 255 / 9%), 0 0 0 1px #0a0908, 0 0 0 0 rgb(255 255 255 / 0%); }
 .slot.sa { animation: slot-a 0.9s ease-out; }
 .slot.sb { animation: slot-b 0.9s ease-out; }
 .slot.q-rainbow.sa { animation: slot-a 0.9s ease-out, rainbow 2.8s linear infinite; }
 .slot.q-rainbow.sb { animation: slot-b 0.9s ease-out, rainbow 2.8s linear infinite; }
-.skills { display: flex; align-items: center; gap: 12px; padding: 0 3px 0 14px; border-left: 1px solid rgb(217 180 90 / 32%); }
-/* 技能：两面纹章盾（突进 = 蓝底，回旋斩 = 红底），金边、金色的小图案。盾形用 clip-path 切，
-   外层是金属边的颜色，里面缩 3px 的 ::before 是盾面；冷却时盾面变成冷铁灰、图案变淡，中间换成倒计时数字，
-   自下而上的暗色遮罩（skill-sweep）表示还剩多少；好了的一瞬间闪一下。 */
-.skill {
-  position: relative;
-  width: 82px;
-  height: 112px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 1px;
-  padding: 6px 4px 25px;
-  box-sizing: border-box;
-  background: linear-gradient(180deg, #f6e7ab, #d9b45a 30%, #8a6418 75%, #5e430f);
-  clip-path: polygon(0 0, 100% 0, 100% 72%, 50% 100%, 0 72%);
-}
-.skill::before { content: ""; position: absolute; left: 3px; top: 3px; right: 3px; bottom: 4px; background: linear-gradient(180deg, #5a86b8, #345a8c 40%, #1f3a5e); clip-path: polygon(0 0, 100% 0, 100% 72%, 50% 100%, 0 72%); }
-.skill + .skill::before { background: linear-gradient(180deg, #c8553f, #96301f 40%, #5e1a10); }
-.skill-name { position: relative; font-size: 13px; font-weight: 700; letter-spacing: 0.04em; color: #f6e7ab; text-shadow: 0 1px 0 #0d0b09, 0 0 5px rgb(0 0 0 / 70%); }
-.skill-cd { position: relative; margin-top: 5px; min-height: 28px; font-family: var(--fx-num); font-size: 26px; line-height: 28px; font-weight: 700; font-variant-numeric: lining-nums tabular-nums; text-shadow: var(--fx-st2); }
-.skill kbd { position: relative; margin-top: auto; }
-/* 技能图案（纯 CSS 拼的原创小图形，金色 + 深褐细边）：突进 = 三道风线 + 一个箭头；回旋斩 = 缺一口的圆环 + 箭头（转一圈） */
-.skill-icon { position: absolute; left: 50%; top: 23px; width: 44px; height: 44px; margin: 0 0 0 -22px; opacity: 0.92; }
-.skill-icon span { position: absolute; box-sizing: border-box; }
-.ic-bar { height: 6px; border: 1px solid #1d1408; border-radius: 1px; background: linear-gradient(180deg, #f6e7ab, #d9b45a); }
-.ic-bar.b1 { left: 2px; top: 7px; width: 19px; }
-.ic-bar.b2 { left: 8px; top: 19px; width: 14px; }
-.ic-bar.b3 { left: 2px; top: 31px; width: 19px; }
-.ic-tri-ink { left: 22px; top: 4px; width: 0; height: 0; border-top: 18px solid rgb(29 20 8 / 0%); border-bottom: 18px solid rgb(29 20 8 / 0%); border-left: 20px solid #1d1408; }
-.ic-tri { left: 23px; top: 7px; width: 0; height: 0; border-top: 15px solid rgb(232 207 122 / 0%); border-bottom: 15px solid rgb(232 207 122 / 0%); border-left: 16px solid #e8cf7a; }
-.ic-ring-ink { left: 2px; top: 4px; width: 38px; height: 38px; border: 8px solid #1d1408; border-right-color: rgb(29 20 8 / 0%); border-radius: 50%; transform: rotate(-35deg); }
-.ic-ring { left: 3px; top: 5px; width: 36px; height: 36px; border: 6px solid #e8cf7a; border-right-color: rgb(232 207 122 / 0%); border-radius: 50%; transform: rotate(-35deg); }
-.ic-head-ink { left: 24px; top: -2px; width: 0; height: 0; border-left: 11px solid rgb(29 20 8 / 0%); border-right: 11px solid rgb(29 20 8 / 0%); border-top: 14px solid #1d1408; transform: rotate(-25deg); }
-.ic-head { left: 26px; top: -1px; width: 0; height: 0; border-left: 9px solid rgb(232 207 122 / 0%); border-right: 9px solid rgb(232 207 122 / 0%); border-top: 11px solid #e8cf7a; transform: rotate(-25deg); }
-.ic-dot { left: 16px; top: 18px; width: 10px; height: 10px; border: 1px solid #1d1408; border-radius: 50%; background: #f6e7ab; }
-.skill-sweep {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  background: rgb(13 11 9 / 62%);
-  transform-origin: 50% 100%;
-  transform: scaleY(0);
-}
-.skill.cooling, .skill + .skill.cooling { background: linear-gradient(180deg, #8d8676, #5c5648 40%, #36322a); }
-.skill.cooling::before, .skill + .skill.cooling::before { background: linear-gradient(180deg, #4a4a4e, #333336 40%, #222224); }
-.skill.cooling .skill-name { color: #a89b80; }
-.skill.cooling .skill-icon { opacity: 0.2; }
-.skill.cooling .skill-cd { color: #f0c75e; font-size: 30px; }
+/* 对比窗口正在比的那一格：亮起来 */
+.slot.cmp .slot-icon { filter: drop-shadow(0 0 7px #ffb35a); }
+/* 每件装备的主属性和词条：平时收着，打开设置面板时在格子上方列出来 */
+.slot-more { position: absolute; left: 0; bottom: 100%; width: 100%; display: none; flex-direction: column; margin-bottom: calc(var(--fx-u) * 4); padding: calc(var(--fx-u) * 4) calc(var(--fx-u) * 2); box-sizing: border-box; background: rgb(8 8 10 / 94%); box-shadow: 0 0 0 1px #4a4d55; font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; line-height: 1.3; white-space: normal; word-break: keep-all; }
+.slot-main { color: var(--fx-bone); }
+.slot-affix { color: #b9cbd8; overflow-wrap: anywhere; }
+.status.detail .slot.has .slot-more { display: flex; }
+.status.detail .power, .status.detail .rank-box, .status.detail .self-name, .status.detail .power-key { opacity: 0; }
+.stats { grid-row: 4; grid-column: 1 / 3; margin: calc(var(--fx-u) * 2) 0 0 calc(var(--fx-u) * 4); display: grid; grid-template-columns: repeat(5, auto); column-gap: calc(var(--fx-u) * 12); font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; line-height: 1.4; color: var(--fx-dim); }
+.stat { position: relative; }
+.stats b { font-weight: 700; color: var(--fx-bone); }
+.stats b.zero { font-weight: 400; color: #77715f; }
+.stats b.capped { color: var(--fx-hot); }
+/* 换上装备时，这一项短暂换成绿色的 +x（盖在原来的字上，不挤动布局，也不压到品质名） */
+.stat-d { position: absolute; left: calc(var(--fx-u) * -3); right: calc(var(--fx-u) * -3); top: 0; bottom: 0; opacity: 0; background: rgb(14 26 12 / 96%); box-shadow: 0 0 0 1px rgb(143 224 122 / 55%); font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 700; line-height: 1.3; text-align: center; color: #a8f090; }
+.stat-d.da { animation: stat-a 1.8s ease-out forwards; }
+.stat-d.db { animation: stat-b 1.8s ease-out forwards; }
+
+/* ---------- 底部正中：血槽，两端是技能，下面是阶位和余烬条 ---------- */
+.vital { position: absolute; left: 50%; bottom: calc(var(--fx-u) * 9); width: calc(var(--fx-u) * 728); height: calc(var(--fx-u) * 124); transform: translate(-50%, 0); }
+.trough { position: absolute; left: calc(var(--fx-u) * 114); top: calc(var(--fx-u) * 40); width: calc(var(--fx-u) * 500); height: calc(var(--fx-u) * 54); background: url("art/trough.webp") center / 100% 100% no-repeat; }
+.hp { position: absolute; left: calc(var(--fx-u) * 21); top: calc(var(--fx-u) * 13); right: calc(var(--fx-u) * 21); bottom: calc(var(--fx-u) * 13); overflow: hidden; clip-path: polygon(0 50%, 2.4% 0, 97.6% 0, 100% 50%, 97.6% 100%, 2.4% 100%); }
+/* 每 10% 一道刻度 + 上亮下暗 */
+.hp::after { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: linear-gradient(180deg, rgb(255 220 190 / 32%) 0%, rgb(255 220 190 / 0%) 32%, rgb(0 0 0 / 0%) 66%, rgb(0 0 0 / 42%) 100%), repeating-linear-gradient(90deg, rgb(0 0 0 / 0%) 0%, rgb(0 0 0 / 0%) 9.75%, rgb(0 0 0 / 55%) 9.75%, rgb(0 0 0 / 55%) 10%); }
+.hp-lag, .hp-fill { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 50%; }
+.hp-lag { background: #ecd6b4; transition: transform 0.6s ease-out 0.15s; }
+.hp-fill { background: url("art/blood.webp") 0 50% / 100% 100% no-repeat; transition: transform 0.12s linear; }
+.hp.low .hp-fill { background: linear-gradient(180deg, #ffb49a, #ff4a30 45%, #b3160c); }
+.hp.low { animation: pulse 0.45s ease-in-out infinite alternate; }
+/* 一下掉了两成以上：血槽闪一下 */
+.hp.ha::before, .hp.hb::before { content: ""; position: absolute; left: 0; top: 0; z-index: 1; width: 100%; height: 100%; background: #fff0d8; opacity: 0; }
+.hp.ha::before { animation: flash-a 0.35s ease-out; }
+.hp.hb::before { animation: flash-b 0.35s ease-out; }
+.hp-text { position: absolute; left: 0; top: 0; width: 100%; line-height: calc(var(--fx-u) * 53); text-align: center; font-family: var(--fx-num); font-size: max(12px, calc(var(--fx-u) * 23)); font-weight: 700; letter-spacing: 0.03em; text-shadow: var(--fx-st2); }
+/* 技能：好了 = 环和图标都烧红；冷却 = 冷铁环，图标被暗幕盖住，热度从下往上回来（skill-sweep 从顶上往下盖，越来越短） */
+.skill { position: absolute; top: 0; left: 0; width: calc(var(--fx-u) * 124); height: calc(var(--fx-u) * 124); background: url("art/ring-hot.webp") center / 100% 100% no-repeat; }
+.skill.whirl { left: calc(var(--fx-u) * 604); }
+.skill.cooling { background-image: url("art/ring-cold.webp"); }
+.skill-face { position: absolute; left: calc(var(--fx-u) * 19); top: calc(var(--fx-u) * 19); width: calc(var(--fx-u) * 86); height: calc(var(--fx-u) * 86); border-radius: 50%; overflow: hidden; }
+.skill-icon { position: absolute; left: calc(var(--fx-u) * 9); top: calc(var(--fx-u) * 9); width: calc(var(--fx-u) * 68); height: calc(var(--fx-u) * 68); background: url("art/i-dash.webp") center / contain no-repeat; }
+.whirl .skill-icon { background-image: url("art/i-whirl.webp"); }
+.skill.cooling .skill-icon { opacity: 0.55; }
+.skill-sweep { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: rgb(10 10 12 / 90%); transform-origin: 50% 0; transform: scaleY(0); }
+.skill-cd { position: absolute; left: 0; top: 0; width: 100%; line-height: calc(var(--fx-u) * 122); text-align: center; font-family: var(--fx-num); font-size: calc(var(--fx-u) * 44); font-weight: 700; color: #fff; text-shadow: var(--fx-st2); }
+.skill-name { position: absolute; left: 50%; bottom: calc(100% - calc(var(--fx-u) * 3)); transform: translate(-50%, 0); font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 600; line-height: 1.2; color: #d9cfbb; text-shadow: var(--fx-st1); }
+.skill kbd { position: absolute; left: 50%; bottom: calc(var(--fx-u) * -3); margin: 0; padding: 0 calc(var(--fx-u) * 9); transform: translate(-50%, 0); font-size: max(12px, calc(var(--fx-u) * 13)); }
+/* 眩晕：两个技能都用不了，整个罩灰 */
+.status.stunned .skill { filter: grayscale(1); }
 .skill.ready-a { animation: ready-a 0.4s ease-out; }
 .skill.ready-b { animation: ready-b 0.4s ease-out; }
-/* 闪光：盖在整面盾上的一层淡金，马上淡掉（被盾形裁住） */
-.skill.ready-a::after, .skill.ready-b::after { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: #fff3c4; opacity: 0; }
-.skill.ready-a::after { animation: flash-a 0.4s ease-out; }
-.skill.ready-b::after { animation: flash-b 0.4s ease-out; }
-/* 技能伤害的飘字也带类名 skill（damage-view.ts 的 "floater skill"）：把上面技能盾的盒子样式全部还原，
-   否则飘字会变成一面盾、位置也不对。必须写在技能盾的规则后面（和 .skill + .skill::before 同级，靠顺序赢）。 */
-.floater.skill { position: absolute; display: block; width: auto; height: auto; padding: 0; background: none; clip-path: none; }
-.floater.skill::before { display: none; }
+/* 刚好的一瞬间：一圈白热的光，马上淡掉 */
+.skill.ready-a::after, .skill.ready-b::after { content: ""; position: absolute; left: 10%; top: 10%; width: 80%; height: 80%; border-radius: 50%; background: radial-gradient(circle at center, #fff6da, rgb(255 170 80 / 70%) 55%, rgb(255 130 40 / 0%) 100%); opacity: 0; }
+.skill.ready-a::after { animation: flash-a 0.5s ease-out; }
+.skill.ready-b::after { animation: flash-b 0.5s ease-out; }
+/* 技能伤害的飘字也带类名 skill（damage-view.ts 的 "floater skill"）：把上面技能的盒子样式还原，否则飘字会变成一个铁环、位置也不对。
+   必须写在技能的规则后面（同级，靠顺序赢）。 */
+.floater.skill { width: auto; height: auto; background: none; }
 
-/* ---------- 结算：一面燕尾旗 ---------- */
+/* 阶位 + 余烬条；分解装备时，条下面正中冒“余烬 +N” */
+.realm-box { position: absolute; left: calc(var(--fx-u) * 188); top: calc(var(--fx-u) * 98); width: calc(var(--fx-u) * 352); height: calc(var(--fx-u) * 26); }
+.realm-track { position: absolute; left: 0; top: 0; width: 100%; height: calc(var(--fx-u) * 8); background: #0a0a0c; box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) #494c54; overflow: hidden; }
+.realm-fill { width: 100%; height: 100%; background: url("art/ember.webp") 0 50% / 100% 100% no-repeat; transform-origin: 0 50%; transform: scaleX(0); transition: transform 0.5s ease-out; }
+.realm-fill.ga { animation: fill-a 0.6s ease-out; }
+.realm-fill.gb { animation: fill-b 0.6s ease-out; }
+.realm { position: absolute; left: 0; top: calc(var(--fx-u) * 11); padding-left: calc(var(--fx-u) * 20); background: url("art/i-realm0.webp") 0 50% / calc(var(--fx-u) * 17) calc(var(--fx-u) * 17) no-repeat; font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 700; line-height: 1.2; color: var(--fx-q, #b8c0c8); text-shadow: var(--fx-st1); }
+.realm.major-1 { background-image: url("art/i-realm1.webp"); }
+.realm.major-2 { background-image: url("art/i-realm2.webp"); }
+.realm.ra { animation: realm-a 1.1s ease-out; }
+.realm.rb { animation: realm-b 1.1s ease-out; }
+.realm.big.ra, .realm.big.rb { animation-duration: 1.8s; }
+.realm-exp { position: absolute; right: 0; top: calc(var(--fx-u) * 11); font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 600; line-height: 1.2; color: #ffc27a; text-shadow: var(--fx-st1); }
+.exp-gain { position: absolute; left: 0; top: calc(var(--fx-u) * 10); width: 100%; text-align: center; opacity: 0; font-size: max(12px, calc(var(--fx-u) * 15)); font-weight: 700; line-height: 1.2; color: #ffc45a; text-shadow: var(--fx-st2); }
+.exp-gain.ea { animation: exp-a 1.1s ease-in forwards; }
+.exp-gain.eb { animation: exp-b 1.1s ease-in forwards; }
+
+/* ---------- 结算 ---------- */
 .result {
   position: absolute;
   left: 0;
@@ -1177,86 +871,46 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(ellipse at center, rgb(13 11 9 / 55%) 0%, rgb(13 11 9 / 82%) 100%);
+  background: radial-gradient(ellipse at 50% 42%, rgb(16 17 20 / 80%), rgb(4 4 5 / 94%) 72%);
   animation: fade-in 0.3s ease-out;
 }
 .result.off { display: none; }
-/* 旗面：外层是旧金色（当边框），::before 缩 3px 是深石板色的旗面（顶上一根金色横杆、一团暗红的光），
-   ::after 是横杆下面的一条旧金细线；下沿剪成燕尾。 */
-.result-card {
-  position: relative;
-  isolation: isolate;
-  min-width: 600px;
-  max-width: 90%;
-  padding: 34px 40px 64px;
-  box-sizing: border-box;
-  background: linear-gradient(180deg, #f6e7ab, #d9b45a 12%, #8a6418 70%, #5e430f);
-  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 91%, 0 100%);
-  text-align: center;
-  animation: card-in 0.18s ease-out;
-}
-.result-card::before {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 3px;
-  right: 3px;
-  bottom: 5px;
-  z-index: -1;
-  background: linear-gradient(180deg, #f6e7ab 0px, #d9b45a 4px, #7a5a1e 9px, #0a0908 10px, rgb(10 9 8 / 0%) 11px), radial-gradient(ellipse at 50% 0%, rgb(122 34 24 / 55%) 0%, rgb(122 34 24 / 0%) 65%), linear-gradient(180deg, #2f2c30, #19181b);
-  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 91%, 0 100%);
-}
-.result-card::after {
-  content: "";
-  position: absolute;
-  left: 10px;
-  top: 20px;
-  right: 10px;
-  height: 1px;
-  z-index: -1;
-  background: linear-gradient(90deg, rgb(217 180 90 / 0%), rgb(217 180 90 / 80%) 20%, rgb(217 180 90 / 80%) 80%, rgb(217 180 90 / 0%));
-}
-/* 大标题：旧金色的衬线大字，刻字效果 */
-.result h1 {
-  margin: 0;
-  font-family: var(--fx-title);
-  font-size: 60px;
-  line-height: 1.25;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  color: #d9b45a;
-  text-shadow: 0 -1px 0 #3a2a10, 0 2px 0 #0d0b09, 0 4px 10px rgb(0 0 0 / 60%);
-}
-.result.won h1 { font-size: 64px; color: #f6e7ab; text-shadow: 0 -1px 0 #7a5512, 0 2px 0 #3a2a10, 0 0 26px rgb(240 199 94 / 75%), 0 0 60px rgb(255 138 42 / 45%); animation: title-bob 0.9s ease-in-out infinite alternate; }
-.result-sub { margin: 4px 0 18px; min-height: 20px; font-size: 16px; font-weight: 400; color: #f2e6c9; text-shadow: var(--fx-st1); }
-.result-grid { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr 1fr; gap: 9px; margin: 0 0 22px; }
-/* 五块羊皮纸小卡片 */
-/* 阶位：和旁边四格一样的深墨衬线字，大阶位的颜色只做字下面的一道线（原来是深色框里的亮青字，和羊皮纸卡片不是一套）。 */
-.result-grid .result-realm { margin: 2px 6px 0; border-bottom: 3px solid var(--fx-q, #7a6744); font-family: var(--fx-title); font-size: 19px; line-height: 31px; color: #3a2c1c; white-space: nowrap; }
-.result-grid div { padding: 7px 6px 6px; border: 1px solid #6b5530; border-radius: 3px; background: linear-gradient(180deg, #eadbb6, #dccaa0); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 22%), inset 0 0 14px rgb(122 85 18 / 28%), 0 0 0 1px #0a0908; }
-.result-grid dt { font-size: 12px; font-weight: 700; letter-spacing: 0.1em; color: #7a6744; }
-.result-grid dd { margin: 2px 0 0; font-family: var(--fx-num); font-size: 26px; line-height: 34px; font-weight: 700; font-variant-numeric: lining-nums tabular-nums; color: #3a2c1c; }
-/* 再来一局：全场最大的金色金属按钮 */
+.result.won { background: radial-gradient(ellipse at 50% 34%, rgb(255 140 40 / 34%), rgb(60 22 6 / 72%) 34%, rgb(4 3 4 / 94%) 76%); }
+.result-card { display: flex; flex-direction: column; align-items: center; width: calc(var(--fx-u) * 940); max-width: 96%; text-align: center; animation: card-in 0.18s ease-out; }
+/* 胜利 = 发光的金冠；淘汰 = 冷铁的裂冠 */
+.result-crown { width: calc(var(--fx-u) * 170); height: calc(var(--fx-u) * 170); margin-bottom: calc(var(--fx-u) * -10); background: url("art/crown-broken.webp") center / contain no-repeat; }
+.result.won .result-crown { width: calc(var(--fx-u) * 220); height: calc(var(--fx-u) * 220); background-image: url("art/crown.webp"); filter: drop-shadow(0 0 28px rgb(255 130 40 / 90%)); }
+.result h1 { margin: 0; font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 58)); line-height: 1.25; font-weight: 900; letter-spacing: 0.08em; color: #d5d8dc; text-shadow: 0 calc(var(--fx-u) * 2) calc(var(--fx-u) * 2) #000, 0 0 calc(var(--fx-u) * 20) rgb(0 0 0 / 80%); }
+.result.won h1 { font-size: max(12px, calc(var(--fx-u) * 66)); color: #ffd28c; text-shadow: 0 1px 0 #7a3a08, 0 calc(var(--fx-u) * 3) calc(var(--fx-u) * 2) #000, 0 0 calc(var(--fx-u) * 30) rgb(255 120 30 / 80%); animation: title-bob 0.9s ease-in-out infinite alternate; }
+.result-sub { margin: calc(var(--fx-u) * 4) 0 calc(var(--fx-u) * 20); min-height: calc(var(--fx-u) * 22); font-size: max(12px, calc(var(--fx-u) * 17)); font-weight: 400; color: #d9cfbb; text-shadow: var(--fx-st1); }
+.result-grid { --fx-c: calc(var(--fx-u) * 26); display: flex; width: 100%; box-sizing: border-box; margin: 0 0 calc(var(--fx-u) * 24); padding: calc(var(--fx-u) * 22) calc(var(--fx-u) * 20) calc(var(--fx-u) * 20); }
+.result-grid div { flex: 1 1 0; display: flex; flex-direction: column-reverse; justify-content: flex-end; border-left: 1px solid rgb(255 255 255 / 12%); }
+.result-grid div:first-child { border-left: 0; }
+.result-grid dt { font-size: max(12px, calc(var(--fx-u) * 14)); font-weight: 400; color: var(--fx-dim); }
+.result-grid dd { margin: 0; font-family: var(--fx-num); font-size: max(12px, calc(var(--fx-u) * 34)); line-height: 1.3; font-weight: 700; color: #f6ead2; white-space: nowrap; }
+.result-grid .result-realm { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 26)); line-height: 1.7; color: var(--fx-q, #f6ead2); }
+/* 再来一局：烧热的大铁牌 */
 .restart {
+  --fx-c: calc(var(--fx-u) * 22);
   pointer-events: auto;
   cursor: pointer;
-  padding: 9px 58px 11px;
-  border: 1px solid #0d0b09;
-  border-radius: 3px;
-  background: linear-gradient(180deg, #e0b84e, #b8862a 50%, #7a5512);
-  box-shadow: inset 0 0 0 1px rgb(255 238 180 / 55%), inset 0 2px 0 rgb(255 255 255 / 35%), 0 4px 10px rgb(0 0 0 / 55%);
-  color: #2a1c08;
+  min-width: calc(var(--fx-u) * 340);
+  padding: calc(var(--fx-u) * 18) calc(var(--fx-u) * 40) calc(var(--fx-u) * 20);
+  border: 0;
+  box-shadow: 0 0 calc(var(--fx-u) * 26) rgb(255 110 30 / 60%);
+  color: #ffe2b0;
   font: inherit;
   font-family: var(--fx-title);
-  font-size: 26px;
+  font-size: max(12px, calc(var(--fx-u) * 28));
+  line-height: 1.3;
   font-weight: 700;
-  letter-spacing: 0.14em;
-  text-shadow: 0 1px 0 rgb(255 238 180 / 55%);
+  letter-spacing: 0.12em;
+  text-shadow: 0 0 calc(var(--fx-u) * 14) #ff7a1e, 0 calc(var(--fx-u) * 2) calc(var(--fx-u) * 2) #000;
   transition: transform 0.1s ease-out;
 }
-.restart:hover { background: linear-gradient(180deg, #ecc968, #c8963a 50%, #8a6418); }
-.restart:active { transform: translate(0, 1px); box-shadow: inset 0 0 0 1px rgb(255 238 180 / 55%), inset 0 3px 7px rgb(0 0 0 / 45%); }
-.result-tip { margin: 16px 0 0; font-size: 12px; font-weight: 400; color: #a89b80; }
+.restart:hover { color: #fff6da; box-shadow: 0 0 calc(var(--fx-u) * 40) rgb(255 130 40 / 85%); }
+.restart:active { transform: translate(0, 1px); }
+.result-tip { margin: calc(var(--fx-u) * 16) 0 0; font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 400; color: var(--fx-dim); }
 
 /* ---------- 动画（a / b 两份一样的：换类名就能重新播放）。出现 = 淡入 + 4px 位移，没有弹跳和抖动 ---------- */
 @keyframes pulse { from { opacity: 1; } to { opacity: 0.62; } }
@@ -1268,22 +922,27 @@ kbd {
   100% { opacity: 1; }
 }
 @keyframes key-bob { from { transform: translate(0, 0); } to { transform: translate(0, -2px); } }
-@keyframes title-bob { from { opacity: 1; } to { opacity: 0.86; } }
-@keyframes pop-in {
-  0% { opacity: 0; transform: translate(0, -4px); }
-  100% { opacity: 1; transform: translate(0, 0); }
+@keyframes title-bob { from { opacity: 1; } to { opacity: 0.88; } }
+@keyframes pop-in { from { opacity: 0; transform: translate(0, -4px); } to { opacity: 1; transform: translate(0, 0); } }
+@keyframes card-in { from { opacity: 0; transform: translate(0, -4px); } to { opacity: 1; transform: translate(0, 0); } }
+@keyframes slide-in { from { opacity: 0; transform: translate(4px, 0); } to { opacity: 1; transform: translate(0, 0); } }
+@keyframes slide-left { from { opacity: 0; transform: translate(-4px, 0); } to { opacity: 1; transform: translate(0, 0); } }
+@keyframes rainbow {
+  0% { border-color: #d9532a; color: #d9532a; }
+  14% { border-color: #e8782e; color: #e8782e; }
+  28% { border-color: #f0a13a; color: #f0a13a; }
+  42% { border-color: #f4c552; color: #f4c552; }
+  57% { border-color: #f8e39a; color: #f8e39a; }
+  71% { border-color: #f2b848; color: #f2b848; }
+  85% { border-color: #e88a32; color: #e88a32; }
+  100% { border-color: #d9532a; color: #d9532a; }
 }
-@keyframes card-in {
-  0% { opacity: 0; transform: translate(0, -4px); }
-  100% { opacity: 1; transform: translate(0, 0); }
-}
-@keyframes slide-in {
-  0% { opacity: 0; transform: translate(4px, 0); }
-  100% { opacity: 1; transform: translate(0, 0); }
-}
-@keyframes slide-left {
-  0% { opacity: 0; transform: translate(-4px, 0); }
-  100% { opacity: 1; transform: translate(0, 0); }
+@keyframes hit-flash { from { box-shadow: inset 0 0 0 3px #ff4a34, 0 0 30px 7px rgb(255 60 34 / 85%); } to { box-shadow: inset 0 0 0 3px #ffb0a0, 0 0 16px 3px rgb(255 60 34 / 60%); } }
+@keyframes major-band {
+  0% { opacity: 0; transform: scale(0.6); }
+  8% { opacity: 0.5; transform: scale(1); }
+  70% { opacity: 0.26; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1); }
 }
 @keyframes float-a {
   0% { opacity: 0; transform: translate(-50%, -40%); }
@@ -1297,6 +956,16 @@ kbd {
   70% { opacity: 1; transform: translate(-50%, -190%); }
   100% { opacity: 0; transform: translate(-50%, -250%); }
 }
+@keyframes pop-a {
+  0% { opacity: 0; transform: translate(-50%, -100%); }
+  15% { opacity: 1; transform: translate(-50%, -140%); }
+  100% { opacity: 0; transform: translate(-50%, -240%); }
+}
+@keyframes pop-b {
+  0% { opacity: 0; transform: translate(-50%, -100%); }
+  15% { opacity: 1; transform: translate(-50%, -140%); }
+  100% { opacity: 0; transform: translate(-50%, -240%); }
+}
 @keyframes banner-a {
   0% { opacity: 0; transform: translate(0, 4px); }
   6% { opacity: 1; transform: translate(0, 0); }
@@ -1308,38 +977,6 @@ kbd {
   6% { opacity: 1; transform: translate(0, 0); }
   80% { opacity: 1; transform: translate(0, 0); }
   100% { opacity: 0; transform: translate(0, 0); }
-}
-@keyframes power-a {
-  0% { color: #fff3c4; }
-  40% { color: #fff3c4; }
-  100% { color: #d9b45a; }
-}
-@keyframes power-b {
-  0% { color: #fff3c4; }
-  40% { color: #fff3c4; }
-  100% { color: #d9b45a; }
-}
-@keyframes delta-a {
-  0% { opacity: 0; transform: translate(0, 6px); }
-  10% { opacity: 1; transform: translate(0, 0); }
-  70% { opacity: 1; transform: translate(0, -12px); }
-  100% { opacity: 0; transform: translate(0, -22px); }
-}
-@keyframes delta-b {
-  0% { opacity: 0; transform: translate(0, 6px); }
-  10% { opacity: 1; transform: translate(0, 0); }
-  70% { opacity: 1; transform: translate(0, -12px); }
-  100% { opacity: 0; transform: translate(0, -22px); }
-}
-@keyframes slot-a {
-  0% { box-shadow: inset 0 1px 0 rgb(255 255 255 / 9%), 0 0 0 1px #0a0908, 0 0 0 0 var(--fx-q, #fff); }
-  25% { box-shadow: inset 0 1px 0 rgb(255 255 255 / 9%), 0 0 0 1px #0a0908, 0 0 16px 5px var(--fx-q, #fff); }
-  100% { box-shadow: inset 0 1px 0 rgb(255 255 255 / 9%), 0 0 0 1px #0a0908, 0 0 0 0 rgb(255 255 255 / 0%); }
-}
-@keyframes slot-b {
-  0% { box-shadow: inset 0 1px 0 rgb(255 255 255 / 9%), 0 0 0 1px #0a0908, 0 0 0 0 var(--fx-q, #fff); }
-  25% { box-shadow: inset 0 1px 0 rgb(255 255 255 / 9%), 0 0 0 1px #0a0908, 0 0 16px 5px var(--fx-q, #fff); }
-  100% { box-shadow: inset 0 1px 0 rgb(255 255 255 / 9%), 0 0 0 1px #0a0908, 0 0 0 0 rgb(255 255 255 / 0%); }
 }
 @keyframes upgrade-a {
   0% { opacity: 0; transform: translate(0, 4px); }
@@ -1353,13 +990,77 @@ kbd {
   82% { opacity: 1; transform: translate(0, 0); }
   100% { opacity: 0; transform: translate(0, 0); }
 }
-@keyframes sweep-a {
-  from { transform: translate(-120%, 0); }
-  to { transform: translate(320%, 0); }
+@keyframes major-a {
+  0% { opacity: 0; transform: translate(0, 4px); }
+  5% { opacity: 1; transform: translate(0, 0); }
+  86% { opacity: 1; transform: translate(0, 0); }
+  100% { opacity: 0; transform: translate(0, 0); }
 }
-@keyframes sweep-b {
-  from { transform: translate(-120%, 0); }
-  to { transform: translate(320%, 0); }
+@keyframes major-b {
+  0% { opacity: 0; transform: translate(0, 4px); }
+  5% { opacity: 1; transform: translate(0, 0); }
+  86% { opacity: 1; transform: translate(0, 0); }
+  100% { opacity: 0; transform: translate(0, 0); }
+}
+@keyframes line-a {
+  0% { transform: scaleX(0.05); }
+  100% { transform: scaleX(1); }
+}
+@keyframes line-b {
+  0% { transform: scaleX(0.05); }
+  100% { transform: scaleX(1); }
+}
+@keyframes cool-a {
+  0% { color: #ffffff; }
+  30% { color: #fff6da; }
+  100% { color: #ffd28c; }
+}
+@keyframes cool-b {
+  0% { color: #ffffff; }
+  30% { color: #fff6da; }
+  100% { color: #ffd28c; }
+}
+@keyframes power-a {
+  0% { color: #ffffff; }
+  40% { color: #fff0cc; }
+  100% { color: #ffc46a; }
+}
+@keyframes power-b {
+  0% { color: #ffffff; }
+  40% { color: #fff0cc; }
+  100% { color: #ffc46a; }
+}
+@keyframes delta-a {
+  0% { opacity: 0; transform: translate(0, 6px); }
+  10% { opacity: 1; transform: translate(0, 0); }
+  70% { opacity: 1; transform: translate(0, -12px); }
+  100% { opacity: 0; transform: translate(0, -22px); }
+}
+@keyframes delta-b {
+  0% { opacity: 0; transform: translate(0, 6px); }
+  10% { opacity: 1; transform: translate(0, 0); }
+  70% { opacity: 1; transform: translate(0, -12px); }
+  100% { opacity: 0; transform: translate(0, -22px); }
+}
+@keyframes tier-a {
+  0% { opacity: 0.3; }
+  20% { opacity: 1; color: #fff6da; }
+  100% { opacity: 1; }
+}
+@keyframes tier-b {
+  0% { opacity: 0.3; }
+  20% { opacity: 1; color: #fff6da; }
+  100% { opacity: 1; }
+}
+@keyframes slot-a {
+  0% { filter: drop-shadow(0 0 0 #ffd27a); }
+  25% { filter: drop-shadow(0 0 14px #ffd27a); }
+  100% { filter: drop-shadow(0 0 0 rgb(255 210 122 / 0%)); }
+}
+@keyframes slot-b {
+  0% { filter: drop-shadow(0 0 0 #ffd27a); }
+  25% { filter: drop-shadow(0 0 14px #ffd27a); }
+  100% { filter: drop-shadow(0 0 0 rgb(255 210 122 / 0%)); }
 }
 @keyframes stat-a {
   0% { opacity: 0; transform: translate(0, 4px); }
@@ -1373,17 +1074,6 @@ kbd {
   75% { opacity: 1; transform: translate(0, 0); }
   100% { opacity: 0; transform: translate(0, -8px); }
 }
-/* 威名旗 / 阶位盾升级：闪亮一下再落回（它们是 clip-path 切出来的，外发光画不出来，所以只变亮度） */
-@keyframes tier-a {
-  0% { opacity: 0.3; }
-  20% { opacity: 1; background: #fff3c4; color: #2a1c08; }
-  100% { opacity: 1; }
-}
-@keyframes tier-b {
-  0% { opacity: 0.3; }
-  20% { opacity: 1; background: #fff3c4; color: #2a1c08; }
-  100% { opacity: 1; }
-}
 @keyframes streak-a {
   0% { opacity: 0.4; transform: translate(-4px, 0); }
   100% { opacity: 1; transform: translate(0, 0); }
@@ -1392,39 +1082,6 @@ kbd {
   0% { opacity: 0.4; transform: translate(-4px, 0); }
   100% { opacity: 1; transform: translate(0, 0); }
 }
-@keyframes pop-a {
-  0% { opacity: 0; transform: translate(-50%, -100%); }
-  15% { opacity: 1; transform: translate(-50%, -140%); }
-  100% { opacity: 0; transform: translate(-50%, -240%); }
-}
-@keyframes pop-b {
-  0% { opacity: 0; transform: translate(-50%, -100%); }
-  15% { opacity: 1; transform: translate(-50%, -140%); }
-  100% { opacity: 0; transform: translate(-50%, -240%); }
-}
-/* 技能好了：从“按下去”的位置回到原位（闪光是 flash-a / flash-b） */
-@keyframes ready-a {
-  0% { transform: translate(0, 1px); }
-  100% { transform: translate(0, 0); }
-}
-@keyframes ready-b {
-  0% { transform: translate(0, 1px); }
-  100% { transform: translate(0, 0); }
-}
-@keyframes flash-a { from { opacity: 0.5; } to { opacity: 0; } }
-@keyframes flash-b { from { opacity: 0.5; } to { opacity: 0; } }
-
-@keyframes rainbow {
-  0% { border-color: #d9532a; color: #d9532a; }
-  14% { border-color: #e8782e; color: #e8782e; }
-  28% { border-color: #f0a13a; color: #f0a13a; }
-  42% { border-color: #f4c552; color: #f4c552; }
-  57% { border-color: #f8e39a; color: #f8e39a; }
-  71% { border-color: #f2b848; color: #f2b848; }
-  85% { border-color: #e88a32; color: #e88a32; }
-  100% { border-color: #d9532a; color: #d9532a; }
-}
-@keyframes hit-flash { from { border-color: #c8553f; } to { border-color: #f0b0a0; } }
 @keyframes loot-a {
   0% { opacity: 0.3; transform: translate(-4px, 0); }
   100% { opacity: 1; transform: translate(0, 0); }
@@ -1445,77 +1102,67 @@ kbd {
   75% { opacity: 1; }
   100% { opacity: 0; }
 }
-@keyframes major-a {
-  0% { opacity: 0; transform: translate(0, 4px); }
-  5% { opacity: 1; transform: translate(0, 0); }
-  86% { opacity: 1; transform: translate(0, 0); }
-  100% { opacity: 0; transform: translate(0, 0); }
+@keyframes ready-a {
+  0% { transform: scale(0.96); }
+  100% { transform: scale(1); }
 }
-@keyframes major-b {
-  0% { opacity: 0; transform: translate(0, 4px); }
-  5% { opacity: 1; transform: translate(0, 0); }
-  86% { opacity: 1; transform: translate(0, 0); }
-  100% { opacity: 0; transform: translate(0, 0); }
+@keyframes ready-b {
+  0% { transform: scale(0.96); }
+  100% { transform: scale(1); }
 }
-@keyframes major-band {
-  0% { opacity: 0; transform: scale(0.6); }
-  8% { opacity: 0.4; transform: scale(1); }
-  70% { opacity: 0.22; transform: scale(1); }
-  100% { opacity: 0; transform: scale(1); }
+@keyframes flash-a {
+  0% { opacity: 0.75; }
+  100% { opacity: 0; }
+}
+@keyframes flash-b {
+  0% { opacity: 0.75; }
+  100% { opacity: 0; }
 }
 @keyframes realm-a {
   0% { opacity: 0.3; }
-  20% { opacity: 1; background-color: #fff3c4; }
+  20% { opacity: 1; color: #fff6da; }
   100% { opacity: 1; }
 }
 @keyframes realm-b {
   0% { opacity: 0.3; }
-  20% { opacity: 1; background-color: #fff3c4; }
+  20% { opacity: 1; color: #fff6da; }
   100% { opacity: 1; }
 }
-@keyframes fill-a { 0% { background: #fff3c4; } 100% { background: #ffd35a; } }
-@keyframes fill-b { 0% { background: #fff3c4; } 100% { background: #ffd35a; } }
+@keyframes fill-a {
+  0% { filter: brightness(2.4); }
+  100% { filter: brightness(1); }
+}
+@keyframes fill-b {
+  0% { filter: brightness(2.4); }
+  100% { filter: brightness(1); }
+}
 @keyframes exp-a {
-  0% { opacity: 0; transform: translate(0, -44px); }
-  12% { opacity: 1; transform: translate(0, -40px); }
-  60% { opacity: 1; transform: translate(0, -30px); }
-  100% { opacity: 0; transform: translate(0, 22px); }
+  0% { opacity: 0; transform: translate(0, 8px); }
+  14% { opacity: 1; transform: translate(0, 0); }
+  75% { opacity: 1; transform: translate(0, 0); }
+  100% { opacity: 0; transform: translate(0, -6px); }
 }
 @keyframes exp-b {
-  0% { opacity: 0; transform: translate(0, -44px); }
-  12% { opacity: 1; transform: translate(0, -40px); }
-  60% { opacity: 1; transform: translate(0, -30px); }
-  100% { opacity: 0; transform: translate(0, 22px); }
+  0% { opacity: 0; transform: translate(0, 8px); }
+  14% { opacity: 1; transform: translate(0, 0); }
+  75% { opacity: 1; transform: translate(0, 0); }
+  100% { opacity: 0; transform: translate(0, -6px); }
 }
 
-@media (max-width: 900px) {
-  .core { width: 300px; }
-  .attrs { flex-wrap: wrap; }
-  .loot-wrap { width: 300px; }
-  .upgrade.major .upgrade-title { font-size: 40px; }
-  .upgrade.major .upgrade-card { min-width: 260px; padding: 10px 40px 12px; }
-  .result-card { min-width: 0; }
-  .result h1 { font-size: 40px; }
-  .result.won h1 { font-size: 40px; }
-  .self-name { display: none; }
-  .power-box { min-width: 116px; }
-  .power { font-size: 34px; }
-  .upgrade-title { font-size: 30px; }
-  .upgrade-card { min-width: 220px; padding: 8px 36px 10px; }
-  .streak { left: 12px; }
-  .side { --fx-map: 150px; width: 190px; }
-  .skill { width: 64px; height: 106px; }
+/* ---------- 窄窗口：血槽挪到右边，给左下角的装备格让地方；再窄就收掉次要信息 ---------- */
+@media (max-width: 1120px) {
+  .vital { left: auto; right: 6px; transform: none; }
+  .prompt { left: auto; right: 60px; transform: none; }
+  .prompt:active { transform: translate(0, 1px); }
 }
-/* 矮窗口：对比窗口的大字战力和“替换”按钮上写的是同一个数，收掉这一行，窗口就不会往上顶到设置按钮 */
-@media (max-height: 760px) {
-  .loot-power { display: none; }
+@media (max-width: 900px) {
+  .side { --fx-map: 150px; width: 190px; }
+  .stats, .tier-track, .tier-next { display: none; }
+  .loot-wrap { width: 300px; }
+  .upgrade-card { min-width: 220px; padding: 4px 36px 8px; }
+  .upgrade.major .upgrade-card { min-width: 260px; padding: 8px 40px 10px; }
+  .upgrade.major .upgrade-title, .result h1, .result.won h1 { font-size: 36px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .vignette.on::after, .circle-line.shrinking, .circle-line.soon, .warn.on, .hp.low, .label.danger .label-tag { animation: none; }
-  .upgrade-card.ua .upgrade-sweep, .upgrade-card.ub .upgrade-sweep { animation: none; }
-  .upgrade-card.ma .upgrade-sweep, .upgrade-card.mb .upgrade-sweep { animation: none; }
-  .prompt kbd { animation: none; }
-  .result.won h1, .result-card { animation: none; }
-  .loot.hit.la { animation: loot-a 0.16s ease-out; }
-  .loot.hit.lb { animation: loot-b 0.16s ease-out; }
+  .q-rainbow, .vignette.on::after, .vignette.low::before, .label.danger .label-tag, .plate.soon .storm-time, .warn.on, .hp.low, .foot.low .foot-fill, .prompt kbd, .result.won h1 { animation: none; }
 }

@@ -9,7 +9,8 @@
  */
 import type { HudCommand, HudLooting } from '../shared/royale-protocol.ts';
 import { blurButton, makeEl, replayAnimation, setText } from './dom-util.ts';
-import { lootPanelModel, lootTakenText, type LootChoiceButton, type LootColumn, type LootPanelModel } from './loot-panel.ts';
+import { betterChoice, lootPanelModel, lootTakenText, type LootChoiceButton, type LootColumn, type LootPanelModel } from './loot-panel.ts';
+import type { Slot } from '../sim/types.ts';
 import { applyRarity } from './rarity-style.ts';
 import { trackHover, type UiPointerTracker } from './ui-pointer.ts';
 
@@ -52,19 +53,28 @@ function fillButton(b: ChoiceButton, model: LootChoiceButton): void {
   setText(b.realm, model.realm ?? '');
 }
 
-function fillColumn(host: HTMLElement, col: LootColumn): void {
+/**
+ * 填一栏：小标题、图标 + 品质名 + 部位、评分。
+ * 右栏（was = 左栏）下面再列一张表，每项写“原来 → 现在 ↑ 变化”，左栏就不用再列一遍。
+ */
+function fillColumn(host: HTMLElement, col: LootColumn, slot: Slot, was: LootColumn | null): void {
   const nodes: HTMLElement[] = [makeEl(host, 'span', 'loot-col-head', col.heading)];
   const name = makeEl(host, 'div', 'loot-name');
-  name.append(makeEl(host, 'b', 'loot-q', col.rarityName), makeEl(host, 'span', 'loot-slot', col.slotName));
+  name.append(makeEl(host, 'span', `loot-icon ic-${slot}`), makeEl(host, 'b', 'loot-q', col.rarityName), makeEl(host, 'span', 'loot-slot', col.slotName));
   applyRarity(name, col.rarity);
   nodes.push(name);
   if (col.empty) {
     nodes.push(makeEl(host, 'div', 'loot-empty', '这个部位还没有装备'));
   } else {
     nodes.push(makeEl(host, 'span', 'loot-score', col.score));
-    for (const row of col.rows) {
+    for (const row of was === null ? [] : col.rows) {
       const line = makeEl(host, 'div', `loot-row ${row.dir}`);
-      line.append(makeEl(host, 'span', 'loot-row-name', row.name), makeEl(host, 'span', 'loot-row-val', row.value));
+      line.append(
+        makeEl(host, 'span', 'loot-row-name', row.name),
+        makeEl(host, 'span', 'loot-row-old', was?.rows.find((r) => r.key === row.key)?.value ?? '—'),
+        makeEl(host, 'span', 'loot-row-to', '›'),
+        makeEl(host, 'span', 'loot-row-val', row.value),
+      );
       if (row.delta !== '') line.append(makeEl(host, 'span', 'loot-row-d', row.delta));
       nodes.push(line);
     }
@@ -149,18 +159,22 @@ export function createLootPanelView(
       const ok = JSON.stringify(next.old);
       if (ok !== oldKey) {
         oldKey = ok;
-        fillColumn(oldCol, next.old);
+        fillColumn(oldCol, next.old, looting.item.slot, null);
       }
-      const nk = JSON.stringify(next.next);
+      const nk = JSON.stringify([next.old.rows, next.next]);
       if (nk !== newKey) {
         newKey = nk;
-        fillColumn(newCol, next.next);
+        fillColumn(newCol, next.next, looting.item.slot, next.old);
       }
       setText(power, next.powerText);
       power.classList.toggle('up', next.powerDir === 'up');
       power.classList.toggle('down', next.powerDir === 'down');
       fillButton(replace, next.replace);
       fillButton(dismantle, next.dismantle);
+      // 战力涨得多的那个按钮烧热；一样多（或者都不涨）就都是冷铁。
+      const better = betterChoice(looting);
+      replace.el.classList.toggle('hot', better === 'replace');
+      dismantle.el.classList.toggle('hot', better === 'dismantle');
       for (const b of [replace, dismantle]) {
         b.el.classList.toggle('wait', !next.ready);
         b.el.setAttribute('aria-disabled', next.ready ? 'false' : 'true');

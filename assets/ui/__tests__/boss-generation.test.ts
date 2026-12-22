@@ -274,6 +274,8 @@ describe('首领换代：样式（hud.ui.css）', () => {
     return m![1]!;
   };
   const z = (selector: string) => Number(rule(selector).match(/z-index:\s*(-?\d+)/)?.[1] ?? Number.NaN);
+  /** 尺寸都写成 calc(var(--fx-u) * N)：取 N（1600 × 900 窗口里的像素）。 */
+  const units = (body: string, prop: string) => Number(body.match(new RegExp(`(?:^|[\\s;{])${prop}:[^;]*?var\\(--fx-u\\) \\* (-?[\\d.]+)`))?.[1] ?? Number.NaN);
 
   it('首领横幅只换颜色和时长：不改字号 / 内外边距 / 定位 / 层叠 / 裁切，顶部那一摞的高度不变', () => {
     const boss = rule('.banner.boss');
@@ -304,27 +306,26 @@ describe('首领换代：样式（hud.ui.css）', () => {
     expect(z('.upgrade')).toBeGreaterThan(z('.top'));
     expect(z('.result')).toBeGreaterThan(z('.upgrade'));
     // 连杀贴在左边、宽度有限；顶部那一摞水平居中：位置上错开
-    expect(rule('.streak')).toMatch(/left:\s*26px/);
+    expect(units(rule('.streak'), 'left')).toBeLessThanOrEqual(26);
     expect(rule('.top')).toMatch(/left:\s*50%/);
-    // 升级横幅从 190px 起，在顶部那一摞的下面（那一摞从 30px 起往下排）
-    expect(rule('.upgrade')).toMatch(/top:\s*max\(15%, 190px\)/);
-    expect(rule('.top')).toMatch(/top:\s*30px/);
-    // 升级横幅卡片自己裁切（overflow: hidden），它的扫光不会漏到顶部横幅上
-    expect(rule('.upgrade-card')).toMatch(/overflow:\s*hidden/);
+    // 升级横幅在风暴牌和一行横幅的下面（牌子贴着上沿）；站在风暴里多一行警告时再往下让
+    expect(rule('.top')).toMatch(/top:\s*0;/);
+    expect(units(rule('.upgrade'), 'top')).toBeGreaterThanOrEqual(units(rule('.plate'), 'height') + 40);
+    expect(units(css.match(/\.top:has\(\.warn\.on\) ~ \.upgrade \{([^}]*)\}/)![1]!, 'top')).toBeGreaterThanOrEqual(units(rule('.upgrade'), 'top') + 35);
   });
   it('首领的战报有自己的样式；头顶标签五档普通怪 + 首领各有血条样式', () => {
     expect(rule('.feed-row.boss')).toMatch(/border-right-color:/);
-    for (const tier of [3, 4, 5]) expect(rule(`.label.mini.tier-${tier} .label-bar`)).toMatch(/border-color:/);
-    const widths = [rule('.label.mini .label-bar'), ...[3, 4, 5].map((t) => rule(`.label.mini.tier-${t} .label-bar`)), rule('.label.boss .label-bar')]
-      .map((r) => Number(r.match(/width:\s*(\d+)px/)![1]));
-    // 血条一档比一档宽一点（小怪 36 → 兽人 → 龙裔 → 禁卫），首领的宽得多
+    for (const tier of [3, 4, 5]) expect(rule(`.label.monster.mini.tier-${tier} .label-bar`)).toMatch(/box-shadow:/);
+    const widths = [rule('.label.monster.mini .label-bar'), ...[3, 4, 5].map((t) => rule(`.label.monster.mini.tier-${t} .label-bar`)), rule('.label.monster.boss .label-bar')]
+      .map((r) => units(r, 'width'));
+    // 血条一档比一档宽一点（小怪 40 → 兽人 → 龙裔 → 禁卫），首领的宽得多
     for (let i = 1; i < widths.length; i++) expect(widths[i]!).toBeGreaterThan(widths[i - 1]!);
     expect(widths[3]! - widths[0]!).toBeLessThanOrEqual(24);
     expect(widths[4]!).toBeGreaterThanOrEqual(widths[3]! * 2);
-    expect(rule('.label.boss .label-name')).toMatch(/font-size:\s*17px/);
+    expect(units(rule('.label.boss .label-name'), 'font-size')).toBeGreaterThan(units(rule('.label-name'), 'font-size'));
     // 旧写法（首领 = tier-4 的大血条）不能留着：tier-4 现在是烬鳞龙裔
     expect(css).not.toMatch(/\.label\.tier-4 \.label-bar \{[^}]*width:\s*120px/);
-    // 选中的目标（金框 + 光晕）写在各档样式后面，同特异性时盖得过去
-    expect(css.indexOf('.label.targeted .label-bar {')).toBeGreaterThan(css.indexOf('.label.boss .label-bar {'));
+    // 选中的目标（亮框 + 光晕）写在各档样式后面，同特异性时盖得过去
+    expect(css.indexOf('.label.monster.targeted .label-bar {')).toBeGreaterThan(css.indexOf('.label.monster.boss .label-bar {'));
   });
 });

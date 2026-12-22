@@ -194,6 +194,11 @@ export interface HudState {
     /** 镜头水平朝向（弧度），小地图可以用它旋转。 */
     cameraYaw: number;
     outsideCircle: boolean;
+    /**
+     * 自己脚下的屏幕位置（0～1，左上角为原点，已经往画面下方让开了身体）：HUD 在这里画脚下的小血条。
+     * 镜头跟随有滞后，主角跑动、突进时不在屏幕正中，所以要由引擎投影好发来。没有镜头的场合（单测）、不在画面里、已经淘汰时不带这个字段。
+     */
+    screen?: { sx: number; sy: number };
     /** 淘汰后的名次；活着为 0。 */
     rank: number;
     killedBy: string;

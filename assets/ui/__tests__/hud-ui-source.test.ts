@@ -5,7 +5,7 @@
  * 3) 代码要用的每个 data-ui-part 都在 HTML 里且只出现一次；
  * 4) 旁边的 .meta.json 保留 importSettings，GUID 和 ui.pack.ts 里引用的一致。
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { classifyUiAuthoring } from '@forgeax/engine/ui/authoring';
 import { describe, expect, it } from 'vitest';
 import { HUD_PARTS } from '../hud-view.ts';
@@ -49,10 +49,34 @@ describe('HUD UI 源文件', () => {
     expect(css).not.toMatch(/outline-offset\s*:/);
     expect(css).not.toMatch(/position\s*:\s*sticky/);
     expect(css).not.toMatch(/display\s*:\s*contents/);
-    expect(css).not.toMatch(/@import|url\(/);
+    expect(css).not.toMatch(/@import/);
+    // 九宫格边框引擎的校验不认，要用 art/ 里切好的小图拼
+    expect(css).not.toMatch(/border-image[\w-]*\s*:/);
     expect(css).not.toMatch(/:focus-within|perspective|translate3d|rotate[XY]\(|translateZ/);
     // 自定义属性必须是 --fx-*
     for (const m of css.matchAll(/(?<![\w-])--([a-z][\w-]*)/g)) expect(m[1]).toMatch(/^fx-/);
+  });
+
+  it('图片：只用 art/ 里的 WebP；引用到的都在，在的都有人用；加起来不超过 1.5 MB', () => {
+    const dir = new URL('../art/', import.meta.url);
+    const used = new Set([...`${css}\n${html}`.matchAll(/(?:url\("|src=")([^"]+)"/g)].map((m) => m[1]!));
+    for (const path of used) expect(path).toMatch(/^art\/[a-z0-9-]+\.(webp|woff2)$/);
+    const files = readdirSync(dir).filter((f) => !f.endsWith('.md'));
+    expect([...used].map((path) => path.slice(4)).sort()).toEqual(files.sort());
+    const bytes = files.reduce((sum, f) => sum + statSync(new URL(f, dir)).size, 0);
+    expect(bytes).toBeLessThan(1.5 * 1024 * 1024);
+  });
+
+  it('字号都有 12 像素的下限（小窗口也看得清）；尺寸跟着窗口缩放', () => {
+    const sizes = [...css.matchAll(/font-size:\s*([^;]+);/g)].map((m) => m[1]!);
+    // 例外：骷髅图标把字藏起来（0），以及本来就很大的几个数字和按钮图标（写死倍数）
+    for (const size of sizes) {
+      if (size === '0' || /^\d{2}px$/.test(size)) continue;
+      const big = size.match(/^calc\(var\(--fx-u\) \* (\d+)\)$/);
+      if (big) expect(Number(big[1])).toBeGreaterThanOrEqual(20);
+      else expect(size).toMatch(/^max\(12px, calc\(var\(--fx-u\) \* [\d.]+\)\)$/);
+    }
+    expect(css).toMatch(/--fx-u: max\(0\.8px, min\(calc\(100vw \/ 1600\), calc\(100vh \/ 900\), 2\.4px\)\);/);
   });
 
   it('每个 data-ui-part 都在 HTML 里且只出现一次', () => {
@@ -83,11 +107,12 @@ describe('HUD UI 源文件', () => {
     // 位置由外面的 .loot-wrap 决定：贴左边，占“设置按钮以下、底部状态面板以上”那一段，窗口在里面上下居中
     const rule = css.match(/(?:^|\n)\.loot-wrap \{([^}]*)\}/)![1]!;
     expect(rule).toMatch(/position:\s*absolute/);
-    expect(rule).toMatch(/left:\s*14px/);
+    const units = (prop: string) => Number(rule.match(new RegExp(`(?:^|\\s)${prop}:[^;]*?var\\(--fx-u\\) \\* ([\\d.]+)`))![1]);
+    expect(units('left')).toBe(14);
     expect(rule).toMatch(/justify-content:\s*center/);
     expect(rule).toMatch(/max-width:\s*34%/);
-    expect(Number(rule.match(/(?:^|\s)width:\s*(\d+)px/)![1])).toBeLessThanOrEqual(400);
-    expect(Number(rule.match(/bottom:\s*(\d+)px/)![1])).toBeGreaterThanOrEqual(200);
+    expect(units('width')).toBeLessThanOrEqual(400);
+    expect(units('bottom')).toBeGreaterThanOrEqual(200);
     expect(Number(rule.match(/z-index:\s*(\d+)/)![1])).toBeLessThan(10);
     expect(rule).not.toMatch(/pointer-events/);
     expect(html).toMatch(/<div class="loot-wrap">\s*<div class="loot-stack">\s*<section class="loot"/);
@@ -140,8 +165,10 @@ describe('HUD UI 源文件', () => {
         expect(css.indexOf(`${base}.q-rainbow${state} {`)).toBeGreaterThan(css.indexOf(`${base}${state} {`));
       }
       // 除了上面列的，这个元素上没有别的带动画的规则
-      const others = rules.filter((r) => /animation:/.test(r.body) && r.selectors.some((x) => x === base || (x.startsWith(`${base}.`) && !x.includes(' '))));
-      expect(others.flatMap((r) => r.selectors).filter((x) => x === base || x.startsWith(`${base}.`)).sort(), base)
+      // （::before / ::after 是另外的盒子，它们的动画不影响元素自己的循环变色）
+      const itself = (x: string) => (x === base || x.startsWith(`${base}.`)) && !/[ :]/.test(x);
+      const others = rules.filter((r) => /animation:/.test(r.body) && r.selectors.some(itself));
+      expect(others.flatMap((r) => r.selectors).filter(itself).sort(), base)
         .toEqual(states.flatMap((x) => (x === '' ? [base, `${base}.q-rainbow`] : [`${base}${x}`, `${base}.q-rainbow${x}`])).sort());
     }
   });
