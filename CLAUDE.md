@@ -9,7 +9,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 本机环境注意事项（Windows）
 
-- **全局没有 `pnpm`**：`AGENTS.md` 和 `package.json` 里的 `pnpm exec ...` 都不能直接用，一律改成 `npx --no-install <tsc|vitest|forgeax> ...`（在项目根目录运行）。不要装依赖、不要手改依赖。
+- **全局没有 `pnpm`**：`AGENTS.md` 和 `package.json` 里的 `pnpm exec ...` 都不能直接用，一律改成 `npx --no-install <tsc|vitest|forgeax> ...`（在项目根目录运行）。不要装依赖、不要手改依赖；唯一的例外是制作人同意过的引擎压缩补丁（下一条），只用脚本打。
+- **引擎构建工具打过本机补丁**（`tools/engine-build-patch.mjs`，压缩档位 19 → 9，制作人 2026-12-22 同意）：重装依赖会把它冲掉，构建突然变慢时先跑 `node tools/engine-build-patch.mjs --check`。引擎文件和 pnpm 仓库、隔壁项目是同一份硬链接，**不要直接编辑 `node_modules` 里的文件**，否则会改到别的项目。
 - **forgeax 插件是全局安装并打过本机补丁的**。不要运行 `forgeax-game update` / `init` / `devkit install`：它们会把补丁冲掉或重建项目。
 - **运行和预览只走 forgeax MCP 工具**：`forgeax_run_current_game`，`target_dir` 填 `D:\天宫引擎\tiangong-royale`。拿到 `preview.status: ready` 和它自己的 `preview_url` 才算预览成功；不要自己起服务器，也不要复用别的 localhost 端口。
 - **绝不打开可见窗口**：不运行 `forgeax dev start`、`project play`、`project capture`、`project view`（有显示器时会弹出浏览器），不移动或聚焦窗口，不往桌面发按键。看画面只用 `tools/headless-shot.mjs`（无界面 Chrome）。
@@ -34,6 +35,7 @@ npx --no-install vitest run -t "<测试名关键字>"              # 按测试�
 npx --no-install forgeax project check --json               # 环境与依赖检查
 npx --no-install forgeax project build --json               # 正式构建（输出 dist/）
 npx --no-install forgeax help --tree --json                 # 查看全部 CLI 命令
+node tools/engine-build-patch.mjs --check                   # 引擎压缩补丁在不在（不带 --check 就是打上，--restore 还原）
 node tools/models-sync.mjs                                  # 模型入库：美术交来 / 覆盖了模型后跑（见下）
 node tools/models-sync.mjs --check                          # 只检查不改文件（索引过期、有模型过不了检查、或有该入库却从没入库的文件时退出码 1）
 node tools/make-env-probe-glb.mjs                           # 重新生成 4 个环境试验套件 _test/env_probe_*.glb（代码生成的方块假套件；平时不入库）
@@ -89,10 +91,10 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
   - **规则表** `assets/game/env-rules.ts`（纯数据，Node 能直接读，不要引入引擎）：哪个节点顶替哪种树 / 石头、废墟的哪一段、地标的哪个构件、哪种小件，占地 / 限高 / 影子。加一种摆设先在这里登记。
   - **总管** `env-props.ts`：根插件只和它打交道（`beginMatch` / 每帧 `refresh` / `meshEntityCount`）。四个规划器（`env-plan-obstacles / ruins / landmark / decor.ts`，纯函数）出“每种节点一批矩阵 + 接管表”，占位那一头（`scenery.ts` / `landmark.ts` / `ground-decor.ts`）照接管表少画。
   - **后端** `env-instances.ts`：一种摆设一个实体（引擎的 `Instances`），矩阵写之前自己核一遍（引擎的 ECS 不核）。同一种节点只能有一批。
-  - **现在只接了古林**（`env.forest_kit` → `env/forest_kit.glb`，2026-12-22）：用上 9 种节点（三棵橡树、两块苔石、灌木、两种蕨、蘑菇），倒木 `log_a` 和界碑 `waystone_a` 关着；量数和预算钉在 `forest-kit.test.ts` / `forest-session.test.ts`。另外四个环境槽位没有文件，全是占位。原野 / 废堡 / 王座的合成稿在 `_test/*_v1.glb`，**什么时候接由制作人定，不要自己接**。古林第 1 版在画面上还有几件事等制作人和美术定（树冠盖住角色、两棵橡树太扁、板根伸到碰撞圆外、蘑菇偏大），记在 `assets/models/README.md` 第 6 节“古林套件第 1 版”，没定之前不要自己改规则表去“修”。
+  - **现在只接了古林**（`env.forest_kit` → `env/forest_kit.glb`，2026-12-22）：用上 9 种节点（三棵橡树、两块苔石、灌木、两种蕨、蘑菇），倒木 `log_a` 和界碑 `waystone_a` 关着；量数和预算钉在 `forest-kit.test.ts` / `forest-session.test.ts`。另外四个环境槽位没有文件，全是占位。原野 / 废堡 / 王座的合成稿在 `_test/*_v1.glb`，**什么时候接由制作人定，不要自己接**。古林第 1 版在画面上还有几件事等制作人和美术定（两棵橡树太扁、板根伸到碰撞圆外等；蘑菇已按制作人的决定改回美术原尺寸，树冠盖人由程序做半透明解决、橡树不返工），记在 `assets/models/README.md` 第 6 节“古林套件第 1 版”，没定之前不要自己改规则表去“修”。
   - **没到货的槽位零影响**：拿掉环境套件时全部是占位，实体 / 材质数和接这条线之前完全一样（`scenery-golden.test.ts` 逐顶点对着改前样本；`env-session.test.ts` 守着两条预算）。要量“没有套件”的测试一律用 `env-probe-tools.ts` 的 `importedWithoutEnvKits()` 当对照，不要拿默认装机当对照（默认装机现在带着古林）。套件到货后，缺节点 / 太高 / 原点不对 / 放不进碰撞圆 / 会挡首领场地的，只有那一处（废墟是那一组部件）退回占位，控制台留一行 `[env]`。
   - **调试开关用完改回**：清单的 `debug.envProbe`（默认 `[]`）列上槽位，就改用 `_test/env_probe_*.glb`（古林 / 原野 / 废堡 / 王座四个，断崖没有）。开：写槽位 → `node tools/models-sync.mjs` → 构建；关：改回 `[]` → 删 `_test/env_probe_*.glb.meta.json` → 再跑一次 `models-sync`（有测试守着“关着时磁盘上没有那些 `.meta.json`”）。细节在清单 `debug.envProbe` 旁边的注释里。测试小人 `debug.probeAsHero`（默认 `false`）现在也是同样的三步：开：改 `true` → `models-sync` → 构建（只改开关不入库，战士会退回占位木偶，`--check` 也会报不通过）；关：改回 `false` → 删 `_test/pipeline_probe.glb.meta.json` → 再跑一次 `models-sync`（同样有看门测试；测试里用的是存档 `__tests__/pipeline-probe.import-record.json`，不依赖磁盘上有没有入库）。还有 `model-hero-layer.ts` 的 `tintCompare`（顶点色 / 材质染色同屏对照）。都是看完改回默认。
-  - **构建时间已经顶到预览工具的上限**：预览工具“构建 + 起预览”只给 150 秒，接了古林后默认构建实测 135～144 秒（2026-12-22 量了四次；没有古林也没有测试小人时量过一次约 91 秒）。一个试验套件再多约 30 秒，所以**现在基本没有余量再开试验套件，再接一个正式环境套件大概率会 `engine_build_timeout`**（推算，没试过）。接下一个套件之前先解决这件事（提速构建或放宽上限，制作人还没定）；临时要看试验套件，只能先想办法让古林那一会儿不进构建，这条路没人试过。
+  - **构建时间**：预览工具“构建 + 起预览”只给 150 秒。2026-12-22 做了两件事：① `assets/build/build-cache.pack.ts` + `forge.json#roots.build`，一个什么都不做的构建插件，有它在引擎才会缓存模型的导入结果，**不要当成没用的文件删掉**；② 上面说的压缩补丁。现在接着古林实测：缓存空的时候 99 秒，缓存在的时候 32 秒（改之前每次 135～144 秒）。改任何 `.wgsl`、换引擎文件、打补丁或还原，都会让模型缓存整个作废，下一次构建按“空缓存”算。
   - 没做的：断崖套件（`env.cliff_kit`，没有任何节点登记）、沿路小件的摆放、立石和高草（节点登记了但关着）。标准的 `showcase=1～9` 拍不清废墟全貌、地标、苔石和小件（`showcase=9` 能拍到橡树），验这几样时要临时改 `showcase.ts` 的站位、拍完还原。
 
 契约文件（改之前要想清楚，三层都依赖它们；不要改已导出的名字和结构）：

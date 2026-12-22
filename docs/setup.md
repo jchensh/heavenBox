@@ -29,6 +29,13 @@ node -p "require('./node_modules/@forgeax/engine/package.json').version"
 - 成功标准：第二条输出 `0.7.0`。
 - corepack 会按 `package.json#packageManager` 自动取 pnpm 12.15.0。
 - `package.json` 里 `@forgeax/engine` 必须是精确的 `"0.7.0"`（不带 `^`）。不要升级、不要手改依赖。
+- 依赖装好（或以后重装）后打一次引擎压缩补丁，构建会快很多；不打也能用，只是慢：
+
+```bash
+node tools/engine-build-patch.mjs          # 压缩档位 19 → 9，制作人同意过；只改本项目这一份引擎
+node tools/engine-build-patch.mjs --check  # 应输出“补丁在：压缩档位 9。”
+```
+
 - 之后所有命令都用 `npx --no-install <tsc|vitest|forgeax> ...`，不要用 `pnpm exec`。
 - `npx` 会打印一行 `Unknown project config "public-hoist-pattern"` 的警告，可以忽略。
 

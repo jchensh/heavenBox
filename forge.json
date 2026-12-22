@@ -10,6 +10,7 @@
   ],
   "roots": {
     "engine": "c1295672-2fd9-5227-bd87-63fc2b990221",
-    "frontend": "62f18971-a9ff-584c-aa55-f695fefadba6"
+    "frontend": "62f18971-a9ff-584c-aa55-f695fefadba6",
+    "build": "7418c03a-87b4-5a06-aa07-194b9e82d214"
   }
 }
