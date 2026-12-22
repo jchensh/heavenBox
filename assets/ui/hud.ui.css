@@ -718,7 +718,8 @@ kbd {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  /* 两个按钮等高、都从上往下排：名字、战力、余烬各在同一行上，左右好比较（会晋升的那个多一行） */
+  justify-content: flex-start;
   gap: 1px;
   min-height: 56px;
   padding: 4px 4px 5px;
@@ -738,7 +739,12 @@ kbd {
 /* 还不能按（刚弹出来的保护时间）：冷铁灰，没有高光 */
 .loot-btn.wait, .loot-btn.wait:hover, .loot-btn.wait:active { background: linear-gradient(180deg, #5c5856, #3c3937); box-shadow: inset 0 0 0 1px rgb(168 155 128 / 35%); transform: translate(0, 1px); color: #a89b80; cursor: default; }
 .loot-btn-label { font-family: var(--fx-title); font-size: 21px; font-weight: 700; letter-spacing: 0.14em; }
+/* 按下去以后战力变多少（已含晋升）；按钮底色是绿和蓝，涨的就用本来的象牙白，只有会跌的换成浅红 */
+.loot-btn-power { font-family: var(--fx-num); font-size: 14px; line-height: 1.2; font-weight: 700; font-variant-numeric: lining-nums tabular-nums; white-space: nowrap; }
+.loot-btn-power.down { color: #ffb3a0; }
 .loot-btn-sub { min-height: 14px; font-size: 11px; font-weight: 600; }
+.loot-btn-realm { font-size: 12px; line-height: 1.2; font-weight: 700; color: #ffd97a; white-space: nowrap; }
+.loot-btn.wait .loot-btn-power, .loot-btn.wait .loot-btn-realm { color: inherit; }
 .loot-hint { font-size: 11px; font-weight: 400; color: #a89b80; text-align: center; }
 /* “已被 某某 拿走”：只盖住窗口最上面的标题那一行（和窗口上边沿对齐、一行高），不挡下面的属性对比和战力变化——
    窗口这时已经跳到下一件，玩家要在不暂停的游戏里马上做决定。窗口关了（没有下一件）时 .loot-stack 高度为 0，它就单独显示在原来窗口的中线上。 */
@@ -1495,6 +1501,10 @@ kbd {
   .map { width: 150px; height: 150px; }
   .side { width: 190px; }
   .skill { width: 64px; height: 106px; }
+}
+/* 矮窗口：对比窗口的大字战力和“替换”按钮上写的是同一个数，收掉这一行，窗口就不会往上顶到设置按钮 */
+@media (max-height: 760px) {
+  .loot-power { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .vignette.on::after, .circle-line.shrinking, .circle-line.soon, .warn.on, .hp.low, .label.danger .label-tag { animation: none; }

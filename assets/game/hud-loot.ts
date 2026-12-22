@@ -1,11 +1,11 @@
 /**
  * 搜刮相关的 HUD 数据组装（按 shared/royale-protocol.ts 的格式）：对比窗口、“按 F 拾取”提示、掉落物小标签。
- * 所有“算数”都调模拟层的纯函数（currentLootItem / previewReplace / lootReach），这里只做相减和取整，不写规则。
+ * 所有“算数”都调模拟层的纯函数（currentLootItem / previewReplace / previewChoice / lootReach），这里只做相减和取整，不写规则。
  */
 import { LOOT_HIT_FLASH_SECONDS, TICKS_PER_SECOND } from '../sim/config.ts';
-import { currentLootItem, lootReach, previewReplace } from '../sim/index.ts';
-import type { Fighter, LootReach, MatchState, Rarity, Stats } from '../sim/types.ts';
-import type { HudAttrs, HudLooting, HudLootLabel, HudLootPrompt, HudStatDelta } from '../shared/royale-protocol.ts';
+import { currentLootItem, lootReach, previewChoice, previewReplace } from '../sim/index.ts';
+import type { ChoicePreview, Fighter, LootReach, MatchState, Rarity, Stats } from '../sim/types.ts';
+import type { HudAttrs, HudLooting, HudLootLabel, HudLootOutcome, HudLootPrompt, HudStatDelta } from '../shared/royale-protocol.ts';
 import { bestRarity } from './rarity-look.ts';
 import type { Projector } from './screen-projection.ts';
 
@@ -49,6 +49,10 @@ export function lootingUnderAttack(state: MatchState, f: Fighter): boolean {
   return looting !== null && looting.lastHitTick >= 0 && state.tick - looting.lastHitTick <= LOOT_HIT_FLASH_TICKS;
 }
 
+function outcome(p: ChoicePreview): HudLootOutcome {
+  return { exp: p.exp, realmLevel: p.realmAfter, realmUps: p.realmAfter - p.realmBefore, power: p.powerAfter, powerDelta: p.powerAfter - p.powerBefore };
+}
+
 /** 对比窗口的全部内容；f 没开窗口（或那件装备已经不在了）返回 null。reach 可以把已经算好的 lootReach 传进来。 */
 export function buildLooting(state: MatchState, f: Fighter, reach: LootReach = lootReach(state, f)): HudLooting | null {
   const looting = f.looting;
@@ -69,6 +73,7 @@ export function buildLooting(state: MatchState, f: Fighter, reach: LootReach = l
     powerDelta: preview.powerAfter - preview.powerBefore,
     replaceExp: preview.replaceExp,
     dismantleExp: preview.dismantleExp,
+    outcomes: { replace: outcome(previewChoice(f, item, 'replace')), dismantle: outcome(previewChoice(f, item, 'dismantle')) },
     remaining: Math.max(0, reach.count - 1),
     handled: looting.handled,
     ready: state.tick >= looting.decideTick,

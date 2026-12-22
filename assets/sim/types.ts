@@ -502,6 +502,20 @@ export interface ReplacePreview {
   dismantleExp: number;
 }
 
+/** “如果现在选替换 / 分解，结算完是什么样”：余烬、晋升、战力都算上（结算预演，见 settle.ts）。 */
+export interface ChoicePreview {
+  /** 得到多少余烬（替换 = 旧装备分解的，没有旧装备为 0；分解 = 这件装备的）。 */
+  exp: number;
+  /** 阶位层数：现在 / 结算完（余烬够了会当场晋升，可能连升几层）。 */
+  realmBefore: number;
+  realmAfter: number;
+  /** 战力：现在 / 结算完（已含装备变化和晋升的加成）。 */
+  powerBefore: number;
+  powerAfter: number;
+  /** 结算完的最终属性。 */
+  statsAfter: Stats;
+}
+
 /** 够得着的范围里的一件可搜刮的装备。 */
 export interface LootTarget {
   sourceKind: LootSourceKind;
@@ -584,6 +598,13 @@ export interface RealmProgress {
  *   realmProgress(exp: number): RealmProgress                     —— 纯
  *   grantExp(state: MatchState, f: Fighter, amount: number, source: 'dismantle' | 'replace'): void
  *       —— 加余烬，发 exp-gain；够了就升阶位（可连升），每升一层 refreshFighterStats 并发一条 realm-up。
+ *
+ * ── assets/sim/settle.ts（选了“替换 / 分解”以后的结算，和它的预演）──
+ *
+ *   settleChoice(out: { events }, f: Fighter, item: Item, choice: 'replace' | 'dismantle', kind: LootSourceKind, id: number): void
+ *       —— 结算一件：换装 / 旧装备分解 / 加余烬 / 升阶位，发 loot-replace 或 loot-dismantle、exp-gain、realm-up。只改 f 自己。
+ *   previewChoice(f: Fighter, item: Item, choice: 'replace' | 'dismantle'): ChoicePreview
+ *       —— 纯。让一个替身走一遍 settleChoice，返回结算完的样子（对比窗口的两个按钮用）。
  *
  * ── assets/sim/loot.ts（掉落：东西怎么出现在地上）──
  *

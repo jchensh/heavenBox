@@ -66,6 +66,25 @@ describe('对比窗口：显示', () => {
     expect(parts['loot-old']!.classList.contains('empty')).toBe(false);
     expect(parts['loot-new']!.find('loot-row')!.className).toBe('loot-row down');
   });
+  it('按钮上写着按下去的完整结果；换到下一件不晋升时，晋升那行清空、浅红也摘掉', () => {
+    const { port, parts } = setup();
+    const outcomes = {
+      replace: { exp: 68, realmLevel: 3, realmUps: 1, power: 290, powerDelta: -10 },
+      dismantle: { exp: 42, realmLevel: 3, realmUps: 1, power: 355, powerDelta: 55 },
+    };
+    port.deliver(makeState({ self: { looting: makeLooting({ replaceExp: 68, outcomes }) } }));
+    expect(parts['loot-replace']!.allText).toBe('替换 [1]|战力 −10 ↓|旧装备分解 +68 余烬|晋升 骑士·初阶');
+    expect(parts['loot-dismantle']!.allText).toBe('分解 [2]|战力 +55 ↑|+42 余烬|晋升 骑士·初阶');
+    expect(parts['loot-replace']!.find('loot-btn-power')!.classList.contains('down')).toBe(true);
+    expect(parts['loot-dismantle']!.find('loot-btn-power')!.classList.contains('down')).toBe(false);
+    const plain = { exp: 42, realmLevel: 2, realmUps: 0, power: 432, powerDelta: 132 };
+    port.deliver(makeState({ self: { looting: makeLooting({
+      item: makeItem('weapon', 3, { uid: 502 }), outcomes: { replace: plain, dismantle: { ...plain, power: 300, powerDelta: 0 } },
+    }) } }));
+    expect(parts['loot-replace']!.allText).toBe('替换 [1]|战力 +132 ↑');
+    expect(parts['loot-dismantle']!.allText).toBe('分解 [2]|战力 不变|+42 余烬');
+    expect(parts['loot-replace']!.find('loot-btn-power')!.classList.contains('down')).toBe(false);
+  });
   it('换了一件（uid 变了）重播入场动画；同一件反复刷新不重播、不重建内容', () => {
     const { port, parts } = setup();
     port.deliver(makeState({ self: { looting: makeLooting() } }));

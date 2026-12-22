@@ -9,7 +9,7 @@
  */
 import type { HudCommand, HudLooting } from '../shared/royale-protocol.ts';
 import { blurButton, makeEl, replayAnimation, setText } from './dom-util.ts';
-import { lootPanelModel, lootTakenText, type LootColumn, type LootPanelModel } from './loot-panel.ts';
+import { lootPanelModel, lootTakenText, type LootChoiceButton, type LootColumn, type LootPanelModel } from './loot-panel.ts';
 import { applyRarity } from './rarity-style.ts';
 import { trackHover, type UiPointerTracker } from './ui-pointer.ts';
 
@@ -38,7 +38,18 @@ export interface LootPanelView {
 interface ChoiceButton {
   el: HTMLElement;
   label: HTMLElement;
+  power: HTMLElement;
   sub: HTMLElement;
+  realm: HTMLElement;
+}
+
+/** 按钮上的字：名字、战力变多少、得多少余烬、会晋升到哪一阶（没有的那行是空的，不占高度）。 */
+function fillButton(b: ChoiceButton, model: LootChoiceButton): void {
+  setText(b.label, model.label);
+  setText(b.power, model.power ?? '');
+  b.power.classList.toggle('down', model.powerDir === 'down');
+  setText(b.sub, model.sub);
+  setText(b.realm, model.realm ?? '');
 }
 
 function fillColumn(host: HTMLElement, col: LootColumn): void {
@@ -77,9 +88,11 @@ export function createLootPanelView(
   const button = (name: 'loot-replace' | 'loot-dismantle'): ChoiceButton => {
     const el = part(name);
     const label = makeEl(el, 'strong', 'loot-btn-label');
+    const powerLine = makeEl(el, 'span', 'loot-btn-power');
     const sub = makeEl(el, 'span', 'loot-btn-sub');
-    el.replaceChildren(label, sub);
-    return { el, label, sub };
+    const realm = makeEl(el, 'span', 'loot-btn-realm');
+    el.replaceChildren(label, powerLine, sub, realm);
+    return { el, label, power: powerLine, sub, realm };
   };
   const replace = button('loot-replace');
   const dismantle = button('loot-dismantle');
@@ -146,10 +159,8 @@ export function createLootPanelView(
       setText(power, next.powerText);
       power.classList.toggle('up', next.powerDir === 'up');
       power.classList.toggle('down', next.powerDir === 'down');
-      setText(replace.label, next.replace.label);
-      setText(replace.sub, next.replace.sub);
-      setText(dismantle.label, next.dismantle.label);
-      setText(dismantle.sub, next.dismantle.sub);
+      fillButton(replace, next.replace);
+      fillButton(dismantle, next.dismantle);
       for (const b of [replace, dismantle]) {
         b.el.classList.toggle('wait', !next.ready);
         b.el.setAttribute('aria-disabled', next.ready ? 'false' : 'true');
