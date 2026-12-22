@@ -11,6 +11,8 @@ import { MONSTER_TIER_SLOTS } from '../model-slots.ts';
 import { MONSTER_BODY_POOL } from '../monster-view.ts';
 import { MATERIAL_BUDGET, MESH_ENTITY_BUDGET } from '../royale.pack.ts';
 import { CAMERA_PITCH, DEFAULT_DISTANCE, inGroundView, MAX_DISTANCE, MIN_DISTANCE, visibleGroundRadius } from '../royale-camera.ts';
+import { THRONE_VIEW_STAGE } from '../showcase.ts';
+import { clearStation, THRONE_VIEW_DISTANCE, THRONE_VIEW_STATIONS } from '../showcase-spots.ts';
 import { disposeHarnesses, hudEvents, hudStates, install } from './royale-harness.ts';
 
 afterEach(() => disposeHarnesses());
@@ -43,6 +45,20 @@ describe('根插件（无渲染器）', () => {
     expect(read.tick).toBe(30);
     expect(read.alive).toBe(8);
     expect(read.circleRadius).toBe(300);
+  });
+
+  it('展台消息里的站位（网址的 &spot=K）一路传到摆放：王座那一档 spot 1 / 2 时主角站到各自的站位上，镜头是那一档的距离；不带 spot 就是正中', async () => {
+    for (const [spot, station] of THRONE_VIEW_STATIONS.entries()) {
+      const h = install();
+      await h.frame(2);
+      h.front!.postMessage({ type: 'br-debug', kind: 'showcase', stage: THRONE_VIEW_STAGE, ...(spot === 0 ? {} : { spot }) });
+      await h.frame(3);
+      const at = clearStation(h.driver.state.map.obstacles, station), read = h.read();
+      expect([read.self.x, read.self.z], `spot ${spot}`).toEqual([at.x, at.z]);
+      expect(read.cameraDistance).toBeCloseTo(THRONE_VIEW_DISTANCE, 6);
+      // 站位之间差九米，传丢了一定看得出来。
+      expect(Math.hypot(at.x - station.x, at.z - station.z)).toBeLessThan(4);
+    }
   });
 
   it('预算：怪物再多，网格实体也不超过 MESH_ENTITY_BUDGET、材质不超过 MATERIAL_BUDGET；怪物只占身体池那么多实体；每帧只更新镜头附近的怪', async () => {

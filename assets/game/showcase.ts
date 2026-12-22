@@ -12,6 +12,10 @@ import { refreshFighterStats } from '../sim/gear.ts';
 import { baseItem } from '../sim/items.ts';
 import type { Fighter, Gear, Item, MatchState, Monster, Obstacle, Rarity, SimEvent } from '../sim/types.ts';
 import { DEFAULT_DISTANCE } from './royale-camera.ts';
+import {
+  archCoverSpots, clearStation, COVER_ARCH_SPOT, COVER_RINGS, pickPlainsView, pickRuinView, PLAINS_VIEW_DISTANCE, RUIN_VIEW_DISTANCE, RUIN_VIEW_RECIPES, ruinViewStation,
+  THRONE_VIEW_DISTANCE, THRONE_VIEW_SIDES, THRONE_VIEW_STATIONS, type Station,
+} from './showcase-spots.ts';
 import { groundRing } from './terrain-mesh.ts';
 
 /** 展台放在哪一环：离地图中心多远（占地图半径的比例）。0 = 留在出生点（外圈草地）。 */
@@ -58,6 +62,12 @@ const RUIN_STAGE = 8;
 const GROVE_STAGE = 9;
 /** 树后面（看“树挡住人就变半透明”）：主角、另一个角色和几只怪各站在一棵树的正北边，在镜头里全被树冠盖住。 */
 export const COVER_STAGE = 10;
+/** 看环境套件的三档：废墟全景、王座地标、原野。站在哪见 showcase-spots.ts。 */
+export const RUIN_VIEW_STAGE = 11;
+export const THRONE_VIEW_STAGE = 12;
+export const PLAINS_VIEW_STAGE = 13;
+/** 这三档里角色怎么站：主角和两个角色站成一小排，当大小的参照就够了，多了挡画面。默认往右排（要看的东西在左边和北边）。 */
+const KIT_VIEW_FIGHTERS: readonly (readonly [number, number])[] = [[0, 0], [2.3, -0.6], [4.6, -0.3]];
 /** 废墟旁 / 树林里：主角站在那处障碍的碰撞圆南边多远（米）。 */
 const RUIN_STAND_OFF = 5.5;
 export const GROVE_STAND_OFF = 3;
@@ -76,10 +86,14 @@ export function showcaseCoverLook(tick: number): CoverLook {
 
 /**
  * 每一档的镜头距离（米）。前九档固定 26 米：它们是按 26 米摆的，要和以前的截图比得上；后来滚轮的上限放到了 48 米，跟着上限走的话展品会小得看不清。
- * 树后面那一档用平时玩的默认距离：要看的就是平时玩的时候看不看得见人。
+ * 树后面那一档用平时玩的默认距离：要看的就是平时玩的时候看不看得见人。看环境套件的三档按要看的东西多大各定各的，都不超过玩家能拉到的 48 米。
  */
 export function showcaseDistance(stage: number): number {
-  return stage === COVER_STAGE ? DEFAULT_DISTANCE : 26;
+  if (stage === COVER_STAGE) return DEFAULT_DISTANCE;
+  if (stage === RUIN_VIEW_STAGE) return RUIN_VIEW_DISTANCE;
+  if (stage === THRONE_VIEW_STAGE) return THRONE_VIEW_DISTANCE;
+  if (stage === PLAINS_VIEW_STAGE) return PLAINS_VIEW_DISTANCE;
+  return 26;
 }
 
 /** 树林里：数“这棵树周围多少米以内有几棵树”。 */
@@ -98,11 +112,12 @@ export function groveStandZ(tree: Obstacle): number {
  *  - 数周围的树时也只数古林里的：不然会挑中环带交界处“一半是别的树”的树丛；
  *  - 主角的站位（树的南边）也要在古林里：不然人站在原野的地面上、背后才是古林。
  * 这张地图的古林里一棵树都没有（正常地图不会）时，退回原来的做法：全图最密的那一棵。全图没有树返回 null。
+ * ring = 换成别的环带来挑（“树后面”那一档看桦树、霜松时用），规则一样。
  */
-export function pickGroveTree(obstacles: readonly Obstacle[]): Obstacle | null {
+export function pickGroveTree(obstacles: readonly Obstacle[], ring: number = GROVE_RING): Obstacle | null {
   const trees = obstacles.filter((o) => o.kind === 'tree');
-  const inGrove = trees.filter((o) => groundRing(o.x, o.z) === GROVE_RING);
-  const candidates = inGrove.filter((o) => groundRing(o.x, groveStandZ(o)) === GROVE_RING);
+  const inGrove = trees.filter((o) => groundRing(o.x, o.z) === ring);
+  const candidates = inGrove.filter((o) => groundRing(o.x, groveStandZ(o)) === ring);
   // 候选和“周围的树”用同一批：古林里有合适的树就只看古林，没有就看全图。
   const pool = candidates.length > 0 ? candidates : trees;
   const around = candidates.length > 0 ? inGrove : trees;
@@ -128,16 +143,16 @@ export function coverStandZ(tree: Obstacle): number {
 const COVER_VIEW = { side: 14, up: 9, down: 7 } as const;
 
 /**
- * 树后面那一档的站位：第 0 个是主角（古林里最密的那棵树的北边），后面是附近别的树的北边，近的在前。
- * 只要古林里的树、在画面里、站得下人（不在别的障碍的碰撞圆里）、并且和已经选好的站位隔开 2.5 米以上的。
+ * 树后面那一档的站位：第 0 个是主角（那个环带里最密的那棵树的北边），后面是附近别的树的北边，近的在前。ring 不写 = 古林。
+ * 只要那个环带里的树、在画面里、站得下人（不在别的障碍的碰撞圆里）、并且和已经选好的站位隔开 2.5 米以上的。
  */
-export function coverSpots(obstacles: readonly Obstacle[]): { x: number; z: number; tree: Obstacle }[] {
-  const first = pickGroveTree(obstacles);
+export function coverSpots(obstacles: readonly Obstacle[], ring: number = GROVE_RING): { x: number; z: number; tree: Obstacle }[] {
+  const first = pickGroveTree(obstacles, ring);
   if (first === null) return [];
   const hero = { x: first.x, z: coverStandZ(first), tree: first };
   const out = [hero];
   const near = obstacles
-    .filter((o) => o.kind === 'tree' && o !== first && groundRing(o.x, o.z) === GROVE_RING)
+    .filter((o) => o.kind === 'tree' && o !== first && groundRing(o.x, o.z) === ring)
     .map((tree) => ({ x: tree.x, z: coverStandZ(tree), tree }))
     .filter((p) => Math.abs(p.x - hero.x) < COVER_VIEW.side && p.z - hero.z < COVER_VIEW.up && hero.z - p.z < COVER_VIEW.down)
     .sort((a, b) => Math.hypot(a.x - hero.x, a.z - hero.z) - Math.hypot(b.x - hero.x, b.z - hero.z));
@@ -203,9 +218,9 @@ export class Showcase {
     this.pins.push({ body: f, x, z, yaw });
   }
 
-  /** 树后面：主角、1 号角色、棘妖、狼、兽人、烬鳞龙裔依次站到几棵树的北边（树不够就少站几个）。 */
-  private arrangeCover(state: MatchState): void {
-    const spots = coverSpots(state.map.obstacles);
+  /** 树后面：主角、1 号角色、棘妖、狼、兽人、烬鳞龙裔依次站到几棵树的北边（树不够就少站几个）。spot = 看哪种树，最后一个看王座的断拱。 */
+  private arrangeCover(state: MatchState, spot: number): void {
+    const spots: readonly Station[] = spot === COVER_ARCH_SPOT ? archCoverSpots(state.map.obstacles) : coverSpots(state.map.obstacles, COVER_RINGS[spot] ?? COVER_RINGS[0]);
     const hero = state.fighters[0]!;
     const lead = spots[0] ?? { x: hero.x, z: hero.z };
     this.cx = lead.x;
@@ -214,25 +229,58 @@ export class Showcase {
     const second = state.fighters[1];
     if (spots[1] !== undefined && second !== undefined) this.pose(state, second, FIGHTER_RARITY[1]!, spots[1].x, spots[1].z, Math.PI);
     for (let i = 2; i < spots.length && i - 1 < BOSS_TIER; i += 1) {
-      const spot = spots[i]!;
+      const at = spots[i]!;
       const m = state.monsters.find((each) => each.tier === i - 1 && each.alive);
       if (m === undefined) continue;
-      m.homeX = spot.x;
-      m.homeZ = spot.z;
-      this.pins.push({ body: m, x: spot.x, z: spot.z, yaw: Math.PI });
+      m.homeX = at.x;
+      m.homeZ = at.z;
+      this.pins.push({ body: m, x: at.x, z: at.z, yaw: Math.PI });
     }
+    if (spot === COVER_ARCH_SPOT) this.pinMonstersAtHome(state);
     this.pin();
   }
 
-  /** 把展台摆出来。 */
-  arrange(state: MatchState, stage: number): void {
+  /** 全图的怪都钉在自己窝里：主角站着不动，附近的怪会走过来围着打，正好挡住要看的东西（2026-12-22 第一次拍废墟，画面里挤了四只兽人）。 */
+  private pinMonstersAtHome(state: MatchState): void {
+    for (const m of state.monsters) if (m.alive) this.pins.push({ body: m, x: m.homeX, z: m.homeZ, yaw: m.yaw });
+  }
+
+  /** 看环境套件的三档：主角站到挑好的位置，右边再站两个角色当参照。挑不出位置（正常地图不会）就留在原地。 */
+  private arrangeKitView(state: MatchState, stage: number, spot: number): void {
+    const hero = state.fighters[0]!;
+    const obstacles = state.map.obstacles;
+    let at: Station | null;
+    let side = 1;
+    if (stage === RUIN_VIEW_STAGE) {
+      const ruin = pickRuinView(obstacles, RUIN_VIEW_RECIPES[spot] ?? RUIN_VIEW_RECIPES[0]);
+      at = ruin === null ? null : ruinViewStation(ruin);
+    } else if (stage === THRONE_VIEW_STAGE) {
+      at = clearStation(obstacles, THRONE_VIEW_STATIONS[spot] ?? THRONE_VIEW_STATIONS[0]!);
+      side = THRONE_VIEW_SIDES[spot] ?? THRONE_VIEW_SIDES[0]!;
+    } else at = pickPlainsView(obstacles);
+    this.pinMonstersAtHome(state);
+    this.cx = at?.x ?? hero.x;
+    this.cz = at?.z ?? hero.z;
+    KIT_VIEW_FIGHTERS.forEach(([sx, sz], i) => {
+      const f = state.fighters[i];
+      if (f !== undefined) this.pose(state, f, FIGHTER_RARITY[i]!, this.wx(sx * side), this.wz(sz), Math.PI);
+    });
+    this.pin();
+  }
+
+  /** 把展台摆出来。spot = 同一档里的第几个站位（showcase-message.ts 列着哪几档有）；没有那个站位就用第一个。 */
+  arrange(state: MatchState, stage: number, spot = 0): void {
     const hero = state.fighters[0];
     if (hero === undefined) return;
     this.stage = stage;
     this.pins = [];
     this.boss = null;
     if (stage === COVER_STAGE) {
-      this.arrangeCover(state);
+      this.arrangeCover(state, spot);
+      return;
+    }
+    if (stage > COVER_STAGE) {
+      this.arrangeKitView(state, stage, spot);
       return;
     }
     const ring = STAGE_RING[stage] ?? 0;
@@ -343,8 +391,8 @@ export class Showcase {
    * 这些事件是“假的”：只借用事件的形状让特效层画出来，模拟状态不变。
    */
   fxEvents(state: MatchState): SimEvent[] {
-    // 树后面那一档不放特效：要比的是树。
-    if (this.stage === 0 || this.stage === COVER_STAGE) return [];
+    // 树后面和看环境套件的几档不放特效：要看的是景。
+    if (this.stage === 0 || this.stage >= COVER_STAGE) return [];
     if (this.stage === FX_STAGE) return state.tick % FX_STAGE_PERIOD === 0 ? this.allFx(state) : [];
     if (state.tick % FX_PERIOD !== 0) return [];
     const hero = state.fighters[0];

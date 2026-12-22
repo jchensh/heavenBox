@@ -113,7 +113,7 @@ describe('废堡试验套件：废墟配方', () => {
     expect([...world.get(props.instanceEntity('env.ruins_kit', 'wall_straight_a')!, MeshRenderer).unwrap().materials]).toEqual([stone]);
     for (const node of nodes) expect(world.get(props.instanceEntity('env.ruins_kit', node)!, ShadowParticipation).unwrap()).toMatchObject({ cast: true, receive: true });
 
-    // ── 每一件废墟部件（真实顶点）：整个在它那处废墟的碰撞圆以内、立在地基顶面上、最高点不超过圆心地面 5 米。
+    // ── 每一件废墟部件（真实顶点）：整个在它那处废墟的碰撞圆以内、立在地基顶面上（塔基埋进去 sink 那么多，免得它的底边和地基顶面叠在一起闪）、最高点不超过圆心地面 5 米。
     const towers = ruins.filter(({ o }) => pickRuinRecipe(o) === TOWER), remnants = ruins.filter(({ o }) => pickRuinRecipe(o) === REMNANT);
     const users: Record<string, { o: Obstacle }[]> = {
       wall_straight_a: remnants, wall_corner_a: remnants, tower_base_a: towers, brazier_a: towers, pillar_whole_a: ruins, pillar_broken_a: ruins, banner_a: ruins,
@@ -121,13 +121,15 @@ describe('废堡试验套件：废墟配方', () => {
     for (const [node, list] of Object.entries(users)) {
       const placed = placedVertices(world, assets, props, 'env.ruins_kit', node);
       expect(placed.length, node).toBe(list.length);
-      const part = [...REMNANT.groups, ...TOWER.groups].flatMap((g) => g.parts).find((p) => p.node === node)!;
       placed.forEach(({ points, center }, i) => {
         const o = list[i]!.o;
+        // 位置查这处废墟自己的配方：塔基式的柱子和碎石另有一套位置（公用的那套会插进塔墙里）。
+        const part = pickRuinRecipe(o)!.groups.flatMap((g) => g.parts).find((p) => p.node === node)!;
         const ground = field.sample(o.x, o.z);
         for (const p of points) expect(Math.hypot(p[0] - o.x, p[2] - o.z), `${node} r=${o.r}`).toBeLessThanOrEqual(o.r + 1e-3);
         const s = span(points);
-        expect(s.low).toBeCloseTo(ground + RUIN_FLOOR, 3);
+        expect(part.sink ?? 0, node).toBe(node === 'tower_base_a' ? 0.025 : 0);
+        expect(s.low, node).toBeCloseTo(ground + RUIN_FLOOR - (part.sink ?? 0), 3);
         expect(s.high).toBeLessThanOrEqual(ground + PROP_MAX_HEIGHT + 1e-3);
         // 包围盒的水平中心就在配方给的位置上——火盆的顶点整体偏了 (5, 0, 2)，照样摆在位置上。
         const spot = ruinPartSpot(o, part);

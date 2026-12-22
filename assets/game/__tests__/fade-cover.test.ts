@@ -1,7 +1,7 @@
 /**
  * 拿真的三角形核对“人有没有露出来”：
- *  - 橡树：展台“树后面”那一档（showcase=10）的主角和第二个角色，本来被树整个盖住，开洞以后全身露出来；
- *  - 王座的残拱：它是方方正正的一大块，和树冠不是一个形状，单独核一遍“被它挡住的人认不认得出、开了洞露不露得出来”。
+ *  - 橡树、桦树、霜松：展台“树后面”那一档（showcase=10，&spot=0 / 1 / 2）的主角和第二个角色，本来被树盖住，开洞以后全身露出来；
+ *  - 王座的残拱：它是方方正正的一大块，和树冠不是一个形状，单独核一遍“被它挡住的人认不认得出、开了洞露不露得出来”，再核展台那两个站位（&spot=3）。
  * 从身上 15 个点（脚踝、膝、腰、胸、头 × 左中右）往镜头各拉一根线，数有几根被树挡住；开洞的公式用和着色器同一套的 CPU 版（fade-cut.ts）。
  *
  * 不算的：贴图上透明的那些像素（橡树的贴图裁不掉什么）、离身体立面 25 厘米以内的三角形（那是身体自己的厚度，在画面上被身体盖住）。
@@ -16,8 +16,9 @@ import { FADE_SHAPE, fadeRadius, FIGHTER_FADE_RADIUS, FIGHTER_HEIGHT, keepAt, PR
 import { buildFadeOccluders, coverDepth, coverShare, isCovered } from '../fade-occluders.ts';
 import { cameraOffset, DEFAULT_DISTANCE, MAX_DISTANCE, MIN_DISTANCE } from '../royale-camera.ts';
 import { coverSpots } from '../showcase.ts';
+import { archCoverSpots, COVER_RINGS } from '../showcase-spots.ts';
 import { createHeightField, groundRing } from '../terrain-mesh.ts';
-import { archTriangles, forestTriangles } from './fade-fixtures.ts';
+import { archTriangles, kitTriangles, type KitTriangles } from './fade-fixtures.ts';
 
 const SEEDS = [20261214, 20261221, 20261211, 7] as const;
 const DISTANCES = [MIN_DISTANCE, DEFAULT_DISTANCE, MAX_DISTANCE] as const;
@@ -27,26 +28,30 @@ const CLEAR = 0.3;
 const BODY_THICKNESS = 0.25;
 const field = createHeightField();
 
-let forest: Awaited<ReturnType<typeof forestTriangles>>;
+let forest: KitTriangles;
+let plains: KitTriangles;
+let ruins: KitTriangles;
 let arch: Awaited<ReturnType<typeof archTriangles>>;
 const triangles = new Map<string, Float32Array>();
 beforeAll(async () => {
-  forest = await forestTriangles();
+  forest = await kitTriangles('env.forest_kit');
+  plains = await kitTriangles('env.plains_kit');
+  ruins = await kitTriangles('env.ruins_kit');
   arch = await archTriangles();
-  for (const [name, list] of forest.triangles) triangles.set(name, list);
-  if (arch !== null) triangles.set('arch_ring_segment', arch.triangles);
+  for (const kit of [forest, plains, ruins]) for (const [name, list] of kit.triangles) triangles.set(name, list);
+  triangles.set('arch_ring_segment', arch.triangles);
 }, 60_000);
-afterAll(() => forest.release());
+afterAll(() => [forest, plains, ruins].forEach((kit) => kit.release()));
 
 interface Tree {
   readonly matrix: Float32Array;
   readonly node: string;
 }
-/** 一张地图上的全部橡树 + 挡人判断用的那份表。 */
-function trees(obstacles: Parameters<typeof planObstacles>[0]) {
-  const plan = planObstacles(obstacles, { lookup: forest.lookup, sample: field.sample, ring: groundRing });
+/** 一张地图上这套套件的全部树（不写 = 古林的橡树）+ 挡人判断用的那份表。 */
+function trees(obstacles: Parameters<typeof planObstacles>[0], kit: KitTriangles = forest) {
+  const plan = planObstacles(obstacles, { lookup: kit.lookup, sample: field.sample, ring: groundRing });
   const batches = plan.batches.filter((batch) => isFadeNode(batch.slot, batch.node));
-  return { list: spread(batches), occluders: buildFadeOccluders(batches, forest.lookup) };
+  return { list: spread(batches), occluders: buildFadeOccluders(batches, kit.lookup) };
 }
 const spread = (batches: readonly PropBatch[]): Tree[] => batches.flatMap((batch) =>
   Array.from({ length: batch.transforms.length / 16 }, (_, i) => ({ node: batch.node, matrix: Float32Array.from(batch.transforms.slice(i * 16, i * 16 + 16)) })));
@@ -97,7 +102,20 @@ function blocked(list: readonly Tree[], x: number, z: number, point: FadePoint, 
   return { before, after };
 }
 
-describe('树后面的人，开洞以后全身露出来（真的橡树三角形）', () => {
+/** 站在 (x, z) 的一个人按游戏里真的算法开洞：主角看被挡了多少，别人被挡住就开满。返回粗判断认没认出来、开洞前后各挡着几根线。 */
+function standBehind(list: readonly Tree[], occluders: ReturnType<typeof buildFadeOccluders>, { x, z }: { x: number; z: number }, hero: boolean, eye: readonly [number, number, number]) {
+  const ground = field.sample(x, z);
+  const strength = hero ? coverShare(coverDepth(occluders, x, ground, z, FIGHTER_HEIGHT, eye)) : 1;
+  const radius = hero ? PRIMARY_RADIUS : FIGHTER_FADE_RADIUS;
+  return { covered: isCovered(occluders, x, ground, z, FIGHTER_HEIGHT, eye), ...blocked(list, x, z, { x, y: ground + FIGHTER_HEIGHT / 2, z, radius, floorY: ground + FADE_SHAPE.floor, strength }, eye) };
+}
+/** 镜头跟着站在 (x, z) 的主角时，镜头在哪。 */
+function eyeOver({ x, z }: { x: number; z: number }, distance: number): readonly [number, number, number] {
+  const offset = cameraOffset(distance);
+  return [x + offset[0], field.sample(x, z) + 1 + offset[1], z + offset[2]];
+}
+
+describe('树后面的人，开洞以后全身露出来（真的三角形）', () => {
   it('四个种子 × 三个镜头距离：主角本来被挡住至少 13 / 15，第二个角色 14 / 15，开洞后都是 0；粗判断也都认出他们被挡住了', () => {
     const rows: string[] = [];
     for (const seed of SEEDS) {
@@ -123,6 +141,44 @@ describe('树后面的人，开洞以后全身露出来（真的橡树三角形�
       }
     }
     console.log(`[树后面] 15 根身体视线里被树挡住的：\n  ${rows.join('\n  ')}`);
+  }, 60_000);
+
+  it('桦树和霜松（展台 showcase=10&spot=1 / 2 的站位）：主角本来被桦树挡住至少 12 / 15、被霜松挡住至少 9 / 15（霜松是尖塔形，挡得少），开洞后都是 0；旁边第二个人不管挡了多少，开洞后也是 0', () => {
+    const rows: string[] = [];
+    for (const [name, kit, ring, least] of [['桦树', plains, COVER_RINGS[1], 12], ['霜松', ruins, COVER_RINGS[2], 9]] as const) {
+      for (const seed of SEEDS) {
+        const obstacles = generateMap(seed).obstacles;
+        const { list, occluders } = trees(obstacles, kit);
+        expect(occluders.count).toBe(list.length);
+        const spots = coverSpots(obstacles, ring);
+        expect(spots.length, `${name}，种子 ${seed}`).toBeGreaterThanOrEqual(4);
+        for (const distance of DISTANCES) {
+          const eye = eyeOver(spots[0]!, distance);
+          const hero = standBehind(list, occluders, spots[0]!, true, eye), second = standBehind(list, occluders, spots[1]!, false, eye);
+          rows.push(`${name} ${seed} @${distance} 米：主角 ${hero.before} → ${hero.after}，第二个 ${second.before} → ${second.after}`);
+          expect(hero.covered, rows.at(-1)).toBe(true);
+          expect(hero.before, rows.at(-1)).toBeGreaterThanOrEqual(least);
+          // 第二个人在画面靠边的地方，镜头是斜着看过去的，霜松又细，有的种子里本来就没挡住他——所以只要求“开洞后看得见”。
+          expect([hero.after, second.after], rows.at(-1)).toEqual([0, 0]);
+          if (second.before >= 9) expect(second.covered, rows.at(-1)).toBe(true);
+        }
+      }
+    }
+    console.log(`[树后面] 桦树、霜松，15 根身体视线里被挡住的：\n  ${rows.join('\n  ')}`);
+  }, 60_000);
+
+  it('王座的断拱（展台 showcase=10&spot=3 的两个站位）：三个镜头距离下两个人都是从头到脚 15 / 15 被拱墩挡住；开洞后主角一根不剩，第二个最多剩 1 根', () => {
+    const info = arch.info, lookup = (slot: string, name: string) => (slot === 'env.throne_landmark' && name === 'arch_ring_segment' ? info : null);
+    const batches = planLandmark({ lookup, sample: field.sample, ring: groundRing }).batches;
+    const list = spread(batches), occluders = buildFadeOccluders(batches, lookup), spots = archCoverSpots();
+    expect(spots).toHaveLength(2);
+    for (const distance of DISTANCES) {
+      const eye = eyeOver(spots[0]!, distance);
+      const [hero, second] = spots.map((at, i) => standBehind(list, occluders, at, i === 0, eye));
+      expect(hero).toEqual({ covered: true, before: 15, after: 0 });
+      expect(second).toMatchObject({ covered: true, before: 15 });
+      expect(second!.after).toBeLessThanOrEqual(1);
+    }
   }, 60_000);
 
   it('粗判断的准头：树旁边随便站，明明看得见的（真三角形挡不到 15%）误报不超过 6%，挡掉六成以上的一个不漏', () => {
@@ -156,8 +212,6 @@ describe('树后面的人，开洞以后全身露出来（真的橡树三角形�
   }, 60_000);
 
   it('王座的残拱（真三角形）：拱旁边随便站，全身被挡住的一个不漏，挡掉六成以上的漏报不到 1%；开洞以后平均剩不到半根线；明明看得见的误报不超过 15%', () => {
-    // 两份文件都不在（只克隆了仓库、美术原件没跟过来）时没法核，尺寸那一半在 fade-occluders.test.ts 里照样测。
-    if (arch === null) return;
     const info = arch.info, lookup = (slot: string, name: string) => (slot === 'env.throne_landmark' && name === 'arch_ring_segment' ? info : null);
     const batches = planLandmark({ lookup, sample: field.sample, ring: groundRing }).batches;
     const list = spread(batches), occluders = buildFadeOccluders(batches, lookup);

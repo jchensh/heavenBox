@@ -5,6 +5,8 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { IMPORTED_MODELS } from '../../models/imported.generated.ts';
+import { MODEL_MANIFEST } from '../../models/manifest.ts';
+import type { EnvSlotId } from '../env-rules.ts';
 import type { ImportedIndex } from '../model-slots.ts';
 
 /** 套件内容里的一个节点（见 tools/lib/glb-builder.mjs 文件头）。 */
@@ -67,13 +69,28 @@ const PROBE_CONTENT: Readonly<Record<string, { nodes: readonly string[]; materia
 export const ENV_KIT_DIR = 'env/';
 
 /**
- * 一份“一个正式环境套件都没到货”的索引：真的索引去掉 env/ 下的文件（2026-12-22 起真的索引里有 env/forest_kit.glb）。
+ * 一份“一个正式环境套件都没到货”的索引：真的索引去掉 env/ 下的文件（2026-12-22 起真的索引里有古林、原野、废堡、王座四套）。
  * 要守“没有环境套件时全部是占位、和接这条线之前一模一样”的测试，和用试验套件的测试，都从它起步——
  * 明确地把正式套件拿掉，而不是靠“磁盘上碰巧没有文件”或“测试里碰巧加载不出来”。
- * 接着正式套件的真实现状另有测试钉着：forest-kit.test.ts（逐个节点的尺寸和摆放）、forest-session.test.ts（整机的两条预算）。
+ * 接着正式套件的真实现状另有测试钉着：forest-kit / plains-kit / ruins-kit / throne-kit.test.ts（逐个节点的尺寸和摆放）、all-kits-session.test.ts（整机的两条预算）。
  */
 export function importedWithoutEnvKits(base: ImportedIndex = IMPORTED_MODELS): ImportedIndex {
   return Object.fromEntries(Object.entries(base).filter(([file]) => !file.startsWith(ENV_KIT_DIR)));
+}
+
+/**
+ * 一份“只有这几套正式套件到了货”的索引：角色照旧，env/ 下只留 slots 列着的。
+ * 量某一套自己的数（逐套件测试）、或者量“只接古林一套”那本账（forest-session.test.ts）时用它；索引里没有这套的话直接报错，免得测试空跑。
+ */
+export function importedWithOnlyEnvKits(slots: readonly EnvSlotId[], base: ImportedIndex = IMPORTED_MODELS): ImportedIndex {
+  const out: Record<string, ImportedIndex[string]> = { ...importedWithoutEnvKits(base) };
+  for (const slot of slots) {
+    const file = MODEL_MANIFEST.slots[slot].file;
+    const entry = base[file];
+    if (entry === undefined) throw new Error(`${slot} 的正式文件 ${file} 不在索引里（还没入库？）`);
+    out[file] = entry;
+  }
+  return out;
 }
 
 /**

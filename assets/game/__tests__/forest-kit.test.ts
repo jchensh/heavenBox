@@ -1,5 +1,6 @@
 /**
  * 古林套件第 1 版（正式文件 assets/models/env/forest_kit.glb，2026-12-22 接入，就是 _test/forest_kit_v1.glb 原样拷过来的）。
+ * 只装这一套来量（索引里拿掉原野、废堡、王座），免得别的套件的摆设混进来；那三套各有自己的 *-kit.test.ts。
  * 用正式文件的字节走游戏自己的“取节点 → 量尺寸 → 规划 → 实例实体”那条路（env-kit-nodes / env-fit / env-plan-* / env-props），
  * 把这一版**实测**的数钉死：每个节点用没用上、量出来多大、原点离树干底部多远、摆进地图时放大缩小几倍、有没有因为限高被压小。
  *
@@ -32,6 +33,7 @@ import { resolveSlot, slotReport, type ModelManifest } from '../model-slots.ts';
 import { groundRing } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
 import { cleanupKitWorlds, kitField, meshPositions, onKitCleanup, settle, watchWarnings } from './env-kit-world.ts';
+import { importedWithOnlyEnvKits } from './env-probe-tools.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
 
 const SLOT = 'env.forest_kit';
@@ -91,7 +93,7 @@ async function forestWorld() {
     ...MODEL_MANIFEST,
     slots: { ...MODEL_MANIFEST.slots, 'character.hero': off('character.hero'), 'monster.thornling': off('monster.thornling'), 'monster.ember_dragon': off('monster.ember_dragon') },
   };
-  const lease = acquireModelRegistry(world, assets, { manifest, imported: IMPORTED_MODELS, source: createGlbMemorySource(assets, { [FILE]: fileBytes() }) });
+  const lease = acquireModelRegistry(world, assets, { manifest, imported: importedWithOnlyEnvKits([SLOT]), source: createGlbMemorySource(assets, { [FILE]: fileBytes() }) });
   const materials = createMaterials(assets);
   onKitCleanup(() => {
     materials.dispose();
@@ -276,7 +278,7 @@ describe('古林套件第 1 版：摆进地图（规划器）', () => {
       const rows = [...plan.reports, ...decor.reports].filter((row) => row.slot === SLOT);
       expect(rows.map((row) => row.node).sort()).toEqual([...USED].sort());
       for (const row of rows) expect([seed, row.node, failures(row)]).toEqual([seed, row.node, 0]);
-      // 古林（外环）的每一棵树、每一块石头都由模型画；别的环带一处都没接管（那几个套件还没到货）。
+      // 古林（外环）的每一棵树、每一块石头都由模型画；别的环带一处都没接管（这里只装了古林这一套）。
       obstacles.forEach((o, index) => {
         const mine = o.kind !== 'ruin' && groundRing(o.x, o.z) === 0;
         expect(plan.claims.obstacles[index]).toBe(mine ? 1 : 0);
@@ -383,7 +385,7 @@ describe('古林套件第 1 版：总管（env-props）把它接进场景', () =
       expect(row.placed).toBeGreaterThan(0);
       expect([row.node, failures(row)]).toEqual([row.node, 0]);
     }
-    // 别的环带的套件没到货：它们的节点在账上只有“缺”（那一处继续用占位），不报警告（没到货的套件不用说）。
+    // 别的环带的套件这里没装：它们的节点在账上只有“缺”（那一处继续用占位），不报警告（没到货的套件不用说）。
     expect(props.reports.filter((row) => row.slot !== SLOT).every((row) => row.placed === 0)).toBe(true);
     expect(warnings()).toEqual([]);
     // 接管表：古林（外环）的树和石头 = 1，其余 = 0；一处实例对应一个障碍或一件小件。

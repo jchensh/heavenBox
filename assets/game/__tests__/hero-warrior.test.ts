@@ -910,7 +910,8 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
     expect(materials.fighterMaterialsLive).toBe(true);
     expect(materials.count).toBe(42);
     // 这是材质最多的时候（场上一个模型实例都没有，木偶的材质却全建回来了）：木偶的 42 个 + 登记处还留着的自带 4 个 = 46。
-    // 以前是 52 + 4 + 8 个队伍色 = 64，超过上限 60；现在队伍色不占材质、公共材质少了 10 个，这种情况也不超了。
+    // 这里只是把 ready() 换成了假的（好让后面能恢复），槽位其实没失效，所以自带的 4 个还留着；真的失效时它们会还掉（登记处的 retireFailed），
+    // 不然四套环境件都接着时整机是 61 个、超过上限 60——那一条由 all-kits-session.test.ts 守着。
     expect(registry.instanceCount).toBe(0);
     expect(registry.hasModelSlots).toBe(true);
     expect(materials.count + registry.materialCount).toBe(42 + 4);

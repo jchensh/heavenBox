@@ -269,6 +269,25 @@ export class ModelRegistry {
     }
   }
 
+  /**
+   * 槽位失效（某个实例建不出来）以后，把它的模型整个还掉：自带材质、场景、动画，连同按它染出来的材质和网格。槽位没失效、或还有实例在，就什么也不做。
+   * 只能由“确定没人再用这个槽位的材质和网格”的那一层来调，现在只有战士那一层（实例全拆了就没人用了）。登记处不能自己拿“没有实例”当“没人用”：
+   * 环境套件读完节点就把实例拆了，材质却还挂在场景上。
+   * 为什么要还：战士失效时占位木偶的 24 个材质会建回来，模型自带的 4 个再占着，四套环境件都接着时就是 61 个、超过上限 60（all-kits-session.test.ts 守着）。
+   */
+  retireFailed(id: ModelSlotId): void {
+    const state = this.slots.get(id);
+    if (this.disposed || state === undefined || state.status !== 'failed' || state.model === null || this.instancesOf(id).length > 0) return;
+    for (const [key, entry] of this.tints) {
+      if (!key.startsWith(`${id}|`)) continue;
+      if (entry.handle !== null) this.assets.release(entry.handle);
+      this.tints.delete(key);
+    }
+    this.vertexTints.forget(id);
+    state.model.release();
+    state.model = null;
+  }
+
   /** 这个槽位的隐藏模板：只为了按节点名借网格用（散件、环境套件）。 */
   template(id: ModelSlotId): ModelInstance | null {
     const state = this.slots.get(id);

@@ -1,0 +1,774 @@
+{
+  "importSettings": {
+    "defaultSceneIndex": 0,
+    "diagnostics": {
+      "matrixTrsCoexistNodes": [],
+      "nodeNames": [
+        "wall_straight_a",
+        "wall_corner_a",
+        "arch_a",
+        "tower_base_a",
+        "pillar_whole_a",
+        "pillar_broken_a",
+        "banner_a",
+        "brazier_a",
+        "frostpine_a",
+        "frostpine_b",
+        "rubble_a",
+        "rubble_b"
+      ],
+      "unsupportedExtensions": []
+    }
+  },
+  "importer": "gltf",
+  "kind": "external-asset-package",
+  "schemaVersion": 1,
+  "source": "ruins_kit.glb",
+  "sourceOverrideDescriptors": [
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:wall_straight_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:wall_corner_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:arch_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:tower_base_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:pillar_whole_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:pillar_broken_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:banner_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:brazier_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:frostpine_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:frostpine_b"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:rubble_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:rubble_b"
+    }
+  ],
+  "sourceOverrides": {
+    "mesh:arch_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-1cc0-728d-8c33-b5389ced0404",
+          "slotName": "ruins",
+          "sourceKey": "material:ruins"
+        }
+      ]
+    },
+    "mesh:banner_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-1cc0-728d-8c33-b5389ced0404",
+          "slotName": "ruins",
+          "sourceKey": "material:ruins"
+        },
+        {
+          "defaultMaterialGuid": "01a29cfa-1cc0-728d-8c33-b53aa1abfb5b",
+          "slotName": "ruins_cloth",
+          "sourceKey": "material:ruins_cloth"
+        }
+      ]
+    },
+    "mesh:brazier_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-1cc0-728d-8c33-b5389ced0404",
+          "slotName": "ruins",
+          "sourceKey": "material:ruins"
+        }
+      ]
+    },
+    "mesh:frostpine_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-1cc0-728d-8c33-b5389ced0404",
+          "slotName": "ruins",
+          "sourceKey": "material:ruins"
+        },
+        {
+          "defaultMaterialGuid": "01a29cfa-1cc0-728d-8c33-b5395678721b",
+          "slotName": "ruins_leaf",
+          "sourceKey": "material:ruins_leaf"
+        }
+      ]
+    },
+    "mesh:frostpine_b": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-1cc0-728d-8c33-b5389ced0404",
+          "slotName": "ruins",
+          "sourceKey": "material:ruins"
+        },
+        {
+          "defaultMaterialGuid": "01a29cfa-1cc0-728d-8c33-b5395678721b",
+          "slotName": "ruins_leaf",
+          "sourceKey": "material:ruins_leaf"
+        }
+      ]
+    },
+    "mesh:pillar_broken_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-1cc0-728d-8c33-b5389ced0404",
+          "slotName": "ruins",
+          "sourceKey": "material:ruins"
+        }
+      ]
+    },
+    "mesh:pillar_whole_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-1cc0-728d-8c33-b5389ced0404",
+          "slotName": "ruins",
+          "sourceKey": "material:ruins"
+        }
+      ]
+    },
+    "mesh:rubble_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-1cc0-728d-8c33-b5389ced0404",
+          "slotName": "ruins",
+          "sourceKey": "material:ruins"
+        }
+      ]
+    },
+    "mesh:rubble_b": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-1cc0-728d-8c33-b5389ced0404",
+          "slotName": "ruins",
+          "sourceKey": "material:ruins"
+        }
+      ]
+    },
+    "mesh:tower_base_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-1cc0-728d-8c33-b5389ced0404",
+          "slotName": "ruins",
+          "sourceKey": "material:ruins"
+        }
+      ]
+    },
+    "mesh:wall_corner_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-1cc0-728d-8c33-b5389ced0404",
+          "slotName": "ruins",
+          "sourceKey": "material:ruins"
+        }
+      ]
+    },
+    "mesh:wall_straight_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-1cc0-728d-8c33-b5389ced0404",
+          "slotName": "ruins",
+          "sourceKey": "material:ruins"
+        }
+      ]
+    }
+  },
+  "subAssets": [
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b52c593109d3",
+      "kind": "mesh",
+      "name": "wall_straight_a",
+      "sourceIndex": 0,
+      "sourceKey": "mesh:wall_straight_a"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b52d88601626",
+      "kind": "mesh",
+      "name": "wall_corner_a",
+      "sourceIndex": 1,
+      "sourceKey": "mesh:wall_corner_a"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b52e16f68baf",
+      "kind": "mesh",
+      "name": "arch_a",
+      "sourceIndex": 2,
+      "sourceKey": "mesh:arch_a"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b52ff7680ef2",
+      "kind": "mesh",
+      "name": "tower_base_a",
+      "sourceIndex": 3,
+      "sourceKey": "mesh:tower_base_a"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b5300889aff9",
+      "kind": "mesh",
+      "name": "pillar_whole_a",
+      "sourceIndex": 4,
+      "sourceKey": "mesh:pillar_whole_a"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b531ef90c237",
+      "kind": "mesh",
+      "name": "pillar_broken_a",
+      "sourceIndex": 5,
+      "sourceKey": "mesh:pillar_broken_a"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b53202c36105",
+      "kind": "mesh",
+      "name": "banner_a",
+      "sourceIndex": 6,
+      "sourceKey": "mesh:banner_a"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b533f5c65fd5",
+      "kind": "mesh",
+      "name": "brazier_a",
+      "sourceIndex": 7,
+      "sourceKey": "mesh:brazier_a"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b534ce5d85e7",
+      "kind": "mesh",
+      "name": "frostpine_a",
+      "sourceIndex": 8,
+      "sourceKey": "mesh:frostpine_a"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b535786007fb",
+      "kind": "mesh",
+      "name": "frostpine_b",
+      "sourceIndex": 9,
+      "sourceKey": "mesh:frostpine_b"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b53662c317a8",
+      "kind": "mesh",
+      "name": "rubble_a",
+      "sourceIndex": 10,
+      "sourceKey": "mesh:rubble_a"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b537f50ad74c",
+      "kind": "mesh",
+      "name": "rubble_b",
+      "sourceIndex": 11,
+      "sourceKey": "mesh:rubble_b"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b5389ced0404",
+      "kind": "material",
+      "name": "ruins",
+      "sourceIndex": 0,
+      "sourceKey": "material:ruins"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b5395678721b",
+      "kind": "material",
+      "name": "ruins_leaf",
+      "sourceIndex": 1,
+      "sourceKey": "material:ruins_leaf"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b53aa1abfb5b",
+      "kind": "material",
+      "name": "ruins_cloth",
+      "sourceIndex": 2,
+      "sourceKey": "material:ruins_cloth"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b53b1ff81470",
+      "kind": "scene",
+      "sourceIndex": 0,
+      "sourceKey": "scene"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b53c1d8fc018",
+      "kind": "texture",
+      "name": "ruins_basecolor",
+      "sourceIndex": 0,
+      "sourceKey": "texture:ruins_basecolor"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b53d0ac845aa",
+      "kind": "texture",
+      "name": "ruins_normal",
+      "sourceIndex": 1,
+      "sourceKey": "texture:ruins_normal"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b53e648be415",
+      "kind": "texture",
+      "name": "ruins_orm",
+      "sourceIndex": 2,
+      "sourceKey": "texture:ruins_orm"
+    },
+    {
+      "guid": "01a29cfa-1cc0-728d-8c33-b53f13ac4002",
+      "kind": "sampler",
+      "sourceIndex": 0,
+      "sourceKey": "sampler"
+    }
+  ]
+}
