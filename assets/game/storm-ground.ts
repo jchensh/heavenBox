@@ -3,9 +3,12 @@
  *
  * 只建镜头附近的一块（整张图太大），所以分两种建法：
  *  - 沿着圈线的一段弧形带子（buildEdgeKit）：圈线上最浓，往圈外铺开。人在圈里或离圈不远时用；
- *    人越往风暴里走，带子就往外铺得越远（每 REACH_STEP 米一档），保证人身边 EDGE_OUTSIDE 米以内都铺到；
+ *    人越往风暴里走，带子就往外铺得越远（每 REACH_STEP 米一档），保证人身边看得到的地方都铺到；
  *  - 以人为中心的一整片（buildBlanketKit）：离圈太远（圈线早就不在画面里）、或者风暴已经合拢没有圈线时用。
- * 王冠决战以前用不到第二种：平时一次缩圈最多走 60 米。决战一口气能收一百多米，合拢以后全图都是风暴（见 docs/endgame-showdown.md）。
+ * 第二种平时几乎用不到：一次缩圈最多走 60 米，14 分半以后才会合拢到 0。王冠决战一口气能收一百多米、随时可能合拢（见 docs/endgame-showdown.md）。
+ *
+ * 圈在动的时候，两次重建之间整张网格跟着圈缩放，暗边才和雾墙一样是平滑滑过去的。缩放会让顶点横着挪一小段，
+ * 所以人在风暴里时，每个顶点的高度取它接下来要滑过的那一小段里最高的地面（sweep），免得滑进坡里、地面一闪一闪地变亮。
  *
  * 两种建法的坐标都相对圆心，实体也一直放在圆心：半透明的东西谁先画是按实体的位置排的（materials.ts 开头），
  * 跟着人跑的话，光柱、脚下的影子和它的叠放先后就会变。
@@ -23,7 +26,7 @@ import type { HeightField } from './terrain-mesh.ts';
 /** 圈的半径小于这个值就当作已经合拢，没有圈线了。 */
 export const MIN_VISIBLE_RADIUS = 0.6;
 
-/** 镜头焦点离圈这么近（米）才画。要盖住 32:9 的屏幕把镜头拉到最远时的左右上角（离焦点约 60 米）。 */
+/** 镜头焦点还在圈里时，离圈这么近（米）才画（在圈外不管多远都画）。要盖住 32:9 的屏幕把镜头拉到最远时的左右上角（离焦点约 60 米）。 */
 export const EDGE_RANGE = 62;
 /** 只建焦点两侧各这么长的一段弧（米）：最多能看到的 57 米 + 焦点沿圈走出 EDGE_REBUILD_SLIDE 才重建的 14 米 + 两头淡出的几米。 */
 export const EDGE_HALF_LENGTH = 76;
@@ -46,7 +49,10 @@ const EDGE_PROFILE: readonly Row[] = [
 ];
 /** 圈外均匀的那一片有多浓。 */
 const FLAT_ALPHA = 0.5;
-/** 人在风暴里每深入这么多米，带子往外多铺这么多米。 */
+/**
+ * 人在风暴里每深入这么多米，带子往外多铺这么多米；另外总是再多铺一档：
+ * 网格跟着圈缩放时外沿会往里收（圈越小收得越多，最多七米左右），不留余量的话超宽屏的角落会在重建前亮一下。
+ */
 const REACH_STEP = 8;
 
 /**
@@ -56,21 +62,23 @@ const REACH_STEP = 8;
 export const EDGE_REBUILD_RADIUS = 1;
 export const EDGE_REBUILD_SLIDE = 14;
 /**
- * 圈小于这么大（米）以后，两次重建之间不再用缩放跟住半径，改成每缩 SMALL_REBUILD 米重建一次：
- * 圈从 2 米缩到 1 米，整张网格要是跟着缩一半，铺到 62 米外的暗影就只剩三十来米，画面边上会提前变亮。
+ * 圈小于这么大（米）以后，改成每缩百分之五就重建一次（但不细过 SMALL_STEP_MIN 米）：
+ * 要是还等到缩满 1 米，圈从 2 米缩到 1 米时整张网格会跟着缩一半，铺到 62 米外的暗影只剩三十来米，画面边上会提前变亮。
  */
 const SMALL_RADIUS = 12;
-const SMALL_REBUILD = 0.25;
+const SMALL_STEP_MAX = 0.25;
+const SMALL_STEP_MIN = 0.06;
 /**
  * 人在圈外深过 FAR_ENTER 米算“深处”，回到 FAR_LEAVE 米以内才算出来（错开一截，免得在边界上来回换）。
- * 圈线这时已经在画面外了（16:9 拉到最远看得到约 34 米），所以：
- *  - 不再用缩放跟：缩放会让远处的暗影横着挪好几米，高度和脚下的坡对不上，一片一片地被地面盖住；
- *  - 不用照着圈线细分，弧也只取人身边的一段（FAR_HALF_LENGTH），省一半顶点。人离圆心不到 FAR_FULL 米时画面会跨过圆心，画整圈。
+ * 圈线这时已经很远（16:9 拉到最远看得到约 34 米，只有超宽屏的边上还看得见），不用照着它细分，弧也只取人身边的一段（FAR_HALF_LENGTH），
+ * 省一半顶点。人离圆心不到 FAR_FULL 米时画面会跨过圆心，画整圈。
  */
 const FAR_ENTER = 40;
 const FAR_LEAVE = 36;
 const FAR_HALF_LENGTH = 114;
 const FAR_FULL = 80;
+/** 比这更深（米）就不再跟着圈缩放：圈线在任何屏幕上都看不见了，网格不动，地面最贴合。 */
+const FOLLOW_DEPTH = 60;
 
 /** 以人为中心的那一整片：铺多远（米）、人走出多远（米）才重建。两者的差 = 人身边至少盖住多远。 */
 const BLANKET_REACH = 72;
@@ -91,8 +99,18 @@ function edgeRows(outside: number): readonly Row[] {
   return rows;
 }
 
-function shadeVertex(kit: MeshKit, field: HeightField, cx: number, cz: number, x: number, z: number, alpha: number, tone: number): void {
-  kit.vert([x, field.sample(cx + x, cz + z) + EDGE_LIFT, z], [0, 1, 0], [EDGE_SHADE[0] * tone, EDGE_SHADE[1] * tone, EDGE_SHADE[2] * tone], alpha);
+/** keep = 下次重建之前会缩到几倍（1 = 不缩）：高度取这一路上最高的地面。 */
+function shadeVertex(kit: MeshKit, field: HeightField, cx: number, cz: number, x: number, z: number, alpha: number, tone: number, keep = 1): void {
+  let y = field.sample(cx + x, cz + z);
+  if (keep < 1) {
+    // 每隔一米左右（不到地形一格）看一眼
+    const samples = Math.max(1, Math.ceil(Math.hypot(x, z) * (1 - keep)));
+    for (let i = 1; i <= samples; i += 1) {
+      const k = 1 - ((1 - keep) * i) / samples;
+      y = Math.max(y, field.sample(cx + x * k, cz + z * k));
+    }
+  }
+  kit.vert([x, y + EDGE_LIFT, z], [0, 1, 0], [EDGE_SHADE[0] * tone, EDGE_SHADE[1] * tone, EDGE_SHADE[2] * tone], alpha);
 }
 
 /** 把“一格一格沿着圈走、每格一整列横截面”的顶点连成面。 */
@@ -109,12 +127,13 @@ function stitch(kit: MeshKit, first: number, steps: number, rows: number): void 
  * 墙外压暗的地面（以前叫“亮边”，第 5 轮返修前它是一条紫白紫的亮线）：贴着地面的一段弧形带子，坐标相对圆心 (cx, cz)。
  * 从圈线往里 EDGE_INSIDE 米开始淡入，圈线上最浓（墙脚的一道深影），往外一直铺到 outside 米、末端淡出——
  * 风暴里的地面整片发暗、褪色，圈在哪一眼就看得出，但没有任何一条硬线。配“半透明 × 顶点色”的材质（glowSoft）。
- * 高度逐点取地形高度再抬一点；half = π 时是一整圈。coarse = 不照着圈线细分（圈线在画面外时用）。
+ * 高度逐点取地形高度再抬一点；half = π 时是一整圈。coarse = 不照着圈线细分（人在深处时用）；sweep = 下次重建之前半径还会缩多少米。
  */
-export function buildEdgeKit(field: HeightField, cx: number, cz: number, radius: number, angle: number, half: number, outside = EDGE_OUTSIDE, coarse = false): MeshKit {
+export function buildEdgeKit(field: HeightField, cx: number, cz: number, radius: number, angle: number, half: number, outside = EDGE_OUTSIDE, coarse = false, sweep = 0): MeshKit {
   const kit = new MeshKit();
   const steps = Math.max(8, coarse ? 0 : Math.ceil((2 * half * radius) / EDGE_STEP), Math.ceil((2 * half * (radius + outside)) / OUTER_STEP));
   const rows = edgeRows(outside);
+  const keep = 1 - sweep / radius;
   const first = kit.vertexCount;
   for (let s = 0; s <= steps; s += 1) {
     const u = angle - half + (2 * half * s) / steps;
@@ -122,7 +141,7 @@ export function buildEdgeKit(field: HeightField, cx: number, cz: number, radius:
     const end = half >= Math.PI ? 1 : Math.min(1, Math.min(s, steps - s) / 6);
     for (const [offset, alpha, tone] of rows) {
       const r = Math.max(0.05, radius + offset);
-      shadeVertex(kit, field, cx, cz, Math.sin(u) * r, Math.cos(u) * r, alpha * end, tone);
+      shadeVertex(kit, field, cx, cz, Math.sin(u) * r, Math.cos(u) * r, alpha * end, tone, keep);
     }
   }
   stitch(kit, first, steps, rows.length);
@@ -138,10 +157,8 @@ export function buildBlanketKit(field: HeightField, cx: number, cz: number, focu
   const steps = Math.ceil((2 * Math.PI * BLANKET_REACH) / OUTER_STEP);
   for (let s = 0; s <= steps; s += 1) {
     const u = (2 * Math.PI * s) / steps;
-    for (const [r, alpha, tone] of rows) {
-      const d = Math.max(0.05, r);
-      shadeVertex(kit, field, cx, cz, focusX - cx + Math.sin(u) * d, focusZ - cz + Math.cos(u) * d, alpha, tone);
-    }
+    // 最里面一圈收在正中间的一个点上，不留小洞。
+    for (const [r, alpha, tone] of rows) shadeVertex(kit, field, cx, cz, focusX - cx + Math.sin(u) * r, focusZ - cz + Math.cos(u) * r, alpha, tone);
   }
   stitch(kit, 0, steps, rows.length);
   return kit;
@@ -219,23 +236,26 @@ export class StormGround {
     // 弧有多长、焦点沿弧走了多远，都按这个半径算：平时是圈线，深处是人站的地方。
     const along = far ? radius + depth : radius;
     const half = far && along < FAR_FULL ? Math.PI : Math.min(Math.PI, (far ? FAR_HALF_LENGTH : EDGE_HALF_LENGTH) / along);
-    const extra = Math.max(0, Math.ceil(depth / REACH_STEP) * REACH_STEP);
     const small = radius < SMALL_RADIUS;
+    const step = small ? Math.min(SMALL_STEP_MAX, Math.max(SMALL_STEP_MIN, radius * 0.05)) : EDGE_REBUILD_RADIUS;
+    // 人在圈里、圈还大的时候不接长，和以前一模一样。
+    const extra = depth > 0 || small ? (Math.max(0, Math.ceil(depth / REACH_STEP)) + 1) * REACH_STEP : 0;
+    const follow = depth <= FOLLOW_DEPTH;
     let turn = Math.abs(angle - b.angle) % (Math.PI * 2);
     if (turn > Math.PI) turn = Math.PI * 2 - turn;
     const stale =
       b.kind !== 'edge' || b.far !== far || b.cx !== cx || b.cz !== cz ||
-      Math.abs(radius - b.radius) > (small ? SMALL_REBUILD : EDGE_REBUILD_RADIUS) ||
+      Math.abs(radius - b.radius) > step ||
       // 整圈都建了（小圈）就不用管焦点转到哪儿；否则焦点沿圈走远了、或者圈缩小后这段弧不够长了，就重建。
       (b.half < Math.PI && (turn * along > EDGE_REBUILD_SLIDE || half > b.half * 1.25)) ||
-      // 往外铺得不够远了就接长；用不着那么长了再缩回来（多留一档，免得在边界上来回建）。
-      extra > b.extra || extra < b.extra - REACH_STEP;
+      // 往外铺得不够远了就接长；用不着那么长了再缩回来（多留两档，免得在边界上来回建）。
+      extra > b.extra || extra < b.extra - REACH_STEP * 2;
     if (stale) {
-      const kit = buildEdgeKit(this.field, cx, cz, radius, angle, half, EDGE_OUTSIDE + extra, far);
+      const kit = buildEdgeKit(this.field, cx, cz, radius, angle, half, EDGE_OUTSIDE + extra, far, depth > 0 && follow ? step : 0);
       this.rebuild(kit, { kind: 'edge', cx, cz, radius, angle, half, extra, far, focusX: 0, focusZ: 0 });
     }
-    // 两次重建之间用缩放跟住半径（圈很小、或者人在深处时除外，见 SMALL_RADIUS / FAR_ENTER）。
-    return small || far ? 1 : radius / this.built.radius;
+    // 两次重建之间用缩放跟住半径，和雾墙一起平滑地滑。
+    return follow ? radius / this.built.radius : 1;
   }
 
   private rebuild(kit: MeshKit, built: Built): void {

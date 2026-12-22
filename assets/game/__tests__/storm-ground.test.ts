@@ -137,46 +137,107 @@ describe('风暴里的地面一定是暗的', () => {
     dispose();
   });
 
+  it('圈在收的每一帧：往风暴深处看，超宽屏能看到的最远处（57 米）也是暗的，不会在重建前亮一下', () => {
+    for (const fx of [15.9, 20, 31.9, 54]) {
+      const { view, shadeAt, dispose } = rig();
+      let worst = 1;
+      for (let r = 27; r > 0.1; r -= 5 / 60) {
+        view.update(circleOf(r), 0, fx, 0);
+        if (fx > r) worst = Math.min(worst, shadeAt()(fx + WIDEST, 0.01));
+      }
+      expect(worst, `人在 ${fx} 米`).toBeGreaterThan(0.4);
+      dispose();
+    }
+  });
+
+  it('以人为中心的那一整片：正中间没有漏一个小亮点', () => {
+    const { view, shadeAt, dispose } = rig();
+    const circle = circleOf(0);
+    view.update(circle, 0, 10, 30);
+    view.update(circle, 0, 13, 30);
+    const shade = shadeAt();
+    for (let dx = -0.1; dx <= 0.1; dx += 0.01) for (let dz = -0.1; dz <= 0.1; dz += 0.01) expect(shade(10 + dx, 30 + dz)).toBeGreaterThan(0.4);
+    dispose();
+  });
+
   it('最后合拢的全过程（每一帧都量）：画面边上不会提前变亮，也没有哪一帧空着', () => {
+    // 人在圈里、一开始就在圈外不远、在圈外很远：超宽屏的角落都不能在重建前亮一下
+    for (const fx of [6, 20, 54]) {
     const { view, shadeAt, dispose } = rig();
     const speed = SHOWDOWN.arenaRadius / SHOWDOWN.closeSeconds / TICKS_PER_SECOND;
     let worst = 0;
     for (let r = SHOWDOWN.arenaRadius, i = 0; r > -0.2; r -= speed, i++) {
       const circle = circleOf(Math.max(0, r));
-      view.update(circle, i / 60, 6, -5);
-      if (i % 9 === 0 || r < 1) worst = Math.max(worst, survey(shadeAt(), circle, 6, -5, WIDEST).bright);
+      view.update(circle, i / 60, fx, -5);
+      if (i % 13 === 0 || (r < 1 && i % 3 === 0)) worst = Math.max(worst, survey(shadeAt(), circle, fx, -5, WIDEST).bright);
     }
-    expect(worst).toBeLessThan(0.03);
+    expect(worst, `人在 ${fx} 米`).toBeLessThan(0.03);
     dispose();
+    }
   });
 
   it('决战里站着不动的人：从风暴扫过到死，脚下一直是暗的（真的规则、每一帧）', () => {
-    for (const [radius, at] of [[186, 150], [240, 200], [135, 110]] as const) {
+    // [开始时的圈, 人站在哪]。后三处在坡上：以前就算离圈不远，地面也会每 0.2 秒闪一下（暗影跟着圈缩放时滑进坡里）。
+    for (const [radius, px, pz] of [[186, 0, 150], [240, 0, 200], [135, 0, 110], [270, -248, 0], [270, 0, -241.9], [110, 77.2, 20.7]] as const) {
+      const at = Math.hypot(px, pz);
       const state = createMatch({ seed: 11, humanCount: 8 });
       for (const m of state.monsters) m.alive = false;
       for (const f of state.fighters) f.alive = f.id < 2;
       state.circle.radius = radius;
       state.circle.fromRadius = radius;
-      Object.assign(state.fighters[0]!, { x: 0, z: at });
+      Object.assign(state.fighters[0]!, { x: px, z: pz });
       Object.assign(state.fighters[1]!, { x: 0, z: -5 });
       const { view, shadeAt, dispose } = rig();
       let inStorm = 0, deepest = 0, hidden = 0, worst = 0;
       while (state.phase === 'running' && state.fighters[0]!.alive) {
         stepMatch(state, []);
-        view.update(state.circle, 0, 0, at);
+        view.update(state.circle, 0, px, pz);
         const out = at - state.circle.radius;
         if (out <= 0) continue;
         inStorm++;
         deepest = Math.max(deepest, out);
         if (!view.edgeVisible) hidden++;
-        if (inStorm % 45 === 0) worst = Math.max(worst, survey(shadeAt(), state.circle, 0, at, NORMAL).bright);
+        // 11 步一量：重建大约 12 步一次，错着量才碰得到“快要重建”的那几步
+        if (inStorm % 11 === 0) worst = Math.max(worst, survey(shadeAt(), state.circle, px, pz, NORMAL).bright);
       }
-      // 确实走到了以前会变亮的地方（62 米以外）
-      expect(deepest).toBeGreaterThan(75);
-      expect(hidden, `圈 ${radius}、人在 ${at} 米`).toBe(0);
-      expect(worst, `圈 ${radius}、人在 ${at} 米`).toBeLessThan(0.05);
+      // 确实走到了以前会变亮的地方（62 米以外；离中心 80 米的那一处最深只到 62 米，它看的是坡）
+      expect(deepest).toBeGreaterThan(at > 100 ? 75 : 60);
+      expect(hidden, `圈 ${radius}、人在 (${px}, ${pz})`).toBe(0);
+      expect(worst, `圈 ${radius}、人在 (${px}, ${pz})`).toBeLessThan(0.03);
       dispose();
     }
+  });
+});
+
+describe('暗边跟着圈平滑地走', () => {
+  /** 沿 +X 方向，暗影从哪里开始（离圆心多少米，透明度到 0.4）。 */
+  const edgeAt = (shade: (x: number, z: number) => number, near: number): number => {
+    for (let x = near - 1.6; x < near + 1.6; x += 0.01) if (shade(x, 0.001) >= 0.4) return x;
+    return NaN;
+  };
+  it('人在圈里看最后合拢：暗边和圈线的距离一直不变，不会停一下、跳一下（雾墙是平滑的，两者不能错开）', () => {
+    const { view, shadeAt, dispose } = rig();
+    let low = Infinity, high = -Infinity;
+    for (let r = 14; r > 2.5; r -= 1.2 / 60) {
+      view.update(circleOf(r), 0, 2, 0);
+      const offset = edgeAt(shadeAt(), r) - r;
+      low = Math.min(low, offset);
+      high = Math.max(high, offset);
+    }
+    expect(high - low).toBeLessThan(0.06);
+    dispose();
+  });
+  it('人在圈外四五十米、超宽屏边上还看得到圈线：暗边一样跟着圈走', () => {
+    const { view, shadeAt, dispose } = rig();
+    let low = Infinity, high = -Infinity;
+    for (let r = 85; r > 65; r -= 5 / 60) {
+      view.update(circleOf(r), 0, 120, 0);
+      const offset = edgeAt(shadeAt(), r) - r;
+      low = Math.min(low, offset);
+      high = Math.max(high, offset);
+    }
+    expect(high - low).toBeLessThan(0.1);
+    dispose();
   });
 });
 
@@ -192,14 +253,11 @@ describe('不多花、不乱动', () => {
     dispose();
   });
 
-  it('站着不动、圈离得很远以后不再重建；来回踱步也不会一帧一建；网格不超过八千个顶点', () => {
+  it('站着不动、圈离得很远以后不再重建；来回踱步也不会一帧一建', () => {
     const { view, dispose } = rig();
-    let most = 0;
     for (let r = 150; r > 60; r -= 5 / 60) {
       view.update(circleOf(r), 0, 0, 150);
-      most = Math.max(most, view.edgeKit!.vertexCount);
     }
-    expect(most).toBeLessThan(8000);
     const settled = view.edgeRebuilds;
     for (let r = 60; r > 18; r -= 5 / 60) view.update(circleOf(r), 0, 0, 150);
     expect(view.edgeRebuilds - settled).toBeLessThanOrEqual(1);
@@ -213,7 +271,20 @@ describe('不多花、不乱动', () => {
     dispose();
   });
 
-  it('最后合拢时重建得不比以前勤多少：每秒不超过 6 次', () => {
+  it('网格最大也不超过一万一千个顶点：圈和人的位置挨个试一遍', () => {
+    const { view, dispose } = rig();
+    let most = 0;
+    for (let r = 0; r <= 200; r += r < 30 ? 1.5 : 10) for (let out = 0; out <= 95; out += 4.5) {
+      if (r + out > 298) continue;
+      view.update(circleOf(r), 0, 0, r + out);
+      most = Math.max(most, view.edgeKit!.vertexCount);
+    }
+    expect(most).toBeGreaterThan(4000);
+    expect(most).toBeLessThan(11_000);
+    dispose();
+  });
+
+  it('最后合拢时每秒重建不超过 6 次（圈越小越勤，平均下来）', () => {
     const { view, dispose } = rig();
     const start = view.edgeRebuilds;
     for (let i = 0; i <= SHOWDOWN.closeSeconds * 60; i++) view.update(circleOf(Math.max(0, SHOWDOWN.arenaRadius - (i * SHOWDOWN.arenaRadius) / (SHOWDOWN.closeSeconds * 60))), 0, 5, 0);
