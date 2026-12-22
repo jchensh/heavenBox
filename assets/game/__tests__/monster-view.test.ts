@@ -16,6 +16,7 @@ import {
   BOSS_LOOK_LEVELS, BOSS_SCALE_MAX, BOSS_SCALE_STEP, BOSS_SPAWN_POP_SECONDS, bossLookLevel, bossScale,
   MONSTER_BODY_POOL, MONSTER_POP_SECONDS, MONSTER_SPAWN_POP_SECONDS, MONSTER_VIEW_RANGE, MonsterView, type MonsterBody,
 } from '../monster-view.ts';
+import { inGroundView } from '../royale-camera.ts';
 import { MESH_ENTITY_BUDGET } from '../royale.pack.ts';
 import { createHeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
@@ -159,7 +160,8 @@ describe('怪物画面：身体池', () => {
   it('发身体：画面里的怪每只拿到一个身体并摆到位；镜头走了身体全部收回，到新地方再发给那里的怪', () => {
     const { view, state, transform, checkPool, bodies } = setup();
     const wolf = state.monsters.find((m) => m.tier === 2)!;
-    const nearOf = (x: number, z: number) => state.monsters.filter((m) => Math.hypot(m.x - x, m.z - z) < MONSTER_VIEW_RANGE);
+    // “画面里” = 可见半径以内，并且没有超出画面上下边缘（镜头拉高以后才加的第二个条件，见 inGroundView）。
+    const nearOf = (x: number, z: number) => state.monsters.filter((m) => inGroundView(m.x - x, m.z - z, MONSTER_VIEW_RANGE));
     view.update(state, 1, DT, 1, wolf.x, wolf.z);
     const here = nearOf(wolf.x, wolf.z);
     expect(here.length).toBeGreaterThan(0);
@@ -254,7 +256,7 @@ describe('怪物画面：身体池', () => {
     expect(transform(view.monsters[boss.id]!).pos[0]).toBeCloseTo(boss.x, 3);
     expect(world.get(body.shadow!, Transform).unwrap().pos[0]).toBeCloseTo(boss.x, 3);
     // 前三档的池子全满；后两档（龙裔 / 禁卫本来就住在首领周围）画面里有几只画几只；再加首领自己的一套。
-    const inView = (tier: number) => state.monsters.filter((m) => m.tier === tier && m.alive && Math.hypot(m.x - (boss.x - 20), m.z - boss.z) < 60).length;
+    const inView = (tier: number) => state.monsters.filter((m) => m.tier === tier && m.alive && inGroundView(m.x - (boss.x - 20), m.z - boss.z, 60)).length;
     const expected = [1, 2, 3, 4, 5].reduce((sum, tier) => sum + Math.min(MONSTER_BODY_POOL[tier - 1]!, inView(tier)), 0);
     expect(inView(1)).toBeGreaterThan(MONSTER_BODY_POOL[0]!);
     expect(checkPool()).toBe(expected + 1);
@@ -535,7 +537,7 @@ describe('怪物画面：重开一局', () => {
     let shown = 0;
     next.monsters.forEach((m, i) => {
       const p = view.monsters[i]!;
-      if (Math.hypot(m.x - self.x, m.z - self.z) >= MONSTER_VIEW_RANGE) {
+      if (!inGroundView(m.x - self.x, m.z - self.z, MONSTER_VIEW_RANGE)) {
         expect(hidden(p)).toBe(true);
         return;
       }
@@ -563,12 +565,12 @@ describe('怪物画面：省写', () => {
     const first = view.lastWrites;
     expect(first).toBeGreaterThan(0);
     // 只有焦点附近的才写：远少于全场怪物数。
-    const near = state.monsters.filter((m) => Math.hypot(m.x - wolf.x, m.z - wolf.z) < MONSTER_VIEW_RANGE).length;
+    const near = state.monsters.filter((m) => inGroundView(m.x - wolf.x, m.z - wolf.z, MONSTER_VIEW_RANGE)).length;
     expect(first).toBe(near);
     expect(first).toBeLessThan(state.monsters.length);
     view.update(state, 1, DT, 1 + DT, wolf.x, wolf.z);
     // 第二帧：只剩“站着也要动”的（棘妖 / 首领）。
-    const always = state.monsters.filter((m) => (m.tier === 1 || m.tier === BOSS_TIER) && Math.hypot(m.x - wolf.x, m.z - wolf.z) < MONSTER_VIEW_RANGE).length;
+    const always = state.monsters.filter((m) => (m.tier === 1 || m.tier === BOSS_TIER) && inGroundView(m.x - wolf.x, m.z - wolf.z, MONSTER_VIEW_RANGE)).length;
     expect(view.lastWrites).toBe(always);
     // 手动把这只狼挪走：如果还在写，位置会被写回来。
     world.set(puppet.body!.root, Transform, { pos: [1, 2, 3] }).unwrap();
@@ -579,7 +581,7 @@ describe('怪物画面：省写', () => {
   it('可见范围由调用方给：范围越大（超宽屏 / 拉远镜头），更新的怪越多', () => {
     const { view, state } = setup();
     const wolf = state.monsters.find((m) => m.tier === 2)!;
-    const within = (range: number) => state.monsters.filter((m) => Math.hypot(m.x - wolf.x, m.z - wolf.z) < range).length;
+    const within = (range: number) => state.monsters.filter((m) => inGroundView(m.x - wolf.x, m.z - wolf.z, range)).length;
     view.update(state, 1, DT, 1, wolf.x, wolf.z, 0, 15);
     expect(view.lastWrites).toBe(within(15));
     // 范围扩大：新进范围的怪补写（原来的还在动的也会写，所以至少多出这么多只）。

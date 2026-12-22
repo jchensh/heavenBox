@@ -4,13 +4,14 @@ import { createMatch } from '../../sim/match.ts';
 import { terrainHeight } from '../../sim/map.ts';
 import { BOSS_TIER, CIRCLE_PHASES, MAP_RADIUS, MONSTER_TIERS, SHRINK_DURATION_SECONDS, TICKS_PER_SECOND } from '../../sim/config.ts';
 import { angleDelta, eulerQuat } from '../actor-view.ts';
-import { circlePresentation } from '../circle-view.ts';
+import { circlePresentation, EDGE_RANGE } from '../circle-view.ts';
+import { LOOK } from '../environment.ts';
 import { bossChangeEvent, bossKillEvent, buildHudState, buildLabels, LABEL_LIMIT, toHudEvent } from '../hud-bridge.ts';
 import { clampTimescale, MatchDriver, NO_INPUT } from '../match-driver.ts';
 import { attackEvent } from './loot-fixtures.ts';
 import { HitCounter } from '../hit-counter.ts';
 import {
-  CAMERA_FOV, CAMERA_PITCH, CAMERA_YAW_SIM, chooseCameraTarget, createCameraRig, DEFAULT_DISTANCE, MAX_DISTANCE, MIN_DISTANCE,
+  CAMERA_FOV, CAMERA_PITCH, CAMERA_YAW_SIM, chooseCameraTarget, createCameraRig, DEFAULT_DISTANCE, inGroundView, MAX_DISTANCE, MIN_DISTANCE,
   resetCamera, SCREEN_RIGHT, SCREEN_UP, SPECTATE_DELAY_TICKS, stepCamera, visibleGroundRadius,
 } from '../royale-camera.ts';
 import { cameraBasis, createProjector, screenToGround } from '../screen-projection.ts';
@@ -86,16 +87,79 @@ describe('镜头', () => {
     expect(CAMERA_FOV).toBeLessThanOrEqual((45 * Math.PI) / 180);
   });
 
-  it('主角在画面里够大：默认距离下占画面高度 8%～13%（太小就看不清换装），距离仍在 20～24 米', () => {
-    const rig = createCameraRig();
-    follow(rig, 0, 0, 0);
-    const view = createProjector({ eye: rig.eye, look: rig.look, fovY: CAMERA_FOV, aspect: 16 / 9 });
-    // 主角约 1.9 米高：脚底和头顶在屏幕上的竖直距离。
-    const fraction = view(0, 0, 0).sy - view(0, 1.9, 0).sy;
-    expect(fraction).toBeGreaterThan(0.08);
-    expect(fraction).toBeLessThan(0.13);
-    expect(DEFAULT_DISTANCE).toBeGreaterThanOrEqual(20);
-    expect(DEFAULT_DISTANCE).toBeLessThanOrEqual(24);
+  // 原来的要求是“默认 20～24 米、主角占画面高度 8%～13%”。制作人看过以后要求拉高（“像暗黑 4 或者 RTS”），
+  // 所以默认距离改成换视野：看得宽是第一位的，主角变小；想看清换装就把滚轮拉到最近，那里仍然守着原来的 8%～13%。
+  it('视野：默认看到的地面宽度是以前（21 米镜头）的 1.6～2 倍；主角默认占画面高度 5% 以上、拉到最近时 8%～13%、拉到最远也不小于 3.5%', () => {
+    const at = (distance: number) => {
+      const rig = createCameraRig();
+      rig.distance = distance;
+      rig.distanceGoal = distance;
+      follow(rig, 0, 0, 0);
+      const pose = { eye: rig.eye, look: rig.look, fovY: CAMERA_FOV, aspect: 16 / 9 };
+      const view = createProjector(pose);
+      // 主角约 1.9 米高：脚底和头顶在屏幕上的竖直距离；宽度 = 画面正中那一行，左边缘到右边缘的地面。
+      const width = Math.abs(screenToGround(pose, 0, 0.5, 0)!.x - screenToGround(pose, 1, 0.5, 0)!.x);
+      return { hero: view(0, 0, 0).sy - view(0, 1.9, 0).sy, width };
+    };
+    const before = at(21);
+    const now = at(DEFAULT_DISTANCE);
+    expect(now.width / before.width).toBeGreaterThan(1.6);
+    expect(now.width / before.width).toBeLessThan(2);
+    expect(now.hero).toBeGreaterThan(0.05);
+    const near = at(MIN_DISTANCE);
+    expect(near.hero).toBeGreaterThan(0.08);
+    expect(near.hero).toBeLessThan(0.13);
+    const far = at(MAX_DISTANCE);
+    expect(far.width / before.width).toBeGreaterThan(2.1);
+    expect(far.hero).toBeGreaterThan(0.035);
+  });
+
+  it('inGroundView：画面里的每一点都算在内（不管镜头多远、屏幕多宽）；圆里但在画面上下边缘以外的不算', () => {
+    for (const aspect of [4 / 3, 16 / 9, 21 / 9, 32 / 9]) {
+      for (const distance of [MIN_DISTANCE, DEFAULT_DISTANCE, MAX_DISTANCE]) {
+        const rig = createCameraRig();
+        rig.distance = distance;
+        rig.distanceGoal = distance;
+        follow(rig, 0, 0, 0);
+        const pose = { eye: rig.eye, look: rig.look, fovY: CAMERA_FOV, aspect };
+        const range = visibleGroundRadius(distance, aspect);
+        // 地面比注视点高 2 米 / 低 2 米时也不漏（坡地）。
+        for (const y of [-2, 0, 2]) {
+          for (let sx = 0; sx <= 1; sx += 0.25) {
+            for (let sy = 0; sy <= 1; sy += 0.25) {
+              const hit = screenToGround(pose, sx, sy, y)!;
+              expect(inGroundView(hit.x, hit.z, range)).toBe(true);
+            }
+          }
+        }
+      }
+    }
+    // 32:9 拉到最远：半径六十多米，但正北 / 正南三十米以外的地面根本不在画面里。
+    const wide = visibleGroundRadius(MAX_DISTANCE, 32 / 9);
+    expect(wide).toBeGreaterThan(60);
+    expect(inGroundView(0, 30, wide)).toBe(false);
+    expect(inGroundView(0, -30, wide)).toBe(false);
+    expect(inGroundView(50, 10, wide)).toBe(true);
+    // 半径照样管用。
+    expect(inGroundView(12, 0, 10)).toBe(false);
+  });
+
+  it('拉远以后的连带项跟得上：雾不蒙住画面里的地面，阴影铺得到画面最远处，风暴边界的弧盖得住超宽屏', () => {
+    const cornerDistance = (aspect: number) => {
+      const rig = createCameraRig();
+      rig.distance = MAX_DISTANCE;
+      rig.distanceGoal = MAX_DISTANCE;
+      follow(rig, 0, 0, 0);
+      const hit = screenToGround({ eye: rig.eye, look: rig.look, fovY: CAMERA_FOV, aspect }, 0, 0, 0)!;
+      const dx = hit.x - rig.eye[0], dy = -rig.eye[1], dz = hit.z - rig.eye[2];
+      const fx = rig.look[0] - rig.eye[0], fy = rig.look[1] - rig.eye[1], fz = rig.look[2] - rig.eye[2];
+      // 直线距离（雾按它算）和沿视线方向的深度（阴影按它分级），以及离注视点多远。
+      return { line: Math.hypot(dx, dy, dz), depth: (dx * fx + dy * fy + dz * fz) / Math.hypot(fx, fy, fz), fromFocus: Math.hypot(hit.x, hit.z) };
+    };
+    const normal = cornerDistance(16 / 9);
+    expect(normal.line).toBeLessThan(LOOK.fogNear);
+    expect(normal.depth + 8).toBeLessThan(LOOK.shadowDistance);
+    expect(cornerDistance(32 / 9).fromFocus).toBeLessThan(EDGE_RANGE);
   });
 
   it('可见范围：画面四角打到地面的点都在 visibleGroundRadius 以内，超宽屏和拉远时范围跟着变大', () => {
@@ -145,7 +209,7 @@ describe('镜头', () => {
     expect(rig.look[2]).toBeCloseTo(6, 3);
   });
 
-  it('滚轮缩放：只在一个小范围里，拉到头就停；缩放不改变角度', () => {
+  it('滚轮缩放：只在限定的范围里，拉到头就停；缩放不改变角度', () => {
     const rig = createCameraRig();
     follow(rig, 0, 0, 0);
     follow(rig, 0, 0, 0, 240, 100);
@@ -158,8 +222,18 @@ describe('镜头', () => {
     follow(rig, 0, 0, 0);
     follow(rig, 0, 0, 0, 1, 1);
     expect(rig.distance).toBeGreaterThan(DEFAULT_DISTANCE);
-    expect(rig.distance).toBeLessThan(DEFAULT_DISTANCE + 1.5);
-    expect(MAX_DISTANCE - MIN_DISTANCE).toBeLessThanOrEqual(12);
+    // 每格 3 米（原来 1.5 米、总范围 10 米；现在范围是 27 米，还按原来的步子要滚十八格，太费手）。
+    expect(rig.distance).toBeLessThan(DEFAULT_DISTANCE + 3);
+    // 从一头滚到另一头不超过 9 格。
+    resetCamera(rig);
+    follow(rig, 0, 0, 0);
+    for (let i = 0; i < 4; i += 1) follow(rig, 0, 0, 0, 240, 1);
+    expect(rig.distance).toBeCloseTo(MAX_DISTANCE, 3);
+    for (let i = 0; i < 9; i += 1) follow(rig, 0, 0, 0, 240, -1);
+    expect(rig.distance).toBeCloseTo(MIN_DISTANCE, 3);
+    // 以前的默认距离（21 米）仍然滚得到。
+    expect(MIN_DISTANCE).toBeLessThanOrEqual(21);
+    expect(MAX_DISTANCE).toBeLessThanOrEqual(50);
     // 重开一局回到默认距离并直接跳到位。
     resetCamera(rig);
     follow(rig, 50, 0, 50);

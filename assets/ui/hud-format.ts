@@ -259,19 +259,20 @@ export function truncateName(name: string, maxChars = 8): string {
 
 /**
  * 标签的远近淡化范围（米，按“离镜头的距离”算）。
- * 现在是固定俯视镜头：镜头离主角 17～28 米（见 assets/game/royale-camera.ts），屏幕最远的角落离镜头大约 40 米。
- * 所以 45 米以内一律满尺寸、不透明——正常画面里的标签不会被缩小变淡；只有更远的（万一以后镜头能拉得更远）才逐渐变小。
+ * 固定俯视镜头：镜头离主角默认 36 米，滚轮 21～48 米（见 assets/game/royale-camera.ts）；
+ * 16:9 屏幕最远的角落离镜头：默认约 50 米，拉到最远约 66 米。
+ * 所以 54 米以内一律满尺寸、不透明——默认画面里的标签全都不缩小、不变淡；拉到最远时，也只有画面最上面那一条的标签小一点点（约 0.9 倍）。
  */
-export const LABEL_NEAR = 45;
-export const LABEL_FAR = 90;
+export const LABEL_NEAR = 54;
+export const LABEL_FAR = 110;
 
-/** 标签随距离缩小：45 米内 1 倍，90 米外 0.6 倍。 */
+/** 标签随距离缩小：54 米内 1 倍，110 米外 0.6 倍。 */
 export function labelScale(dist: number): number {
   const t = clamp01((dist - LABEL_NEAR) / (LABEL_FAR - LABEL_NEAR));
   return Math.round((1 - 0.4 * t) * 100) / 100;
 }
 
-/** 标签随距离变淡：45 米内不透明，90 米外 0.45。 */
+/** 标签随距离变淡：54 米内不透明，110 米外 0.45。 */
 export function labelAlpha(dist: number): number {
   const t = clamp01((dist - LABEL_NEAR) / (LABEL_FAR - LABEL_NEAR));
   return Math.round((1 - 0.55 * t) * 100) / 100;
