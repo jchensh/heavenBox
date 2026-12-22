@@ -57,6 +57,53 @@ export const CIRCLE_PHASES: readonly CirclePhaseConfig[] = [
 /** 第一次缩圈之前，圈外（其实就是地图外沿）的伤害。 */
 export const INITIAL_CIRCLE_DAMAGE_PERCENT = 1;
 
+// ───────────────────────── 王冠决战（只剩最后两人） ─────────────────────────
+
+export interface ShowdownConfig {
+  /** false = 关掉整条规则，最后两人照平时的缩圈时间表打。 */
+  readonly enabled: boolean;
+  /** 预告多少秒：风暴停在原地不动，给两人留出回血、收拾战利品、往里走的时间。 */
+  readonly warningSeconds: number;
+  /** 预告过后，风暴至少用多少秒收拢到决战场（圈本来就小时按这个来，免得一眨眼就收完）。 */
+  readonly shrinkMinSeconds: number;
+  /** 收拢时风暴最快每秒走多少米（圈大时按这个来，收得更久）。必须小于 FIGHTER_BASE.speed（最慢的人的跑速），这样一直往里走的人永远不会被风暴追上。 */
+  readonly stormMaxSpeed: number;
+  /** 决战场的半径（米）：风暴收到这么大先停下。圆心仍是地图中心（王座）。 */
+  readonly arenaRadius: number;
+  /** 风暴在决战场外停多少秒，之后开始最后合拢。 */
+  readonly holdSeconds: number;
+  /** 从决战场合拢到 0 要多少秒。 */
+  readonly closeSeconds: number;
+  /** 收拢时 / 最后合拢时 / 完全合拢后，圈外每秒掉最大生命的百分之几（比当时那一轮缩圈的伤害低就用当时的）。 */
+  readonly shrinkDamagePercent: number;
+  readonly closeDamagePercent: number;
+  readonly closedDamagePercent: number;
+  /**
+   * true = 决战开始后怪物不再主动找人（已经追着人的照旧；谁先动手打它，它照样还手），首领也一样。
+   * 决战场在地图中心，路上要穿过禁卫的环带、正中间常常还趴着首领；不让它们让路，就谈不上“走得到的安全路线”。
+   */
+  readonly monstersStandDown: boolean;
+}
+
+/**
+ * 王冠决战：只剩两名存活者的那一刻起，平时的缩圈时间表作废，改走这一套：
+ *   预告（风暴不动）→ 收拢到决战场 → 停一会儿 → 合拢到 0。
+ * 首领不会再换代（还活着的那只照旧）。规则在 showdown.ts，效果的实测对比见 docs/endgame-showdown.md。【可调】
+ */
+export const SHOWDOWN: ShowdownConfig = {
+  enabled: true,
+  warningSeconds: 10,
+  shrinkMinSeconds: 25,
+  stormMaxSpeed: 5,
+  arenaRadius: 18,
+  holdSeconds: 20,
+  closeSeconds: 15,
+  shrinkDamagePercent: 5,
+  closeDamagePercent: 10,
+  closedDamagePercent: 15,
+  monstersStandDown: true,
+};
+
 // ───────────────────────── 角色 ─────────────────────────
 
 export const FIGHTER_RADIUS = 0.5;

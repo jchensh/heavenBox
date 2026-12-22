@@ -21,6 +21,7 @@
  *    顶部横幅只有一条，谁后来谁顶掉前面的，所以首领横幅亮着的头几秒（BOSS_BANNER_HOLD_MS）里普通横幅
  *    （击败玩家 / 稀有掉落 / 风暴 / 威名晋升）不顶它——它们各自还有战报、提示条、风暴状态行和声音，不会丢信息。
  *    首领死着、还会有下一代时，风暴状态行后面接一句“烬冠古龙·三代 02:10 后降临”。战报里的首领消息见 hud-store.ts。
+ *  - 王冠决战（只剩两人）：状态行改成“王冠决战 00:08 后风暴收拢 · 对手 布兰德 43 米”，每进入新的一步出横幅、响一声（文字见 showdown-format.ts）。
  */
 import { BOSS_TIER, SKILLS } from '../sim/config.ts';
 import { createAttrsView, ATTR_PARTS } from './attrs-view.ts';
@@ -48,6 +49,7 @@ import { createRealmView, REALM_PARTS } from './realm-view.ts';
 import { createResultView, RESULT_PARTS } from './result-view.ts';
 import { createSettingsView, SETTINGS_PARTS } from './settings-view.ts';
 import type { Sfx } from './sfx.ts';
+import { showdownBannerText, showdownLine, showdownSuffix } from './showdown-format.ts';
 import { createStreakView, STREAK_PARTS } from './streak-view.ts';
 import { createUiPointerTracker, trackHover } from './ui-pointer.ts';
 import { createUpgradeBannerView, UPGRADE_PARTS } from './upgrade-banner-view.ts';
@@ -75,6 +77,8 @@ export const RESTART_GUARD_MS = 1000;
 export const BOSS_BANNER_HOLD_MS = 3000;
 /** 自己打死首领的横幅保这么久（毫秒）：首领一死紧跟着就是好几条“稀有掉落”，不保的话一眼都看不到。 */
 export const BOSS_KILL_BANNER_HOLD_MS = 1800;
+/** “王冠决战！”的横幅保这么久（毫秒）：它紧跟在“击败 某某！”和捡遗物的提示后面，不保的话会被顶掉。 */
+export const SHOWDOWN_BANNER_HOLD_MS = 2500;
 /** 顶部横幅的样子：plain = 象牙白，gold = 金色（好事），boss = 龙焰色、停留更久（首领的消息）。 */
 export type BannerTone = 'plain' | 'gold' | 'boss';
 
@@ -206,10 +210,12 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     setText(el.alive, formatAlive(state.alive, state.total));
     setText(el.timer, formatClock(state.timeSec));
     setText(el.circleDmg, circleDamageText(circle.damagePercentPerSecond));
-    const line = circleLine(circle);
+    const showdown = state.phase === 'running' ? (state.showdown ?? null) : null;
+    const line = showdown === null ? circleLine(circle) : showdownLine(showdown);
     // 首领死着、还会有下一代：在同一行后面接“烬冠古龙·三代 02:10 后降临”（下一代就是在缩圈缩完时出现的）。
-    const bossSuffix = state.phase === 'running' ? bossReturnSuffix(state.boss) : '';
-    setText(el.circleLine, bossSuffix ? `${line.text}  ·  ${bossSuffix}` : line.text);
+    // 王冠决战里不会再有下一代，这半句换成“对手 布兰德 43 米”。
+    const suffix = showdown !== null ? showdownSuffix(showdown) : state.phase === 'running' ? bossReturnSuffix(state.boss) : '';
+    setText(el.circleLine, suffix ? `${line.text}  ·  ${suffix}` : line.text);
     el.circleLine.classList.toggle('soon', line.mode === 'soon');
     el.circleLine.classList.toggle('shrinking', line.mode === 'shrinking' || line.mode === 'closed');
 
@@ -275,7 +281,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     // 开局操作说明和对比窗口都在左边：开着窗口时把说明让开。
     el.hint.classList.toggle('on', state.timeSec < HINT_SECONDS && self.alive && state.result === null && looting === null);
 
-    minimap?.draw(state);
+    minimap?.draw(state, now());
     labels.update(state.labels, self.power);
 
     const wasVisible = result.visible;
@@ -369,6 +375,15 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
           sfx?.play('circle');
         }
         break;
+      case 'showdown': {
+        killfeed.render(store, now());
+        const text = showdownBannerText(event);
+        if (text === '') break;
+        const opening = event.stage === 'warning';
+        showBanner(text, opening ? 'gold' : 'plain', opening ? SHOWDOWN_BANNER_HOLD_MS : 0);
+        sfx?.play(opening ? 'tierup' : 'circle');
+        break;
+      }
       case 'skill':
         sfx?.play(event.skill === 0 ? 'dash' : 'whirlwind');
         break;

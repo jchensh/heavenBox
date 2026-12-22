@@ -18,7 +18,7 @@ import { botCanKill } from '../bots.ts';
 import { createMatch, NO_INPUT, stepMatch } from '../match.ts';
 import { campRange } from '../monsters.ts';
 import type { EquippedRarity, FighterInput, MatchState, Monster } from '../types.ts';
-import { equipFullSet } from './helpers.ts';
+import { equipFullSet, keepFarBystander } from './helpers.ts';
 
 const PEACE_TICKS = BOT_PEACE_SECONDS * TICKS_PER_SECOND;
 
@@ -63,6 +63,7 @@ describe('AI 开局不会误伤同出生点的邻居', () => {
     const a = state.fighters[0]!;
     const b = state.fighters[1]!;
     for (const f of state.fighters) if (f !== a && f !== b) f.alive = false;
+    keepFarBystander(state);
     a.x = 20;
     a.z = 0;
     b.x = 24.5;
@@ -89,6 +90,7 @@ describe('AI 开局不会误伤同出生点的邻居', () => {
     const a = state.fighters[0]!;
     const b = state.fighters[1]!;
     for (const f of state.fighters) if (f !== a && f !== b) f.alive = false;
+    keepFarBystander(state);
     // 只留一窝棘妖，摆在 0 号身边；1 号站在钢刃回旋范围内、普攻范围外。
     const slimes = state.monsters.filter((m) => m.tier === 1).slice(0, 3);
     for (const m of state.monsters) if (!slimes.includes(m)) m.alive = false;
@@ -148,6 +150,7 @@ function humanAndBot(startTick = PEACE_TICKS): MatchState {
   state.tick = startTick;
   for (const m of state.monsters) m.alive = false;
   for (const f of state.fighters) if (f.id > 1) f.alive = false;
+  keepFarBystander(state);
   const human = state.fighters[0]!;
   const bot = state.fighters[1]!;
   human.x = 20;
@@ -506,6 +509,7 @@ describe('AI 逃跑不会越跑越往里', () => {
     state.tick = PEACE_TICKS;
     for (const m of state.monsters) m.alive = false;
     for (const o of state.fighters) if (o.id > 1) o.alive = false;
+    keepFarBystander(state);
     const human = state.fighters[0]!;
     const bot = state.fighters[1]!;
     equipFullSet(human, 5, 4);

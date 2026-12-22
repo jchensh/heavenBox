@@ -35,9 +35,11 @@ const FIGHTER_REACH = FIGHTER_RADIUS * 2 + ATTACK_RANGE;
  *  - 真人：正在和 o 交手（o 刚打过我，或者我刚用普攻打过 o）。
  *    钢刃回旋顺带扫到的人不算“我打过他”：清怪时技能蹭到路人，不会因此丢下怪去追着他砍。
  *  - AI：o 是我决定要打的人；或者 o 连着打了我好几下（认定他是真要打我）。
+ *  - 王冠决战的预告过后，真人身边的对手一律优先：场上只剩这一个人，不能让普攻被旁边的怪吸走。
  */
-function isHostileTarget(f: Fighter, o: Fighter, tick: number): boolean {
+function isHostileTarget(f: Fighter, o: Fighter, tick: number, showdown: boolean): boolean {
   if (!f.isBot) {
+    if (showdown) return true;
     if (wasHitBy(f, o, tick)) return true;
     // o 最近挨的那一下是我打的，而且不是我那次钢刃回旋扫到的。
     return wasHitBy(o, f, tick) && o.lastAttackerTick !== f.lastWhirlwindTick;
@@ -52,10 +54,13 @@ function isHostileTarget(f: Fighter, o: Fighter, tick: number): boolean {
  *  2. 否则范围内有怪 → 打怪（同样优先保持原目标）；这时旁边站着的其他玩家不会被自动攻击
  *  3. 范围内没有怪、只有别的玩家 → 真人站定时会打最近的那个（走到别人身边停下 = 想打他）；跑动中不会，AI 也不会
  *  4. 都没有 → 无目标
+ * 王冠决战里 AI 不去招惹没盯上自己的怪（怪物都在让路，见 SHOWDOWN.monstersStandDown，砍它一刀它就会还手）。
  */
 export function selectTarget(state: MatchState, f: Fighter): void {
   const fighters = state.fighters;
   const tick = state.tick;
+  const showdown = state.showdown !== null && state.showdown.stage !== 'warning';
+  const letMonstersBe = f.isBot && state.showdown !== null;
   let best = -1;
   let bestD2 = Infinity;
   /** 范围内最近的“不相干”的玩家（第 3 条用）。 */
@@ -69,7 +74,7 @@ export function selectTarget(state: MatchState, f: Fighter): void {
     const d2 = dx * dx + dz * dz;
     if (d2 > FIGHTER_REACH * FIGHTER_REACH) continue;
     // 距离一样时取 id 小的（循环顺序保证），结果确定。
-    if (isHostileTarget(f, o, tick)) {
+    if (isHostileTarget(f, o, tick, showdown)) {
       if (f.targetKind === 'fighter' && f.targetId === i) {
         best = i;
         bestD2 = -1;
@@ -100,6 +105,7 @@ export function selectTarget(state: MatchState, f: Fighter): void {
     const i = useGrid ? monsterQuery[k]! : k;
     const m = monsters[i]!;
     if (!m.alive) continue;
+    if (letMonstersBe && m.targetFighterId !== f.id) continue;
     const reach = FIGHTER_RADIUS + m.radius + ATTACK_RANGE;
     const dx = m.x - f.x;
     const dz = m.z - f.z;

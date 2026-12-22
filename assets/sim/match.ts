@@ -1,7 +1,7 @@
 /**
  * 对局主流程：开一局（createMatch）和推进一步（stepMatch）。
  * 一步里的顺序是固定的（确定性的一部分）：
- *   冷却和眩晕倒数 → 缩圈 → AI 出输入 → 搜刮 → 玩家移动 → 怪物行动 → 互相挤开 → 玩家出手 → 凋零风暴掉血 → 脱战回血 → 怪物重生
+ *   冷却和眩晕倒数 → 缩圈（只剩两人时改走王冠决战，见 showdown.ts）→ AI 出输入 → 搜刮 → 玩家移动 → 怪物行动 → 互相挤开 → 玩家出手 → 凋零风暴掉血 → 脱战回血 → 怪物重生
  *   → 首领换代（只在缩圈刚缩完的那一步）→ 超时判定
  *（第 3 轮起没有“自动拾取”这一步；搜刮的规则在 looting.ts）
  */
@@ -27,6 +27,7 @@ import { invalidateMonsterGrid, rebuildMonsterGrid } from './monster-grid.ts';
 import { respawnBossAfterShrink, spawnMonsters, stepMonsterRespawn, stepMonsters } from './monsters.ts';
 import { moveFighters, resolveUnitCollisions } from './movement.ts';
 import { nextInt, seedToState } from './rng.ts';
+import { beginShowdown, stepShowdown } from './showdown.ts';
 import type { CreateMatchOptions, Fighter, FighterInput, MatchState } from './types.ts';
 
 /** 全零输入：不动、不放技能、不按 F、不选。 */
@@ -64,6 +65,7 @@ export function createMatch(options: CreateMatchOptions): MatchState {
     bags: [],
     nextItemUid: 1,
     circle: createCircle(),
+    showdown: null,
     rngState: seedToState(seed),
     events: [],
   };
@@ -258,17 +260,27 @@ export function stepMatch(state: MatchState, inputs: readonly (FighterInput | un
   invalidateMonsterGrid();
 }
 
-function stepRunning(state: MatchState, inputs: readonly (FighterInput | undefined)[]): void {
-  const tick = state.tick;
-
-  tickCooldowns(state);
-
-  const change = stepCircle(state.circle, tick);
+/** 推进安全区：平时按缩圈时间表，只剩两人后走王冠决战。返回这一步是不是“某一轮缩圈刚缩完”（决战里恒为 false）。 */
+function stepStorm(state: MatchState): boolean {
+  if (beginShowdown(state)) {
+    stepShowdown(state);
+    return false;
+  }
+  const change = stepCircle(state.circle, state.tick);
   if (change === 'shrink-start') {
     state.events.push({ type: 'circle-shrink-start', phase: state.circle.phase, toRadius: state.circle.toRadius });
   } else if (change === 'shrink-end') {
     state.events.push({ type: 'circle-shrink-end', phase: state.circle.phase, radius: state.circle.radius });
   }
+  return change === 'shrink-end';
+}
+
+function stepRunning(state: MatchState, inputs: readonly (FighterInput | undefined)[]): void {
+  const tick = state.tick;
+
+  tickCooldowns(state);
+
+  const shrinkEnded = stepStorm(state);
 
   const fighters = state.fighters;
   for (let i = 0; i < fighters.length; i++) {
@@ -291,7 +303,7 @@ function stepRunning(state: MatchState, inputs: readonly (FighterInput | undefin
   applyRegen(state);
   stepMonsterRespawn(state);
   // 首领换代：上一代死了以后，等到某一轮缩圈缩完的这一步才来下一代（放在一步的最后，和小怪重生一样）。
-  if (change === 'shrink-end') respawnBossAfterShrink(state);
+  if (shrinkEnded) respawnBossAfterShrink(state);
 
   if (tick >= HARD_LIMIT_TICKS) resolveHardLimit(state);
 }

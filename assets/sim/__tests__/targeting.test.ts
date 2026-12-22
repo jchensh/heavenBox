@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { ATTACK_RANGE, FIGHTER_HOSTILE_SECONDS, FIGHTER_RADIUS, TICKS_PER_SECOND } from '../config.ts';
 import { createMatch, NO_INPUT, stepMatch } from '../match.ts';
 import type { FighterInput, MatchState, Monster } from '../types.ts';
+import { keepFarBystander } from './helpers.ts';
 
 const REACH = FIGHTER_RADIUS * 2 + ATTACK_RANGE;
 
@@ -20,6 +21,7 @@ function scene(withMonster: boolean): { state: MatchState; slime: Monster } {
   const slime = state.monsters.find((m) => m.tier === 1)!;
   for (const m of state.monsters) m.alive = false;
   for (const f of state.fighters) if (f.id > 1) f.alive = false;
+  keepFarBystander(state);
   const a = state.fighters[0]!;
   const b = state.fighters[1]!;
   a.x = 20;
@@ -150,6 +152,7 @@ describe('自动普攻选目标', () => {
     const state = createMatch({ seed: 11, humanCount: 0 });
     for (const m of state.monsters) m.alive = false;
     for (const f of state.fighters) if (f.id > 1) f.alive = false;
+    keepFarBystander(state);
     const a = state.fighters[0]!;
     const b = state.fighters[1]!;
     let hits = 0;

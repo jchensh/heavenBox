@@ -403,6 +403,18 @@ export function inp(partial: Partial<FighterInput> = {}): FighterInput {
 }
 
 /**
+ * 场上多留一个人：7 号当成真人，站在天边一动不动（离哪儿都两百米以上，不碍事）。
+ * 只剩两个人会触发王冠决战（怪物让路、AI 换一套打法）；要测“平时”两个人之间的规矩，清场以后调一下这个。
+ */
+export function keepFarBystander(state: MatchState): void {
+  const f = state.fighters[7]!;
+  f.alive = true;
+  f.isBot = false;
+  f.x = 0;
+  f.z = -235;
+}
+
+/**
  * 测试用的空场地：8 个人都是真人（不给输入就不动），怪物全清掉；
  * 0 号站在 (20, 0)，其余的人沿着远处一条线排开（互相够不着），需要谁就自己挪过来。
  */

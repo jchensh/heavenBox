@@ -14,9 +14,9 @@ import {
   LOOT_KEEP_RADIUS,
   TICKS_PER_SECOND,
 } from './config.ts';
-import { copyStats, refreshFighterStats, slotIndex } from './gear.ts';
 import { grantExp } from './realm.ts';
 import { nextInt } from './rng.ts';
+import { settleChoice } from './settle.ts';
 import type { EquippedRarity, Fighter, FighterInput, Item, LootReach, LootSourceKind, LootTarget, MatchState } from './types.ts';
 
 const HUMAN_GUARD_TICKS = Math.round(LOOT_HUMAN_DECISION_GUARD_SECONDS * TICKS_PER_SECOND);
@@ -243,26 +243,7 @@ function resolveChoice(state: MatchState, f: Fighter, choice: 'replace' | 'disma
     return;
   }
   removeItem(state, kind, id, item.uid);
-  if (choice === 'replace') {
-    const i = slotIndex(item.slot);
-    const replaced = f.gear[i]!;
-    const powerBefore = f.power;
-    const statsBefore = copyStats(f.stats);
-    f.gear[i] = item;
-    // 换装备保持血量百分比（不是把多出来的最大生命直接加到当前生命上）：搜刮不能当成挨打时的回血手段。
-    refreshFighterStats(f, 'ratio');
-    const expGained = replaced === null ? 0 : DISMANTLE_EXP[replaced.rarity]!;
-    state.events.push({
-      type: 'loot-replace', fighterId: f.id, sourceKind: kind, sourceId: id, item, replaced, expGained,
-      powerBefore, powerAfter: f.power, statsBefore, statsAfter: copyStats(f.stats),
-    });
-    // 旧装备当场分解成余烬（直接消失，不掉在地上）；部位原来是空的就没有余烬。
-    if (replaced !== null) grantExp(state, f, expGained, 'replace');
-  } else {
-    const exp = DISMANTLE_EXP[item.rarity]!;
-    state.events.push({ type: 'loot-dismantle', fighterId: f.id, sourceKind: kind, sourceId: id, item, exp, auto: false });
-    grantExp(state, f, exp, 'dismantle');
-  }
+  settleChoice(state, f, item, choice, kind, id);
   L.handled++;
   notifyOthers(state, f, item, kind, id);
   advance(state, f, false, false, kind === 'bag' ? id : -1);

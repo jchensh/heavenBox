@@ -64,6 +64,29 @@ describe('对比窗口：两栏内容', () => {
   });
 });
 
+describe('对比窗口：两个选择的完整结果', () => {
+  const none = { exp: 0, realmLevel: 2, realmUps: 0, power: 300, powerDelta: 0 };
+  it('按钮上各写战力变多少、会不会晋升；大字用“替换”的完整结果（含晋升），不是只看换装的那个数', () => {
+    const m = lootPanelModel(makeLooting({
+      powerDelta: 32, replaceExp: 68, dismantleExp: 110,
+      outcomes: {
+        replace: { exp: 68, realmLevel: 3, realmUps: 1, power: 420, powerDelta: 120 },
+        dismantle: { exp: 110, realmLevel: 4, realmUps: 2, power: 355, powerDelta: 55 },
+      },
+    }));
+    expect(m.powerText).toBe('战力 +120 ↑');
+    expect(m.replace).toEqual({ label: '替换 [1]', sub: '旧装备分解 +68 余烬', power: '战力 +120 ↑', powerDir: 'up', realm: '晋升 骑士·初阶' });
+    // 连升两层：只写最后到的那一层
+    expect(m.dismantle).toEqual({ label: '分解 [2]', sub: '+110 余烬', power: '战力 +55 ↑', powerDir: 'up', realm: '晋升 骑士·中阶' });
+  });
+  it('不晋升就不写那一行；战力不变、会跌也照实写', () => {
+    const m = lootPanelModel(makeLooting({ outcomes: { replace: { ...none, powerDelta: -40 }, dismantle: none } }));
+    expect(m).toMatchObject({ powerText: '战力 −40 ↓', powerDir: 'down' });
+    expect(m.replace).toMatchObject({ power: '战力 −40 ↓', powerDir: 'down', realm: '' });
+    expect(m.dismantle).toMatchObject({ power: '战力 不变', powerDir: 'same', realm: '' });
+  });
+});
+
 describe('对比窗口：战力变化、排队、标题', () => {
   it('战力变化：涨绿跌红，不变也写明', () => {
     expect(lootPowerText(132)).toEqual({ text: '战力 +132 ↑', dir: 'up' });
