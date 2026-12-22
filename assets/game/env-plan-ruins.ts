@@ -15,7 +15,7 @@
  * 选配方的规矩和树石一样：先按废墟自己的坐标在完整的配方表里选定，再看到没到货，不重抽。
  *
  * 位置：部件的包围盒水平中心摆到“圆心 + 配方给的比例 × 半径”，跟着废墟自己的转向和左右镜像走（和占位废墟用同一组随机数）；
- * 最低点立在地基顶面上。大小：按规格大小（半径 ÷ 4）或按占地对齐，然后保证整个部件（按外接圆算）在碰撞圆以内、最高点不超过 5 米。
+ * 最低点立在地基顶面上（塔基例外：埋两三厘米，见 env-rules.ts 的 TOWER_SINK）。大小：按规格大小（半径 ÷ 4）或按占地对齐，然后保证整个部件（按外接圆算）在碰撞圆以内、最高点不超过 5 米。
  */
 import type { Obstacle } from '../sim/types.ts';
 import { fitPart, type FitResult } from './env-fit.ts';
@@ -82,7 +82,7 @@ export function fitRuinPart(o: Obstacle, part: RuinPart, ctx: PlanContext): FitR
     yaw: spot.yaw,
     ...(part.fill !== undefined ? { fill: part.fill * o.r } : { scale: (o.r / RUIN_SPEC_RADIUS) * (part.scale ?? 1) }),
     minShrink: RUIN_PART_MIN_SHRINK,
-    base: ctx.sample(o.x, o.z) + RUIN_FLOOR,
+    base: ctx.sample(o.x, o.z) + RUIN_FLOOR - (part.sink ?? 0),
     maxHeight: Math.min(def.maxHeight ?? PROP_MAX_HEIGHT, PROP_MAX_HEIGHT) - RUIN_FLOOR,
   });
 }

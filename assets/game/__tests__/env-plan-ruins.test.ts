@@ -1,6 +1,6 @@
 /**
  * 废墟配方的规划（env-plan-ruins.ts），用真实地图 + 按规格尺寸造的假套件：
- * 每处废墟固定选一种配方；一组部件顶替它那几个段落；缺一个必需的部件只有那一组退回占位；部件都在碰撞圆以内、5 米以下、立在地基上。
+ * 每处废墟固定选一种配方；一组部件顶替它那几个段落；缺一个必需的部件只有那一组退回占位；部件都在碰撞圆以内、5 米以下、立在地基上（只有塔基埋进地基两三厘米）。
  * 占位那一头（addRuin 按位掩码少画段落）在 scenery-claims.test.ts 里测；真的从 glb 里读节点在 env-kit-more.test.ts 里测。
  */
 import { describe, expect, it } from 'vitest';
@@ -96,7 +96,7 @@ describe('废墟换成套件部件的规划', () => {
     }
   });
 
-  it('每一件部件：整个在碰撞圆以内、立在地基顶面上、最高点不超过圆心地面 5 米；位置 = 圆心 + 配方给的比例（跟着废墟的转向和左右镜像）', () => {
+  it('每一件部件：整个在碰撞圆以内、立在地基顶面上（塔基往下埋 2.5 厘米）、最高点不超过圆心地面 5 米；位置 = 圆心 + 配方给的比例（跟着废墟的转向和左右镜像）', () => {
     let mirrored = 0, straight = 0;
     for (const seed of SEEDS) {
       const obstacles = generateMap(seed).obstacles;
@@ -117,7 +117,7 @@ describe('废墟换成套件部件的规划', () => {
           const spot = applyMatrix(matrix, [0, 0, 0]);
           expect(Math.hypot(spot[0] - o.x, spot[2] - o.z) + reach, `${part.node} r=${o.r}`).toBeLessThanOrEqual(o.r + 1e-3);
           if (info.reach === undefined) for (const c of corners) expect(Math.hypot(c[0] - o.x, c[2] - o.z), `${part.node} r=${o.r}`).toBeLessThanOrEqual(o.r + 1e-3);
-          expect(Math.min(...corners.map((c) => c[1]))).toBeCloseTo(ground + RUIN_FLOOR, 4);
+          expect(Math.min(...corners.map((c) => c[1]))).toBeCloseTo(ground + RUIN_FLOOR - (part.node === 'tower_base_a' ? 0.025 : 0), 4);
           expect(Math.max(...corners.map((c) => c[1]))).toBeLessThanOrEqual(ground + PROP_MAX_HEIGHT + 1e-4);
           // 包围盒的水平中心就在配方给的位置上：把它转回废墟自己的坐标，x 跟着镜像取反。
           const cx = (Math.min(...corners.map((c) => c[0])) + Math.max(...corners.map((c) => c[0]))) / 2 - o.x;
@@ -133,6 +133,32 @@ describe('废墟换成套件部件的规划', () => {
     }
     // 两种朝向都出现过。
     expect(Math.min(mirrored, straight)).toBeGreaterThan(5);
+  });
+
+  it('只有塔基埋进地基一点点（它的裙边和地基顶面同高，会闪）；别的部件都没写 sink', () => {
+    const parts = RUIN_RECIPES.flatMap((recipe) => recipe.groups.flatMap((group) => group.parts));
+    expect(parts.filter((part) => part.sink !== undefined).map((part) => [part.node, part.sink])).toEqual([['tower_base_a', 0.025]]);
+  });
+
+  it('塔基式自己的断柱、整柱和两堆碎石都摆在塔的圆外面（照抄残垣式的位置时，两根柱子和一堆碎石的中心在塔里头）', () => {
+    // 塔的占地是一整个圆：规格直径 5 米，半径 4 米的废墟上半径 2.5 米。碎石堆可以靠着塔脚，但中心要在圆外。
+    const o: Obstacle = { kind: 'ruin', x: 80, z: 20, r: 4, variant: 0.3 };
+    const partsOf = (recipe: typeof TOWER) => recipe.groups.flatMap((group) => group.parts);
+    const tower = ruinPartSpot(o, partsOf(TOWER).find((part) => part.node === 'tower_base_a')!);
+    const inside = (part: RuinPart) => {
+      const spot = ruinPartSpot(o, part);
+      return Math.hypot(spot.x - tower.x, spot.z - tower.z) < 2.5;
+    };
+    const loose = (recipe: typeof TOWER) => partsOf(recipe).filter((part) => /^(pillar|rubble)_/.test(part.node));
+    expect(loose(TOWER).map((part) => [part.node, inside(part)])).toEqual([['pillar_broken_a', false], ['pillar_whole_a', false], ['rubble_a', false], ['rubble_b', false]]);
+    expect(loose(REMNANT).filter(inside).map((part) => part.node)).toEqual(expect.arrayContaining(['pillar_broken_a', 'pillar_whole_a', 'rubble_b']));
+    // 顶替的段落和“必需”没变。
+    expect(TOWER.groups.map((group) => [group.replaces, group.parts.filter((part) => part.required).map((part) => part.node)])).toEqual([
+      [['wall', 'corner', 'arch'], ['tower_base_a']],
+      [['pillar'], ['pillar_broken_a']],
+      [['rubble'], []],
+      [['banner'], ['banner_a']],
+    ]);
   });
 
   it('大小：按规格大小（半径 ÷ 4）；拱门、整柱被限高（5 − 地基 0.28）压住；碎石堆按占地对齐；转角镜像时多转 90°', () => {

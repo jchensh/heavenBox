@@ -282,6 +282,19 @@ export class VertexTintBook {
     return built;
   }
 
+  /** 一个槽位不用了（模型要还掉）：它的染色网格全部归还，还排着队没建的也不建了（原网格马上就没了，建不出来）。调之前它的实例必须已经拆完。 */
+  forget(id: ModelSlotId): void {
+    const keep = this.queue.filter((job) => job.id !== id);
+    this.queue.length = 0;
+    this.queue.push(...keep);
+    for (const [key, handle] of this.meshes) {
+      if (!key.startsWith(`${id}|`)) continue;
+      if (handle !== null) this.assets.release(handle);
+      this.meshes.delete(key);
+    }
+    for (const key of [...this.facts.keys()]) if (key.startsWith(`${id}|`)) this.facts.delete(key);
+  }
+
   /** 全部归还（登记处拆除时调；调之前模型实例必须已经拆完，网格上没人挂着了）。 */
   dispose(): void {
     if (this.disposed) return;

@@ -155,7 +155,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       const rig = createCameraRig();
       /** 展台调试模式（?showcase=N，默认关）：见 showcase.ts。 */
       const showcase = new Showcase();
-      let showcaseWanted = 0;
+      /** 还没摆出来的那一次（第几档、第几个站位）；null = 没有。 */
+      let showcaseWanted: { readonly stage: number; readonly spot: number } | null = null;
       /** 展台第 10 档上一帧用的是哪种画法（换的时候在控制台留一行，截图才知道拍到的是哪一种）。 */
       let coverLook: CoverLook = 'on';
       const latch = createLatch();
@@ -222,7 +223,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       if (port !== undefined) {
         const onMessage = (event: MessageEvent) => {
           if (isHudCommand(event.data)) pending.push(event.data);
-          else if (isShowcaseMessage(event.data)) showcaseWanted = event.data.stage;
+          else if (isShowcaseMessage(event.data)) showcaseWanted = { stage: event.data.stage, spot: event.data.spot ?? 0 };
         };
         port.addEventListener('message', onMessage);
         port.start();
@@ -320,11 +321,11 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             }
           }
           if (restarted) enterMatch(true);
-          if (showcaseWanted > 0) {
+          if (showcaseWanted !== null) {
             // 展台：把展品摆到主角身边，镜头拉到这一档规定的距离，直接跳过去。
-            showcase.arrange(driver.state, showcaseWanted);
-            rig.distanceGoal = rig.distance = showcaseDistance(showcaseWanted);
-            showcaseWanted = 0;
+            showcase.arrange(driver.state, showcaseWanted.stage, showcaseWanted.spot);
+            rig.distanceGoal = rig.distance = showcaseDistance(showcaseWanted.stage);
+            showcaseWanted = null;
             actors.beginMatch(driver.state);
             rig.snap = true;
           }

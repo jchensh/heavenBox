@@ -1,0 +1,303 @@
+{
+  "importSettings": {
+    "defaultSceneIndex": 0,
+    "diagnostics": {
+      "matrixTrsCoexistNodes": [],
+      "nodeNames": [
+        "throne",
+        "arch_ring_segment",
+        "hoard",
+        "obelisk"
+      ],
+      "unsupportedExtensions": []
+    }
+  },
+  "importer": "gltf",
+  "kind": "external-asset-package",
+  "schemaVersion": 1,
+  "source": "throne_landmark.glb",
+  "sourceOverrideDescriptors": [
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:throne"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:arch_ring_segment"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:hoard"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:obelisk"
+    }
+  ],
+  "sourceOverrides": {
+    "mesh:arch_ring_segment": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-2d07-7863-b15d-6c21721a330c",
+          "slotName": "throne",
+          "sourceKey": "material:throne"
+        }
+      ]
+    },
+    "mesh:hoard": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-2d07-7863-b15d-6c21721a330c",
+          "slotName": "throne",
+          "sourceKey": "material:throne"
+        }
+      ]
+    },
+    "mesh:obelisk": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-2d07-7863-b15d-6c2243b47b31",
+          "slotName": "throne_glow",
+          "sourceKey": "material:throne_glow"
+        }
+      ]
+    },
+    "mesh:throne": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-2d07-7863-b15d-6c21721a330c",
+          "slotName": "throne",
+          "sourceKey": "material:throne"
+        }
+      ]
+    }
+  },
+  "subAssets": [
+    {
+      "guid": "01a29cfa-2d07-7863-b15d-6c1d0272e767",
+      "kind": "mesh",
+      "name": "throne",
+      "sourceIndex": 0,
+      "sourceKey": "mesh:throne"
+    },
+    {
+      "guid": "01a29cfa-2d07-7863-b15d-6c1e9408d3c3",
+      "kind": "mesh",
+      "name": "arch_ring_segment",
+      "sourceIndex": 1,
+      "sourceKey": "mesh:arch_ring_segment"
+    },
+    {
+      "guid": "01a29cfa-2d07-7863-b15d-6c1f1596062b",
+      "kind": "mesh",
+      "name": "hoard",
+      "sourceIndex": 2,
+      "sourceKey": "mesh:hoard"
+    },
+    {
+      "guid": "01a29cfa-2d07-7863-b15d-6c205d98ddfe",
+      "kind": "mesh",
+      "name": "obelisk",
+      "sourceIndex": 3,
+      "sourceKey": "mesh:obelisk"
+    },
+    {
+      "guid": "01a29cfa-2d07-7863-b15d-6c21721a330c",
+      "kind": "material",
+      "name": "throne",
+      "sourceIndex": 0,
+      "sourceKey": "material:throne"
+    },
+    {
+      "guid": "01a29cfa-2d07-7863-b15d-6c2243b47b31",
+      "kind": "material",
+      "name": "throne_glow",
+      "sourceIndex": 1,
+      "sourceKey": "material:throne_glow"
+    },
+    {
+      "guid": "01a29cfa-2d07-7863-b15d-6c23a0e1e583",
+      "kind": "scene",
+      "sourceIndex": 0,
+      "sourceKey": "scene"
+    },
+    {
+      "guid": "01a29cfa-2d07-7863-b15d-6c243ca2daef",
+      "kind": "texture",
+      "name": "throne_basecolor",
+      "sourceIndex": 0,
+      "sourceKey": "texture:throne_basecolor"
+    },
+    {
+      "guid": "01a29cfa-2d07-7863-b15d-6c259ec46181",
+      "kind": "texture",
+      "name": "throne_normal",
+      "sourceIndex": 1,
+      "sourceKey": "texture:throne_normal"
+    },
+    {
+      "guid": "01a29cfa-2d07-7863-b15d-6c267dd5fe66",
+      "kind": "texture",
+      "name": "throne_orm",
+      "sourceIndex": 2,
+      "sourceKey": "texture:throne_orm"
+    },
+    {
+      "guid": "01a29cfa-2d07-7863-b15d-6c2765b0531d",
+      "kind": "texture",
+      "name": "throne_emissive",
+      "sourceIndex": 3,
+      "sourceKey": "texture:throne_emissive"
+    },
+    {
+      "guid": "01a29cfa-2d07-7863-b15d-6c28afd90bc5",
+      "kind": "sampler",
+      "sourceIndex": 0,
+      "sourceKey": "sampler"
+    }
+  ]
+}

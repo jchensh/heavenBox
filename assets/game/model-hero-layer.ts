@@ -127,13 +127,14 @@ export class HeroModelLayer {
       // 拆掉而不是藏起来：藏着的实例照样占“带网格的实体”预算（每人 6 个），而这时木偶的部件又全部建回来了。
       // 槽位以后要是恢复了，下一帧会重新建实例，装备和队伍色按那时身上穿的重新摆。
       // 这个战士借着的品质色材质随实例一起还掉（没别人穿这一档的话当场归还）。
-      // （模型自带的材质由登记处管，到登记处拆除时才归还；队伍色和金属色在网格副本里，不占材质。）
       const gone = this.heroes.get(f.id);
       if (gone !== undefined) {
         this.releaseGear(gone);
         gone.instance.dispose();
         this.heroes.delete(f.id);
       }
+      // 最后一个实例也拆了：模型自带的 4 个材质跟着还掉，不然加上建回来的木偶材质会超预算（没真的失效、或早就还过了，这一句什么也不做）。
+      if (this.heroes.size === 0) registry.retireFailed(SLOT);
       return false;
     }
     const slot = registry.resolved(SLOT)!;

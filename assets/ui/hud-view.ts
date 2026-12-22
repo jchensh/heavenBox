@@ -57,7 +57,7 @@ import { createStreakView, STREAK_PARTS } from './streak-view.ts';
 import { createUiPointerTracker, trackHover } from './ui-pointer.ts';
 import { createUpgradeBannerView, UPGRADE_PARTS } from './upgrade-banner-view.ts';
 import { parseUrlOptions } from './url-options.ts';
-import { parseShowcaseStage, type ShowcaseMessage } from '../shared/showcase-message.ts';
+import { parseShowcaseSpot, parseShowcaseStage, type ShowcaseMessage } from '../shared/showcase-message.ts';
 
 /** HUD 需要的全部 data-ui-part（hud.ui.html 里每个都要有且只出现一次；有测试检查）。 */
 export const HUD_PARTS = [
@@ -113,8 +113,9 @@ export interface HudHandle {
 export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}): HudHandle {
   const now = env.now ?? (() => Date.now());
   const options = parseUrlOptions(env.search ?? '');
-  /** 看画面用的调试参数 ?showcase=N（0 = 关）。 */
+  /** 看画面用的调试参数 ?showcase=N（0 = 关）和 &spot=K（那一档里的第几个站位，不写 = 0）。 */
   const showcaseStage = parseShowcaseStage(env.search ?? '');
+  const showcaseSpot = parseShowcaseSpot(env.search ?? '');
   const sfx = env.sfx;
   const part = (name: (typeof HUD_PARTS)[number]) => requirePart(root, name);
   const send = (command: HudCommand) => port.postMessage(command);
@@ -447,7 +448,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
         if (options.auto) send({ type: 'br-command', kind: 'autopilot', value: 1 });
         if (options.speed !== null) send({ type: 'br-command', kind: 'timescale', value: options.speed });
         sendAutoDismantle();
-        if (showcaseStage > 0) port.postMessage({ type: 'br-debug', kind: 'showcase', stage: showcaseStage } satisfies ShowcaseMessage);
+        if (showcaseStage > 0) port.postMessage({ type: 'br-debug', kind: 'showcase', stage: showcaseStage, spot: showcaseSpot } satisfies ShowcaseMessage);
       }
       renderState(r.state);
     } else {

@@ -1,0 +1,64 @@
+/**
+ * 引擎启动设置里的“一次最多搬多少数据”（../engine-settings.ts）：拿真实的模型文件算一遍，够不够用。
+ * 2026-12-22 三个新环境套件入库后，游戏加载完一秒左右就停掉，原因就是一次要搬的东西超过了引擎默认的 256 MiB；
+ * 那种停法在没有渲染器的测试里出不来（只有真机会搬），所以这里守算术。
+ */
+import { resolveEngineStartup } from '@forgeax/engine/app/configuration';
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { readGlbJson } from '../../game/__tests__/glb-patch.ts';
+import { IMPORTED_MODELS } from '../../models/imported.generated.ts';
+import { build } from '../build-cache.pack.ts';
+import { ENGINE_CONFIGURATION, RENDER_TRANSFER_LIMIT_BYTES } from '../engine-settings.ts';
+
+const MIB = 1024 * 1024;
+/** 引擎不设时的默认上限。 */
+const ENGINE_DEFAULT = 256 * MIB;
+/**
+ * 贴图以外的东西（网格、地形、占位模型、摆设的矩阵……）一共搬多少：2026-12-22 在浏览器里数过，
+ * 第一帧 86 MiB，换上环境套件那一次 59 MiB，合起来 145 MiB。按 150 算。
+ */
+const NOT_TEXTURES = 150 * MIB;
+
+interface GlbJson {
+  images?: { bufferView: number; mimeType: string }[];
+  bufferViews: { byteOffset?: number; byteLength: number }[];
+}
+
+/** 一个 glb 里全部贴图摊开成 RGBA 以后的字节数（宽 × 高 × 4；引擎搬的是没压缩的原图，不含逐级缩小的那几层，那是显卡上现算的）。 */
+function rawTextureBytes(file: string): number {
+  const bytes = new Uint8Array(readFileSync(`assets/models/${file}`));
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const json = readGlbJson<GlbJson>(bytes);
+  const bin = 20 + view.getUint32(12, true) + 8;
+  return (json.images ?? []).reduce((sum, image) => {
+    // 只认 PNG：宽和高写在文件头第 16、20 字节。换了格式这里会红，提醒来补读法，而不是悄悄少算。
+    expect([file, image.mimeType]).toEqual([file, 'image/png']);
+    const at = bin + (json.bufferViews[image.bufferView]!.byteOffset ?? 0);
+    return sum + view.getUint32(at + 16) * view.getUint32(at + 20) * 4;
+  }, 0);
+}
+
+describe('引擎启动设置：一次最多搬多少数据', () => {
+  it('全部模型的贴图加上其余的东西一起搬也放得下；而引擎默认的上限放不下（所以这项设置不能删）', () => {
+    const rows = Object.keys(IMPORTED_MODELS).map((file) => [file, rawTextureBytes(file)] as const);
+    expect(rows.length).toBeGreaterThanOrEqual(7);
+    for (const [file, bytes] of rows) expect(bytes, file).toBeGreaterThan(0);
+    const textures = rows.reduce((sum, [, bytes]) => sum + bytes, 0);
+    console.log(`[搬运] 全部模型的贴图 ${(textures / MIB).toFixed(1)} MiB（${rows.map(([file, bytes]) => `${file} ${(bytes / MIB).toFixed(1)}`).join('，')}）；上限 ${RENDER_TRANSFER_LIMIT_BYTES / MIB} MiB`);
+    expect(textures).toBeGreaterThan(ENGINE_DEFAULT);
+    // 这一条红了 = 又加了模型或者把贴图做大了：先想想能不能把贴图做小（2048 降到 1024 就只剩四分之一），实在不行再上调上限。
+    expect(textures + NOT_TEXTURES).toBeLessThanOrEqual(RENDER_TRANSFER_LIMIT_BYTES);
+  });
+
+  it('构建插件把它递给了引擎；引擎认这份设置，除了这一项别的都是默认值', () => {
+    const provided: Record<string, unknown> = {};
+    (build as { apply(ctx: unknown): void }).apply({ provide: (key: string, value: unknown) => void (provided[key] = value) });
+    expect(provided).toEqual({ devkitAppOptions: { configuration: ENGINE_CONFIGURATION } });
+    const facts = { platform: 'windows', runtime: 'browser' } as const;
+    const plan = resolveEngineStartup(ENGINE_CONFIGURATION, facts), plain = resolveEngineStartup({}, facts);
+    if (!plan.ok || !plain.ok) throw new Error('引擎不认这份设置');
+    expect(plan.value.settings.execution).toEqual({ renderPublicationTransferBudgetBytes: 512 * MIB });
+    expect({ ...plan.value, settings: null, sources: null }).toEqual({ ...plain.value, settings: null, sources: null });
+  });
+});

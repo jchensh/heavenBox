@@ -14,7 +14,6 @@ import { scenePlugin } from '@forgeax/engine/scene';
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FADE_FOCUS_NAMES, FADE_GATE_NAMES } from '../../materials/tree-fade-names.ts';
-import { IMPORTED_MODELS } from '../../models/imported.generated.ts';
 import { TICKS_PER_SECOND } from '../../sim/config.ts';
 import { FADE_IN_SECONDS, FADE_OUT_SECONDS } from '../fade-targets.ts';
 import { FADE_SHAPE, PRIMARY_RADIUS } from '../fade-cut.ts';
@@ -26,6 +25,7 @@ import { COVER_LOOK_SECONDS, COVER_STAGE } from '../showcase.ts';
 import { bodyKey, TreeFade, type FadeFrame } from '../tree-fade.ts';
 import { assetWorld } from './asset-world.ts';
 import { FOREST_FILE, materialValues, memoryFadeSource } from './fade-fixtures.ts';
+import { importedWithOnlyEnvKits } from './env-probe-tools.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
 import { placeLoot, quiet } from './loot-fixtures.ts';
 import { disposeHarnesses, install, type Harness } from './royale-harness.ts';
@@ -41,11 +41,11 @@ afterEach(() => {
   }
 });
 
-/** 装一局：只有古林套件的字节（战士和怪加载失败，用占位——这里不关心它们）。 */
+/** 装一局：环境套件只装古林一套（四套一起时材质多几个在 all-kits-session.test.ts 量）；战士和怪没有字节，加载失败用占位——这里不关心它们。 */
 async function forestGame(source: FadeMaterialSource): Promise<{ h: Harness; warnings: () => string[]; infos: () => string[] }> {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {}), info = vi.spyOn(console, 'info').mockImplementation(() => {});
   setFadeMaterialSource(source);
-  setModelRegistryOverride({ imported: IMPORTED_MODELS, source: (assets) => createGlbMemorySource(assets, { [FOREST_FILE]: new Uint8Array(readFileSync(`assets/models/${FOREST_FILE}`)) }) });
+  setModelRegistryOverride({ imported: importedWithOnlyEnvKits(['env.forest_kit']), source: (assets) => createGlbMemorySource(assets, { [FOREST_FILE]: new Uint8Array(readFileSync(`assets/models/${FOREST_FILE}`)) }) });
   const base = assetWorld();
   await createWorldContext(base.world, [renderComponentsPlugin(), scenePlugin(), animationPlugin()]);
   const h = install({ base });

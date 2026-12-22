@@ -59,8 +59,10 @@ const probeBytes = (): Uint8Array => new Uint8Array(readFileSync(PROBE_PATH));
  * character.hero 是 2026-12-16 接进来的 hero_warrior 第 2 版（身体 + 队伍布 + 甲套装备 4 件 + 6 段动作，专门的测试在 hero-warrior.test.ts）。
  * monster.ember_dragon 是同一天接进来的 ember_dragon 第 2 版（首领，5 段动作，专门的测试在 ember-dragon.test.ts）。
  * env.forest_kit 是 2026-12-22 接进来的古林套件第 1 版（_test/forest_kit_v1.glb 原样拷过来的：11 个摆设节点、2 个材质，专门的测试在 forest-kit.test.ts / forest-session.test.ts）。
+ * env.plains_kit / env.ruins_kit / env.throne_landmark 是同一天接进来的原野、废堡、王座三套第 1 版（也是 _test/ 里的文件原样拷过来的；
+ * 专门的测试在 plains-kit / ruins-kit / throne-kit.test.ts，四套一起的预算在 all-kits-session.test.ts）。断崖套件（env.cliff_kit）推迟了，还没有文件。
  */
-const DELIVERED_SLOTS: readonly string[] = ['character.hero', 'monster.thornling', 'monster.ember_dragon', 'env.forest_kit'];
+const DELIVERED_SLOTS: readonly string[] = ['character.hero', 'monster.thornling', 'monster.ember_dragon', 'env.forest_kit', 'env.plains_kit', 'env.ruins_kit', 'env.throne_landmark'];
 /** 五个环境槽位里已经交了正式套件的 / 还没交的。 */
 const ENV_SLOT_IDS = MODEL_SLOT_IDS.filter((slot) => slot.startsWith('env.'));
 const DELIVERED_ENV_SLOTS = ENV_SLOT_IDS.filter((slot) => DELIVERED_SLOTS.includes(slot));
@@ -155,7 +157,7 @@ describe('清单和索引', () => {
     // 默认关：这一条守着“上屏验证完要改回去”。
     expect(MODEL_MANIFEST.debug.envProbe).toEqual([]);
     expect(ENV_SLOT_IDS).toHaveLength(5);
-    expect(DELIVERED_ENV_SLOTS).toEqual(['env.forest_kit']);
+    expect(DELIVERED_ENV_SLOTS).toEqual(['env.forest_kit', 'env.plains_kit', 'env.ruins_kit', 'env.throne_landmark']);
     for (const id of ENV_SLOT_IDS) {
       expect(slotFile(id, MODEL_MANIFEST)).toBe(MODEL_MANIFEST.slots[id].file);
       // 到货了的用正式文件（不是试验套件），规则表要用的节点一个不缺；没到货的没有模型。
@@ -495,7 +497,7 @@ describe('入库工具的规则：试验区 _test/ 里的文件默认不入库',
     expect(pending(touched, MODEL_MANIFEST)).toEqual([]);
     // 现在磁盘上的样子：清单点了名的文件里，磁盘上有模型的都导入过了（一个都不欠）。
     const onDisk: ModelSyncCandidate[] = manifestFiles(MODEL_MANIFEST).filter((file) => existsSync(`assets/models/${file}`)).map((file) => ({ file, hasMeta: existsSync(`assets/models/${file}.meta.json`), newerThanMeta: false }));
-    expect(onDisk.map((c) => c.file)).toEqual(['characters/hero_warrior.glb', 'env/forest_kit.glb', 'monsters/ember_dragon.glb', 'monsters/thornling.glb']);
+    expect(onDisk.map((c) => c.file)).toEqual(['characters/hero_warrior.glb', 'env/forest_kit.glb', 'env/plains_kit.glb', 'env/ruins_kit.glb', 'env/throne_landmark.glb', 'monsters/ember_dragon.glb', 'monsters/thornling.glb']);
     expect(pending(onDisk, MODEL_MANIFEST)).toEqual([]);
   });
 });
@@ -533,12 +535,12 @@ describe('导入登记文件（.meta.json）能过引擎构建时的检查', () 
     // 这道检查不过的话：`forgeax asset import`、入库工具的 --check、类型检查和别的测试全都发现不了（测试用的是内存加载器，不经过资源包），
     // 但构建时这个模型的全部资产会被整个拒收——严格模式下构建失败，宽容模式下模型进不了游戏包、运行时退回占位模型。
     const files = allMetaFiles();
-    // 已经入库的至少有：战士、棘妖、古龙、古林套件（测试小人平时不入库，磁盘上没有它的登记文件；它存下来的那一份在下面单独核）。
-    expect(files.length).toBeGreaterThanOrEqual(4);
+    // 已经入库的至少有：战士、棘妖、古龙、四套环境套件（测试小人平时不入库，磁盘上没有它的登记文件；它存下来的那一份在下面单独核）。
+    expect(files.length).toBeGreaterThanOrEqual(7);
     expect(files).toContain('assets/models/characters/hero_warrior.glb.meta.json');
     expect(files).toContain('assets/models/monsters/thornling.glb.meta.json');
     expect(files).toContain('assets/models/monsters/ember_dragon.glb.meta.json');
-    expect(files).toContain('assets/models/env/forest_kit.glb.meta.json');
+    for (const kit of ['forest_kit', 'plains_kit', 'ruins_kit', 'throne_landmark']) expect(files).toContain(`assets/models/env/${kit}.glb.meta.json`);
     const bad: string[] = [];
     for (const file of files) {
       const meta = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
@@ -554,7 +556,7 @@ describe('导入登记文件（.meta.json）能过引擎构建时的检查', () 
     // 而用内存加载器的测试（只按文件名找字节）全都发现不了。入库工具的 --check 也核这件事，这里让它进全量测试。
     const metas = allMetaFiles();
     expect(Object.keys(IMPORTED_MODELS).sort()).toEqual(metas.map((path) => path.slice('assets/models/'.length, -'.meta.json'.length)).sort());
-    expect(Object.keys(IMPORTED_MODELS).sort()).toEqual(['characters/hero_warrior.glb', 'env/forest_kit.glb', 'monsters/ember_dragon.glb', 'monsters/thornling.glb']);
+    expect(Object.keys(IMPORTED_MODELS).sort()).toEqual(['characters/hero_warrior.glb', 'env/forest_kit.glb', 'env/plains_kit.glb', 'env/ruins_kit.glb', 'env/throne_landmark.glb', 'monsters/ember_dragon.glb', 'monsters/thornling.glb']);
     for (const path of metas) {
       const file = path.slice('assets/models/'.length, -'.meta.json'.length);
       const meta = JSON.parse(readFileSync(path, 'utf8')) as { importer: string; source: string; importSettings: { defaultSceneIndex?: number; diagnostics: { nodeNames: string[] } }; subAssets: { kind: string; name?: string; guid: string; sourceIndex?: number }[] };
@@ -578,6 +580,10 @@ describe('导入登记文件（.meta.json）能过引擎构建时的检查', () 
     // 古林套件（2026-12-22 入库）：2 个材质、11 个摆设节点、没有动画。
     const forest = IMPORTED_MODELS['env/forest_kit.glb']!;
     expect([Object.keys(forest.materials).sort(), Object.keys(forest.clips), forest.nodes.length]).toEqual([['forest', 'forest_leaf'], [], 11]);
+    const facts = (file: string) => { const row = IMPORTED_MODELS[file]!; return [Object.keys(row.materials).sort(), Object.keys(row.clips), row.nodes.length]; };
+    expect(facts('env/plains_kit.glb')).toEqual([['plains', 'plains_leaf'], [], 3]);
+    expect(facts('env/ruins_kit.glb')).toEqual([['ruins', 'ruins_cloth', 'ruins_leaf'], [], 12]);
+    expect(facts('env/throne_landmark.glb')).toEqual([['throne', 'throne_glow'], [], 4]);
   });
 
   it('测试小人存下来的那份登记文件（不在 assets/models/ 里，上一条扫不到）：同样没有过期的覆盖项、过得了引擎构建时的检查', () => {

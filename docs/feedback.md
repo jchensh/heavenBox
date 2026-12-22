@@ -64,6 +64,7 @@
 - Actual: 没找到逐实体透明度；摆设为了省绘制调用是按块合并的网格，更没法单独淡出一棵树
 - Evidence: `assets/game/scenery.ts`
 - Status: workaround — 把树和断柱压到 5 米以内、树冠收窄，最多挡住它北边约 3 米的一条地面
+- Update 2026-12-22: 树换成用 `Instances` 画的美术模型以后，用自定义材质做成了：每帧把要保护的人的位置写进材质，着色器把人到镜头这一段的枝叶按网点抽稀（`assets/materials/tree-fade.wgsl`、`assets/game/tree-fade.ts`）。代码拼的占位树仍然没有。引擎还是没有现成的遮挡淡出
 
 ### 2026-12-11 — `Instances` 没有逐实例颜色，成群怪物没法用它做“挨打闪白”
 
@@ -200,6 +201,7 @@
 - Evidence: 实现和修复两轮的操作记录；`assets/models/env/forest_kit.glb` 和它的 `.meta.json`；`assets/models/manifest.ts` 里 `debug.probeAsHero` / `debug.envProbe` 旁边的注释（每个调试件让构建多多少秒）
 - Status: open — 预览现在还起得来，但项目里还排着三个环境套件没有接（文件 13.0～17.4 MB，比已接的这个略大），再接一个大概率超过 150 秒、预览起不来（推算，没试）。时间具体花在哪没有重新剖析（上一条当时的剖析：约 65 秒是压缩资源包的固定开销，其余主要是着色器编译）。项目这边能做的省法（调试用的模型平时不入库）已经用完，需要引擎 / 插件方给一个办法：放宽或开放这个上限，或者让烘焙走增量缓存
 - Update 2026-12-22（同一天晚些时候，剖析过了）: 时间花在两处。① `forge.json` 没有 `roots.build` 时引擎完全不缓存 GLB 的导入结果，每次重新编译模型材质的着色器（约 65 秒）；加一个空的构建插件（`assets/build/build-cache.pack.ts`）缓存就生效了。② 成品包写死用 zstd 19 压缩，单线程、没有缓存（约 58～69 秒）；改成 9 之后包大 8.5%～10.7%，解压后 2347 个文件逐字节相同。两样都做了以后：空缓存 99 秒，有缓存 32 秒。Status 改为 workaround（第 ② 处是本机补丁 `tools/engine-build-patch.mjs`）。建议引擎：没有构建插件时也启用导入缓存；压缩档位做成可配置，或者压缩结果走缓存
+- Update 2026-12-22（三个套件接入之后）: 原野、废堡、王座三个套件都接上了，有缓存时构建 64～73 秒（三次），够用；**空缓存时 254 秒（一次），超过预览工具的 150 秒**。空缓存出现在新机器、新工作目录、清过 `.forgeax/ddc`、改过 `.wgsl`、重装引擎或动过构建插件的设置以后，这时先在命令行跑一次 `npx --no-install forgeax project build --json` 把缓存填上，再调预览工具。量的时候机器上可能还有别的任务在跑，没有另找空闲时段重测
 
 ### 2026-12-22 — 无界面截图脚本每次都等不到“加载完成”的信号：页面上的加载提示文字在游戏跑起来以后还留在 DOM 里
 
@@ -209,3 +211,12 @@
 - Actual: 这两轮共 23 次运行，每次都是等满 15 秒才开始计时，所以“第 6 秒”的图实际是页面打开后约 22 秒。运行记录里脚本最后读到的页面文字仍然以 Host 的加载提示开头（“Preparing shaders and pipelines 23 / 25 …”“Still loading. You can keep waiting or reload.”“Unable to start the game.” 以及一段内联脚本的源码），而同一时刻的截图是正常的游戏画面——这些提示只是藏起来了，没有从 DOM 里拿掉。读脚本看到的原因（没有改代码验证）：它把页面文字拼起来后只留前 600 个字，再在里面找 HUD 的“存活”二字；前 600 个字被上面这些加载提示占满了，永远找不到
 - Evidence: `.shots/round10-forest/*-run.txt`、`.shots/round11-forest-final/*-run.txt` 里每份都有一行“15 秒内没等到"加载完成"的信号”；`tools/headless-shot.mjs` 的 `probePage`
 - Status: workaround — 截图时加 `--ready-timeout 15`（少等一会儿），截完打开 PNG 确认是游戏画面。脚本没改（这一轮只改文档）；要修的话是脚本这一头的事（别截断文字，或换一个判断办法）。Host 那一头：如果能给页面一个明确的“已经可玩”的标记（属性或事件），这类脚本就不用猜文字了
+
+### 2026-12-22 — 几个大模型的贴图攒到同一帧搬给画图线程，超过 256 MiB 时引擎直接停机
+
+- Scope: Engine
+- Reproduction: 四个环境套件（每个带 3 张左右 2048 贴图）加上两个怪物模型在开局几秒内陆续加载完；画图线程这时正忙着编材质，那几帧引擎只推进游戏、不画
+- Expected: 一次搬不完就分几帧搬，或者只跳过这一帧并给警告
+- Actual: 攒着的贴图在下一次能画的时候一次搬完，这次合计 268 MiB，超过默认上限 256 MiB，引擎停机，控制台报 `render-publication-invalid … above renderPublicationTransferBudgetBytes`，画面不再更新。让套件一帧接一个也躲不开（不画的那几帧照样攒在一起）
+- Evidence: 接入时的控制台记录；`assets/build/engine-settings.ts` 的说明；`assets/build/__tests__/engine-settings.test.ts` 拿真实文件算这笔账
+- Status: workaround — 通过构建设置把上限调到 512 MiB（全部模型的贴图加起来约 340 MiB）。建议引擎：超限时自动分帧搬，而不是停机；或者在构建时就按贴图总量给出警告

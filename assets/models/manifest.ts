@@ -42,7 +42,8 @@ export const MODEL_MANIFEST: ModelManifest = {
     // 调试开关打开时，战士槽位里只有这一项要换：测试小人的 run 是按约定的 7 米 / 秒做的，而正式文件现在这一版的 run 是慢跑（见下面 runSpeed 的说明）。
     // 其余各项（米、脸朝 +Z、小写的 spine、三种染色材质）正式文件第 2 版和测试小人已经一样，不用换。等正式文件的 run 重做成 7 米 / 秒，这一行就可以删。
     probeSlot: { runSpeed: 7 },
-    // 环境套件的调试开关，默认空 = 关。用来在正式套件到货之前看“场景摆设读美术模型”：
+    // 环境套件的调试开关，默认空 = 关。用来在正式套件到货之前看“场景摆设读美术模型”。
+    // 2026-12-22 起古林、原野、废堡、王座四套正式套件都到了，平时用不着它了；留着是因为它故意带着几种不规范，查“模型不合规格时游戏怎么退回占位”还要用。
     // 试验套件是 tools/make-env-probe-glb.mjs 用代码生成的方块假套件（故意带着几种不规范），做了古林、原野、废堡、王座四个（断崖这一块推迟了，没有）。
     // 打开（要按顺序做）：① 把槽位写进来，例如 envProbe: ['env.ruins_kit']；② 跑 node tools/models-sync.mjs（这时才把试验套件入库）；③ 重新构建。
     // 关掉（看完一定要做）：① 改回 envProbe: []；② 删掉 assets/models/_test/env_probe_*.glb.meta.json；③ 再跑一次 node tools/models-sync.mjs。
@@ -115,9 +116,14 @@ export const MODEL_MANIFEST: ModelManifest = {
     // ── 环境套件（每个文件里一个顶层节点 = 一种摆设）。哪个节点顶替哪种障碍 / 废墟的哪一段 / 地标的哪个构件 / 哪种小件、怎么对齐，在 assets/game/env-rules.ts。
     // 这里能写的只有 scale / yawDeg（整个文件做大了 / 转了时用，会乘到每一处摆放上）；offset 不起作用（节点在文件里摆在哪本来就不看），
     // castShadow 也不起作用（影子按摆设的种类定，写在 env-rules.ts 的节点登记上）。
-    // 古林：现在用的是 forest_kit 第 1 版（2026-12-22 接入，就是 _test/forest_kit_v1.glb 原样拷过来的）。11 个顶层节点都不带位移、原点在底部、按米建模，
-    // 所以不用写 scale / yawDeg。规则表用了其中 9 个（橡树 3、苔石 2、灌木 1、蕨 2、蘑菇 1），倒木和界碑先关着。逐个节点量到的尺寸和摆放倍数钉在
-    // assets/game/__tests__/forest-kit.test.ts，接上以后两条预算的数钉在 forest-session.test.ts。
+    // 四套现在用的都是第 1 版（2026-12-22 接入，_test/ 里的 *_v1.glb 原样拷过来的）。顶层节点都不带位移、原点在底部、按米建模，所以不用写 scale / yawDeg。
+    //  - 古林：文件里 11 个节点，用了 9 个（橡树 3、苔石 2、灌木 1、蕨 2、蘑菇 1），倒木和界碑先关着；
+    //  - 原野：3 个节点全用（桦树 2、石冢 1）；立石、高草、栅栏、车轮推迟了，这一版文件里也没有；
+    //  - 废堡：12 个节点全用（霜松 2、碎石 2、废墟部件 8）；
+    //  - 王座：4 个节点全用（王座、宝藏堆、残拱、方尖碑）；地面裂纹推迟了，这一版文件里也没有；
+    //  - 断崖：整套推迟，还没有文件，槽位一直是占位。
+    // 逐个节点量到的尺寸和摆放倍数钉在 assets/game/__tests__/ 的 forest-kit / plains-kit / ruins-kit / throne-kit.test.ts，四套一起的两条预算钉在 all-kits-session.test.ts。
+    // 再加套件或把贴图做大之前，先看 assets/build/engine-settings.ts：全部模型的贴图有一个“一次最多搬多少”的上限。
     'env.forest_kit': { file: 'env/forest_kit.glb' },
     'env.plains_kit': { file: 'env/plains_kit.glb' },
     'env.ruins_kit': { file: 'env/ruins_kit.glb' },

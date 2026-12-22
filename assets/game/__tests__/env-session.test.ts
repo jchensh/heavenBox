@@ -1,8 +1,8 @@
 /**
  * 整机测试（真的根插件，没有渲染器）：环境套件接进来以后两条硬预算的账——“占位那一头”和试验套件。
- * 2026-12-22 起古林的正式套件（env/forest_kit.glb）已经入库。这个文件守的是“没有正式套件时”的保证，所以这里的每一局用的都是
+ * 2026-12-22 起古林、原野、废堡、王座四套正式套件已经入库（断崖还没有）。这个文件守的是“没有正式套件时”的保证，所以这里的每一局用的都是
  * 明确拿掉了正式环境套件的索引（env-probe-tools.ts 的 importedWithoutEnvKits / importedWithEnvProbes），不靠磁盘上有没有文件；
- * 接着正式古林套件的真实现状在 forest-session.test.ts。
+ * 接着四套正式套件的真实现状在 all-kits-session.test.ts（只接古林的那本账在 forest-session.test.ts）。
  *  - 没有环境套件（索引里拿掉正式套件，开关关着）：根插件里换成“总管”以后，带网格的实体和材质的数量跟以前一样，环境这条线一个实体都不多；
  *    真的默认清单在测试环境里（没有资源包，正式套件加载不出来）也是同样的数——加载失败就是全部占位；
  *  - 打开古林试验套件：实体正好多“用上的节点种数”（这里 6 个：障碍 3 种 + 小件 3 种），材质只多套件自带的 2 个；重开一局不涨；拆除不漏资产（夹具核对）；
@@ -100,7 +100,7 @@ const others = (read: RoyaleRead): number => read.meshEntities - read.envProps.p
 describe('环境套件和两条硬预算', () => {
   it('没有环境套件（索引里拿掉正式套件、开关关着）：整机里环境这条线没有接上任何套件、没有实例实体，实体和材质的数和全部占位时一样；真的默认清单在测试环境里加载不出正式套件，也是同样的数', async () => {
     expect(MODEL_MANIFEST.debug.envProbe).toEqual([]);
-    // 真的默认清单和真的索引（不换登记处）：测试环境里没有资源包，角色槽位和古林的正式套件都加载不出来——加载失败就是全部占位。
+    // 真的默认清单和真的索引（不换登记处）：测试环境里没有资源包，角色槽位和四套正式环境套件都加载不出来——加载失败就是全部占位（断崖没有文件，状态是“占位”而不是“失败”）。
     //（这一局不是“没有套件”，而是“套件加载失败”；它和下面明确没有套件的那一局数要完全一样。）
     const plain = install({ config: { seed: SEED } });
     await plain.frame(3);
@@ -108,7 +108,7 @@ describe('环境套件和两条硬预算', () => {
     await plain.frame(3);
     const base = plain.read();
     expect(base.envProps).toEqual(ALL_PLACEHOLDER);
-    expect(envSlotStatuses(plain)).toEqual(['failed', 'placeholder', 'placeholder', 'placeholder', 'placeholder']);
+    expect(envSlotStatuses(plain)).toEqual(['failed', 'failed', 'failed', 'failed', 'placeholder']);
     // 同一张地图、角色槽位停用、索引里没有正式环境套件、开关关着：五个环境槽位都是“没有模型”（不是加载失败），数完全一样。
     const off = await installWith([]);
     await off.frame(3);

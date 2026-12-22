@@ -12,18 +12,19 @@ import { meshIrToMeshAsset, parseGlb } from '@forgeax/engine/gltf';
 import { renderComponentsPlugin } from '@forgeax/engine/render';
 import { scenePlugin } from '@forgeax/engine/scene';
 import type { MeshAsset } from '@forgeax/engine/types';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { FLAT_SAMPLER, flatTexture, treeFadeMaterial } from '../../materials/tree-fade-material.ts';
-import { IMPORTED_MODELS } from '../../models/imported.generated.ts';
 import { MODEL_MANIFEST } from '../../models/manifest.ts';
 import type { NodeInfo, NodeLookup } from '../env-fit.ts';
 import { readKitNodes } from '../env-kit-nodes.ts';
+import type { EnvSlotId } from '../env-rules.ts';
 import type { FadeMaterialSource } from '../fade-materials.ts';
 import type { MaterialHandle } from '../materials.ts';
 import { acquireModelRegistry } from '../model-registry.ts';
 import type { ModelManifest } from '../model-slots.ts';
 import { assetWorld } from './asset-world.ts';
 import { meshPositions } from './env-kit-world.ts';
+import { importedWithOnlyEnvKits } from './env-probe-tools.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
 
 /** 古林套件的正式文件（相对 assets/models/）。 */
@@ -50,8 +51,16 @@ export function materialValues(assets: AssetRegistry, handle: MaterialHandle): R
   return (assets.read(handle, ['values'] as never) as unknown as { unwrap(): { values: Record<string, unknown> } }).unwrap().values;
 }
 
-/** 真的古林套件（正式文件）：每个节点的尺寸和三角形。用完调 release（会核对没有漏放的句柄）。 */
-export async function forestTriangles(): Promise<{ readonly lookup: NodeLookup; readonly triangles: ReadonlyMap<string, Float32Array>; readonly release: () => void }> {
+/** 一套正式环境套件里每个节点的尺寸和三角形。 */
+export interface KitTriangles {
+  readonly lookup: NodeLookup;
+  readonly triangles: ReadonlyMap<string, Float32Array>;
+  readonly release: () => void;
+}
+
+/** 读一套正式环境套件（只装这一套）：每个节点的尺寸和三角形。用完调 release（会核对没有漏放的句柄）。 */
+export async function kitTriangles(slot: EnvSlotId): Promise<KitTriangles> {
+  const file = MODEL_MANIFEST.slots[slot].file;
   const { world, assets, liveAssets } = assetWorld();
   await createWorldContext(world, [renderComponentsPlugin(), scenePlugin(), animationPlugin()]);
   const off = (id: 'character.hero' | 'monster.thornling' | 'monster.ember_dragon') => ({ ...MODEL_MANIFEST.slots[id], enabled: false });
@@ -59,9 +68,9 @@ export async function forestTriangles(): Promise<{ readonly lookup: NodeLookup; 
     ...MODEL_MANIFEST,
     slots: { ...MODEL_MANIFEST.slots, 'character.hero': off('character.hero'), 'monster.thornling': off('monster.thornling'), 'monster.ember_dragon': off('monster.ember_dragon') },
   };
-  const lease = acquireModelRegistry(world, assets, { manifest, imported: IMPORTED_MODELS, source: createGlbMemorySource(assets, { [FOREST_FILE]: new Uint8Array(readFileSync(`assets/models/${FOREST_FILE}`)) }) });
+  const lease = acquireModelRegistry(world, assets, { manifest, imported: importedWithOnlyEnvKits([slot]), source: createGlbMemorySource(assets, { [file]: new Uint8Array(readFileSync(`assets/models/${file}`)) }) });
   await lease.registry.settled;
-  const kit = readKitNodes(world, assets, lease.registry, 'env.forest_kit')!;
+  const kit = readKitNodes(world, assets, lease.registry, slot)!;
   const triangles = new Map<string, Float32Array>();
   const info = new Map<string, NodeInfo>();
   for (const [name, node] of kit.nodes) {
@@ -73,7 +82,7 @@ export async function forestTriangles(): Promise<{ readonly lookup: NodeLookup; 
     info.set(name, node.info);
   }
   return {
-    lookup: (slot, name) => (slot === 'env.forest_kit' ? (info.get(name) ?? null) : null),
+    lookup: (id, name) => (id === slot ? (info.get(name) ?? null) : null),
     triangles,
     release: () => {
       kit.release();
@@ -85,13 +94,15 @@ export async function forestTriangles(): Promise<{ readonly lookup: NodeLookup; 
   };
 }
 
+/** 真的古林套件（正式文件）。 */
+export const forestTriangles = (): Promise<KitTriangles> => kitTriangles('env.forest_kit');
+
 /**
- * 王座的残拱：尺寸和三角形，直接从 glb 里读（王座套件还没接进游戏时用美术交来的那一份；接了以后用正式文件）。两个文件都不在返回 null。
+ * 王座的残拱：尺寸和三角形，直接从正式文件里读（文件不在就报错：不能悄悄跳过，也不能改去读试验区里的原件，那样正式文件坏了测试还是绿的）。
  * 只认“没有旋转缩放”的节点——现在交来的就是；以后换成带的，这里会报错提醒改。
  */
-export async function archTriangles(): Promise<{ readonly info: NodeInfo; readonly triangles: Float32Array } | null> {
-  const path = ['env/throne_landmark.glb', '_test/throne_landmark_v1.glb'].map((file) => `assets/models/${file}`).find((file) => existsSync(file));
-  if (path === undefined) return null;
+export async function archTriangles(): Promise<{ readonly info: NodeInfo; readonly triangles: Float32Array }> {
+  const path = `assets/models/${MODEL_MANIFEST.slots['env.throne_landmark'].file}`;
   const bytes = new Uint8Array(readFileSync(path));
   const parsed = await parseGlb(bytes.buffer as ArrayBuffer, path);
   if (!parsed.ok) throw new Error(`${path} 解析失败`);

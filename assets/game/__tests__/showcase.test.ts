@@ -4,17 +4,23 @@
  */
 import { describe, expect, it } from 'vitest';
 import { isHudCommand } from '../../shared/royale-protocol.ts';
-import { isShowcaseMessage, parseShowcaseStage, SHOWCASE_STAGES } from '../../shared/showcase-message.ts';
+import { isShowcaseMessage, parseShowcaseSpot, parseShowcaseStage, SHOWCASE_SPOTS, SHOWCASE_STAGES } from '../../shared/showcase-message.ts';
 import { BOSS_TIER, MAP_RADIUS, MONSTER_TIERS, TICKS_PER_SECOND } from '../../sim/config.ts';
 import { createMatch, NO_INPUT, stepMatch } from '../../sim/match.ts';
 import { generateMap } from '../../sim/map.ts';
 import type { Obstacle } from '../../sim/types.ts';
 import { pickObstacleRule } from '../env-plan-obstacles.ts';
-import { DEFAULT_DISTANCE } from '../royale-camera.ts';
+import { pickRuinRecipe } from '../env-plan-ruins.ts';
+import { landmarkSpots } from '../landmark-layout.ts';
+import { CAMERA_FOV, cameraOffset, DEFAULT_DISTANCE, MAX_DISTANCE } from '../royale-camera.ts';
+import { createProjector } from '../screen-projection.ts';
 import {
   BOSS_LOOK_GENERATIONS, BOSS_LOOK_SECONDS, COVER_LOOK_SECONDS, COVER_LOOKS, COVER_STAGE, COVER_STAND_OFF, coverSpots, GROVE_RADIUS, GROVE_STAND_OFF, groveStandZ,
-  MONSTER_SPOT, pickGroveTree, Showcase, showcaseBossGeneration, showcaseCoverLook, showcaseDistance,
+  MONSTER_SPOT, pickGroveTree, PLAINS_VIEW_STAGE, RUIN_VIEW_STAGE, Showcase, showcaseBossGeneration, showcaseCoverLook, showcaseDistance, THRONE_VIEW_STAGE,
 } from '../showcase.ts';
+import {
+  archCoverSpots, COVER_ARCH_SPOT, COVER_RINGS, pickPlainsView, pickRuinView, plainsInView, RUIN_VIEW_GAP, RUIN_VIEW_RECIPES, RUIN_VIEW_SOUTH, ruinViewStation, THRONE_VIEW_STATIONS,
+} from '../showcase-spots.ts';
 import { groundRing } from '../terrain-mesh.ts';
 
 describe('展台：网址参数和消息', () => {
@@ -24,6 +30,18 @@ describe('展台：网址参数和消息', () => {
     expect(parseShowcaseStage('?showcase=1')).toBe(1);
     expect(parseShowcaseStage(`?showcase=${SHOWCASE_STAGES}`)).toBe(SHOWCASE_STAGES);
     for (const bad of ['0', '-1', '1.5', 'abc', '', String(SHOWCASE_STAGES + 1)]) expect(parseShowcaseStage(`?showcase=${bad}`)).toBe(0);
+  });
+
+  it('同一档里的第几个站位（&spot=K）：只认 0～N - 1 的整数，不写或写错都是 0', () => {
+    expect(parseShowcaseSpot('?showcase=12')).toBe(0);
+    for (let spot = 0; spot < SHOWCASE_SPOTS; spot += 1) expect(parseShowcaseSpot(`?showcase=10&spot=${spot}`)).toBe(spot);
+    for (const bad of ['-1', '0.5', 'abc', '', String(SHOWCASE_SPOTS)]) expect(parseShowcaseSpot(`?showcase=10&spot=${bad}`)).toBe(0);
+    // 引擎这边照样自己把关；不带 spot 的老消息也认。
+    const message = { type: 'br-debug', kind: 'showcase', stage: 12 };
+    expect(isShowcaseMessage({ ...message, spot: SHOWCASE_SPOTS - 1 })).toBe(true);
+    for (const spot of [-1, 0.5, SHOWCASE_SPOTS, Number.NaN, '1', null]) expect(isShowcaseMessage({ ...message, spot })).toBe(false);
+    // 站位最多的一档（树后面：三种树 + 断拱）正好用满。
+    expect(COVER_ARCH_SPOT).toBe(SHOWCASE_SPOTS - 1);
   });
 
   it('展台消息不是玩法命令（玩法协议不认它）', () => {
@@ -291,10 +309,13 @@ describe('展台：树林里（showcase=9）落在古林环带里最密的树丛
 });
 
 describe('展台：树后面（showcase=10）和各档的镜头距离', () => {
-  it('前九档的镜头固定 26 米（它们是按 26 米摆的；滚轮上限放到 48 米以后不能跟着变远），树后面那一档用平时玩的默认距离', () => {
+  it('前九档的镜头固定 26 米（它们是按 26 米摆的；滚轮上限放到 48 米以后不能跟着变远），树后面那一档用平时玩的默认距离，看环境套件的三档各定各的、都不超过玩家能拉到的最远', () => {
     for (let stage = 1; stage < COVER_STAGE; stage += 1) expect(showcaseDistance(stage), `第 ${stage} 档`).toBe(26);
     expect(showcaseDistance(COVER_STAGE)).toBe(DEFAULT_DISTANCE);
-    expect(COVER_STAGE).toBe(SHOWCASE_STAGES);
+    expect([RUIN_VIEW_STAGE, THRONE_VIEW_STAGE, PLAINS_VIEW_STAGE].map(showcaseDistance)).toEqual([32, 48, 36]);
+    for (let stage = 1; stage <= SHOWCASE_STAGES; stage += 1) expect(showcaseDistance(stage)).toBeLessThanOrEqual(MAX_DISTANCE);
+    // 档号从 1 连着排到最后一档，没有空档。
+    expect([COVER_STAGE, RUIN_VIEW_STAGE, THRONE_VIEW_STAGE, PLAINS_VIEW_STAGE]).toEqual([10, 11, 12, SHOWCASE_STAGES]);
   });
 
   it('每隔几秒换一种画法：自带材质 → 不开洞 → 开洞 → 再从头；别的档位和没开展台时一直是“开洞”（平时的样子）', () => {
@@ -341,6 +362,172 @@ describe('展台：树后面（showcase=10）和各档的镜头距离', () => {
       expect([hero.x, hero.z]).toEqual([tree.x, tree.z + tree.r + COVER_STAND_OFF]);
       bodies.forEach((m, i) => expect([m!.x, m!.z]).toEqual([spots[i + 2]!.x, spots[i + 2]!.z]));
       expect(hero.hp).toBe(hero.stats.maxHp);
+    }
+  });
+
+  it('换一种东西挡（&spot=K）：0 橡树、1 桦树、2 霜松各在自己的环带里挑最密的那棵；3 是王座的断拱，附近的怪钉在窝里不过来', () => {
+    expect(COVER_RINGS).toEqual([0, 1, 2]);
+    const nodes = [/^oak_[abc]$/, /^birch_[ab]$/, /^frostpine_[ab]$/];
+    for (const seed of [20261214, 20261221, 7]) {
+      COVER_RINGS.forEach((ring, spot) => {
+        const state = createMatch({ seed }), showcase = new Showcase();
+        showcase.arrange(state, COVER_STAGE, spot);
+        const spots = coverSpots(state.map.obstacles, ring), hero = state.fighters[0]!;
+        expect(spots.length).toBeGreaterThanOrEqual(4);
+        expect([hero.x, hero.z]).toEqual([spots[0]!.x, spots[0]!.z]);
+        for (const { tree } of spots) expect(pickObstacleRule(tree, groundRing(tree.x, tree.z))!.node).toMatch(nodes[spot]!);
+      });
+      const state = createMatch({ seed }), showcase = new Showcase();
+      showcase.arrange(state, COVER_STAGE, COVER_ARCH_SPOT);
+      const [first, second] = archCoverSpots(), arch = landmarkSpots('arch')[0]!;
+      for (const at of [first!, second!]) expect(Math.hypot(at.x - arch.x, at.z - arch.z)).toBeLessThan(4);
+      expect(state.fighters.slice(0, 2).map((f) => [f.x, f.z])).toEqual([[first!.x, first!.z], [second!.x, second!.z]]);
+      expectMonstersStayHome(state, showcase);
+    }
+    // 没有的站位按第一个算。
+    const state = createMatch({ seed: 7 }), showcase = new Showcase();
+    showcase.arrange(state, COVER_STAGE);
+    expect([state.fighters[0]!.x, state.fighters[0]!.z]).toEqual([coverSpots(state.map.obstacles)[0]!.x, coverSpots(state.map.obstacles)[0]!.z]);
+  });
+});
+
+/** 走两秒：三个（或两个）展品和全图的怪都还在原地，主角不掉血。 */
+function expectMonstersStayHome(state: ReturnType<typeof createMatch>, showcase: Showcase): void {
+  const where = () => [...state.monsters.map((m) => [m.x, m.z]), ...state.fighters.slice(0, 2).map((f) => [f.x, f.z])];
+  const before = where();
+  for (const m of state.monsters) expect([m.x, m.z]).toEqual([m.homeX, m.homeZ]);
+  for (let i = 0; i < 120; i += 1) {
+    stepMatch(state, [NO_INPUT]);
+    showcase.pin(state.tick);
+    expect(showcase.fxEvents(state)).toEqual([]);
+  }
+  expect(where()).toEqual(before);
+  expect(state.fighters[0]!.hp).toBe(state.fighters[0]!.stats.maxHp);
+}
+
+describe('展台：看环境套件的三档（showcase=11 废墟全景 / 12 王座地标 / 13 原野）', () => {
+  const SEEDS = [20261214, 20261221, 20261211, 7] as const;
+  /** 从这个站位、这个镜头距离看，一个点落在画面的哪（0～1，左上角是原点）。 */
+  const viewFrom = (at: { x: number; z: number }, distance: number, aspect: number) => {
+    const look: [number, number, number] = [at.x, 1, at.z], off = cameraOffset(distance);
+    return createProjector({ eye: [look[0] + off[0], look[1] + off[1], look[2] + off[2]], look, fovY: CAMERA_FOV, aspect });
+  };
+  const arrange = (seed: number, stage: number, spot = 0) => {
+    const state = createMatch({ seed }), showcase = new Showcase();
+    showcase.arrange(state, stage, spot);
+    return { state, showcase, hero: state.fighters[0]! };
+  };
+
+  it('三档都一样：三个角色站成一排面向镜头，散件和遗物一个没有、特效不放，全图的怪都钉在自己窝里（不过来挡画面）；主角的位置站得下人', () => {
+    for (const seed of SEEDS) for (const [stage, spots] of [[RUIN_VIEW_STAGE, 2], [THRONE_VIEW_STAGE, 3], [PLAINS_VIEW_STAGE, 1]] as const) {
+      for (let spot = 0; spot < spots; spot += 1) {
+        const { state, showcase, hero } = arrange(seed, stage, spot);
+        // 另外两个人排在主角的左边或右边（王座那档的正中站位排左边：右边是宝藏堆），间隔两米多。
+        const side = stage === THRONE_VIEW_STAGE && spot !== 1 ? -1 : 1;
+        expect(state.fighters.slice(0, 3).map((f) => [Number((hero.x - f.x).toFixed(1)), Number((f.z - hero.z).toFixed(1))])).toEqual([[0, 0], [2.3 * side, -0.6], [4.6 * side, -0.3]]);
+        for (const o of state.map.obstacles) expect(Math.hypot(o.x - hero.x, o.z - hero.z), `种子 ${seed} 第 ${stage} 档`).toBeGreaterThan(o.r + 0.5);
+        expect([state.loot.length, state.bags.length]).toEqual([0, 0]);
+        expectMonstersStayHome(state, showcase);
+      }
+    }
+  });
+
+  it('位置写死的几处（王座的三个站位、断拱背后的两处）：正好有树或石头长在那儿的地图上挪到旁边最近的空地，没有就一步不挪', () => {
+    // 这几张地图在改之前会把人摆进树里（拿 1～400 号地图扫出来的）。
+    let moved = 0;
+    for (const seed of [62, 68, 122, 175, 305, 394, 32, 74, 330, 380, 392]) {
+      const { obstacles } = createMatch({ seed }).map;
+      const clear = (at: { x: number; z: number }) => obstacles.every((o) => Math.hypot(o.x - at.x, o.z - at.z) > o.r + 0.5);
+      const pairs: (readonly [{ x: number; z: number }, { x: number; z: number }])[] = [];
+      THRONE_VIEW_STATIONS.forEach((at, spot) => {
+        const { hero } = arrange(seed, THRONE_VIEW_STAGE, spot);
+        pairs.push([at, { x: hero.x, z: hero.z }]);
+      });
+      const { state } = arrange(seed, COVER_STAGE, COVER_ARCH_SPOT);
+      archCoverSpots().forEach((at, i) => pairs.push([at, { x: state.fighters[i]!.x, z: state.fighters[i]!.z }]));
+      for (const [wanted, got] of pairs) {
+        const away = Math.hypot(got.x - wanted.x, got.z - wanted.z);
+        expect(clear(got), `种子 ${seed}`).toBe(true);
+        expect(away).toBeLessThanOrEqual(4);
+        if (away > 0) moved += 1;
+        else expect(got).toEqual(wanted);
+      }
+      // 断拱背后的两个人不会挪到一起。
+      expect(Math.hypot(state.fighters[0]!.x - state.fighters[1]!.x, state.fighters[0]!.z - state.fighters[1]!.z)).toBeGreaterThan(1.5);
+    }
+    expect(moved).toBeGreaterThanOrEqual(11);
+  });
+
+  /** 点在画面上是不是被顶上正中的缩圈条、底下正中的状态栏盖着。HUD 是固定像素大小：窗口比 16:9 宽时，它占的比例按 16:9 的宽度缩小。 */
+  const underHud = (sx: number, sy: number, aspect: number): boolean => {
+    const off = Math.abs(sx - 0.5) * (aspect / (16 / 9));
+    return (off < 0.125 && sy < 0.13) || (off < 0.285 && sy > 0.755);
+  };
+
+  it('废墟全景：spot 0 是残垣式、1 是塔基式；整处废墟（地面到 5 米高）都在画面左半边，不碰顶上的缩圈条、右上角的小地图和底下的状态栏', () => {
+    expect(RUIN_VIEW_RECIPES).toEqual(['remnant', 'tower']);
+    for (const seed of SEEDS) RUIN_VIEW_RECIPES.forEach((recipe, spot) => {
+      const { state, hero } = arrange(seed, RUIN_VIEW_STAGE, spot);
+      const ruin = pickRuinView(state.map.obstacles, recipe)!;
+      expect(pickRuinRecipe(ruin)!.id).toBe(recipe);
+      expect([hero.x, hero.z]).toEqual([ruin.x - ruin.r - RUIN_VIEW_GAP, ruin.z - RUIN_VIEW_SOUTH]);
+      expect(ruinViewStation(ruin)).toEqual({ x: hero.x, z: hero.z });
+      // 南边（镜头这一侧）没有树挡着它。
+      expect(state.map.obstacles.filter((o) => o.kind === 'tree' && o.z < ruin.z && Math.hypot(o.x - ruin.x, o.z - ruin.z) < ruin.r + 4)).toEqual([]);
+      const project = viewFrom(hero, showcaseDistance(RUIN_VIEW_STAGE), 16 / 9);
+      for (let i = 0; i < 16; i += 1) for (const y of [0, 5]) {
+        const k = y === 0 ? 1 : 0.6, angle = (i / 16) * Math.PI * 2;
+        const { sx, sy } = project(ruin.x + Math.cos(angle) * ruin.r * k, y, ruin.z + Math.sin(angle) * ruin.r * k);
+        expect(sx).toBeGreaterThan(0.02);
+        expect(sx).toBeLessThan(0.5);
+        expect(sy).toBeGreaterThan(0.01);
+        expect(sy).toBeLessThan(0.75);
+        expect(underHud(sx, sy, 16 / 9), `种子 ${seed} ${recipe}`).toBe(false);
+      }
+    });
+  });
+
+  it('废墟全景：这张地图没有要看的那种废墟时退回另一种；一处废墟都没有就留在原地', () => {
+    const state = createMatch({ seed: 7 });
+    const towers = state.map.obstacles.filter((o) => pickRuinRecipe(o)?.id === 'tower');
+    expect(pickRuinRecipe(pickRuinView(towers, 'remnant')!)!.id).toBe('tower');
+    expect(pickRuinView(state.map.obstacles.filter((o) => o.kind !== 'ruin'), 'remnant')).toBeNull();
+    const before = [state.fighters[0]!.x, state.fighters[0]!.z];
+    state.map.obstacles.length = 0;
+    for (const stage of [RUIN_VIEW_STAGE, PLAINS_VIEW_STAGE]) {
+      new Showcase().arrange(state, stage);
+      expect([state.fighters[0]!.x, state.fighters[0]!.z]).toEqual(before);
+    }
+  });
+
+  it('王座地标：正中站位看得全王座、宝藏堆和两座断拱（21:9 的窗口里再加两座方尖碑），王座的尖顶不钻到缩圈条底下；两边的站位各看得全王座、宝藏堆、一座断拱和一座方尖碑', () => {
+    /** 构件的顶和底都在画面里、都没被 HUD 的底栏和缩圈条盖住（右上角的小地图不算：正中站位时它会盖住右边那座断拱的一角）。 */
+    const whole = (at: { x: number; z: number }, aspect: number, part: 'throne' | 'hoard' | 'arch' | 'obelisk', height: number): number => {
+      const project = viewFrom(at, showcaseDistance(THRONE_VIEW_STAGE), aspect);
+      return landmarkSpots(part).filter((spot) => [0, height].every((y) => {
+        const { sx, sy } = project(spot.x, y, spot.z);
+        return sx > 0.01 && sx < 0.99 && sy > 0.02 && sy < 0.98 && !underHud(sx, sy, aspect);
+      })).length;
+    };
+    const [middle, right, left] = THRONE_VIEW_STATIONS;
+    const count = (at: { x: number; z: number }, aspect: number) => [whole(at, aspect, 'throne', 6), whole(at, aspect, 'hoard', 1.2), whole(at, aspect, 'arch', 9), whole(at, aspect, 'obelisk', 4)];
+    expect(count(middle!, 16 / 9)).toEqual([1, 1, 2, 0]);
+    expect(count(middle!, 21 / 9)).toEqual([1, 1, 2, 2]);
+    expect(count(right!, 16 / 9)).toEqual([1, 1, 1, 1]);
+    expect(count(left!, 16 / 9)).toEqual([1, 1, 1, 1]);
+    for (const [spot, at] of THRONE_VIEW_STATIONS.entries()) {
+      const { hero } = arrange(7, THRONE_VIEW_STAGE, spot);
+      expect([hero.x, hero.z]).toEqual([at.x, at.z]);
+    }
+  });
+
+  it('原野：画面里 HUD 以外的地方，两款桦树和石冢三种都有；石冢稀的地图（只试“正南 3 米”时画面里没有石冢的那几张）换个站法也凑得齐', () => {
+    for (const seed of [...SEEDS, 16, 44, 75, 79, 101, 160, 264]) {
+      const { state, hero } = arrange(seed, PLAINS_VIEW_STAGE);
+      expect(pickPlainsView(state.map.obstacles)).toEqual({ x: hero.x, z: hero.z });
+      expect(groundRing(hero.x, hero.z)).toBe(1);
+      const seen = plainsInView(state.map.obstacles, hero);
+      for (const [node, count] of Object.entries(seen)) expect(count, `种子 ${seed}：${node}`).toBeGreaterThan(0);
     }
   });
 });

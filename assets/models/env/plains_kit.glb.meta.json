@@ -1,0 +1,249 @@
+{
+  "importSettings": {
+    "defaultSceneIndex": 0,
+    "diagnostics": {
+      "matrixTrsCoexistNodes": [],
+      "nodeNames": [
+        "birch_a",
+        "birch_b",
+        "cairn_a"
+      ],
+      "unsupportedExtensions": []
+    }
+  },
+  "importer": "gltf",
+  "kind": "external-asset-package",
+  "schemaVersion": 1,
+  "source": "plains_kit.glb",
+  "sourceOverrideDescriptors": [
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:birch_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:birch_b"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:cairn_a"
+    }
+  ],
+  "sourceOverrides": {
+    "mesh:birch_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-0b80-7cb5-85bd-6b80c5f47435",
+          "slotName": "plains",
+          "sourceKey": "material:plains"
+        },
+        {
+          "defaultMaterialGuid": "01a29cfa-0b80-7cb5-85bd-6b811acd2f04",
+          "slotName": "plains_leaf",
+          "sourceKey": "material:plains_leaf"
+        }
+      ]
+    },
+    "mesh:birch_b": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-0b80-7cb5-85bd-6b80c5f47435",
+          "slotName": "plains",
+          "sourceKey": "material:plains"
+        },
+        {
+          "defaultMaterialGuid": "01a29cfa-0b80-7cb5-85bd-6b811acd2f04",
+          "slotName": "plains_leaf",
+          "sourceKey": "material:plains_leaf"
+        }
+      ]
+    },
+    "mesh:cairn_a": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29cfa-0b80-7cb5-85bd-6b80c5f47435",
+          "slotName": "plains",
+          "sourceKey": "material:plains"
+        }
+      ]
+    }
+  },
+  "subAssets": [
+    {
+      "guid": "01a29cfa-0b80-7cb5-85bd-6b7d899021b4",
+      "kind": "mesh",
+      "name": "birch_a",
+      "sourceIndex": 0,
+      "sourceKey": "mesh:birch_a"
+    },
+    {
+      "guid": "01a29cfa-0b80-7cb5-85bd-6b7e334f6a28",
+      "kind": "mesh",
+      "name": "birch_b",
+      "sourceIndex": 1,
+      "sourceKey": "mesh:birch_b"
+    },
+    {
+      "guid": "01a29cfa-0b80-7cb5-85bd-6b7f9be51d7d",
+      "kind": "mesh",
+      "name": "cairn_a",
+      "sourceIndex": 2,
+      "sourceKey": "mesh:cairn_a"
+    },
+    {
+      "guid": "01a29cfa-0b80-7cb5-85bd-6b80c5f47435",
+      "kind": "material",
+      "name": "plains",
+      "sourceIndex": 0,
+      "sourceKey": "material:plains"
+    },
+    {
+      "guid": "01a29cfa-0b80-7cb5-85bd-6b811acd2f04",
+      "kind": "material",
+      "name": "plains_leaf",
+      "sourceIndex": 1,
+      "sourceKey": "material:plains_leaf"
+    },
+    {
+      "guid": "01a29cfa-0b80-7cb5-85bd-6b82338738b6",
+      "kind": "scene",
+      "sourceIndex": 0,
+      "sourceKey": "scene"
+    },
+    {
+      "guid": "01a29cfa-0b80-7cb5-85bd-6b835787dbe6",
+      "kind": "texture",
+      "name": "plains_basecolor",
+      "sourceIndex": 0,
+      "sourceKey": "texture:plains_basecolor"
+    },
+    {
+      "guid": "01a29cfa-0b80-7cb5-85bd-6b8460698874",
+      "kind": "texture",
+      "name": "plains_normal",
+      "sourceIndex": 1,
+      "sourceKey": "texture:plains_normal"
+    },
+    {
+      "guid": "01a29cfa-0b80-7cb5-85bd-6b85acf89189",
+      "kind": "texture",
+      "name": "plains_orm",
+      "sourceIndex": 2,
+      "sourceKey": "texture:plains_orm"
+    },
+    {
+      "guid": "01a29cfa-0b80-7cb5-85bd-6b860353892f",
+      "kind": "sampler",
+      "sourceIndex": 0,
+      "sourceKey": "sampler"
+    }
+  ]
+}

@@ -374,6 +374,17 @@ describe('HUD：网址调试参数', () => {
       { type: 'br-command', kind: 'timescale', value: 8 },
     ]);
   });
+  it('?showcase=12&spot=1：展台的档位和站位都原样发给引擎；不写 spot 就是 0；没写 showcase 时一条都不发', () => {
+    const sentBy = (search: string) => {
+      const { port } = setup(search);
+      port.deliver(makeState());
+      return port.sent;
+    };
+    expect(sentBy('?showcase=12&spot=1')).toEqual([{ type: 'br-debug', kind: 'showcase', stage: 12, spot: 1 }]);
+    expect(sentBy('?showcase=10&spot=3')).toEqual([{ type: 'br-debug', kind: 'showcase', stage: 10, spot: 3 }]);
+    expect(sentBy('?showcase=12')).toEqual([{ type: 'br-debug', kind: 'showcase', stage: 12, spot: 0 }]);
+    expect(sentBy('?spot=1')).toEqual([]);
+  });
   it('speed 限制在 1～16；重开后的新一局再发一次', () => {
     const { port } = setup('?speed=99');
     port.deliver(makeState({ matchId: 1 }));
