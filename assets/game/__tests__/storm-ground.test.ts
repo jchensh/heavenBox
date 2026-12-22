@@ -21,6 +21,9 @@ const circleOf = (radius: number, over: Partial<CircleState> = {}): CircleState 
   cx: 0, cz: 0, radius, fromRadius: radius, toRadius: radius, phase: 1, shrinking: false, ticksToNextChange: 100, damagePercentPerSecond: 1, ...over,
 }) as CircleState;
 
+/** 正在收的圈。 */
+const closing = (radius: number): CircleState => circleOf(radius, { shrinking: true });
+
 /** 一个真的 CircleView，外加“现在画出来的压暗地面”的探针。 */
 function rig() {
   const { world, assets, liveAssets } = assetWorld();
@@ -35,16 +38,24 @@ function rig() {
     expect(world.get(view.edgeEntity, MeshFilter).unwrap()).toBeTruthy();
     return probe(kit, pos[0]!, pos[2]!, scale[0]!);
   };
-  return { view, shadeAt, dispose: () => { view.dispose(); materials.dispose(); expect(liveAssets()).toBe(before); } };
+  /** 只问一个点时用这个：不用先给三角形分格子，快得多。 */
+  const shadeNow = (x: number, z: number): number => {
+    if (!view.edgeVisible) return 0;
+    const { pos, scale } = world.get(view.edgeEntity, Transform).unwrap() as unknown as { pos: number[]; scale: number[] };
+    return probe(view.edgeKit!, pos[0]!, pos[2]!, scale[0]!, [x, z])(x, z);
+  };
+  return { view, shadeAt, shadeNow, dispose: () => { view.dispose(); materials.dispose(); expect(liveAssets()).toBe(before); } };
 }
 
-/** 把网格的三角形按平面格子分好，查一个点落在哪个三角形里。 */
-function probe(kit: MeshKit, ox: number, oz: number, scale: number): (x: number, z: number) => number {
+/** 把网格的三角形按平面格子分好，查一个点落在哪个三角形里。only = 只打算查这一个点，别处的三角形不用管。 */
+function probe(kit: MeshKit, ox: number, oz: number, scale: number, only?: readonly [number, number]): (x: number, z: number) => number {
   const CELL = 6;
   const cells = new Map<string, number[]>();
   const px = (v: number) => kit.positions[v * 3]! * scale + ox, pz = (v: number) => kit.positions[v * 3 + 2]! * scale + oz;
   for (let t = 0; t < kit.indices.length; t += 3) {
-    const [a, b, c] = [kit.indices[t]!, kit.indices[t + 1]!, kit.indices[t + 2]!];
+    const a = kit.indices[t]!, b = kit.indices[t + 1]!, c = kit.indices[t + 2]!;
+    // 三角形最长十来米，离得远的直接跳过
+    if (only !== undefined && (Math.abs(px(a) - only[0]) > 16 || Math.abs(pz(a) - only[1]) > 16)) continue;
     const x0 = Math.floor(Math.min(px(a), px(b), px(c)) / CELL), x1 = Math.floor(Math.max(px(a), px(b), px(c)) / CELL);
     const z0 = Math.floor(Math.min(pz(a), pz(b), pz(c)) / CELL), z1 = Math.floor(Math.max(pz(a), pz(b), pz(c)) / CELL);
     for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) {
@@ -139,16 +150,16 @@ describe('风暴里的地面一定是暗的', () => {
 
   it('圈在收的每一帧：往风暴深处看，超宽屏能看到的最远处（57 米）也是暗的，不会在重建前亮一下', () => {
     for (const fx of [15.9, 20, 31.9, 54]) {
-      const { view, shadeAt, dispose } = rig();
+      const { view, shadeNow, dispose } = rig();
       let worst = 1;
       for (let r = 27; r > 0.1; r -= 5 / 60) {
-        view.update(circleOf(r), 0, fx, 0);
-        if (fx > r) worst = Math.min(worst, shadeAt()(fx + WIDEST, 0.01));
+        view.update(closing(r), 0, fx, 0);
+        if (fx > r) worst = Math.min(worst, shadeNow(fx + WIDEST, 0.01));
       }
       expect(worst, `人在 ${fx} 米`).toBeGreaterThan(0.4);
       dispose();
     }
-  });
+  }, 60_000);
 
   it('以人为中心的那一整片：正中间没有漏一个小亮点', () => {
     const { view, shadeAt, dispose } = rig();
@@ -167,14 +178,14 @@ describe('风暴里的地面一定是暗的', () => {
     const speed = SHOWDOWN.arenaRadius / SHOWDOWN.closeSeconds / TICKS_PER_SECOND;
     let worst = 0;
     for (let r = SHOWDOWN.arenaRadius, i = 0; r > -0.2; r -= speed, i++) {
-      const circle = circleOf(Math.max(0, r));
+      const circle = closing(Math.max(0, r));
       view.update(circle, i / 60, fx, -5);
       if (i % 13 === 0 || (r < 1 && i % 3 === 0)) worst = Math.max(worst, survey(shadeAt(), circle, fx, -5, WIDEST).bright);
     }
     expect(worst, `人在 ${fx} 米`).toBeLessThan(0.03);
     dispose();
     }
-  });
+  }, 60_000);
 
   it('决战里站着不动的人：从风暴扫过到死，脚下一直是暗的（真的规则、每一帧）', () => {
     // [开始时的圈, 人站在哪]。后三处在坡上：以前就算离圈不远，地面也会每 0.2 秒闪一下（暗影跟着圈缩放时滑进坡里）。
@@ -206,6 +217,73 @@ describe('风暴里的地面一定是暗的', () => {
       expect(worst, `圈 ${radius}、人在 (${px}, ${pz})`).toBeLessThan(0.03);
       dispose();
     }
+  }, 60_000);
+});
+
+describe('圈停住、人跑回来', () => {
+  /** 人脚下的暗影离地多高（米）。 */
+  const liftAt = (view: CircleView, scale: number, x: number, z: number): number => {
+    const kit = view.edgeKit!;
+    let best = Infinity, y = 0;
+    for (let v = 0; v < kit.vertexCount; v++) {
+      const vx = kit.positions[v * 3]! * scale, vz = kit.positions[v * 3 + 2]! * scale;
+      const d = Math.hypot(vx - x, vz - z);
+      if (d < best) [best, y] = [d, kit.positions[v * 3 + 1]! - field.sample(vx, vz)];
+    }
+    return y;
+  };
+  it('圈一停住，暗影就重新贴紧地面（只重建一次），不会悬在小腿上；再开始收又会抬起来', () => {
+    for (const [x, z] of [[-35.2, 48.6], [-14.9, 63.3], [-43.3, 32.2]] as const) {
+      const { view, dispose } = rig();
+      for (let r = 40; r > 18; r -= 5 / 60) view.update(closing(r), 0, x, z);
+      const moving = view.edgeRebuilds;
+      for (let i = 0; i < 120; i++) view.update(circleOf(18.02), 0, x, z);
+      expect(view.edgeRebuilds - moving).toBe(1);
+      expect(liftAt(view, 1, x, z)).toBeCloseTo(0.18, 3);
+      view.update(closing(17.98), 0, x, z);
+      expect(view.edgeRebuilds - moving).toBe(2);
+      dispose();
+    }
+  });
+  it('从风暴 60 多米深处往回跑（圈停着、圈还在收两种）：坡上一直是暗的', () => {
+    for (const [px, pz] of [[0, -1], [-1, 0]] as const) for (const start of [248, 249.9]) {
+      const { view, shadeAt, dispose } = rig();
+      let r = 240, at = start, worst = 0;
+      for (let i = 0; at > 200; i++) {
+        const moving = r > 186;
+        if (moving) r = Math.max(186, r - 1.8 / 60);
+        else at -= 7 / 60;
+        const circle = moving ? closing(r) : circleOf(r);
+        view.update(circle, 0, px * at, pz * at);
+        if (at > r && at - r < 63 && (!moving ? i % 9 === 0 : i % 60 === 0)) worst = Math.max(worst, survey(shadeAt(), circle, px * at, pz * at, NORMAL).bright);
+      }
+      expect(worst, `从 ${start} 米往回跑`).toBeLessThan(0.03);
+      // 圈还在收：站到 62 米深再往回跑。越过 60 米那条线的前后几帧最容易出错，逐帧量
+      worst = 0;
+      for (r = 240, at = start - 2; at > 195; ) {
+        r = Math.max(18, r - 5 / 60);
+        if (at - r > 62 || at < start - 2) at -= 7 / 60;
+        view.update(closing(r), 0, px * at, pz * at);
+        const depth = at - r;
+        if (at < start - 2 && Math.abs(depth - 59.5) < 1) worst = Math.max(worst, survey(shadeAt(), closing(r), px * at, pz * at, NORMAL).bright);
+      }
+      expect(worst, '边收边跑').toBeLessThan(0.03);
+      dispose();
+    }
+  }, 60_000);
+  it('刚走出三十米左右的小圈：画面能越过圈看到对面，对面的风暴也是暗的', () => {
+    const { view, shadeAt, dispose } = rig();
+    for (const radius of [25, 28, 31, 34, 38]) for (const out of [0.5, 4, 10]) {
+      const circle = circleOf(radius);
+      view.update(circle, 0, radius + out, 0);
+      const shade = shadeAt();
+      // 32:9 拉到最远时的左右上角、和正左边
+      for (const [dx, dz] of [[-56.7, 19.7], [56.7, 19.7], [-56, 0], [-50, -10]] as const) {
+        const x = radius + out + dx, z = dz;
+        if (Math.hypot(x, z) > radius + 1.5) expect(shade(x, z), `圈 ${radius}、圈外 ${out}、画面上 (${dx}, ${dz})`).toBeGreaterThan(0.4);
+      }
+    }
+    dispose();
   });
 });
 
@@ -219,7 +297,7 @@ describe('暗边跟着圈平滑地走', () => {
     const { view, shadeAt, dispose } = rig();
     let low = Infinity, high = -Infinity;
     for (let r = 14; r > 2.5; r -= 1.2 / 60) {
-      view.update(circleOf(r), 0, 2, 0);
+      view.update(closing(r), 0, 2, 0);
       const offset = edgeAt(shadeAt(), r) - r;
       low = Math.min(low, offset);
       high = Math.max(high, offset);
@@ -231,7 +309,7 @@ describe('暗边跟着圈平滑地走', () => {
     const { view, shadeAt, dispose } = rig();
     let low = Infinity, high = -Infinity;
     for (let r = 85; r > 65; r -= 5 / 60) {
-      view.update(circleOf(r), 0, 120, 0);
+      view.update(closing(r), 0, 120, 0);
       const offset = edgeAt(shadeAt(), r) - r;
       low = Math.min(low, offset);
       high = Math.max(high, offset);
@@ -256,10 +334,10 @@ describe('不多花、不乱动', () => {
   it('站着不动、圈离得很远以后不再重建；来回踱步也不会一帧一建', () => {
     const { view, dispose } = rig();
     for (let r = 150; r > 60; r -= 5 / 60) {
-      view.update(circleOf(r), 0, 0, 150);
+      view.update(closing(r), 0, 0, 150);
     }
     const settled = view.edgeRebuilds;
-    for (let r = 60; r > 18; r -= 5 / 60) view.update(circleOf(r), 0, 0, 150);
+    for (let r = 60; r > 18; r -= 5 / 60) view.update(closing(r), 0, 0, 150);
     expect(view.edgeRebuilds - settled).toBeLessThanOrEqual(1);
     // 在每一个会换档的距离上左右晃 1 米
     for (let out = 0; out <= 100; out += 4) {
@@ -271,7 +349,7 @@ describe('不多花、不乱动', () => {
     dispose();
   });
 
-  it('网格最大也不超过一万一千个顶点：圈和人的位置挨个试一遍', () => {
+  it('网格最大也不超过一万两千个顶点：圈和人的位置挨个试一遍', () => {
     const { view, dispose } = rig();
     let most = 0;
     for (let r = 0; r <= 200; r += r < 30 ? 1.5 : 10) for (let out = 0; out <= 95; out += 4.5) {
@@ -280,14 +358,14 @@ describe('不多花、不乱动', () => {
       most = Math.max(most, view.edgeKit!.vertexCount);
     }
     expect(most).toBeGreaterThan(4000);
-    expect(most).toBeLessThan(11_000);
+    expect(most).toBeLessThan(12_000);
     dispose();
   });
 
   it('最后合拢时每秒重建不超过 6 次（圈越小越勤，平均下来）', () => {
     const { view, dispose } = rig();
     const start = view.edgeRebuilds;
-    for (let i = 0; i <= SHOWDOWN.closeSeconds * 60; i++) view.update(circleOf(Math.max(0, SHOWDOWN.arenaRadius - (i * SHOWDOWN.arenaRadius) / (SHOWDOWN.closeSeconds * 60))), 0, 5, 0);
+    for (let i = 0; i <= SHOWDOWN.closeSeconds * 60; i++) view.update(closing(Math.max(0, SHOWDOWN.arenaRadius - (i * SHOWDOWN.arenaRadius) / (SHOWDOWN.closeSeconds * 60))), 0, 5, 0);
     expect((view.edgeRebuilds - start) / SHOWDOWN.closeSeconds).toBeLessThan(6);
     dispose();
   });

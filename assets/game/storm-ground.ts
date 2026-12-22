@@ -8,7 +8,8 @@
  * 第二种平时几乎用不到：一次缩圈最多走 60 米，14 分半以后才会合拢到 0。王冠决战一口气能收一百多米、随时可能合拢（见 docs/endgame-showdown.md）。
  *
  * 圈在动的时候，两次重建之间整张网格跟着圈缩放，暗边才和雾墙一样是平滑滑过去的。缩放会让顶点横着挪一小段，
- * 所以人在风暴里时，每个顶点的高度取它接下来要滑过的那一小段里最高的地面（sweep），免得滑进坡里、地面一闪一闪地变亮。
+ * 所以人在风暴里、圈在收的时候，每个顶点的高度取它接下来要滑过的那一小段里最高的地面（sweep），免得滑进坡里、地面一闪一闪地变亮；
+ * 圈一停就按停住的大小重建一次，重新贴紧地面。
  *
  * 两种建法的坐标都相对圆心，实体也一直放在圆心：半透明的东西谁先画是按实体的位置排的（materials.ts 开头），
  * 跟着人跑的话，光柱、脚下的影子和它的叠放先后就会变。
@@ -77,6 +78,9 @@ const FAR_ENTER = 40;
 const FAR_LEAVE = 36;
 const FAR_HALF_LENGTH = 114;
 const FAR_FULL = 80;
+const FAR_FULL_LEAVE = 84;
+/** 画面里最远看得到离焦点这么多米的地面（32:9 拉到最远时的两个上角）。圈小的时候画面能越过圈看到对面的风暴，那时要画整圈。 */
+const SIGHT = 60;
 /** 比这更深（米）就不再跟着圈缩放：圈线在任何屏幕上都看不见了，网格不动，地面最贴合。 */
 const FOLLOW_DEPTH = 60;
 
@@ -164,6 +168,15 @@ export function buildBlanketKit(field: HeightField, cx: number, cz: number, focu
   return kit;
 }
 
+/** 人在圈外 depth 米时，平时那段弧（两侧各 EDGE_HALF_LENGTH）够不够盖住画面里圈对面的风暴；不够就是 true。 */
+function seesAcross(radius: number, depth: number): boolean {
+  const from = radius + depth;
+  // 圈线上离焦点 SIGHT 米的那一点，从圆心看偏了多少角度（余弦定理）。
+  const cos = (from * from + radius * radius - SIGHT * SIGHT) / (2 * from * radius);
+  // 换成沿圈线走多少米来比；弧的两头各有四五米是淡出的，不算数。圈大的时候这个数总是六十来米，一定够。
+  return cos < 1 && Math.acos(Math.max(-1, cos)) * radius > EDGE_HALF_LENGTH - 8;
+}
+
 /** 现在这张网格是按什么建的。 */
 interface Built {
   kind: 'none' | 'edge' | 'blanket';
@@ -174,8 +187,9 @@ interface Built {
   angle: number;
   half: number;
   extra: number;
-  /** 带子：是不是按“深处”建的（见 FAR_ENTER）。 */
+  /** 带子：是不是按“深处”建的（见 FAR_ENTER）；高度有没有按“还要往里滑”抬过。 */
   far: boolean;
+  swept: boolean;
   /** 一整片：中心在哪。 */
   focusX: number;
   focusZ: number;
@@ -187,7 +201,7 @@ export class StormGround {
   rebuilds = 0;
   /** 现在画着的那张网格的顶点（测试和排查用）；还没画过为 null。 */
   kit: MeshKit | null = null;
-  private built: Built = { kind: 'none', cx: 0, cz: 0, radius: 0, angle: 0, half: 0, extra: 0, far: false, focusX: 0, focusZ: 0 };
+  private built: Built = { kind: 'none', cx: 0, cz: 0, radius: 0, angle: 0, half: 0, extra: 0, far: false, swept: false, focusX: 0, focusZ: 0 };
 
   constructor(private readonly world: World, private readonly assets: AssetRegistry, material: MaterialHandle, private readonly field: HeightField) {
     // 先放一小段占位，第一次 update 时按真实位置重建。
@@ -204,7 +218,7 @@ export class StormGround {
     assets.release(mesh).unwrap();
   }
 
-  update(circle: Pick<CircleState, 'cx' | 'cz' | 'radius'>, focusX: number, focusZ: number): void {
+  update(circle: Pick<CircleState, 'cx' | 'cz' | 'radius' | 'shrinking'>, focusX: number, focusZ: number): void {
     const { cx, cz } = circle;
     const dx = focusX - cx, dz = focusZ - cz;
     /** 焦点在圈外多深（米）；负数 = 还在圈里。 */
@@ -224,35 +238,40 @@ export class StormGround {
   private updateBlanket(cx: number, cz: number, focusX: number, focusZ: number): number {
     const b = this.built;
     if (b.kind !== 'blanket' || b.cx !== cx || b.cz !== cz || Math.hypot(focusX - b.focusX, focusZ - b.focusZ) > BLANKET_SLIDE) {
-      this.rebuild(buildBlanketKit(this.field, cx, cz, focusX, focusZ), { kind: 'blanket', cx, cz, radius: 0, angle: 0, half: Math.PI, extra: 0, far: false, focusX, focusZ });
+      this.rebuild(buildBlanketKit(this.field, cx, cz, focusX, focusZ), { kind: 'blanket', cx, cz, radius: 0, angle: 0, half: Math.PI, extra: 0, far: false, swept: false, focusX, focusZ });
     }
     return 1;
   }
 
-  private updateEdge(circle: Pick<CircleState, 'cx' | 'cz' | 'radius'>, angle: number, depth: number): number {
+  private updateEdge(circle: Pick<CircleState, 'cx' | 'cz' | 'radius' | 'shrinking'>, angle: number, depth: number): number {
     const { cx, cz, radius } = circle;
     const b = this.built;
     const far = depth > (b.kind === 'edge' && b.far ? FAR_LEAVE : FAR_ENTER);
     // 弧有多长、焦点沿弧走了多远，都按这个半径算：平时是圈线，深处是人站的地方。
     const along = far ? radius + depth : radius;
-    const half = far && along < FAR_FULL ? Math.PI : Math.min(Math.PI, (far ? FAR_HALF_LENGTH : EDGE_HALF_LENGTH) / along);
+    const outside = depth > 0;
+    const full = far ? along < (b.far && b.half >= Math.PI ? FAR_FULL_LEAVE : FAR_FULL) : outside && seesAcross(radius, depth);
+    const half = full ? Math.PI : Math.min(Math.PI, (far ? FAR_HALF_LENGTH : EDGE_HALF_LENGTH) / along);
     const small = radius < SMALL_RADIUS;
     const step = small ? Math.min(SMALL_STEP_MAX, Math.max(SMALL_STEP_MIN, radius * 0.05)) : EDGE_REBUILD_RADIUS;
     // 人在圈里、圈还大的时候不接长，和以前一模一样。
-    const extra = depth > 0 || small ? (Math.max(0, Math.ceil(depth / REACH_STEP)) + 1) * REACH_STEP : 0;
+    const extra = outside || small ? (Math.max(0, Math.ceil(depth / REACH_STEP)) + 1) * REACH_STEP : 0;
     const follow = depth <= FOLLOW_DEPTH;
+    const swept = outside && circle.shrinking;
     let turn = Math.abs(angle - b.angle) % (Math.PI * 2);
     if (turn > Math.PI) turn = Math.PI * 2 - turn;
     const stale =
       b.kind !== 'edge' || b.far !== far || b.cx !== cx || b.cz !== cz ||
       Math.abs(radius - b.radius) > step ||
       // 整圈都建了（小圈）就不用管焦点转到哪儿；否则焦点沿圈走远了、或者圈缩小后这段弧不够长了，就重建。
-      (b.half < Math.PI && (turn * along > EDGE_REBUILD_SLIDE || half > b.half * 1.25)) ||
+      (b.half < Math.PI && (turn * along > EDGE_REBUILD_SLIDE || half > b.half * 1.25 || full)) ||
+      // 人在风暴里：圈开始收了要把高度抬起来，圈停了要按停住的大小重新贴紧地面。
+      (outside && (swept !== b.swept || (!swept && radius !== b.radius))) ||
       // 往外铺得不够远了就接长；用不着那么长了再缩回来（多留两档，免得在边界上来回建）。
       extra > b.extra || extra < b.extra - REACH_STEP * 2;
     if (stale) {
-      const kit = buildEdgeKit(this.field, cx, cz, radius, angle, half, EDGE_OUTSIDE + extra, far, depth > 0 && follow ? step : 0);
-      this.rebuild(kit, { kind: 'edge', cx, cz, radius, angle, half, extra, far, focusX: 0, focusZ: 0 });
+      const kit = buildEdgeKit(this.field, cx, cz, radius, angle, half, EDGE_OUTSIDE + extra, far, swept ? step : 0);
+      this.rebuild(kit, { kind: 'edge', cx, cz, radius, angle, half, extra, far, swept, focusX: 0, focusZ: 0 });
     }
     // 两次重建之间用缩放跟住半径，和雾墙一起平滑地滑。
     return follow ? radius / this.built.radius : 1;
