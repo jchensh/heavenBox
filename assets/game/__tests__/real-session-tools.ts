@@ -1,5 +1,5 @@
 /**
- * 测试辅助（不是测试文件）：整机 + 正式模型（战士、棘妖、古龙 + 指定的几套正式环境套件）的两本预算账共用的东西：
+ * 测试辅助（不是测试文件）：整机 + 正式模型（战士、六种怪 + 指定的几套正式环境套件）的两本预算账共用的东西：
  * forest-session.test.ts（只接古林）和 all-kits-session.test.ts（真实现状：四套全接）都从这里起步。
  */
 import { animationPlugin } from '@forgeax/engine/animation';
@@ -14,17 +14,20 @@ import { setFadeMaterialSource } from '../fade-materials.ts';
 import { acquireModelRegistry, setModelRegistryOverride, type ModelRegistry, type ModelSource } from '../model-registry.ts';
 import { MONSTER_TIER_SLOTS } from '../model-slots.ts';
 import { assetWorld } from './asset-world.ts';
+import { CHARACTER_SLOTS } from './character-slots.ts';
 import { importedWithOnlyEnvKits } from './env-probe-tools.ts';
 import { memoryFadeSource } from './fade-fixtures.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
 import { wear } from './loot-fixtures.ts';
 import { install, type Harness, type RoyaleRead } from './royale-harness.ts';
 
-const CHARACTERS = ['characters/hero_warrior.glb', 'monsters/thornling.glb', 'monsters/ember_dragon.glb'];
+const CHARACTERS = CHARACTER_SLOTS.map((id) => MODEL_MANIFEST.slots[id].file);
 export const modelBytes = (file: string): Uint8Array => new Uint8Array(readFileSync(`assets/models/${file}`));
 
-/** “环境套件之前”的材质账（hero-session.test.ts 钉的）：开局 24；镶边染色同一刻最多 6 个、首领热度最多 1 个，最坏 31。 */
-export const MATERIALS_BEFORE_ENV = 24;
+/** 角色文件自带的材质：战士 4 个，六种怪各 1 个。 */
+export const CHARACTER_MATERIALS = 4 + 6;
+/** “环境套件之前”的材质账（hero-session.test.ts 钉的）：公共 18 + 角色自带 10 = 开局 28；镶边染色同一刻最多 6 个、首领热度最多 1 个，最坏 35。 */
+export const MATERIALS_BEFORE_ENV = 18 + CHARACTER_MATERIALS;
 export const RARITY_TINTS_MAX = 6;
 export const BOSS_HEAT_MAX = 1;
 /** 六种怪的模型池全部摆满是多少个实例。 */
@@ -65,7 +68,7 @@ function failHeroAt(inner: ModelSource, nth: number, kitsGate: Promise<void>): M
 }
 
 /**
- * 装一局：真的清单 + 三个角色模型 + 只有 kits 这几套正式环境套件到了货（[] = “环境套件之前”的对照局）。等到全部加载、换装、占位装饰块重画完。
+ * 装一局：真的清单 + 七个角色模型 + 只有 kits 这几套正式环境套件到了货（[] = “环境套件之前”的对照局）。等到全部加载、换装、占位装饰块重画完。
  * heroFailsAt = 让战士模型的第几个实例建不出来（不写 = 都正常）：这时等到槽位失效为止。
  */
 export async function installReal(kits: readonly EnvSlotId[], heroFailsAt = 0): Promise<Harness> {
@@ -92,6 +95,8 @@ export async function installReal(kits: readonly EnvSlotId[], heroFailsAt = 0): 
     if (failed) openKits();
     await new Promise<void>((resolve) => setTimeout(resolve, 5));
   }
+  // 没有环境套件的对照局里，战士一就绪上面的循环就停了，后面几种怪可能还在读：等全部槽位都有了结果，材质数才对得上。
+  await registryOf(h).settled;
   // 换装以后占位装饰块是每帧重画一块的（最多 16 块）。
   await h.frame(20);
   return h;

@@ -15,7 +15,7 @@
  *  - 眩晕中：站不稳地左右摇晃、垂着手（头顶的星星在 status-view.ts）；
  *  - 挨打时身体闪白一下。
  * 战士有美术模型时（model-hero-layer.ts 接管），占位木偶“退役”：14 个部件实体直接删掉，只留根实体和脚下的软阴影；
- * 8 个都退役后，只给占位木偶用的 24 个材质也还掉（materials.ts 的 setFighterMaterials）。这样美术模型才装得进“网格实体 ≤ 900、材质 ≤ 60”。
+ * 8 个都退役后，只给占位木偶用的 17 个材质也还掉（materials.ts 的 setFighterMaterials）。这样美术模型才装得进“网格实体 ≤ 900、材质 ≤ 60”。
  * 模型中途用不了了（加载失败不会走到这一步；这里指已经用上之后又失效）就原样建回来。
  * 这里只读模拟，绝不改它。
  */
@@ -28,7 +28,8 @@ import { SKILL_DASH, TICKS_PER_SECOND } from '../sim/config.ts';
 import type { Fighter, MatchState, SimEvent } from '../sim/types.ts';
 import { buildHumanoid, type ActorModel, type PartDef } from './actor-models.ts';
 import { BLOB_SHADOW_LIFT, blobShadowKit, groundTilt } from './blob-shadow.ts';
-import type { MaterialHandle, RoyaleMaterials } from './materials.ts';
+import { FIGHTER_COLORS, type MaterialHandle, type RoyaleMaterials } from './materials.ts';
+import { hex, MeshKit } from './mesh-kit.ts';
 import { HeroModelLayer } from './model-hero-layer.ts';
 import { gearRarity, lookLevel, WORN_RAINBOW_OFFSET, wornRarity } from './rarity-look.ts';
 import type { HeightField } from './terrain-mesh.ts';
@@ -136,6 +137,8 @@ export class ActorView {
   readonly fighters: Puppet[] = [];
   private readonly meshes: AssetHandle<'mesh'>[] = [];
   private readonly humanoid: { model: ActorModel; meshes: AssetHandle<'mesh'>[] };
+  /** 每一队自己的那几张网格：部件下标 → 各队的（队伍布的颜色写在顶点色里，8 队共用 1 个白色材质；网格不占材质预算）。 */
+  private readonly teamMeshes = new Map<number, AssetHandle<'mesh'>[]>();
   private readonly shadowMesh: AssetHandle<'mesh'>;
   /** 根实体 + 部件实体的总数、其中带网格的数量（给预算检查用）。 */
   entityCount = 0;
@@ -157,6 +160,16 @@ export class ActorView {
       return { model, meshes };
     };
     this.humanoid = upload(buildHumanoid());
+    this.humanoid.model.parts.forEach((def, i) => {
+      if (def.material !== 'identity') return;
+      const meshes = FIGHTER_COLORS.map((color) => {
+        const kit = new MeshKit();
+        kit.append(def.kit);
+        return assets.createOwned(kit.tintRgba(hex(color)).toMeshAsset()).unwrap();
+      });
+      this.meshes.push(...meshes);
+      this.teamMeshes.set(i, meshes);
+    });
     this.shadowMesh = assets.createOwned(blobShadowKit().toMeshAsset()).unwrap();
     this.meshes.push(this.shadowMesh);
     this.heroModels = new HeroModelLayer(world, assets);
@@ -250,9 +263,9 @@ export class ActorView {
     for (const mesh of this.meshes.splice(0)) this.assets.release(mesh).unwrap();
   }
 
-  private materialFor(def: PartDef, fighterId: number): MaterialHandle {
+  private materialFor(def: PartDef): MaterialHandle {
     if (def.material === 'gear') return this.gearMaterial(def, -1);
-    if (def.material === 'identity') return this.materials.identity[Math.max(0, fighterId) % this.materials.identity.length]!;
+    if (def.material === 'identity') return this.materials.identity[0]!;
     if (def.material === 'glow') return this.materials.glow;
     if (def.material === 'toy') return this.materials.toy;
     return this.materials.actor;
@@ -305,8 +318,8 @@ export class ActorView {
           .spawn(
             { component: Transform, data: { pos: [def.pivot[0], def.pivot[1], def.pivot[2]] } },
             { component: ChildOf, data: { parent } },
-            { component: MeshFilter, data: { assetHandle: p.meshes[i]! } },
-            { component: MeshRenderer, data: { materials: [this.materialFor(def, fighterId)] } },
+            { component: MeshFilter, data: { assetHandle: this.teamMeshes.get(i)?.[Math.max(0, fighterId) % FIGHTER_COLORS.length] ?? p.meshes[i]! } },
+            { component: MeshRenderer, data: { materials: [this.materialFor(def)] } },
             // 部件一律写“跟随父级”：写成 visible 会盖过隐藏的根，死人就藏不住了。
             { component: Visibility, data: { state: VisibilityStateValue.inherited } },
             { component: ShadowParticipation, data: { cast: def.material !== 'glow', receive: true } },
@@ -321,7 +334,7 @@ export class ActorView {
   /**
    * 退役：这个战士已经由美术模型画了，占位木偶的部件实体删掉（不只是藏起来——藏着的实体照样占“网格实体 ≤ 900”的名额）。
    * 根实体和脚下的软阴影留着（镜头、标签、特效读的位置都记在木偶上，软阴影美术模型也要用）。
-   * 8 个都退役后，只给占位木偶用的 24 个材质也还掉。
+   * 8 个都退役后，只给占位木偶用的 17 个材质也还掉。
    */
   private retirePuppet(p: Puppet): void {
     if (p.retired) return;

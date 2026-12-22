@@ -38,7 +38,7 @@ npx --no-install forgeax project check --json               # 环境与依赖检
 npx --no-install forgeax project build --json               # 正式构建（输出 dist/）
 npx --no-install forgeax help --tree --json                 # 查看全部 CLI 命令
 node tools/engine-build-patch.mjs --check                   # 引擎压缩补丁在不在（不带 --check 就是打上，--restore 还原）
-node tools/models-sync.mjs                                  # 模型入库：美术交来 / 覆盖了模型后跑（见下）
+node tools/models-sync.mjs                                  # 模型入库：放进新模型 / 覆盖了模型后跑（见下）
 node tools/models-sync.mjs --check                          # 只检查不改文件（索引过期、有模型过不了检查、或有该入库却从没入库的文件时退出码 1）
 node tools/make-env-probe-glb.mjs                           # 重新生成 4 个环境试验套件 _test/env_probe_*.glb（代码生成的方块假套件；平时不入库）
 node tools/make-env-probe-glb.mjs --check                   # 只核对磁盘上的试验套件和生成器是不是同样的字节（不一样时退出码 1）
@@ -64,7 +64,7 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
 - 等到"Preparing scene"消失且 HUD 挂上（最多 `--ready-timeout` 秒，默认 90；等不到就直接按时间截），然后在加载完成后的第 N 秒截图。
 - 输出：`<label>-t<秒>.png`、`<label>-console.txt`（控制台 + 页面报错）、`<label>-run.txt`（时间线和每张截图时的 HUD 文字）。
 - `--query` 原样拼到地址后面。`auto=1`（AI 接管 0 号玩家）和 `speed=8`（时间加速）是约定给 HUD 解析的调试参数，对应 `royale-protocol.ts` 的 `autopilot` / `timescale` 命令；是否已实现要看 `assets/ui`。
-- 看全套美术用 `--query "showcase=N"`（1 古林 / 2 原野 / 3 废堡 / 4 王座 / 5 特效台 / 6 凋零风暴边 / 7 地图边 / 8 废墟旁 / 9 树林里，固定落在古林环带里最密的树丛 / 10 树后面 / 11 废墟全景 / 12 王座地标 / 13 原野的桦树和石冢；10～12 可以再加 `&spot=K` 换站位）：1～4 把 8 档散件、遗物、六种怪（五档普通怪 + 首领）和穿着不同品质的角色摆到主角身边，其中 4 的首领每隔几秒换一代的样子（看各代的大小和热度）；5～9 只站角色；10 把主角、一个敌人和几只怪摆到橡树背后，每隔几秒轮流用三种画法（套件自带材质 / 淡化材质但不开洞 / 正常开洞），控制台会写明现在是哪一种。1～9 的镜头固定 26 米，10 和 13 用默认的 36 米，11 是 32 米，12 是 48 米。只是调试入口，默认关，见 `assets/game/showcase.ts`。
+- 看全套美术用 `--query "showcase=N"`（1 古林 / 2 原野 / 3 废堡 / 4 王座 / 5 特效台 / 6 凋零风暴边 / 7 地图边 / 8 废墟旁 / 9 树林里，固定落在古林环带里最密的树丛 / 10 树后面 / 11 废墟全景 / 12 王座地标 / 13 原野的桦树和石冢 / 14 怪物动作；10～12 和 14 可以再加 `&spot=K` 换站位）：1～4 把 8 档散件、遗物、六种怪（五档普通怪 + 首领）和穿着不同品质的角色摆到主角身边，其中 4 的首领每隔几秒换一代的样子（看各代的大小和热度）；5～9 只站角色；10 把主角、一个敌人和几只怪摆到橡树背后，每隔几秒轮流用三种画法（套件自带材质 / 淡化材质但不开洞 / 正常开洞），控制台会写明现在是哪一种；14 是五档普通怪各一只，跑、边跑边打、追着打、挨打、眩晕、出手时被打死，11.5 秒一轮，`&spot=0～3` 换古林 / 原野 / 废堡 / 王座的地面。1～9 的镜头固定 26 米，10 和 13 用默认的 36 米，11 是 32 米，12 是 48 米，14 是 30 米。只是调试入口，默认关，见 `assets/game/showcase.ts`。
 - 截完一定要打开 PNG 看（确认是游戏画面，不是黑屏或报错页）；一次只跑一个。声音和手感仍要真人确认。
 
 ## 架构
@@ -73,16 +73,20 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
 
 - `assets/sim/`：纯 TypeScript，**不引入引擎**，完全确定（固定步长 1/60 秒、种子随机数，不用 `Math.random` / `Date`）。同样的种子和输入必须得到同样的结果，这是测试和以后联机的基础。入口 `createMatch(options)` / `stepMatch(state, inputs)`（`match.ts`），每步产生的事件在 `state.events`。
 - `assets/game/` 及其他引擎侧 Pack：表现层。每个 FixedUpdate 调一次 `stepMatch`，读模拟状态去摆实体、管镜头和输入、播特效；**不在这里写规则**。只能引入 `@forgeax/engine` 或 `@forgeax/engine/<facade>`。
-- `assets/ui/`：前端 HUD（DOM，挂在 Host 的 `uiRoot` 下的影子 DOM 里）。只通过 `GameHost.port` 收发消息，不直接读模拟状态。
+- `assets/ui/`：前端 HUD（DOM，挂在 Host 的 `uiRoot` 下的影子 DOM 里）。只通过 `GameHost.port` 收发消息，不直接读模拟状态。现行皮肤是“余烬铸铁”（制作人 2026-12-22 定，规格见 `docs/art-direction.md` 第 10 节）：图放 `assets/ui/art/`，只用 WebP / WOFF2，总共不超过 1.5 MB；尺寸一律写 `calc(var(--fx-u) * N)`；铁框是九块小图拼的，不要用 CSS 的 `border-image`（引擎的界面校验不认）。
 
 几条跨层的约定（改怪物、首领、模型之前先看）：
 
 - **怪物档位**：普通怪 1～5 档（棘妖 / 荒牙狼 / 灰疤兽人 / 烬鳞龙裔 / 烬冠禁卫），首领烬冠古龙是 `BOSS_TIER`，全图只有 1 只、永远是 `state.monsters` 的最后一只。三层判断“是不是首领”一律用 `m.tier === BOSS_TIER`，按档位查表一律用 `monsterTierSlot`，不要写死数字、不要自己写 `tier - 1`。
 - **首领换代**：首领被击败后，下一轮缩圈缩完的那一步在中心生成更强的下一代（沿用同一只怪、同一个 id，`Monster.generation` 加 1，发 `boss-spawn` 事件）；倍数和掉落规则在 `config.ts` 的 `BOSS_GENERATION`，纯函数在 `monsters.ts`。画面层按代数放大、换“热度”外观（`monster-view.ts` 的 `bossScale` / `bossLookLevel`），HUD 的名字、横幅、播报、倒计时在 `assets/ui/hud-format.ts`。
 - **怪物很多（总数上限 `MONSTER_TOTAL_BUDGET`）**：`assets/sim/monster-grid.ts` 是每步整张重建的空间网格，只用来加速“找附近的怪”，不是对局状态，结果必须和全表循环完全一样（有开关和对照测试）。画面层不按怪物总数建实体：每档一个身体池，只给镜头附近的怪用。
-- **美术模型**：槽位清单 `assets/models/manifest.ts`（手改）→ 入库工具生成索引 `imported.generated.ts`（不手改）→ `assets/game/model-registry.ts` 加载；用法在 `model-hero-layer.ts` / `model-monster-layer.ts` / `model-loot-kit.ts`。槽位没文件、加载失败都退回代码拼的占位模型。现在接了 `character.hero`、`monster.thornling`、`monster.ember_dragon` 和四个环境套件（古林、原野、废堡、王座，都是第 1 版）共七个槽位，其余是占位。战士槽位就绪后，占位木偶的部件实体和只给它用的材质会真的删掉（`actor-view.ts` 的 `retirePuppet`），槽位失效时再建回来。
+- **美术模型**：槽位清单 `assets/models/manifest.ts`（手改）→ 入库工具生成索引 `imported.generated.ts`（不手改）→ `assets/game/model-registry.ts` 加载；用法在 `model-hero-layer.ts` / `model-monster-layer.ts` / `model-loot-kit.ts`。槽位没文件、加载失败都退回代码拼的占位模型。现在接了战士、六种怪（2026-12-22 全齐）和四个环境套件（古林、原野、废堡、王座，都是第 1 版），共十一个槽位；还是占位的只剩散件、遗物、断崖。战士槽位就绪后，占位木偶的部件实体和只给它用的材质会真的删掉（`actor-view.ts` 的 `retirePuppet`），槽位失效时再建回来。
+  - **同屏模型上限**是清单里的 `maxInstances`（棘妖 40 / 狼 24 / 兽人 20 / 龙裔 10 / 禁卫 10 / 古龙 1）：每加 1 个，带网格的实体最坏就多 1 个；满了近的优先，最远的那只用占位样子。模型比占位造型矮很多时要写 `labelHeight`，不然血条飘在半空。
+  - **动画的先后**：摆画面的系统 `royale-view` 必须写明排在引擎的 `AnimationPlayback` 之前，否则每次换动作都会闪一帧张开双臂的初始姿势（`model-session.test.ts` 守着）。
+  - **边跑边打**：上半身和下半身各有一份权重、各自淡入淡出（`clip-map.ts` 的 `lower` / `upper`），遮罩由 `model-instance.ts` 照权重算；不要改回当帧换遮罩，武器会一帧跳出去（`overlay-blend.test.ts` 守着）。
+  - 不关心角色的测试用 `__tests__/character-slots.ts` 的 `manifestWithoutCharacters()` 明确停用角色槽位，不要靠“反正加载不出来”。
 - **两条硬预算**（`royale.pack.ts`）：带网格的实体 `MESH_ENTITY_BUDGET`（900）、材质 `MATERIAL_BUDGET`（60），含美术模型占的；是帧率保险，**不要调大**。超了只在控制台打一行 `[budget] 超出预算…`。
-  现在的余量有两本账（整机测试实测）：**不算环境套件**（`hero-session.test.ts`）材质开局 24、最坏 31 / 60，带网格的实体开局约 674、最坏 757 / 900；**现状，接了四个环境套件**（`all-kits-session.test.ts`）材质开局 37、最坏 44 / 60，实体开局约 696、最坏 779 / 900（任何地图都不超过 783）。最坏值和材质数有断言钉着，开局实体数只是测试打印的数（取决于模型加载完那一步镜头里有几只怪）。按现规格把清单上的模型全部接完，**推算**（不是实测）是材质 60（**正好用满、一个都不剩**：原来推算 56，加上树木淡化每个带树的套件 1 个、共 4 个）、实体不超过 877（`env-rules.ts` 的 `ENV_ENTITY_CAP` 那条等式）。
+  现在的余量有两本账（整机测试实测）：**不算环境套件**（`hero-session.test.ts`）材质开局 28、最坏 35 / 60，带网格的实体开局约 674、最坏 769 / 900；**现状，接了四个环境套件**（`all-kits-session.test.ts`）材质开局 41、最坏 48 / 60，实体开局约 696、最坏 791 / 900（任何地图都不超过 795）。最坏值和材质数有断言钉着，开局实体数只是测试打印的数（取决于模型加载完那一步镜头里有几只怪）。按现规格把清单上的模型全部接完，**推算**（不是实测）是材质 60（**正好用满、一个都不剩**）、实体不超过 889（`env-rules.ts` 的 `ENV_ENTITY_CAP` 那条等式）。战士模型中途失效时实测材质 54，首领烧着时 55；全部接完以后再碰上，推算 67，会超。
   这笔余量有两个前提：① 要染色的材质（`team_cloth` / `gear_metal` / `gear_trim`）自带底色是纯白、镶边不带自发光——不满足的那个材质会自动退回“每种颜色一个材质”，控制台有 `[models] … 不能用顶点色染色` 的警告；② 每个环境套件只用 `docs/asset-list.md` 3.5 规定的 1～3 个材质。接带材质的新模型前先看 `assets/models/README.md` 第 6 节。
 - **染色分两条路**（`model-registry.ts` 的 `tintPlan` 定，判定和账本在 `model-vertex-tint.ts`）：
   - **顶点色（不占材质）**：队伍色、装备金属色、不发光的镶边色（品质 0）写在网格副本的顶点色里（`tintedMesh`），材质用模型自带的。网格副本建了就留到登记处拆除，句柄一直有效，可以存、可以跨帧比较。地上散件的金属色、所有品质光（光柱 / 光环 / 刀光，1 个 `materials.beam` + 每档颜色一张网格，`beam-tint.ts`）也是这条路。
@@ -98,8 +102,8 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
     哪些节点会淡化登记在 `env-rules.ts` 的 `FADE_RULES`（每行多 1 个材质），洞的大小、浓度、快慢全在 `fade-cut.ts`。开洞公式在 `.wgsl` 和 `fade-cut.ts` 各有一份，改一处必须改两处。淡化材质加载不出来时树照常用自带材质，控制台有一行 `[fade]`。树是抽网点、不是真半透明，影子始终完整；以后要是换时间性抗锯齿（TAA / TSR），网点会糊，得重调。
   - **没到货的槽位零影响**：拿掉环境套件时全部是占位，实体 / 材质数和接这条线之前完全一样（`scenery-golden.test.ts` 逐顶点对着改前样本；`env-session.test.ts` 守着两条预算）。要量“没有套件”的测试一律用 `env-probe-tools.ts` 的 `importedWithoutEnvKits()` 当对照，不要拿默认装机当对照（默认装机现在带着四个套件）。套件到货后，缺节点 / 太高 / 原点不对 / 放不进碰撞圆 / 会挡首领场地的，只有那一处（废墟是那一组部件）退回占位，控制台留一行 `[env]`。
   - **调试开关用完改回**：清单的 `debug.envProbe`（默认 `[]`）列上槽位，就改用 `_test/env_probe_*.glb`（古林 / 原野 / 废堡 / 王座四个，断崖没有）。开：写槽位 → `node tools/models-sync.mjs` → 构建；关：改回 `[]` → 删 `_test/env_probe_*.glb.meta.json` → 再跑一次 `models-sync`（有测试守着“关着时磁盘上没有那些 `.meta.json`”）。细节在清单 `debug.envProbe` 旁边的注释里。测试小人 `debug.probeAsHero`（默认 `false`）现在也是同样的三步：开：改 `true` → `models-sync` → 构建（只改开关不入库，战士会退回占位木偶，`--check` 也会报不通过）；关：改回 `false` → 删 `_test/pipeline_probe.glb.meta.json` → 再跑一次 `models-sync`（同样有看门测试；测试里用的是存档 `__tests__/pipeline-probe.import-record.json`，不依赖磁盘上有没有入库）。还有 `model-hero-layer.ts` 的 `tintCompare`（顶点色 / 材质染色同屏对照）。都是看完改回默认。
-  - **构建时间**：预览工具“构建 + 起预览”只给 150 秒。2026-12-22 做了两件事：① `assets/build/build-cache.pack.ts` + `forge.json#roots.build`，有这个构建插件在，引擎才会缓存模型的导入结果，**不要删**；② 上面说的压缩补丁。接着四个套件实测：缓存在的时候 60～80 秒，缓存空的时候约 4 分钟，**超过 150 秒**。新克隆、改任何 `.wgsl`、换引擎文件、打补丁或还原以后缓存是空的，要先在命令行跑一次 `forgeax project build`，再叫预览工具。
-  - **一次搬给显卡的数据有上限**（`assets/build/engine-settings.ts`，由上面那个构建插件递给引擎）：引擎默认 256 MiB，四个套件加怪物的贴图凑到一起会超，超了游戏直接停掉，所以调到 512 MiB。加模型时 `engine-settings.test.ts` 会重新算账，红了先想贴图能不能做小。
+  - **构建时间**：预览工具“构建 + 起预览”只给 150 秒。2026-12-22 做了两件事：① `assets/build/build-cache.pack.ts` + `forge.json#roots.build`，有这个构建插件在，引擎才会缓存模型的导入结果，**不要删**；② 上面说的压缩补丁。四个套件和六种怪都接着时实测：缓存在的时候 60～80 秒，缓存空的时候 3～4 分钟，**超过 150 秒**。新克隆、改任何 `.wgsl`、改引擎启动设置（`engine-settings.ts`）、换引擎文件、打补丁或还原以后缓存是空的，要先在命令行跑一次 `forgeax project build`，再叫预览工具。
+  - **一次搬给显卡的数据有上限**（`assets/build/engine-settings.ts`，由上面那个构建插件递给引擎）：引擎默认 256 MiB，超了游戏直接停掉，所以调到 640 MiB；现在全部贴图 399 MiB、其余约 180 MiB，一次全搬也放得下。加模型时 `engine-settings.test.ts` 会重新算账，红了先想贴图能不能做小。
   - 没做的：断崖套件（`env.cliff_kit`，没有任何节点登记）、沿路小件的摆放、立石和高草（节点登记了但关着）。看废墟、地标、原野的摆设用 `showcase=11～13`，不用再临时改 `showcase.ts`。
 
 契约文件（改之前要想清楚，三层都依赖它们；不要改已导出的名字和结构）：

@@ -15,10 +15,11 @@ const MIB = 1024 * 1024;
 /** 引擎不设时的默认上限。 */
 const ENGINE_DEFAULT = 256 * MIB;
 /**
- * 贴图以外的东西（网格、地形、占位模型、摆设的矩阵……）一共搬多少：2026-12-22 在浏览器里数过，
- * 第一帧 86 MiB，换上环境套件那一次 59 MiB，合起来 145 MiB。按 150 算。
+ * 贴图以外的东西（网格、地形、占位模型、摆设的矩阵、着色器……）一共搬多少。2026-12-22 四种新怪到货后在无界面浏览器里逐次数过
+ *（把引擎算出来的每次字节数打印出来，展台 1、2、4 档共 6 遍）：从开局到全部加载完的那 8 秒一共搬 571～581 MiB，减去下面算出来的贴图 399 MiB，约 180 MiB。
+ *（上一次数的是 145 MiB，那时少四个怪的网格，也没把换上套件以后补画的那些占位块算进来。）
  */
-const NOT_TEXTURES = 150 * MIB;
+const NOT_TEXTURES = 180 * MIB;
 
 interface GlbJson {
   images?: { bufferView: number; mimeType: string }[];
@@ -42,7 +43,7 @@ function rawTextureBytes(file: string): number {
 describe('引擎启动设置：一次最多搬多少数据', () => {
   it('全部模型的贴图加上其余的东西一起搬也放得下；而引擎默认的上限放不下（所以这项设置不能删）', () => {
     const rows = Object.keys(IMPORTED_MODELS).map((file) => [file, rawTextureBytes(file)] as const);
-    expect(rows.length).toBeGreaterThanOrEqual(7);
+    expect(rows.length).toBeGreaterThanOrEqual(11);
     for (const [file, bytes] of rows) expect(bytes, file).toBeGreaterThan(0);
     const textures = rows.reduce((sum, [, bytes]) => sum + bytes, 0);
     console.log(`[搬运] 全部模型的贴图 ${(textures / MIB).toFixed(1)} MiB（${rows.map(([file, bytes]) => `${file} ${(bytes / MIB).toFixed(1)}`).join('，')}）；上限 ${RENDER_TRANSFER_LIMIT_BYTES / MIB} MiB`);
@@ -58,7 +59,7 @@ describe('引擎启动设置：一次最多搬多少数据', () => {
     const facts = { platform: 'windows', runtime: 'browser' } as const;
     const plan = resolveEngineStartup(ENGINE_CONFIGURATION, facts), plain = resolveEngineStartup({}, facts);
     if (!plan.ok || !plain.ok) throw new Error('引擎不认这份设置');
-    expect(plan.value.settings.execution).toEqual({ renderPublicationTransferBudgetBytes: 512 * MIB });
+    expect(plan.value.settings.execution).toEqual({ renderPublicationTransferBudgetBytes: 640 * MIB });
     expect({ ...plan.value, settings: null, sources: null }).toEqual({ ...plain.value, settings: null, sources: null });
   });
 });

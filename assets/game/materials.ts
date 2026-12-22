@@ -1,5 +1,5 @@
 /**
- * 全场共用的材质（一共 42 个，其中 24 个只给占位战士用、战士换成美术模型后会还掉，剩 18 个；上限 60；数量由 loot-views.test 守着）。
+ * 全场共用的材质（一共 35 个，其中 17 个只给占位战士用、战士换成美术模型后会还掉，剩 18 个；上限 60；数量由 loot-views.test 守着）。
  * 第 5 轮（西方史诗奇幻 / 手绘写实）：个数和名字不变，只把参数从“玩具”改成“写实”——
  * 石头、树皮、布和皮都是哑光的；金属是磨旧的钢（钢灰和品质色混合，不再是整块品质色的亮塑料）；
  * 镶边是不发光的旧金；队伍色是不发光的染布。发光只留给品质光、风暴墙、符文和特效。
@@ -18,9 +18,11 @@
  * 一览（名字 → 个数）：
  *   ground 1 · scenery 1 · actor 1                            受光（ground / scenery 另乘一张手绘笔触贴图，见 paint-texture.ts）
  *   toy 0（有人用到才建，建了 +1；现在没有任何部件在用）
- *   gear 8 · weapon 8 · identity 8                           受光，按品质 / 按玩家。只有占位战士（actor-view.ts 的木偶）在用：
- *                                                            8 个战士全部换成美术模型以后这 24 个会被还掉（setFighterMaterials(false)），总数变成 18；
+ *   gear 8 · weapon 8 · identity 1                           受光，按品质 / 队伍布。只有占位战士（actor-view.ts 的木偶）在用：
+ *                                                            8 个战士全部换成美术模型以后这 17 个会被还掉（setFighterMaterials(false)），总数变成 18；
  *                                                            要退回占位木偶时再建回来。这样美术模型自带的材质和染色材质才装得进 60 的上限。
+ *                                                            identity 原来是每队 1 个、共 8 个；2026-12-22 四种新怪到货后，战士模型失效、木偶全建回来的那种情况会到 62 个，
+ *                                                            所以队伍色也搬进网格的顶点色（每队一张披风网格，见 actor-view.ts），乘出来的颜色逐位相同，省 7 个。
  *   flash 1 · glow 1 · glowSoft 1 · glowAdd 1 · blobShadow 1  不受光
  *   lootGem 7（受光的金属 + 微光；没有烬冠那一个）· beam 1 · lootRainbow 1 · wall 1      其余不受光，发光
  *
@@ -32,7 +34,7 @@ import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import { Materials } from '@forgeax/engine/render';
 import type { AssetHandle, MaterialRootAsset } from '@forgeax/engine/types';
 import { RenderQueue } from '@forgeax/engine/types';
-import { FIGHTER_COUNT, RAINBOW_RARITY, RARITY_COLORS } from '../sim/config.ts';
+import { RAINBOW_RARITY, RARITY_COLORS } from '../sim/config.ts';
 import { hex, mix, shade, type Rgb } from './mesh-kit.ts';
 import { buildPaintTexture, PAINT_GROUND_METERS, PAINT_PROP_METERS, PAINT_SAMPLER } from './paint-texture.ts';
 import { CIRCLE, HERO, INK, TEAM_COLORS } from './palette.ts';
@@ -107,7 +109,7 @@ export interface RoyaleMaterials {
   readonly gear: readonly MaterialHandle[];
   /** 武器材质：下标 = 品质 + 1（0 = 木棍；同样没有烬冠那一个）。比同品质的防具更亮。 */
   readonly weapon: readonly MaterialHandle[];
-  /** 玩家识别色：下标 = 玩家 id。 */
+  /** 队伍布（占位战士的披风）：白色受光 × 顶点色，只有 1 个；各队的颜色在各自的网格里（actor-view.ts）。退役时是空的。 */
   readonly identity: readonly MaterialHandle[];
   /** 受击闪白。 */
   readonly flash: MaterialHandle;
@@ -136,12 +138,12 @@ export interface RoyaleMaterials {
   readonly lootRainbow: MaterialHandle;
   /** 凋零风暴的雾墙（墙外压暗的地面和下一圈的提示用 glowSoft，不另建材质）。 */
   readonly wall: MaterialHandle;
-  /** 现在一共建着多少个材质（占位战士专用的那 24 个退役后少 24）。 */
+  /** 现在一共建着多少个材质（占位战士专用的那 17 个退役后少 17）。 */
   readonly count: number;
-  /** 占位战士专用的 24 个材质（gear / weapon / identity）现在在不在。不在时这三个数组是空的。 */
+  /** 占位战士专用的 17 个材质（gear / weapon / identity）现在在不在。不在时这三个数组是空的。 */
   readonly fighterMaterialsLive: boolean;
   /**
-   * 退役 / 恢复占位战士专用的 24 个材质。只有 actor-view.ts 调：8 个战士全部由美术模型画了就退役（false），
+   * 退役 / 恢复占位战士专用的 17 个材质。只有 actor-view.ts 调：8 个战士全部由美术模型画了就退役（false），
    * 要重新画占位木偶之前先恢复（true）。恢复出来的是新建的材质，句柄和退役前的不一样。重复调用没有副作用。
    */
   setFighterMaterials(live: boolean): void;
@@ -204,8 +206,8 @@ export function createMaterials(assets: AssetRegistry): RoyaleMaterials {
       lit(hex(HERO.wood[1]), 0.8),
       ...RARITY_LINEAR.slice(0, RAINBOW_RARITY).map((c, i) => lit(mix(STEEL, c, WEAPON_RARITY_MIX), 0.34 - i * 0.012, WEAPON_METALLIC, WEAPON_GLOW[i]!)),
     ];
-    // 队伍色：染布，哑光，不发光。
-    identity = Array.from({ length: FIGHTER_COUNT }, (_, i) => lit(hex(FIGHTER_COLORS[i % FIGHTER_COLORS.length]!), 0.85));
+    // 队伍布：染布，哑光，不发光。颜色在网格的顶点色里。
+    identity = [lit(white, 0.85)];
     // lit() 把新建的句柄记在 all 里：挪到这一组自己的账上。
     fighterOnly.push(...all.splice(start));
   };

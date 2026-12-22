@@ -80,9 +80,9 @@ describe('根插件（无渲染器）', () => {
     expect(read.monsterBodies.meshEntities).toBe(pooled + 3);
     // 除怪物以外的东西（地形、摆设、玩家、掉落、特效、光环）不随怪物数量涨。
     expect(read.meshEntities - read.monsterBodies.meshEntities).toBeLessThanOrEqual(520);
-    // 还要给美术模型留位置：六种怪的模型池全满是 40 + 24 + 12 + 8 + 8 + 1 = 93 个实例（manifest.ts 的 maxInstances，这里直接读清单）。
+    // 还要给美术模型留位置：六种怪的模型池全满是 40 + 24 + 20 + 10 + 10 + 1 = 105 个实例（manifest.ts 的 maxInstances，这里直接读清单）。
     const modelReserve = MONSTER_TIER_SLOTS.reduce((sum, id) => sum + (MODEL_MANIFEST.slots[id].maxInstances ?? 64), 0);
-    expect(modelReserve).toBe(93);
+    expect(modelReserve).toBe(105);
     expect(read.meshEntities + modelReserve).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
     expect(read.monsterWrites).toBeLessThan(read.monsters / 2);
     expect(read.monsterBodies.shown).toBeLessThanOrEqual(pooled + 1);

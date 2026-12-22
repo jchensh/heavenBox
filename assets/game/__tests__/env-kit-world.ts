@@ -20,6 +20,7 @@ import { acquireModelRegistry } from '../model-registry.ts';
 import type { ModelManifest, ModelSlotDef } from '../model-slots.ts';
 import { createHeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
+import { manifestWithoutCharacters } from './character-slots.ts';
 import { ENV_PROBES, importedWithEnvProbes } from './env-probe-tools.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
 
@@ -59,20 +60,17 @@ export interface KitWorldOptions {
   readonly seed?: number;
 }
 
-/** 带引擎场景插件的 World + 只开了指定试验套件的模型登记处（战士、棘妖、古龙这三个已经交了的槽位在这里停用，免得它们加载失败的日志混进来）。 */
+/** 带引擎场景插件的 World + 只开了指定试验套件的模型登记处（角色槽位全部停用，见 character-slots.ts）。 */
 export async function kitWorld(options: KitWorldOptions = {}) {
   const { world, assets, liveAssets } = assetWorld();
   await createWorldContext(world, [renderComponentsPlugin(), scenePlugin(), animationPlugin()]);
   const slots = options.slots ?? ['env.forest_kit'];
-  const off = (id: 'character.hero' | 'monster.thornling' | 'monster.ember_dragon') => ({ ...MODEL_MANIFEST.slots[id], enabled: false });
+  const plain = manifestWithoutCharacters();
   const manifest: ModelManifest = {
-    ...MODEL_MANIFEST,
+    ...plain,
     debug: { ...MODEL_MANIFEST.debug, envProbe: [...slots] },
     slots: {
-      ...MODEL_MANIFEST.slots,
-      'character.hero': off('character.hero'),
-      'monster.thornling': off('monster.thornling'),
-      'monster.ember_dragon': off('monster.ember_dragon'),
+      ...plain.slots,
       'env.forest_kit': { ...MODEL_MANIFEST.slots['env.forest_kit'], ...options.slot },
     },
   };

@@ -29,9 +29,10 @@ import { DECOR_MAX_HEIGHT, DECOR_MIN_FILL, ENV_NODES, envNodeDef, envNodeEnabled
 import { planDecor } from '../ground-decor.ts';
 import { createMaterials } from '../materials.ts';
 import { acquireModelRegistry } from '../model-registry.ts';
-import { resolveSlot, slotReport, type ModelManifest } from '../model-slots.ts';
+import { resolveSlot, slotReport } from '../model-slots.ts';
 import { groundRing } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
+import { manifestWithoutCharacters } from './character-slots.ts';
 import { cleanupKitWorlds, kitField, meshPositions, onKitCleanup, settle, watchWarnings } from './env-kit-world.ts';
 import { importedWithOnlyEnvKits } from './env-probe-tools.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
@@ -84,15 +85,11 @@ afterEach(cleanupKitWorlds);
 
 const fileBytes = (): Uint8Array => new Uint8Array(readFileSync(PATH));
 
-/** 真的引擎 World（没有渲染器）+ 真的清单和真的索引（三个角色槽位停用，免得它们加载失败的日志混进来）+ 正式古林套件的字节。 */
+/** 真的引擎 World（没有渲染器）+ 真的清单和真的索引（角色槽位全部停用，见 character-slots.ts）+ 正式古林套件的字节。 */
 async function forestWorld() {
   const { world, assets, liveAssets } = assetWorld();
   await createWorldContext(world, [renderComponentsPlugin(), scenePlugin(), animationPlugin()]);
-  const off = (id: 'character.hero' | 'monster.thornling' | 'monster.ember_dragon') => ({ ...MODEL_MANIFEST.slots[id], enabled: false });
-  const manifest: ModelManifest = {
-    ...MODEL_MANIFEST,
-    slots: { ...MODEL_MANIFEST.slots, 'character.hero': off('character.hero'), 'monster.thornling': off('monster.thornling'), 'monster.ember_dragon': off('monster.ember_dragon') },
-  };
+  const manifest = manifestWithoutCharacters();
   const lease = acquireModelRegistry(world, assets, { manifest, imported: importedWithOnlyEnvKits([SLOT]), source: createGlbMemorySource(assets, { [FILE]: fileBytes() }) });
   const materials = createMaterials(assets);
   onKitCleanup(() => {

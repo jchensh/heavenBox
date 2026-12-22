@@ -47,7 +47,7 @@ describe('预算看门人', () => {
     let out = null;
     for (let i = 0; i < 10; i += 1) out = entities.frame(50, () => ({ meshEntities: 901, hasModels: true }));
     expect(out).toEqual({ meshEntities: 901, materials: 50 });
-    // 槽位失效：木偶的 24 个材质建回来 + 登记处留着自带的 6 个和 8 个队伍色 = 66，一直是这个数。
+    // 槽位失效：木偶的材质建回来，登记处的又没还，一共 66 个，一直是这个数（数字是举例；这种情况现在实际多少见 all-kits-session.test.ts）。
     const failed = createBudgetWatch(LIMITS, 10);
     out = null;
     for (let i = 0; i < 10; i += 1) out = failed.frame(66, () => ({ meshEntities: 760, hasModels: true }));

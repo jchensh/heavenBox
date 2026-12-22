@@ -2,7 +2,7 @@
  * 第 5 轮美术方向（西方史诗奇幻 / 手绘写实）的全套颜色，画面层唯一的颜色来源。
  * 都是 sRGB 十六进制字符串；要线性值时用 mesh-kit.ts 的 hex()。说明和用法见 docs/art-direction.md，名字对照见 docs/theme-bible.md。
  * 这里不引入引擎，也不放品质色：8 档品质色是规则层的契约（sim/config.ts 的 RARITY_COLORS），不在这里改。
- * 导出的名字和结构与第 4 轮完全一样（只换了数值和显示名），有些键名是旧题材留下的，含义写在各自的注释里。
+ * 界面的颜色不在这里，写在 assets/ui/hud.ui.css。有些键名是旧题材留下的，含义写在各自的注释里。
  *
  * 选色规则（保证看得清）：
  *  - 地面：大地色，饱和度 ≤ 45%、明度 ≤ 55%，而且不发光；发光的东西（品质光柱、风暴墙、符文、龙焰、特效）才允许超过白。
@@ -90,7 +90,7 @@ export const TEAM_COLORS = ['#d4a52a', '#a8322d', '#2f5fa8', '#3f7d3a', '#c46a28
 /**
  * 六种怪物（下标 = 档位 - 1：五档普通怪 + 首领；首领永远是最后一个）：
  * body 是“暗 / 主 / 亮”，belly 是肚皮 / 胸口的浅色，accent 是点睛的对比色，glow 是发光部件。
- * 第 4、5 档（烬鳞龙裔 / 烬冠禁卫）还没有美术，先用程序拼的占位造型：龙裔是全场唯一的橙红色，禁卫是全场唯一的“黑钢 + 金”。
+ * 这里是占位造型的颜色（六种怪平时画的都是美术模型，占位只在模型不够用时才出来）。第 4、5 档：龙裔是全场唯一的橙红色，禁卫是全场唯一的“黑钢 + 金”。
  */
 export const MONSTERS = [
   { name: '棘妖·枯枝', body: ['#6b4a2e', '#94683f', '#c49a63'], belly: '#d8c08a', accent: '#c2342f', glow: '#f2d06b' },
@@ -128,22 +128,4 @@ export const LIGHT = {
   rimColor: [0.7, 0.8, 1.0],
   fogColor: [0.66, 0.72, 0.78],
   clearColor: [0.42, 0.52, 0.62],
-} as const;
-
-/** HUD 的颜色（CSS 里照抄；这里留一份方便画面层和文档对齐）：深石板底 + 青铜 / 旧金描边 + 羊皮纸字。 */
-export const UI = {
-  outline: '#0d0b09',
-  panelTop: '#2c2a2e',
-  panelBottom: '#19181b',
-  panelLip: '#0a0908',
-  text: '#f2e6c9',
-  textDim: '#a89b80',
-  gold: '#d9b45a',
-  hpSelf: '#5fae3f',
-  hpEnemy: '#c0392f',
-  hpMonster: '#d9862e',
-  buttonGo: ['#7fae4a', '#4f7f2a', '#2f5218'],
-  buttonAlt: ['#5a86b8', '#345a8c', '#1f3a5e'],
-  buttonWarn: ['#e0b84e', '#b8862a', '#7a5512'],
-  buttonStop: ['#c8553f', '#96301f', '#5e1a10'],
 } as const;

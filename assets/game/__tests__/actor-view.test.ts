@@ -4,7 +4,8 @@
  * 换装看得出来（8 档材质、武器变大、肩甲 / 盔缨 / 光轮出现）；替换上更强的装备、升阶位时整个人鼓一下；
  * 搜刮时蹲下、眩晕时摇晃（别的玩家也看得出来）。
  */
-import { MeshRenderer } from '@forgeax/engine/render';
+import { meshAttributeChannels } from '@forgeax/engine/geometry';
+import { MeshFilter, MeshRenderer } from '@forgeax/engine/render';
 import { Visibility, VisibilityStateValue } from '@forgeax/engine/render';
 import { Transform } from '@forgeax/engine/scene';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,7 +13,9 @@ import { createMatch } from '../../sim/match.ts';
 import type { MatchState } from '../../sim/types.ts';
 import { RARITY_COUNT } from '../../sim/config.ts';
 import { ActorView, eulerQuat, MAJOR_REALM_POP, POWER_POP_SECONDS, powerPopScale } from '../actor-view.ts';
-import { createMaterials } from '../materials.ts';
+import { buildHumanoid } from '../actor-models.ts';
+import { createMaterials, FIGHTER_COLORS } from '../materials.ts';
+import { hex } from '../mesh-kit.ts';
 import { RAINBOW_CYCLE, wornRarity } from '../rarity-look.ts';
 import { createHeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
@@ -46,7 +49,7 @@ function setup() {
   const partHidden = (p: Puppet, name: string) => world.get(part(p, name), Visibility).unwrap().state === VisibilityStateValue.hidden;
   const scaleOf = (p: Puppet, name: string) => world.get(part(p, name), Transform).unwrap().scale[0]!;
   const materialOf = (p: Puppet, name: string) => world.get(part(p, name), MeshRenderer).unwrap().materials[0]!;
-  return { world, actors, materials, pitchOf, hidden, partHidden, scaleOf, materialOf };
+  return { world, assets, actors, materials, pitchOf, hidden, partHidden, scaleOf, materialOf, part };
 }
 
 /** 一局“刚好在这一步结束”的状态：冠军这一步刚出手并且在跑，亚军这一步刚死。 */
@@ -292,5 +295,25 @@ describe('搜刮和眩晕的姿势（别人也看得出来）', () => {
     f.stunTicks = 0;
     for (let i = 0; i < 40; i += 1) actors.update(state, 1, DT, (now += DT));
     expect(lean()).toBeLessThan(0.005);
+  });
+});
+
+describe('队伍色', () => {
+  it('8 个人的披风共用 1 个白材质，各队的颜色在各自的网格里：乘出来 = 披风原来的顶点色 × 那一队的颜色（float32 相乘，和以前每队一个材质逐位相同）', () => {
+    const { world, assets, actors, materials, part, materialOf } = setup();
+    actors.beginMatch(createMatch({ seed: 7 }));
+    const kit = buildHumanoid().parts.find((p) => p.name === 'cape')!.kit;
+    const values = (assets.read(materials.identity[0]! as never).unwrap() as { values: { baseColor?: number[]; roughness?: number; metallic?: number } }).values;
+    expect([values.baseColor ?? [1, 1, 1, 1], values.roughness, values.metallic ?? 0]).toEqual([[1, 1, 1, 1], 0.85, 0]);
+    const meshes = new Set<number>();
+    actors.fighters.forEach((p, id) => {
+      expect(materialOf(p, 'cape')).toBe(materials.identity[0]);
+      const mesh = (world.get(part(p, 'cape'), MeshFilter).unwrap() as { assetHandle: number }).assetHandle;
+      meshes.add(mesh);
+      const got = [...(meshAttributeChannels(assets.read(mesh as never).unwrap() as never) as { color: Float32Array }).color];
+      const team = [...hex(FIGHTER_COLORS[id]!), 1].map(Math.fround);
+      expect(got).toEqual(kit.colors.map((c, i) => Math.fround(Math.fround(c) * team[i % 4]!)));
+    });
+    expect([actors.fighters.length, meshes.size]).toEqual([8, 8]);
   });
 });

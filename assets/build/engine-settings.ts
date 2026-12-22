@@ -9,14 +9,20 @@
  * 游戏直接停掉（控制台报 render-publication-invalid … above renderPublicationTransferBudgetBytes）。
  * 让套件一帧接一个也躲不开：不画的那几帧照样攒在一起（试过，照样停）。
  *
- * 为什么是 512 MiB：现在全部模型的贴图加起来约 340 MiB，就算全部一起搬也放得下，还留了余地给网格和占位模型。
- * 它只是“一次最多搬多少”的上限，不会预先占用内存，也不改变画面。以后再加模型，__tests__/engine-settings.test.ts 会拿真实文件重新算这笔账，
- * 快不够时先红——那时更该先想想贴图是不是该做小一点，而不是接着往上调。
+ * 为什么是 640 MiB：狼、兽人、龙裔、禁卫到货后，全部模型的贴图摊开是 399 MiB，其余的东西（网格、着色器、占位模型）180 MiB，
+ * 就算从开局到加载完的东西一次全搬也是 579 MiB，放得下。平时远没有这么多：2026-12-22 在浏览器里逐次数过，一次最多的在 245～267 MiB
+ *（四个环境套件换上的那一下），“还在路上的 + 这一次”最多见过 386 MiB——攒多少全看那一刻画图线程忙不忙，换台慢机器会更多，所以按最坏的算。
+ *（原来是 512 MiB，那时贴图 339 MiB、其余按 150 算；四种新怪加了 60 MiB 就不够了。）
+ *
+ * 调高它要付出什么：它只是“一次最多搬多少”的上限，引擎只在搬之前拿它比一下，不会按它预先占内存，也不改变画面；同一台机器上调高前后搬的东西一样多。
+ * 显存花在贴图本身：摊开的 399 MiB 全部上场以后要常驻（再加逐级缩小的那几层，约 530 MiB），和这个上限无关，想省只能把贴图做小。
+ * 以后再加模型，__tests__/engine-settings.test.ts 会拿真实文件重新算这笔账，快不够时先红——那时更该先想想贴图是不是该做小一点，而不是接着往上调
+ *（最大的三个：古龙和王座各 64 MiB、战士 63 MiB）。
  */
 import type { EngineConfigurationDefinition } from '@forgeax/engine/app/configuration';
 
 /** 一次搬运的上限（字节）。 */
-export const RENDER_TRANSFER_LIMIT_BYTES = 512 * 1024 * 1024;
+export const RENDER_TRANSFER_LIMIT_BYTES = 640 * 1024 * 1024;
 
 export const ENGINE_CONFIGURATION: EngineConfigurationDefinition = {
   settings: { execution: { renderPublicationTransferBudgetBytes: RENDER_TRANSFER_LIMIT_BYTES } },

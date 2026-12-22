@@ -1,0 +1,206 @@
+{
+  "importSettings": {
+    "defaultSceneIndex": 0,
+    "diagnostics": {
+      "matrixTrsCoexistNodes": [],
+      "nodeNames": [
+        "flap_back",
+        "flap_front",
+        "belly",
+        "shoulder_plate_l",
+        "hand_l",
+        "forearm_twist_l",
+        "forearm_l",
+        "upperarm_twist_l",
+        "upperarm_l",
+        "clavicle_l",
+        "weapon_r",
+        "hand_r",
+        "forearm_twist_r",
+        "forearm_r",
+        "upperarm_twist_r",
+        "upperarm_r",
+        "clavicle_r",
+        "head",
+        "neck",
+        "chest",
+        "spine",
+        "toe_l",
+        "foot_l",
+        "calf_l",
+        "thigh_l",
+        "toe_r",
+        "foot_r",
+        "calf_r",
+        "thigh_r",
+        "hips",
+        "root",
+        "orc_brute",
+        "orc_brute_rig"
+      ],
+      "unsupportedExtensions": []
+    }
+  },
+  "importer": "gltf",
+  "kind": "external-asset-package",
+  "schemaVersion": 1,
+  "source": "orc_brute.glb",
+  "sourceOverrideDescriptors": [
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:orc_brute"
+    }
+  ],
+  "sourceOverrides": {
+    "mesh:orc_brute": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a29db8-0555-70cc-b64f-80ab80712cd7",
+          "slotName": "orc_brute",
+          "sourceKey": "material:orc_brute"
+        }
+      ]
+    }
+  },
+  "subAssets": [
+    {
+      "guid": "01a29db8-0555-70cc-b64f-80aa60aeacb4",
+      "kind": "mesh",
+      "name": "orc_brute",
+      "sourceIndex": 0,
+      "sourceKey": "mesh:orc_brute"
+    },
+    {
+      "guid": "01a29db8-0555-70cc-b64f-80ab80712cd7",
+      "kind": "material",
+      "name": "orc_brute",
+      "sourceIndex": 0,
+      "sourceKey": "material:orc_brute"
+    },
+    {
+      "guid": "01a29db8-0555-70cc-b64f-80ac2309eb5c",
+      "kind": "scene",
+      "name": "Scene",
+      "sourceIndex": 0,
+      "sourceKey": "scene:Scene"
+    },
+    {
+      "guid": "01a29db8-0555-70cc-b64f-80adb466fafa",
+      "kind": "texture",
+      "name": "orc_brute_normal",
+      "sourceIndex": 0,
+      "sourceKey": "texture:orc_brute_normal"
+    },
+    {
+      "guid": "01a29db8-0555-70cc-b64f-80aed0c6db19",
+      "kind": "texture",
+      "name": "orc_brute_orm",
+      "sourceIndex": 1,
+      "sourceKey": "texture:orc_brute_orm"
+    },
+    {
+      "guid": "01a29db8-0555-70cc-b64f-80af2e95e109",
+      "kind": "texture",
+      "name": "orc_brute_basecolor",
+      "sourceIndex": 2,
+      "sourceKey": "texture:orc_brute_basecolor"
+    },
+    {
+      "guid": "01a29db8-0555-70cc-b64f-80b0e639217e",
+      "kind": "sampler",
+      "name": "orc_brute_sampler",
+      "sourceIndex": 0,
+      "sourceKey": "sampler:orc_brute_sampler"
+    },
+    {
+      "guid": "01a29db8-0555-70cc-b64f-80b1bd36430b",
+      "kind": "skeleton",
+      "sourceIndex": 0,
+      "sourceKey": "skeleton"
+    },
+    {
+      "guid": "01a29db8-0555-70cc-b64f-80b2e32798e3",
+      "kind": "skin",
+      "sourceIndex": 0,
+      "sourceKey": "skin"
+    },
+    {
+      "guid": "01a29db8-0555-70cc-b64f-80b3d6538a04",
+      "kind": "animation-clip",
+      "name": "attack",
+      "sourceIndex": 0,
+      "sourceKey": "animation-clip:attack"
+    },
+    {
+      "guid": "01a29db8-0555-70cc-b64f-80b4af876334",
+      "kind": "animation-clip",
+      "name": "death",
+      "sourceIndex": 1,
+      "sourceKey": "animation-clip:death"
+    },
+    {
+      "guid": "01a29db8-0556-75bb-9b2c-952707340c5b",
+      "kind": "animation-clip",
+      "name": "hit",
+      "sourceIndex": 2,
+      "sourceKey": "animation-clip:hit"
+    },
+    {
+      "guid": "01a29db8-0556-75bb-9b2c-95289db62331",
+      "kind": "animation-clip",
+      "name": "idle",
+      "sourceIndex": 3,
+      "sourceKey": "animation-clip:idle"
+    },
+    {
+      "guid": "01a29db8-0556-75bb-9b2c-952954ced9ea",
+      "kind": "animation-clip",
+      "name": "run",
+      "sourceIndex": 4,
+      "sourceKey": "animation-clip:run"
+    },
+    {
+      "guid": "01a29db8-0556-75bb-9b2c-952a25d49801",
+      "kind": "animation-clip",
+      "name": "stun",
+      "sourceIndex": 5,
+      "sourceKey": "animation-clip:stun"
+    }
+  ]
+}

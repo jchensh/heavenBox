@@ -5,8 +5,9 @@
  * 怪很多（一局一千五百多只），带骨骼的模型每个都要几十个实体，所以：
  *  - 只给“镜头看得见的、活着或正在倒下的”怪配模型，走远 / 死透了就把模型收回池子给别的怪用；
  *  - 每一档最多同时摆 maxInstances 个（manifest.ts 里填），超出的那几只继续用占位模型——宁可混着显示，也不掉帧。
+ *    池子满了时近的优先：走近了的怪把离镜头最远那只的模型换过来用，免得脚边正在打的那只反而是占位样子。
  *  - 档位 → 槽位按 MONSTER_TIER_SLOTS（下标 = 档位 - 1，五档普通怪 + 首领）：每档只认自己的槽位，
- *    所以棘妖的模型只画棘妖；烬鳞龙裔 / 烬冠禁卫的槽位现在是空的，它们一直走占位画法。
+ *    所以棘妖的模型只画棘妖；哪一档的模型没到货或者加载失败，那一档就一直走占位画法。
  * 位置插值、朝向追赶和占位画法用同一套算法，头顶标签读的 p.x / p.y / p.z 照常更新。只读规则状态，绝不改它。
  *
  * 首领（烬冠古龙）会换代，这一层也要跟上（以前只有占位首领会变，换成美术模型后每一代都长一个样）。
@@ -33,6 +34,8 @@ import { popIn } from './toon-motion.ts';
 
 /** 倒地动作播完后再躺多久才消失（秒）。 */
 export const MONSTER_DEATH_LINGER = 0.6;
+/** 池子满了时，新来的怪要比占着模型的那只近这么多米才换（不留余量的话，两只离得差不多的怪会每帧来回抢）。 */
+export const MODEL_SWAP_MARGIN = 5;
 
 /**
  * 首领这一代的外观（monster-view.ts 按 Monster.generation 算好传进来；普通怪不传）。
@@ -90,6 +93,8 @@ interface Entry {
   fresh: boolean;
   attackTick: number;
   attackCount: number;
+  /** 用着它的那只怪离镜头焦点多远（米）；正在倒地的填 -1（倒到一半不能换走）。 */
+  away: number;
   /** 这个实例现在挂着第几级热度的材质（0 = 模型自带的；只有首领会变）。大于 0 = 正借着那一级的变体材质。 */
   heat: number;
 }
@@ -109,6 +114,8 @@ const smooth = (t: number): number => {
 export class MonsterModelLayer {
   private readonly lease: ModelRegistryLease;
   private readonly pools = new Map<ModelSlotId, Pool>();
+  /** 最近一次 drive 里，模型被换走的那只怪的编号（-1 = 没有）。monster-view.ts 读它，好让那只怪当帧就换上占位身体。 */
+  evicted = -1;
 
   constructor(
     world: World,
@@ -129,6 +136,11 @@ export class MonsterModelLayer {
     return this.pools.get(MONSTER_TIER_SLOTS[monsterTierSlot(tier, MONSTER_TIER_SLOTS.length)]!)?.used.get(monsterId)?.instance ?? null;
   }
 
+  /** 这一档的模型头顶标签该挂多高（清单里的 labelHeight）；没写就是 null = 沿用占位造型的高度。 */
+  labelHeight(tier: number): number | null {
+    return this.lease.registry.resolved(MONSTER_TIER_SLOTS[monsterTierSlot(tier, MONSTER_TIER_SLOTS.length)]!)?.labelHeight ?? null;
+  }
+
   /** 新的一局：模型全部收回池子（怪的编号和档位会重排）。 */
   reset(): void {
     for (const pool of this.pools.values()) {
@@ -144,6 +156,28 @@ export class MonsterModelLayer {
     pool.free.push(entry);
   }
 
+  /** 池子满了：把离镜头最远的那只怪的模型让出来（它改用占位模型，编号记在 evicted）。没有比 away 远出 MODEL_SWAP_MARGIN 米的就不让，返回 undefined。 */
+  private takeFarthest(pool: Pool, away: number): Entry | undefined {
+    let id = -1, farthest = away + MODEL_SWAP_MARGIN;
+    for (const [other, entry] of pool.used) if (entry.away > farthest) [id, farthest] = [other, entry.away];
+    if (id < 0) return undefined;
+    this.park(pool, pool.used.get(id)!);
+    pool.used.delete(id);
+    this.evicted = id;
+    return pool.free.pop();
+  }
+
+  /** 槽位中途失效（某个实例建不出来）：这一档已经建好的模型全部拆掉，交还给占位画法。不拆的话，摆出来的那几个会定在原地，和占位身体叠着画。 */
+  private retire(slotId: ModelSlotId): void {
+    const pool = this.pools.get(slotId);
+    if (pool === undefined) return;
+    this.pools.delete(slotId);
+    for (const entry of [...pool.used.values(), ...pool.free]) {
+      this.undressHeat(slotId, entry, false);
+      entry.instance.dispose();
+    }
+  }
+
   /**
    * 每帧每只怪调一次，参数和 monster-view 的 updateOne 一样。
    * 返回 true = 由美术模型画（调用方要把占位身体收回池子）；false = 照旧走占位画法。
@@ -152,7 +186,11 @@ export class MonsterModelLayer {
   drive(m: Monster, p: MonsterPuppetLike, alpha: number, dt: number, now: number, simTime: number, frozen: boolean, focusX: number, focusZ: number, range: number, boss?: BossModelLook): boolean {
     const slotId = MONSTER_TIER_SLOTS[monsterTierSlot(m.tier, MONSTER_TIER_SLOTS.length)]!;
     const registry = this.lease.registry;
-    if (!registry.ready(slotId)) return false;
+    this.evicted = -1;
+    if (!registry.ready(slotId)) {
+      this.retire(slotId);
+      return false;
+    }
     const slot = registry.resolved(slotId)!;
     const table = registry.clipTable(slotId)!;
     let pool = this.pools.get(slotId);
@@ -162,7 +200,8 @@ export class MonsterModelLayer {
     }
     let entry = pool.used.get(m.id);
     const deadFor = m.alive ? -1 : m.deathTick < 0 ? Infinity : simTime - m.deathTick / TICKS_PER_SECOND;
-    const near = Math.hypot(m.x - focusX, m.z - focusZ) < range;
+    const away = Math.hypot(m.x - focusX, m.z - focusZ);
+    const near = away < range;
     // 走远了 / 死透了：模型还给池子，这只怪交回 monster-view（它会按自己的规则决定画不画占位身体）。
     if (!near || deadFor > oneShotSeconds(table, 'death') + MONSTER_DEATH_LINGER) {
       if (entry !== undefined) {
@@ -179,14 +218,16 @@ export class MonsterModelLayer {
         const instance = registry.create(slotId);
         if (instance !== null) {
           pool.total += 1;
-          entry = { instance, fresh: true, attackTick: -1, attackCount: 0, heat: 0 };
+          entry = { instance, fresh: true, attackTick: -1, attackCount: 0, away, heat: 0 };
         }
       }
+      entry ??= this.takeFarthest(pool, away);
       if (entry === undefined) return false;
       entry.fresh = true;
       entry.instance.driver?.reset();
       pool.used.set(m.id, entry);
     }
+    entry.away = m.alive ? away : -1;
     // 告诉 monster-view“占位画法的位置是过期的”（以后交还时它会从头摆一遍）；占位身体由它在 drive 返回 true 后收回。
     p.stale = true;
     // 死了又活过来（首领的新一代、小怪重生）并且是在画面里：记下时间，首领据此播出场。
@@ -272,13 +313,7 @@ export class MonsterModelLayer {
   }
 
   dispose(): void {
-    for (const pool of this.pools.values()) {
-      for (const entry of [...pool.used.values(), ...pool.free]) {
-        this.undressHeat(pool.slotId, entry, false);
-        entry.instance.dispose();
-      }
-    }
-    this.pools.clear();
+    for (const slotId of [...this.pools.keys()]) this.retire(slotId);
     this.lease.release();
   }
 }

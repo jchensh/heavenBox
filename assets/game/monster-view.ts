@@ -179,6 +179,8 @@ export class MonsterView {
   private readonly bossModels = new Map<number, MonsterModel>();
   /** 首领由美术模型画的时候，各代的记录（同样只是抬高头顶标签；键 = 放大倍数 × 1000）。不建任何网格。 */
   private readonly bossModelLabels = new Map<number, MonsterModel>();
+  /** 普通怪由美术模型画的时候用的记录（下标 = 档位 - 1）：只是头顶标签换成模型自己的高度，见 tierModelLabel。 */
+  private readonly tierModelLabels: MonsterModel[] = [];
   /** 传给模型层的“首领这一代的外观”（每帧重填同一个对象，不新建）。 */
   private readonly bossLookScratch: BossModelLook = { scale: 1, level: 0, levels: BOSS_LOOK_LEVELS, spawnSeconds: BOSS_SPAWN_POP_SECONDS };
   private readonly shadowMesh: AssetHandle<'mesh'>;
@@ -292,6 +294,18 @@ export class MonsterView {
     return model;
   }
 
+  /** 普通怪由美术模型画时的头顶标签：清单里写了 labelHeight 的按它（兽人、狼的模型比占位造型矮大半米），没写的照旧用占位造型的高度。 */
+  private tierModelLabel(tier: number): MonsterModel {
+    const k = this.poolIndex(tier);
+    let model = this.tierModelLabels[k];
+    if (model === undefined) {
+      const base = this.models[k]!.model;
+      model = { ...base, height: this.tierModels.labelHeight(tier) ?? base.height };
+      this.tierModelLabels[k] = model;
+    }
+    return model;
+  }
+
   /** 某一档的身体池现在有多少个身体（测试用）。 */
   poolSize(tier: number): number {
     return this.pools[this.poolIndex(tier)]!.all.length;
@@ -374,6 +388,25 @@ export class MonsterView {
     // 自己正在打的那只怪：池子再挤也要画（它头上还挂着血条）。
     const self = state.fighters[0];
     const targetId = self !== undefined && self.alive && self.targetKind === 'monster' ? self.targetId : -1;
+    /** 第 i 只怪这一帧不由美术模型画：记下要不要占位身体（要的进 wanted，第二遍再发）。inView = 在不在画面里。 */
+    const placeholder = (i: number, inView: boolean): void => {
+      const m = state.monsters[i]!, p = this.monsters[i]!;
+      p.drawn = false;
+      // 刚从美术模型交还回来的：头顶标签的高度换回占位造型的（首领的在 dressBoss 里换）。
+      if (m.tier < BOSS_TIER) p.model = this.models[p.pool]!.model;
+      // 死了又活过来 = 重生：记下时间，摆姿势时播“弹出来”。
+      if (m.alive && !p.wasAlive) p.bornAt = now;
+      p.wasAlive = m.alive;
+      const distSq = (m.x - focusX) ** 2 + (m.z - focusZ) ** 2;
+      // 要画的：画面里活着的，和画面里正在爆开的。死透了、死在画面外、走出画面的都不画。
+      const popping = !m.alive && m.deathTick >= 0 && simTime - m.deathTick / TICKS_PER_SECOND <= MONSTER_POP_SECONDS;
+      if (!inView || !(m.alive || popping)) {
+        this.park(m, p);
+        return;
+      }
+      rank[i] = i === targetId ? -1 : p.body === null ? distSq : Math.max(0, Math.sqrt(distSq) - KEEP_BODY_BIAS) ** 2;
+      this.pools[p.pool]!.wanted.push(i);
+    };
     for (let i = 0; i < count; i += 1) {
       const m = state.monsters[i]!, p = this.monsters[i]!;
       // 有美术模型的怪由模型层来画：占位身体不用了，还给池子。没有模型时这一行什么也不做，照旧走下面的占位画法。
@@ -385,22 +418,14 @@ export class MonsterView {
         this.release(p);
         p.drawn = true;
         // 头顶标签跟着这一代的个头抬高（占位画法里这一步在 dressBoss 做，模型接管后走不到那里）。
-        if (bossLook !== undefined) p.model = this.bossModelLabel(bossLook.scale);
+        p.model = bossLook === undefined ? this.tierModelLabel(m.tier) : this.bossModelLabel(bossLook.scale);
+        // 它的模型是从另一只怪手里换来的，而那只这一帧已经处理过了（编号在前）：当帧就给那只排上占位身体，不然它会空一帧、闪一下。
+        // 编号在后的还没轮到，走到它时自己会排。
+        const evicted = this.tierModels.evicted;
+        if (evicted >= 0 && evicted < i) placeholder(evicted, true);
         continue;
       }
-      p.drawn = false;
-      // 死了又活过来 = 重生：记下时间，摆姿势时播“弹出来”。
-      if (m.alive && !p.wasAlive) p.bornAt = now;
-      p.wasAlive = m.alive;
-      const distSq = (m.x - focusX) ** 2 + (m.z - focusZ) ** 2;
-      // 要画的：画面里活着的，和画面里正在爆开的。死透了、死在画面外、走出画面的都不画。
-      const popping = !m.alive && m.deathTick >= 0 && simTime - m.deathTick / TICKS_PER_SECOND <= MONSTER_POP_SECONDS;
-      if (!inView || !(m.alive || popping)) {
-        this.park(m, p);
-        continue;
-      }
-      rank[i] = i === targetId ? -1 : p.body === null ? distSq : Math.max(0, Math.sqrt(distSq) - KEEP_BODY_BIAS) ** 2;
-      this.pools[this.poolIndex(m.tier)]!.wanted.push(i);
+      placeholder(i, inView);
     }
     for (let k = 0; k < this.pools.length; k += 1) {
       const pool = this.pools[k]!;

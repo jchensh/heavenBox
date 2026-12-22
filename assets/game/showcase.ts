@@ -12,8 +12,9 @@ import { refreshFighterStats } from '../sim/gear.ts';
 import { baseItem } from '../sim/items.ts';
 import type { Fighter, Gear, Item, MatchState, Monster, Obstacle, Rarity, SimEvent } from '../sim/types.ts';
 import { DEFAULT_DISTANCE } from './royale-camera.ts';
+import { MOTION_DISTANCE, MOTION_LANES, MOTION_SECONDS, motionBeat, motionStageName } from './showcase-motion.ts';
 import {
-  archCoverSpots, clearStation, COVER_ARCH_SPOT, COVER_RINGS, pickPlainsView, pickRuinView, PLAINS_VIEW_DISTANCE, RUIN_VIEW_DISTANCE, RUIN_VIEW_RECIPES, ruinViewStation,
+  archCoverSpots, clearStation, COVER_ARCH_SPOT, COVER_RINGS, pickOpenField, pickPlainsView, pickRuinView, PLAINS_VIEW_DISTANCE, RUIN_VIEW_DISTANCE, RUIN_VIEW_RECIPES, ruinViewStation,
   THRONE_VIEW_DISTANCE, THRONE_VIEW_SIDES, THRONE_VIEW_STATIONS, type Station,
 } from './showcase-spots.ts';
 import { groundRing } from './terrain-mesh.ts';
@@ -66,8 +67,14 @@ export const COVER_STAGE = 10;
 export const RUIN_VIEW_STAGE = 11;
 export const THRONE_VIEW_STAGE = 12;
 export const PLAINS_VIEW_STAGE = 13;
+/** 怪物动作：五档普通怪各一条道，跑、打、挨打、眩晕、倒地轮着演（时间表见 showcase-motion.ts）。 */
+export const MOTION_STAGE = 14;
 /** 这三档里角色怎么站：主角和两个角色站成一小排，当大小的参照就够了，多了挡画面。默认往右排（要看的东西在左边和北边）。 */
 const KIT_VIEW_FIGHTERS: readonly (readonly [number, number])[] = [[0, 0], [2.3, -0.6], [4.6, -0.3]];
+/** 怪物动作那一档在哪个环带（&spot=0～3：古林 / 原野 / 废堡 / 王座），离地图中心多远（米）。王座那一处在首领场地里，首领留在画面最上边。 */
+const MOTION_RINGS: readonly number[] = [...[0, 1, 2].map((slot) => ((MONSTER_TIERS[slot]!.ringInner + MONSTER_TIERS[slot]!.ringOuter) / 2) * MAP_RADIUS), 17];
+/** 空地周围多少米以内不留别的怪（刚好出画面）。 */
+const MOTION_CLEAR = 28;
 /** 废墟旁 / 树林里：主角站在那处障碍的碰撞圆南边多远（米）。 */
 const RUIN_STAND_OFF = 5.5;
 export const GROVE_STAND_OFF = 3;
@@ -93,6 +100,7 @@ export function showcaseDistance(stage: number): number {
   if (stage === RUIN_VIEW_STAGE) return RUIN_VIEW_DISTANCE;
   if (stage === THRONE_VIEW_STAGE) return THRONE_VIEW_DISTANCE;
   if (stage === PLAINS_VIEW_STAGE) return PLAINS_VIEW_DISTANCE;
+  if (stage === MOTION_STAGE) return MOTION_DISTANCE;
   return 26;
 }
 
@@ -174,6 +182,13 @@ interface Pin {
   readonly yaw: number;
 }
 
+/** 怪物动作那一档里的一条道：一只怪和它的靶子。 */
+interface Lane {
+  readonly monster: Monster;
+  readonly target: Fighter;
+  readonly x: number;
+}
+
 export class Showcase {
   /** 0 = 没开。 */
   stage = 0;
@@ -183,6 +198,10 @@ export class Showcase {
   private cx = 0;
   private cz = 0;
   private fxStep = 0;
+  /** 怪物动作那一档：五条道，和这一轮从第几步开始（-1 = 还没开始）。 */
+  private lanes: Lane[] = [];
+  private roundTick = -1;
+  private motionName = '';
 
   get active(): boolean {
     return this.stage > 0;
@@ -193,6 +212,7 @@ export class Showcase {
     this.stage = 0;
     this.pins = [];
     this.boss = null;
+    this.lanes = [];
   }
 
   /** 屏幕坐标 → 世界坐标（镜头看向 +Z：屏幕右 = 世界 -X）。 */
@@ -208,13 +228,18 @@ export class Showcase {
     return this.stage === COVER_STAGE ? showcaseCoverLook(tick) : 'on';
   }
 
-  /** 让一个角色面向镜头站好（不再由 AI 控制），穿上 rarity 那一档的装备。 */
-  private pose(state: MatchState, f: Fighter, rarity: number, x: number, z: number, yaw: number): void {
+  /** 一个角色不再由 AI 控制，穿上 rarity 那一档的装备（-1 = 什么都不穿）。 */
+  private dress(state: MatchState, f: Fighter, rarity: number): void {
     f.isBot = false;
     f.goal = 'human';
     f.gear = SLOTS.map((slot) => (rarity < 0 ? null : baseItem(slot, rarity as Rarity, state.nextItemUid++))) as Gear;
     refreshFighterStats(f, 'ratio');
     f.hp = f.stats.maxHp;
+  }
+
+  /** 让一个角色面向镜头站好，穿上 rarity 那一档的装备。 */
+  private pose(state: MatchState, f: Fighter, rarity: number, x: number, z: number, yaw: number): void {
+    this.dress(state, f, rarity);
     this.pins.push({ body: f, x, z, yaw });
   }
 
@@ -268,6 +293,69 @@ export class Showcase {
     this.pin();
   }
 
+  /**
+   * 怪物动作：在 spot 那个环带里找块空地，五档普通怪各一条道，对面各站一个角色。
+   * 空地上原来住着的怪撤掉（当成已经死透的），别处的都钉在窝里：不然它们站在道上，和要看的那几只叠在一起分不清。
+   */
+  private arrangeMotion(state: MatchState, spot: number): void {
+    const at = pickOpenField(state.map.obstacles, MOTION_RINGS[spot] ?? MOTION_RINGS[0]!);
+    this.cx = at.x;
+    this.cz = at.z;
+    this.roundTick = -1;
+    // 正对镜头的那条道的靶子是主角（镜头跟着他），其余的依次用 1～4 号。
+    const middle = MOTION_LANES.indexOf(0);
+    let next = 1;
+    MOTION_LANES.forEach((sx, i) => {
+      const monster = state.monsters.find((m) => m.tier === i + 1 && m.alive), target = state.fighters[i === middle ? 0 : next];
+      if (i !== middle) next += 1;
+      if (monster === undefined || target === undefined) return;
+      this.dress(state, target, FIGHTER_RARITY[i]!);
+      this.lanes.push({ monster, target, x: this.wx(sx) });
+    });
+    const onStage = new Set(this.lanes.map((lane) => lane.monster));
+    for (const m of state.monsters) if (!onStage.has(m) && Math.hypot(m.homeX - at.x, m.homeZ - at.z) < MOTION_CLEAR) m.alive = false;
+    this.pinMonstersAtHome(state);
+    this.pins = this.pins.filter((p) => !onStage.has(p.body as Monster));
+    this.pin(state.tick);
+    this.stepMotion(state.tick);
+  }
+
+  /** 按时间表把五条道摆到这一步该在的样子；返回这一步该放的“挨打”。 */
+  private stepMotion(tick: number): SimEvent[] {
+    if (this.roundTick < 0 || tick - this.roundTick >= MOTION_SECONDS * TICKS_PER_SECOND) this.roundTick = tick;
+    const t = (tick - this.roundTick) / TICKS_PER_SECOND;
+    const name = motionStageName(t);
+    if (name !== this.motionName) console.info(`[showcase] 怪物动作：${name}（第 ${tick} 步）`);
+    this.motionName = name;
+    const events: SimEvent[] = [];
+    for (const { monster: m, target: f, x } of this.lanes) {
+      const beat = motionBeat(m.tier, t);
+      const stamp = (at: number): number => (at < 0 ? -1 : this.roundTick + Math.round(at * TICKS_PER_SECOND));
+      f.x = m.x = x;
+      f.z = this.cz - beat.back;
+      m.z = f.z + beat.gap;
+      f.yaw = beat.fleeing ? Math.PI : 0;
+      m.yaw = Math.PI;
+      f.moveSpeed = beat.fleeing ? m.speed : 0;
+      m.moveSpeed = beat.running ? m.speed : 0;
+      f.hp = f.stats.maxHp;
+      m.hp = m.maxHp;
+      // 规则层自己不许出手（会真的扣血）；出手的样子由 lastAttackTick 给。
+      f.attackCdTicks = m.attackCdTicks = 30;
+      m.lastAttackTick = stamp(beat.attackAt);
+      m.stunTicks = beat.stunned ? 2 : 0;
+      m.alive = beat.deadAt < 0;
+      m.deathTick = stamp(beat.deadAt);
+      if (beat.hitAt >= 0 && stamp(beat.hitAt) === tick) {
+        events.push({
+          type: 'attack', attackerKind: 'fighter', attackerId: f.id, targetKind: 'monster', targetId: m.id, damage: 50, x: m.x, z: m.z, skill: false,
+          crit: false, dodged: false, combo: false, counter: false, stun: false, lifesteal: 0,
+        });
+      }
+    }
+    return events;
+  }
+
   /** 把展台摆出来。spot = 同一档里的第几个站位（showcase-message.ts 列着哪几档有）；没有那个站位就用第一个。 */
   arrange(state: MatchState, stage: number, spot = 0): void {
     const hero = state.fighters[0];
@@ -275,8 +363,13 @@ export class Showcase {
     this.stage = stage;
     this.pins = [];
     this.boss = null;
+    this.lanes = [];
     if (stage === COVER_STAGE) {
       this.arrangeCover(state, spot);
+      return;
+    }
+    if (stage === MOTION_STAGE) {
+      this.arrangeMotion(state, spot);
       return;
     }
     if (stage > COVER_STAGE) {
@@ -392,6 +485,7 @@ export class Showcase {
    */
   fxEvents(state: MatchState): SimEvent[] {
     // 树后面和看环境套件的几档不放特效：要看的是景。
+    if (this.stage === MOTION_STAGE) return this.stepMotion(state.tick);
     if (this.stage === 0 || this.stage >= COVER_STAGE) return [];
     if (this.stage === FX_STAGE) return state.tick % FX_STAGE_PERIOD === 0 ? this.allFx(state) : [];
     if (state.tick % FX_PERIOD !== 0) return [];

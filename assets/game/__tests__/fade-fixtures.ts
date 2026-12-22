@@ -21,8 +21,8 @@ import type { EnvSlotId } from '../env-rules.ts';
 import type { FadeMaterialSource } from '../fade-materials.ts';
 import type { MaterialHandle } from '../materials.ts';
 import { acquireModelRegistry } from '../model-registry.ts';
-import type { ModelManifest } from '../model-slots.ts';
 import { assetWorld } from './asset-world.ts';
+import { manifestWithoutCharacters } from './character-slots.ts';
 import { meshPositions } from './env-kit-world.ts';
 import { importedWithOnlyEnvKits } from './env-probe-tools.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
@@ -63,11 +63,7 @@ export async function kitTriangles(slot: EnvSlotId): Promise<KitTriangles> {
   const file = MODEL_MANIFEST.slots[slot].file;
   const { world, assets, liveAssets } = assetWorld();
   await createWorldContext(world, [renderComponentsPlugin(), scenePlugin(), animationPlugin()]);
-  const off = (id: 'character.hero' | 'monster.thornling' | 'monster.ember_dragon') => ({ ...MODEL_MANIFEST.slots[id], enabled: false });
-  const manifest: ModelManifest = {
-    ...MODEL_MANIFEST,
-    slots: { ...MODEL_MANIFEST.slots, 'character.hero': off('character.hero'), 'monster.thornling': off('monster.thornling'), 'monster.ember_dragon': off('monster.ember_dragon') },
-  };
+  const manifest = manifestWithoutCharacters();
   const lease = acquireModelRegistry(world, assets, { manifest, imported: importedWithOnlyEnvKits([slot]), source: createGlbMemorySource(assets, { [file]: new Uint8Array(readFileSync(`assets/models/${file}`)) }) });
   await lease.registry.settled;
   const kit = readKitNodes(world, assets, lease.registry, slot)!;

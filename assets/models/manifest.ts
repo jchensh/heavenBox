@@ -85,14 +85,23 @@ export const MODEL_MANIFEST: ModelManifest = {
       overlay: { root: 'spine', states: ['attack', 'hit'] },
     },
 
-    // ── 六种怪（五档普通怪 + 首领）。maxInstances = 同时最多摆多少个带骨骼的模型，超过的那几只继续用占位模型（帧率保险）。
+    // ── 六种怪（五档普通怪 + 首领），2026-12-22 起全部到货。maxInstances = 同时最多摆多少个带骨骼的模型，超过的那几只（离镜头最远的）继续用占位模型（帧率保险）。
+    // 这几个数怎么定的（2026-12-22）：6 局全 AI 对局里以每个活着的人为镜头焦点，数画面范围里这一档有几只——镜头拉到最远（48 米）时，
+    // 有它的画面里 99% 不超过：棘妖 21、狼 22、兽人 19、龙裔 9、禁卫 10。兽人、龙裔、禁卫原来填的 12 / 8 / 8 是到货前估的：
+    // 兽人区里平时玩的距离有 4% 的画面、拉到最远有 13% 的画面会混着几个占位兽人，新旧两种样子站在一起很扎眼，所以改成 20 / 10 / 10。
+    // 每多 1 个上限，“带网格的实体”最坏情况就多 1 个：再加之前先看 assets/game/env-rules.ts 那条等式还剩多少。
+    // 狼、兽人、龙裔、禁卫都是第 1 版（_test/ 里的 *_v1.glb 原样拷过来的）：真实尺寸、脸朝 +Z、原点在脚中间的地面上，所以不用写 scale / yawDeg / offset；
+    // runSpeed 就是规则里的移动速度，跑步动画是按它做的，脚不打滑；眩晕各有自己的动作（棘妖和古龙没有，用 idle）。
+    // 量到的尺寸、脚滑多少、命中姿势第几帧到，钉在 assets/game/__tests__/new-monsters.test.ts。
+    // labelHeight = 头顶血条离脚底多高（米）：狼（站着高 1.23 米）和兽人（2.39 米）比占位造型矮大半米，照占位的 1.9 / 3.2 米挂，血条飘在半空，
+    // 所以改成头顶上面不到 40 厘米；棘妖、龙裔、禁卫的模型和占位造型差不多高，不用写。
     'monster.thornling': { file: 'monsters/thornling.glb', runSpeed: 4.5, maxInstances: 40, clips: { attack: ['attack'] } },
-    'monster.fangwolf': { file: 'monsters/fangwolf.glb', runSpeed: 6, maxInstances: 24, clips: { attack: ['attack'] } },
-    // 棘妖和狼不叠加（扑咬是整身动作）；兽人和战士一样从 spine 往上叠加。
-    'monster.orc_brute': { file: 'monsters/orc_brute.glb', runSpeed: 4.2, maxInstances: 12, clips: { attack: ['attack'] }, overlay: { root: 'spine', states: ['attack', 'hit'] } },
-    // 烬鳞龙裔 / 烬冠禁卫：美术还没做（文件名先占着），到货前用占位造型。直立的人形怪，和兽人一样从 spine 往上叠加。
-    'monster.ember_dragonkin': { file: 'monsters/ember_dragonkin.glb', runSpeed: 5.2, maxInstances: 8, clips: { attack: ['attack'] }, overlay: { root: 'spine', states: ['attack', 'hit'] } },
-    'monster.ember_guard': { file: 'monsters/ember_guard.glb', runSpeed: 5, maxInstances: 8, clips: { attack: ['attack'] }, overlay: { root: 'spine', states: ['attack', 'hit'] } },
+    'monster.fangwolf': { file: 'monsters/fangwolf.glb', runSpeed: 6, maxInstances: 24, labelHeight: 1.6, clips: { attack: ['attack'] } },
+    // 棘妖和狼不叠加（扑咬是整身动作）；兽人、龙裔、禁卫和战士一样从 spine 往上叠加：边跑边打时腿继续跑，武器跟着上半身走。
+    // 叠加的开始和结束都有过渡（clip-map.ts 的两份权重），武器不会一帧跳出去，守在 overlay-blend.test.ts。
+    'monster.orc_brute': { file: 'monsters/orc_brute.glb', runSpeed: 4.2, maxInstances: 20, labelHeight: 2.75, clips: { attack: ['attack'] }, overlay: { root: 'spine', states: ['attack', 'hit'] } },
+    'monster.ember_dragonkin': { file: 'monsters/ember_dragonkin.glb', runSpeed: 5.2, maxInstances: 10, clips: { attack: ['attack'] }, overlay: { root: 'spine', states: ['attack', 'hit'] } },
+    'monster.ember_guard': { file: 'monsters/ember_guard.glb', runSpeed: 5, maxInstances: 10, clips: { attack: ['attack'] }, overlay: { root: 'spine', states: ['attack', 'hit'] } },
     // 烬冠古龙（首领）：现在用的是 ember_dragon 第 2 版（2026-12-16 本机试看，就是 _test/ember_dragon_v2.glb 原样拷过来的）。
     // 模型已经按真实尺寸（体长 9 米）、脸朝 +Z、原点在四脚中间做好，所以不用写 scale / yawDeg / offset。
     // 攻击现在只有“咬”这一段（attack_bite）；甩尾（attack_tail，P1）还没做，做好后改成 ['attack_bite', 'attack_tail'] 就会轮换着播。

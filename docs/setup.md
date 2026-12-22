@@ -59,10 +59,10 @@ npx --no-install forgeax project check --json
 npx --no-install forgeax project build --json
 ```
 
-- 成功标准：`tsc` 无输出；vitest 全部通过（2026-12-22 时是 99 个文件 / 1194 个测试；分成两半同时跑，各用了 172 秒和 135 秒）；后两条返回 `"ok":true`，构建产物在 `dist/`（约 110 MB）。
-- 新机器上第一次构建约 4 分钟（实测 254 秒；没有缓存，要给模型编译着色器），之后每次一分钟出头。**第 6 节的预览工具只给 150 秒，所以这里的第一次构建不能省**；以后改过 `.wgsl`、重装引擎、清过 `.forgeax/ddc` 也一样，先在命令行构建一次。
+- 成功标准：`tsc` 无输出；vitest 全部通过（2026-12-22 时是 107 个文件 / 1296 个测试；分成两半同时跑，各用了 101 秒和 79 秒）；后两条返回 `"ok":true`，构建产物在 `dist/`（约 124 MB）。
+- 新机器上第一次构建要三四分钟（两次实测 192 秒和 254 秒；没有缓存，要给模型编译着色器），之后每次一分钟出头。**第 6 节的预览工具只给 150 秒，所以这里的第一次构建不能省**；以后改过 `.wgsl` 或引擎启动设置（`assets/build/engine-settings.ts`）、重装引擎、清过 `.forgeax/ddc` 也一样，先在命令行构建一次。
 - 有几条“全 AI 打完一整局”的规则测试（`assets/sim/__tests__/` 下的 `determinism`、`boss`、`respawn`）单条要跑 5 秒左右，贴着 vitest 默认的 5 秒超时：机器忙的时候会零星报 `Test timed out in 5000ms`。只有这一种报错时，等机器空下来重跑；别的失败照常当失败处理。
-- 美术模型不用另外准备：模型文件、它旁边的 `.meta.json` 和索引 `assets/models/imported.generated.ts` 都在仓库里。想确认它们是配套的，跑 `node tools/models-sync.mjs --check`（只读，不改任何文件），返回 `"ok": true` 且退出码为 0 即可。这个工具要直接读 `manifest.ts`，需要 Node 22.18 以上（比引擎要求的 22.13 略高）。之后美术交来新模型怎么入库，见 `CLAUDE.md` 的“模型入库”和 `assets/models/README.md`。
+- 美术模型不用另外准备：模型文件、它旁边的 `.meta.json` 和索引 `assets/models/imported.generated.ts` 都在仓库里。想确认它们是配套的，跑 `node tools/models-sync.mjs --check`（只读，不改任何文件），返回 `"ok": true` 且退出码为 0 即可。这个工具要直接读 `manifest.ts`，需要 Node 22.18 以上（比引擎要求的 22.13 略高）。以后有新模型怎么入库，见 `CLAUDE.md` 的“模型入库”和 `assets/models/README.md`。
 - 到这一步为止不需要 forgeax 插件，也不会打开任何窗口。
 
 ## 4. 安装 forgeax 插件（让 agent 能用 `forgeax_run_current_game` 启动预览）
