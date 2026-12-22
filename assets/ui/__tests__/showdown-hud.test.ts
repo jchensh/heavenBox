@@ -9,7 +9,7 @@ import { createFakeHudRoot, FakePort, FakeWindow } from './fake-dom.ts';
 import { makeState } from './fixtures.ts';
 
 const now = (over: Partial<HudShowdown> = {}): HudShowdown => ({
-  stage: 'warning', secondsLeft: 8, names: ['玩家1', '布兰德'], opponent: { name: '布兰德', distance: 43 }, ...over,
+  stage: 'warning', secondsLeft: 8, arenaRadius: 18, names: ['玩家1', '布兰德'], opponent: { name: '布兰德', distance: 43 }, ...over,
 });
 const event = (over: Record<string, unknown> = {}) =>
   ({ type: 'br-event', matchId: 1, kind: 'showdown', stage: 'warning', seconds: 10, names: ['玩家1', '布兰德'], opponent: '布兰德', ...over }) as HudEvent;

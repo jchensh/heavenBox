@@ -34,7 +34,7 @@ describe('王冠决战的 HUD 数据', () => {
       { type: 'br-event', matchId: 4, kind: 'showdown', stage: 'warning', seconds: SHOWDOWN.warningSeconds, names, opponent: names[1] },
     ]);
     expect(buildHudState(state, 4, 0, []).showdown).toEqual({
-      stage: 'warning', secondsLeft: SHOWDOWN.warningSeconds, names, opponent: { name: names[1], distance: 50 },
+      stage: 'warning', secondsLeft: SHOWDOWN.warningSeconds, arenaRadius: SHOWDOWN.arenaRadius, names, opponent: { name: names[1], distance: 50 },
     });
     for (let i = 0; i < 3 * TICKS_PER_SECOND; i++) step(state);
     expect(buildHudState(state, 4, 0, []).showdown!.secondsLeft).toBe(SHOWDOWN.warningSeconds - 3);

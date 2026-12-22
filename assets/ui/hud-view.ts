@@ -281,7 +281,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     // 开局操作说明和对比窗口都在左边：开着窗口时把说明让开。
     el.hint.classList.toggle('on', state.timeSec < HINT_SECONDS && self.alive && state.result === null && looting === null);
 
-    minimap?.draw(state);
+    minimap?.draw(state, now());
     labels.update(state.labels, self.power);
 
     const wasVisible = result.visible;

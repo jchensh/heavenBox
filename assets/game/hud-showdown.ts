@@ -24,6 +24,7 @@ export function buildHudShowdown(state: MatchState): HudShowdown | null {
   return {
     stage: s.stage,
     secondsLeft: Math.ceil(state.circle.ticksToNextChange / TICKS_PER_SECOND),
+    arenaRadius: s.arenaRadius,
     names: [nameOf(s.fighterIds[0]), nameOf(s.fighterIds[1])],
     opponent: foe === undefined ? null : { name: foe.name, distance: Math.round(Math.hypot(foe.x - self.x, foe.z - self.z)) },
   };

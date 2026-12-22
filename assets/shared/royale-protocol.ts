@@ -140,6 +140,8 @@ export interface HudShowdown {
   stage: 'warning' | 'shrink' | 'hold' | 'close' | 'closed';
   /** 这一步还剩几秒（向上取整）；'closed' 为 0。 */
   secondsLeft: number;
+  /** 决战场的半径（米，圆心就是安全区的圆心）：风暴收到这么大先停下。小地图用它画金圈。 */
+  arenaRadius: number;
   /** 两名决战者的名字。 */
   names: [string, string];
   /** 自己是决战者之一时：对手的名字和离自己多少米（取整）；自己已经淘汰（在看别人决战）为 null。 */
