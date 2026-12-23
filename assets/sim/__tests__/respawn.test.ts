@@ -5,7 +5,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   BOSS_TIER,
-  MONSTER_AGGRO_RADIUS,
   MONSTER_RESPAWN_CLEAR_RADIUS,
   MONSTER_RESPAWN_EDGE_MARGIN,
   MONSTER_TIERS,
@@ -118,14 +117,11 @@ describe('怪物重生', () => {
     state.circle.fromRadius = state.circle.radius;
     // 别让真人在圈外被毒死而结束比赛：全部挪进圈里远离这窝怪的另一侧。
     // 彼此隔开 6 米：挤在一起会互相打到只剩两人，触发王冠决战把圈收走，这里要测的“紧贴圈边”就变成“早在圈外”了。
-    // 站的地方要没有怪（2026-12-23 换了地形，原来写死的那一处正好有一窝怪，会把人打到只剩两个）：从 0.3 开始往外挪，挪到 8 个人都清净为止。
-    let k = 0.3;
-    const quiet = () => state.fighters.every((f) => state.monsters.every((m) => !m.alive || Math.hypot(m.x - (-camp[0]!.homeX * k + f.id * 6), m.z + camp[0]!.homeZ * k) > MONSTER_AGGRO_RADIUS + 3));
-    while (!quiet() && k < 0.8) k += 0.01;
-    expect(k).toBeLessThan(0.8);
     for (const f of state.fighters) {
-      f.x = -camp[0]!.homeX * k + f.id * 6;
-      f.z = -camp[0]!.homeZ * k;
+      f.x = -camp[0]!.homeX * 0.3 + f.id * 6;
+      f.z = -camp[0]!.homeZ * 0.3;
+      // 身边的怪先清掉（2026-12-23 换了地形，这一处正好有一窝怪，会把人打到只剩两个；有人守着，它们不会重生）。
+      for (const m of state.monsters) if (Math.hypot(m.x - f.x, m.z - f.z) < 30) m.alive = false;
     }
     run(state, MONSTER_TIERS[0]!.respawnSeconds + 10);
     expect(camp.every((m) => !m.alive)).toBe(true);
