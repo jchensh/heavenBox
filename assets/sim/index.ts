@@ -43,6 +43,10 @@ export type {
 } from './types.ts';
 export { createMatch, stepMatch, NO_INPUT } from './match.ts';
 export { terrainHeight, generateMap, BOSS_ARENA_RADIUS, SPAWN_CLEAR_RADIUS } from './map.ts';
+export { SUMMIT_HEIGHT, worldTerrain, type Crossing, type RiverLine, type WorldTerrain } from './world-terrain.ts';
+export { generateWorldMap } from './world-map.ts';
+export { detourAroundWater, pushOutOfWater, waterBetween } from './world-water.ts';
+export { ringBlend, scorchedAt, screeAt, shoreAt, wetlandAt, worldRing } from './world-zones.ts';
 export { rollItem, baseItem, itemScore } from './items.ts';
 export { computeStats, computePower, previewReplace, isUpgrade, slotIndex, refreshFighterStats, powerAfterReplace, copyStats } from './gear.ts';
 export { realmLevelForExp, realmProgress, grantExp } from './realm.ts';

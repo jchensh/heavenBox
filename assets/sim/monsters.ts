@@ -21,6 +21,7 @@ import {
   SHOWDOWN,
   SHRINK_DURATION_SECONDS,
   TICKS_PER_SECOND,
+  WORLD,
 } from './config.ts';
 import {
   invalidateMonsterGrid,
@@ -36,7 +37,9 @@ import {
 import { monsterHitsFighter } from './strike.ts';
 import { clampToMap, resolveObstacles } from './movement.ts';
 import { nextFloat, nextRange } from './rng.ts';
-import type { MatchState, Monster } from './types.ts';
+import type { GameMap, MatchState, Monster } from './types.ts';
+import { worldTerrain } from './world-terrain.ts';
+import { detourAroundWater, hasWater, waterBetween, type WaterDetour } from './world-water.ts';
 
 // ───────────────────────── 首领的“代” ─────────────────────────
 
@@ -203,6 +206,14 @@ function clearOfSpawnPoints(spawnPoints: MatchState['map']['spawnPoints'], x: nu
   return true;
 }
 
+/** (x, z) 能不能放一窝怪：离出生点够远；有河有湖的地图上还要离深水够远、不泡在溪里。 */
+function campAllowed(map: GameMap, x: number, z: number): boolean {
+  if (!clearOfSpawnPoints(map.spawnPoints, x, z)) return false;
+  if (!hasWater(map)) return true;
+  const world = worldTerrain();
+  return world.deepDistance(x, z) >= WORLD.campWaterGap && world.waterDistance(x, z) >= 3;
+}
+
 /** (x, z) 到已有的窝中心的最近距离的平方（还没有窝时为无穷大）。 */
 function nearestCampD2(campXs: readonly number[], campZs: readonly number[], x: number, z: number): number {
   let best = Infinity;
@@ -223,6 +234,7 @@ const campPick = { x: 0, z: 0 };
  *  2. 先在自己那份扇区里随机试，再在整个环带里随机试，第一个离所有已有的窝 ≥ CAMP_MIN_SPACING 的位置就用；
  *  3. 都试完还没有：用试过的位置里“离别的窝最远”的那个（间距逐步放宽，而不是随便叠上去）；
  *  4. 那个位置连 CAMP_SPACING_FLOOR 都不到：把整个环带按格子扫一遍取最远的；还不到就报错（配置的怪太多了）。
+ *     有河有湖的地图能放的地方少一截，随机不容易碰上：只要不到 CAMP_MIN_SPACING 就先扫一遍，再决定要不要放宽。
  */
 function pickCampCenter(
   state: MatchState,
@@ -234,7 +246,7 @@ function pickCampCenter(
   campXs: readonly number[],
   campZs: readonly number[],
 ): void {
-  const spawnPoints = state.map.spawnPoints;
+  const map = state.map;
   const want2 = CAMP_MIN_SPACING * CAMP_MIN_SPACING;
   let bestD2 = -1;
   let bestX = 0;
@@ -246,7 +258,7 @@ function pickCampCenter(
     const dist = Math.sqrt(nextRange(state, inner * inner, outer * outer));
     const x = Math.sin(angle) * dist;
     const z = Math.cos(angle) * dist;
-    if (!clearOfSpawnPoints(spawnPoints, x, z)) continue;
+    if (!campAllowed(map, x, z)) continue;
     const d2 = nearestCampD2(campXs, campZs, x, z);
     if (d2 > bestD2) {
       bestD2 = d2;
@@ -255,7 +267,7 @@ function pickCampCenter(
     }
     if (d2 >= want2) break;
   }
-  if (bestD2 < CAMP_SPACING_FLOOR * CAMP_SPACING_FLOOR) {
+  if (bestD2 < (hasWater(map) ? want2 : CAMP_SPACING_FLOOR * CAMP_SPACING_FLOOR)) {
     // 随机没找到够用的位置：按 2 米一格把整个环带扫一遍（不消耗随机数），取离别的窝最远的格子。
     const step = 2;
     const rings = Math.max(1, Math.ceil((outer - inner) / step));
@@ -266,7 +278,7 @@ function pickCampCenter(
         const angle = phase + (k / n) * Math.PI * 2;
         const x = Math.sin(angle) * r;
         const z = Math.cos(angle) * r;
-        if (!clearOfSpawnPoints(spawnPoints, x, z)) continue;
+        if (!campAllowed(map, x, z)) continue;
         const d2 = nearestCampD2(campXs, campZs, x, z);
         if (d2 > bestD2) {
           bestD2 = d2;
@@ -555,6 +567,27 @@ export function respawnBossAfterShrink(state: MatchState): boolean {
   return true;
 }
 
+const detour: WaterDetour = { x: 0, z: 0, length: 0 };
+
+/** 绕着深水追一步：朝 detour 里的第一站走（这时候够不着人，不出手）。 */
+function chaseAround(state: MatchState, m: Monster, index: number): void {
+  const dx = detour.x - m.x;
+  const dz = detour.z - m.z;
+  const d = Math.sqrt(dx * dx + dz * dz);
+  if (d < 1e-6) return;
+  const go = Math.min(m.speed * DT, d) / d;
+  const ox = m.x;
+  const oz = m.z;
+  m.yaw = Math.atan2(dx, dz);
+  m.x += dx * go;
+  m.z += dz * go;
+  separateFromMonsters(state, m);
+  resolveObstacles(state.map, m, m.radius);
+  clampToMap(m, m.radius);
+  moveMonsterInGrid(index, m.x, m.z);
+  m.moveSpeed = Math.hypot(m.x - ox, m.z - oz) * TICKS_PER_SECOND;
+}
+
 /** 所有怪物走一步：索敌、追击、攻击、脱战回家。 */
 export function stepMonsters(state: MatchState): void {
   const monsters = state.monsters;
@@ -577,21 +610,23 @@ export function stepMonsters(state: MatchState): void {
     if (m.stunTicks > 0) continue;
 
     if (m.returning) {
-      // 回家：走直线、无视障碍（保证一定回得去），路上快速回血，到家回满。
+      // 回家：走直线、无视障碍（保证一定回得去；隔着深水就先绕到桥或浅滩），路上快速回血，到家回满。
       m.hp += (m.maxHp * RETURN_HEAL_PERCENT_PER_SECOND * DT) / 100;
       if (m.hp > m.maxHp) m.hp = m.maxHp;
-      const dx = m.homeX - m.x;
-      const dz = m.homeZ - m.z;
+      const around = detourAroundWater(state.map, m.x, m.z, m.homeX, m.homeZ, detour);
+      const dx = (around ? detour.x : m.homeX) - m.x;
+      const dz = (around ? detour.z : m.homeZ) - m.z;
       const d = Math.sqrt(dx * dx + dz * dz);
       const step = m.speed * RETURN_SPEED_MULTIPLIER * DT;
-      if (d <= step) {
+      if (!around && d <= step) {
         m.x = m.homeX;
         m.z = m.homeZ;
         m.returning = false;
         m.hp = m.maxHp;
       } else {
-        m.x += (dx / d) * step;
-        m.z += (dz / d) * step;
+        const go = d > 1e-9 ? Math.min(step, d) / d : 0;
+        m.x += dx * go;
+        m.z += dz * go;
         m.yaw = Math.atan2(dx, dz);
         m.moveSpeed = m.speed * RETURN_SPEED_MULTIPLIER;
       }
@@ -616,6 +651,8 @@ export function stepMonsters(state: MatchState): void {
         }
       }
       if (best < 0) continue;
+      // 河对岸的人闻得到、够不着：不理他。
+      if (waterBetween(state.map, m.x, m.z, fighters[best]!.x, fighters[best]!.z)) continue;
       m.targetFighterId = best;
     }
 
@@ -635,6 +672,15 @@ export function stepMonsters(state: MatchState): void {
       continue;
     }
     const d = Math.sqrt(d2);
+    // 他过了河：绕过去不远就从桥或浅滩追，太远就放弃。
+    if (detourAroundWater(state.map, m.x, m.z, target.x, target.z, detour)) {
+      if (detour.length > MONSTER_LEASH_RADIUS) {
+        startReturning(m);
+        continue;
+      }
+      chaseAround(state, m, i);
+      continue;
+    }
     m.yaw = Math.atan2(dx, dz);
     const reach = m.radius + FIGHTER_RADIUS + MONSTER_ATTACK_RANGE;
     if (d > reach * 0.85) {

@@ -18,6 +18,7 @@ import { currentLootItem } from '../looting.ts';
 import { gearRarities, rarityLetters } from './helpers.ts';
 import { createMatch, stepMatch } from '../match.ts';
 import type { FighterInput, MatchState } from '../types.ts';
+import { detourAroundWater } from '../world-water.ts';
 
 export interface ActiveHumanOptions {
   /** 跑多少秒（真人死了或比赛结束会提前停）。 */
@@ -77,6 +78,7 @@ export const LAST_SECONDS = 10;
 const STOP_FRACTION = 0.6;
 /** 走到离掉落物这么近就停下按 F。 */
 const LOOT_STOP = 1.2;
+const around = { x: 0, z: 0, length: 0 };
 /** 只找这么远以内的怪。 */
 const SEARCH_RADIUS = 70;
 
@@ -181,10 +183,17 @@ function scriptInput(state: MatchState, options: ActiveHumanOptions, out: Fighte
     out.moveZ = -f.x / distC - (f.z / distC) * inward;
     return;
   }
-  const dx = tx - f.x;
-  const dz = tz - f.z;
-  const d = Math.hypot(dx, dz);
+  let dx = tx - f.x;
+  let dz = tz - f.z;
+  let d = Math.hypot(dx, dz);
   if (d <= stop) return;
+  // 隔着河：真人看得见桥在哪，会自己绕过去（2026-12-23 有了河和湖以后加的；没有这一段，脚本会一直顶着河岸走）。
+  if (detourAroundWater(state.map, f.x, f.z, tx, tz, around)) {
+    dx = around.x - f.x;
+    dz = around.z - f.z;
+    d = Math.hypot(dx, dz);
+    if (d < 1e-6) return;
+  }
   out.moveX = dx / d;
   out.moveZ = dz / d;
 }

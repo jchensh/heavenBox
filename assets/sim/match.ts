@@ -22,13 +22,13 @@ import {
 import { finishMatch, killFighter } from './damage.ts';
 import { computePower, computeStats } from './gear.ts';
 import { stepLooting } from './looting.ts';
-import { generateMap } from './map.ts';
 import { invalidateMonsterGrid, rebuildMonsterGrid } from './monster-grid.ts';
 import { respawnBossAfterShrink, spawnMonsters, stepMonsterRespawn, stepMonsters } from './monsters.ts';
 import { moveFighters, resolveUnitCollisions } from './movement.ts';
 import { nextInt, seedToState } from './rng.ts';
 import { beginShowdown, stepShowdown } from './showdown.ts';
 import type { CreateMatchOptions, Fighter, FighterInput, MatchState } from './types.ts';
+import { generateWorldMap } from './world-map.ts';
 
 /** 全零输入：不动、不放技能、不按 F、不选。 */
 export const NO_INPUT: FighterInput = Object.freeze({
@@ -58,7 +58,7 @@ export function createMatch(options: CreateMatchOptions): MatchState {
     tick: 0,
     phase: 'running',
     winnerId: -1,
-    map: generateMap(seed),
+    map: generateWorldMap(seed),
     fighters: [],
     monsters: [],
     loot: [],
@@ -153,6 +153,10 @@ export function createMatch(options: CreateMatchOptions): MatchState {
         stuckTick: 0,
         detour: 0,
         detourUntilTick: 0,
+        routing: false,
+        routeX: x,
+        routeZ: z,
+        routeTick: 0,
       },
     });
   }

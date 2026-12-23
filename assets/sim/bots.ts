@@ -53,6 +53,7 @@ import { currentLootItem } from './looting.ts';
 import { isMonsterGridFresh, monsterQuery, queryMonstersNear } from './monster-grid.ts';
 import { bossDropCount, bossDropRarityWeights, campRange } from './monsters.ts';
 import { getObstacleGrid, gridCellIndex } from './movement.ts';
+import { detourAroundWater, hasWater, waterBetween, type WaterDetour } from './world-water.ts';
 import { nextFloat } from './rng.ts';
 import type { Fighter, FighterInput, Item, MatchState, Monster, ShowdownState } from './types.ts';
 
@@ -168,6 +169,12 @@ const BOSS_AVOID_RADIUS = MONSTER_AGGRO_RADIUS + 2;
 /** 探路看多远（米）。 */
 const LOOK_AHEAD = 5;
 /** 判断卡住：这么多步里位移不到 STUCK_DISTANCE 米（而且本来想走）。 */
+/** 隔着深水时隔多少步重新找一次路。 */
+const ROUTE_TICKS = 12;
+/** 对手在河对岸、绕过去要多走这么多米以上：不去打他，也不当他是眼前的威胁。 */
+const ACROSS_WATER_IGNORE = 26;
+/** 逃跑方向前面多少米以内是深水就算“前面没路”；一头撞上水的代价（和撞上怪窝是同一把尺子，1 = 掉光血）。 */
+const FLEE_WATER_COST = 0.6;
 const STUCK_CHECK_TICKS = 90;
 const STUCK_DISTANCE = 1.5;
 const DETOUR_TICKS = 45;
@@ -184,6 +191,7 @@ const MELEE_STOP = ATTACK_RANGE * 0.6;
 const botInputs: FighterInput[] = [];
 const goalPoint = { x: 0, z: 0, stop: 0, valid: false };
 const steerOut = { x: 0, z: 0 };
+const route: WaterDetour = { x: 0, z: 0, length: 0 };
 const camp = { start: 0, end: 0 };
 /** 每档怪对我值多少（下标 = 档位 - 1；首领那一格按它现在是第几代算）。 */
 const tierValue: number[] = MONSTER_TIERS.map(() => 0);
@@ -352,6 +360,29 @@ function resolveGoal(state: MatchState, f: Fighter): void {
     goalPoint.z = b.goalZ;
     goalPoint.stop = 1.5;
   }
+}
+
+/** 从 f 走到 (x, z) 比直线多走多少米（隔着深水才大于 0）。d = 直线距离。 */
+function extraWalk(state: MatchState, f: Fighter, x: number, z: number, d: number): number {
+  if (!hasWater(state.map) || !detourAroundWater(state.map, f.x, f.z, x, z, route)) return 0;
+  return route.length > d ? route.length - d : 0;
+}
+
+/**
+ * 目标隔着深水时，把“要走到的点”换成绕路的第一站（桥头、浅滩口、岸边的拐角）。返回是不是在绕路。
+ * 每 ROUTE_TICKS 步找一次路，中间照着走。逃跑不绕路（它自己挑方向，贴着岸滑过去就行）。
+ */
+function followRoute(state: MatchState, f: Fighter): boolean {
+  if (f.goal === 'flee' || !hasWater(state.map)) return false;
+  const b = f.brain;
+  const nearStop = (b.routeX - f.x) * (b.routeX - f.x) + (b.routeZ - f.z) * (b.routeZ - f.z) < 0.8;
+  if (state.tick >= b.routeTick || (b.routing && nearStop)) {
+    b.routeTick = state.tick + ROUTE_TICKS;
+    b.routing = detourAroundWater(state.map, f.x, f.z, goalPoint.x, goalPoint.z, route);
+    b.routeX = route.x;
+    b.routeZ = route.z;
+  }
+  return b.routing;
 }
 
 /**
@@ -549,6 +580,8 @@ function pickFleeDirection(state: MatchState, f: Fighter, dx: number, dz: number
     const ez = f.z + tz * FLEE_DISTANCE;
     const endR = Math.sqrt(ex * ex + ez * ez);
     if (endR < floorR) cost += (floorR - endR) * FLEE_INWARD_COST_PER_METER;
+    // 前面是深水：跑过去只会贴在岸边被追上。
+    if (waterBetween(state.map, f.x, f.z, ex, ez)) cost += FLEE_WATER_COST;
     cost -= ((endR - nowR) / FLEE_DISTANCE) * FLEE_OUTWARD_BONUS;
     if (cost < bestCost) {
       bestCost = cost;
@@ -640,8 +673,11 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
       const away = (Math.sin(o.yaw) * dx + Math.cos(o.yaw) * dz) / d;
       if (away > 0.6) uncatchable = true;
     }
+    // 隔着河的人：绕过去太远就当他不在这里（决战时不管多远都去找）。
+    const extra = endgame ? 0 : extraWalk(state, f, o.x, o.z, d);
+    if (extra > ACROSS_WATER_IGNORE) continue;
     if (engage && !uncatchable) {
-      let score = d + myTime * 3;
+      let score = d + extra + myTime * 3;
       if (f.goal === 'fight' && b.goalId === i) score -= 6;
       if (o.looting !== null) score -= BOT_AMBUSH_LOOTER.scoreBonus;
       if (score < preyScore) {
@@ -925,7 +961,11 @@ function pickLoot(state: MatchState, f: Fighter, planR: number): boolean {
     }
     if (reserved) continue;
     // 能变强的优先（距离折半）；一样的话取近的、先散件后遗物、id 小的（循环顺序保证）。
-    const score = gain > 0 ? d * 0.5 : d;
+    if ((gain > 0 ? d * 0.5 : d) >= bestScore) continue;
+    // 隔着河的按绕过去的路程算；绕得比“肯专门去捡”的距离还远就不去了。
+    const walk = d + extraWalk(state, f, src.x, src.z, d);
+    if (walk > LOOT_SEEK_RADIUS * 1.5) continue;
+    const score = gain > 0 ? walk * 0.5 : walk;
     if (score >= bestScore) continue;
     best = i;
     bestBag = isBag;
@@ -968,10 +1008,16 @@ function pickMonster(state: MatchState, f: Fighter, planR: number): boolean {
     const dx = m.x - f.x;
     const dz = m.z - f.z;
     const d = Math.sqrt(dx * dx + dz * dz);
-    const rate = value / (d / f.stats.speed + m.hp / myDps + 2);
+    let rate = value / (d / f.stats.speed + m.hp / myDps + 2);
     if (rate <= bestRate) continue;
     if (m.targetFighterId !== f.id && isContested(state, f, m, d)) continue;
     if (!botCanKill(state, f, m)) continue;
+    // 隔着河的怪按绕过去的路程重新算划不划算。
+    const extra = extraWalk(state, f, m.x, m.z, d);
+    if (extra > 0) {
+      rate = value / ((d + extra) / f.stats.speed + m.hp / myDps + 2);
+      if (rate <= bestRate) continue;
+    }
     best = i;
     bestRate = rate;
   }
@@ -1093,7 +1139,13 @@ function drive(state: MatchState, f: Fighter, input: FighterInput): void {
     if (f.goal !== 'fight' && f.goal !== 'farm') f.brain.nextThinkTick = state.tick;
     return;
   }
-  steer(state, f, dx / d, dz / d, d);
+  if (followRoute(state, f)) {
+    const rx = f.brain.routeX - f.x;
+    const rz = f.brain.routeZ - f.z;
+    const rd = Math.sqrt(rx * rx + rz * rz);
+    if (rd > 1e-6) steer(state, f, rx / rd, rz / rd, rd);
+    else steer(state, f, dx / d, dz / d, d);
+  } else steer(state, f, dx / d, dz / d, d);
   const pace = isCircling(state, f) ? SHOWDOWN_CIRCLING_PACE : 1;
   input.moveX = steerOut.x * pace;
   input.moveZ = steerOut.z * pace;
@@ -1173,7 +1225,11 @@ export function computeBotInput(state: MatchState, f: Fighter): FighterInput {
     botLootWindow(state, f, input);
     return input;
   }
-  if (state.tick >= f.brain.nextThinkTick) think(state, f, input);
+  if (state.tick >= f.brain.nextThinkTick) {
+    think(state, f, input);
+    // 目标可能换了：这一步重新看要不要绕路。
+    f.brain.routeTick = state.tick;
+  }
   drive(state, f, input);
   return input;
 }

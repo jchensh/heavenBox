@@ -224,6 +224,11 @@ export interface BotBrain {
   /** 绕障碍时的偏转方向：-1 / 0 / 1。 */
   detour: number;
   detourUntilTick: number;
+  /** 目标隔着深水时先往哪走（桥头、浅滩口、岸边的拐角）；routeTick = 下一次重新找路的步数。 */
+  routing: boolean;
+  routeX: number;
+  routeZ: number;
+  routeTick: number;
 }
 
 /** 怪物档位：1～5 是普通怪（越大越强、越靠中心），6（config.ts 的 BOSS_TIER）是首领。 */
@@ -311,6 +316,8 @@ export interface GameMap {
   radius: number;
   obstacles: Obstacle[];
   spawnPoints: SpawnPoint[];
+  /** 'world' = 世界地形：有高低、有河有湖，深水走不进去（world-terrain.ts）。不写 = 旧的平缓丘陵，没有水（只有测试还在用）。 */
+  terrain?: 'world';
 }
 
 export interface CircleState {
@@ -568,8 +575,15 @@ export interface RealmProgress {
  *
  * ── assets/sim/map.ts ──
  *
- *   terrainHeight(x: number, z: number): number      —— 纯。地形高度（米），画面层用它建地形和摆物体
- *   generateMap(seed: number): GameMap
+ *   terrainHeight(x: number, z: number): number      —— 纯。旧地形的高度（米）。游戏已经不用，留给测试当固定考题
+ *   generateMap(seed: number): GameMap               —— 旧地图（没有水）。同上
+ *
+ * ── assets/sim/world-*.ts（游戏现在用的地图）──
+ *
+ *   worldTerrain(): WorldTerrain                     —— 纯。高度、水、路、桥（world-terrain.ts，每局一样）
+ *   generateWorldMap(seed: number): GameMap          —— 世界地形 + 按种子摆的障碍（world-map.ts）
+ *   pushOutOfWater / waterBetween / detourAroundWater —— 深水的规则和绕路（world-water.ts）
+ *   worldRing / scorchedAt / wetlandAt / screeAt / shoreAt —— 纯。哪里是什么地貌（world-zones.ts）
  *
  * ── assets/sim/items.ts（新文件：装备的生成和评分）──
  *

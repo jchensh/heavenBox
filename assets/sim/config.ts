@@ -642,8 +642,138 @@ export const MONSTER_ATTACK_RANGE = 2.4;
 // ───────────────────────── 地形与障碍 ─────────────────────────
 
 export const OBSTACLE_COUNTS = { tree: 260, rock: 110, ruin: 28 } as const;
-/** 地形起伏的最大高度（米）。只影响画面高度，移动和战斗按平面算。 */
+/**
+ * 旧地形（2026-12-23 以前的平缓丘陵）的最大高度（米）。游戏已经不用它：只留给金样测试当固定考题（map.ts 的 terrainHeight / generateMap），不要改。
+ * 游戏现在用的是下面的 WORLD。
+ */
 export const TERRAIN_MAX_HEIGHT = 9;
+
+/** 地图上的一个点：[方位角（度，0 = 正北 +Z，往 +X 转；小地图上是逆时针）, 离中心多远（米）]。 */
+export type PolarPoint = readonly [degrees: number, distance: number];
+
+export interface WorldRiverConfig {
+  readonly name: string;
+  /** 从泉眼到入海口（地图边）依次经过的点。水面高度由地形自动推出来，保证一路往低处流。 */
+  readonly points: readonly PolarPoint[];
+  /** 走不过去的深水有多宽（半宽，米）：[泉眼处, 出口处]。0 = 整条都是浅溪，哪里都能蹚过去。 */
+  readonly deepHalfWidth: readonly [number, number];
+  /** 看得见的水面比深水每边再宽出多少（米）：岸边一条能踩的浅水。 */
+  readonly shallowMargin: number;
+}
+
+export interface WorldLakeConfig {
+  readonly name: string;
+  readonly at: PolarPoint;
+  /** 椭圆的两个半轴（米）和转角（度）。 */
+  readonly radii: readonly [number, number];
+  readonly turn: number;
+  /** false = 浅水塘，能走进去。 */
+  readonly deep: boolean;
+}
+
+export interface WorldHillConfig {
+  readonly name: string;
+  /** 从哪到哪（同一个点 = 圆丘）、半宽（米）、比四周高多少（米，负数 = 洼地）、顶上平的部分占几成（0 = 圆顶，0.6 = 平顶台地）。 */
+  readonly from: PolarPoint;
+  readonly to: PolarPoint;
+  readonly halfWidth: number;
+  readonly rise: number;
+  readonly flat: number;
+}
+
+/**
+ * 世界地形（2026-12-23）：每局都是同一张地形，只有树、石头、废墟和怪的位置随种子变。
+ * 高度只影响画面，移动和战斗按平面算；深水是规则：走不进去，只能从桥和浅滩过（见 world-terrain.ts 开头）。
+ *
+ * 大势：王座在正中最高的平顶上，往外三级台地，一级比一级低，边缘是低地。台地的边不是正圆（见 terraceWobble）。
+ * 【可调】改完跑 assets/sim/__tests__/world-*.test.ts：它们守着坡度、桥和浅滩过得去、没有地方被水围死。
+ */
+export const WORLD = {
+  /** 边缘低地的高度（米）。 */
+  lowland: 2.4,
+  /** 每一级台地：从离中心 outer 米开始往里升，到 inner 米升完，一共升 rise 米。加上 lowland = 王座的高度。 */
+  terraces: [
+    { outer: 266, inner: 210, rise: 7.6 },
+    { outer: 170, inner: 122, rise: 9.4 },
+    { outer: 92, inner: 47, rise: 11.6 },
+  ],
+  /** 台地边缘偏离正圆的程度（占半径的比例）。 */
+  terraceWobble: 0.11,
+  /** 王座平顶的半径（米）：首领场地 30 米，加上外面那圈断拱和王座。 */
+  summitRadius: 43,
+  /** 出生点周围多少米是平的、多少米以外恢复原样。 */
+  spawnFlat: [15, 46],
+  /** 大起伏 / 小起伏：[幅度（米）, 尺寸（米）]。 */
+  rolling: [1.7, 52],
+  bumps: [0.35, 17],
+  hills: [
+    { name: '北岭', from: [28, 118], to: [-16, 214], halfWidth: 36, rise: 6.2, flat: 0.1 },
+    { name: '东南岗', from: [139, 116], to: [152, 226], halfWidth: 34, rise: 5.2, flat: 0.14 },
+    { name: '西南台地', from: [232, 200], to: [238, 214], halfWidth: 42, rise: 6, flat: 0.5 },
+    { name: '瞭望丘', from: [58, 214], to: [58, 214], halfWidth: 38, rise: 5.8, flat: 0.24 },
+    { name: '西北丘', from: [300, 262], to: [312, 268], halfWidth: 27, rise: 3.6, flat: 0.16 },
+    { name: '沉谷', from: [340, 160], to: [334, 186], halfWidth: 28, rise: -3.8, flat: 0.25 },
+  ] as readonly WorldHillConfig[],
+  rivers: [
+    {
+      name: '烬水',
+      points: [[40, 82], [49, 104], [61, 125], [77, 141], [92, 160], [104, 198], [116, 230], [123, 262], [132, 292], [136, 338]],
+      deepHalfWidth: [3.4, 5.4],
+      shallowMargin: 1.5,
+    },
+    {
+      name: '寒溪',
+      points: [[223, 84], [235, 106], [249, 123], [264, 136], [281, 152], [297, 180], [309, 213], [322, 240], [331, 270], [333, 338]],
+      deepHalfWidth: [3.2, 5],
+      shallowMargin: 1.5,
+    },
+    {
+      name: '芦溪',
+      points: [[153, 96], [161, 122], [171, 147], [166, 172], [175, 197], [189, 222], [199, 250], [206, 286], [208, 338]],
+      deepHalfWidth: [0, 0],
+      shallowMargin: 2.7,
+    },
+  ] as readonly WorldRiverConfig[],
+  lakes: [
+    { name: '镜湖', at: [104, 198], radii: [43, 29], turn: 24, deep: true },
+    { name: '霜潭', at: [309, 213], radii: [29, 21], turn: -30, deep: true },
+    { name: '泽一', at: [175, 197], radii: [15, 10], turn: 40, deep: false },
+    { name: '泽二', at: [186, 186], radii: [9, 6.5], turn: 0, deep: false },
+    { name: '泽三', at: [167, 207], radii: [8, 5.5], turn: 70, deep: false },
+    { name: '泽四', at: [190, 208], radii: [7, 5], turn: 20, deep: false },
+    { name: '泽五', at: [178, 219], radii: [8.5, 5], turn: -20, deep: false },
+  ] as readonly WorldLakeConfig[],
+  /** 湿地的范围：中心、半径（米）。 */
+  wetland: { at: [178, 202] as PolarPoint, radius: 45 },
+  /** 焦土：王座外一圈，加上古龙吐息烧出来的一道疤。 */
+  scorched: { inner: 60, outer: 84, scarFrom: [148, 66] as PolarPoint, scarTo: [143, 176] as PolarPoint, scarHalfWidth: 15 },
+  /** 碎石坡：山脊两侧。坡度超过 slope 的地方也露石头。 */
+  scree: { from: [26, 128] as PolarPoint, to: [-12, 200] as PolarPoint, halfWidth: 30, slope: 0.33 },
+  /** 路：四条上山路（出生点 → 王座）和一条外环路。路和深水相交的地方自动架桥。 */
+  roads: [
+    [[0, 270], [5, 232], [-4, 196], [6, 160], [-3, 122], [9, 86], [17, 46]],
+    [[90, 270], [86, 236], [79, 200], [82, 170], [78, 140], [71, 110], [70, 78], [68, 46]],
+    [[180, 270], [183, 238], [180, 206], [176, 178], [180, 148], [176, 114], [181, 80], [180, 46]],
+    [[270, 270], [267, 234], [263, 196], [262, 164], [257, 130], [250, 104], [249, 76], [247, 46]],
+    [[0, 236], [17, 240], [38, 236], [62, 244], [80, 246], [98, 247], [116, 244], [134, 240], [156, 236], [181, 232], [204, 236], [222, 244], [244, 240], [268, 234], [290, 236], [308, 248], [323, 244], [340, 236], [360, 236]],
+  ] as readonly (readonly PolarPoint[])[],
+  /** 路面半宽、路肩过渡到多远（米）。 */
+  road: { halfWidth: 2.6, shoulder: 14 },
+  /** 桥：桥面能走的半宽、比深水每头再长出多少、桥面比水面高多少（米）。 */
+  bridge: { halfWidth: 3, overhang: 4.5, clearance: 1.7 },
+  /** 浅滩：放在离这些点最近的河段上；半径 = 深水半宽 + extra（米）。 */
+  fords: [[52, 110], [90, 156], [130, 284], [238, 110], [287, 160], [330, 268]] as readonly PolarPoint[],
+  fordExtra: 4,
+  /** 水有多深（米，只管画面）：深水、浅溪和水塘、浅滩。 */
+  depths: { deep: 2.3, brook: 0.42, ford: 0.24 },
+  /** 这几个显眼的地方固定有一处大废墟（当地标，认路用）：瞭望丘、西南台地上两处、东南岗、北岭、镜湖边、霜潭边。 */
+  ruinSites: [[58, 214], [231, 203], [239, 219], [147, 196], [4, 178], [84, 214], [296, 222]] as readonly PolarPoint[],
+  /** 障碍和深水、和路中线之间至少留多宽（米）。 */
+  obstacleWaterGap: 2.5,
+  obstacleRoadGap: 3.4,
+  /** 怪物窝离深水至少多远（米）：一窝的怪站在离中心最多 4.4 米处，还要留出身位。 */
+  campWaterGap: 7.5,
+} as const;
 
 // ───────────────────────── AI 对手 ─────────────────────────
 

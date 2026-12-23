@@ -1,7 +1,7 @@
 /**
  * 移动与碰撞（只算 XZ 平面）：
  *  - 玩家按输入移动 / 冲刺
- *  - 单位被障碍物（圆）挤出去
+ *  - 单位被障碍物（圆）挤出去，走不进深水（world-water.ts）
  *  - 单位之间互相挤开
  *  - 不能走出地图圆
  * 障碍物用一张均匀网格加速查询：每个单位只看自己所在格子里登记的障碍物。
@@ -9,6 +9,7 @@
 import { DT, FIGHTER_RADIUS, MAP_RADIUS, SKILL_DASH, TICKS_PER_SECOND } from './config.ts';
 import { isMonsterGridFresh, monsterGridMaxRadius, monsterQuery, queryMonstersNear } from './monster-grid.ts';
 import type { Fighter, FighterInput, GameMap, MatchState, Monster, Obstacle } from './types.ts';
+import { pushOutOfWater } from './world-water.ts';
 
 export interface Positioned {
   x: number;
@@ -93,7 +94,7 @@ export function gridCellIndex(grid: ObstacleGrid, x: number, z: number): number 
   return cellCoord(grid, z) * grid.size + cellCoord(grid, x);
 }
 
-/** 把一个半径 radius 的单位从它压到的障碍物里挤出去（原地改坐标）。 */
+/** 把一个半径 radius 的单位从它压到的障碍物和深水里挤出去（原地改坐标）。障碍离深水都留着空（world-map.ts），两样不会互相推来推去。 */
 export function resolveObstacles(map: GameMap, unit: Positioned, radius: number): void {
   const grid = getObstacleGrid(map);
   const c = gridCellIndex(grid, unit.x, unit.z);
@@ -116,6 +117,7 @@ export function resolveObstacles(map: GameMap, unit: Positioned, radius: number)
     unit.x = o.x + dx * push;
     unit.z = o.z + dz * push;
   }
+  pushOutOfWater(map, unit, radius);
 }
 
 /** 不让单位走出地图圆。 */
