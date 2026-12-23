@@ -124,6 +124,8 @@ function probePage() {
     preparing: /Preparing scene/i.test(text),
     canvas: document.querySelector('canvas') !== null,
     hudNodes,
+    // 要在整页文字上判断：开头几百个字是加载页自己的说明，截短以后就看不到 HUD 的字了。
+    hudText: /存活/.test(text) && /Render FPS\s*\d/.test(text),
     text: text.slice(0, 600),
   };
 }
@@ -169,8 +171,8 @@ try {
     let last = null;
     while (Date.now() < readyDeadline && stable < 2) {
       last = await page.evaluate(probePage).catch(() => null);
-      // HUD 实际不在影子 DOM 里（hudNodes 恒为 0），所以也认 HUD 文字“存活”作为加载完成的信号。
-      stable = last && last.canvas && !last.preparing && (last.hudNodes > 0 || /存活/.test(last.text ?? '')) ? stable + 1 : 0;
+      // HUD 实际不在影子 DOM 里（hudNodes 恒为 0），所以也认 HUD 文字“存活”加上画面已经在出帧（左下角 Render FPS 后面是数字，没出帧时是 --）。
+      stable = last && last.canvas && !last.preparing && (last.hudNodes > 0 || last.hudText) ? stable + 1 : 0;
       if (stable < 2) await page.waitForTimeout(500);
     }
     if (stable >= 2) {
