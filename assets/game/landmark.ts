@@ -381,11 +381,21 @@ function buildBeacon(): MeshKit {
   return kit;
 }
 
+/** 热气柱：镜头离中心多少米开始收细 / 多少米以内完全不画。 */
+export const BEACON_FAR = 44;
+export const BEACON_NEAR = 34;
+export function beaconWidth(away: number): number {
+  return Math.min(1, Math.max(0, (away - BEACON_NEAR) / (BEACON_FAR - BEACON_NEAR)));
+}
+
 export interface LandmarkView {
   /** 现在的全部实体（最多 5 个：王庭地面、贴地发光图案、立体构件、立体构件上的发光件、热气柱；立体构件全被接管时没有中间那两个）。 */
   readonly entities: readonly EntityHandle[];
-  /** 每帧调用。占位期的王座是静止的，这里什么都不做（留着接口：正式模型到位后放火盆 / 旗帜的动画）。 */
-  update(elapsed: number): void;
+  /**
+   * 每帧调用；(focusX, focusZ) = 镜头盯着的位置。王座本身是静止的，只管热气柱：它是给远处的人看的（“龙在那儿”），
+   * 走到跟前时它正好罩在龙身上，把整条龙洗成橙色，所以离中心 BEACON_FAR 米开始收细、BEACON_NEAR 米以内没有。
+   */
+  update(elapsed: number, focusX?: number, focusZ?: number): void;
   /**
    * 换一张“哪些立体构件已经由美术模型画了”的表（env-props.ts 在环境套件到货 / 失效时调）：只重建立体构件和它上面的发光件这两个实体，
    * 王庭地面、贴地图案、热气柱不动。空表 = 全部由这里画（和接美术套件之前一样）。
@@ -418,11 +428,18 @@ export function createLandmark(world: World, assets: AssetRegistry, materials: R
   let throneGlow = spawn(buildThroneGlow(), materials.glow, [0, y0, 0], false);
   const beacon = spawn(buildBeacon(), materials.glowSoft, [0, y0, 0], false);
   let skipKey = '';
+  let beaconNow = 1;
   return {
     get entities() {
       return disposed ? [] : [dais, groundGlow, throne, throneGlow, beacon].filter((e): e is EntityHandle => e !== null);
     },
-    update() {},
+    update(_elapsed, focusX = Infinity, focusZ = Infinity) {
+      const width = beaconWidth(Math.hypot(focusX, focusZ));
+      if (disposed || beacon === null || width === beaconNow) return;
+      beaconNow = width;
+      // 收到 0 时整根挪到地下（和别处“藏起来”的做法一样，不会留一条看不见的线）。
+      world.set(beacon, Transform, { pos: [0, width > 0 ? y0 : -500, 0], scale: [Math.max(0.001, width), 1, Math.max(0.001, width)] }).unwrap();
+    },
     applyClaims(skip) {
       if (disposed) return;
       const key = [...skip].sort().join(',');

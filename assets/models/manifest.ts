@@ -102,12 +102,17 @@ export const MODEL_MANIFEST: ModelManifest = {
     'monster.orc_brute': { file: 'monsters/orc_brute.glb', runSpeed: 4.2, maxInstances: 20, labelHeight: 2.75, clips: { attack: ['attack'] }, overlay: { root: 'spine', states: ['attack', 'hit'] } },
     'monster.ember_dragonkin': { file: 'monsters/ember_dragonkin.glb', runSpeed: 5.2, maxInstances: 10, clips: { attack: ['attack'] }, overlay: { root: 'spine', states: ['attack', 'hit'] } },
     'monster.ember_guard': { file: 'monsters/ember_guard.glb', runSpeed: 5, maxInstances: 10, clips: { attack: ['attack'] }, overlay: { root: 'spine', states: ['attack', 'hit'] } },
-    // 烬冠古龙（首领）：现在用的是 ember_dragon 第 2 版（2026-12-16 本机试看，就是 _test/ember_dragon_v2.glb 原样拷过来的）。
-    // 模型已经按真实尺寸（体长 9 米）、脸朝 +Z、原点在四脚中间做好，所以不用写 scale / yawDeg / offset。
-    // 攻击现在只有“咬”这一段（attack_bite）；甩尾（attack_tail，P1）还没做，做好后改成 ['attack_bite', 'attack_tail'] 就会轮换着播。
-    // 受击只叠加在 neck 往上（脖子和头甩一下，身体和腿继续原来的动作）。
+    // 烬冠古龙（首领）：现在用的是 ember_dragon 第 3 版（2026-12-23，就是 _test/ember_dragon_v3.glb 原样拷过来的；制作人嫌第 2 版“翅膀都不会动”）。
+    // 新的：一对能张开、能扇的大翼（翼展约 16.7 米），能张开的嘴，9 段动作。身体、四条腿和跑步的步子沿用第 2 版，所以还是真实尺寸、脸朝 +Z、原点在四脚中间。
+    // 攻击三段轮着来：咬 → 喷火 → 人立拍地。规则里出手那一步就结算伤害、没有前摇，所以每一段的结尾就是下一段的蓄力
+    //（咬完抬头吸气，喷完人立起来，拍完缩起脖子；第一次出手用列表里的第 2 段，所以开场是咬），下一次出手正好落在蓄力之后；蓄力完没等到下一次出手，就用最后半秒收回站姿。三段都是 2.3 秒、出手间隔 1.8 秒：
+    // 平时会被下一次出手接走，这是故意的。
+    // 叠加：upper 是脖子和两只翅膀的共同上级。边跑边打 / 怒吼 / 挨打时，四条腿和躯干继续跑。
     // 首领换代时“一代比一代大、烧得更旺、头顶标签更高”不在这里配，见 assets/game/monster-view.ts（bossScale / bossLookLevel）和 model-monster-layer.ts（BOSS_HEAT_*）。
-    'monster.ember_dragon': { file: 'monsters/ember_dragon.glb', runSpeed: 4.8, maxInstances: 1, clips: { attack: ['attack_bite'] }, overlay: { root: 'neck', states: ['hit'] } },
+    'monster.ember_dragon': {
+      file: 'monsters/ember_dragon.glb', runSpeed: 4.8, maxInstances: 1, labelHeight: 5.2,
+      clips: { attack: ['attack_slam', 'attack_bite', 'attack_breath'] }, overlay: { root: 'upper', states: ['attack', 'hit', 'roar'] },
+    },
 
     // ── 遗物和地上的散件。
     'prop.relic_pack': { file: 'props/relic_pack.glb', tints: [{ material: 'team_cloth', by: 'team' }] },

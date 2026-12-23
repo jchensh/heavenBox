@@ -30,11 +30,12 @@ import { MeshFilter, MeshRenderer, ShadowParticipation, Visibility, VisibilitySt
 import { ChildOf, Transform } from '@forgeax/engine/scene';
 import type { AssetHandle } from '@forgeax/engine/types';
 import { BOSS_TIER, monsterTierSlot, TICKS_PER_SECOND } from '../sim/config.ts';
+import { bossMonster, bossRespawnTicks } from '../sim/index.ts';
 import type { MatchState, Monster, SimEvent } from '../sim/types.ts';
 import { angleDelta, eulerQuat } from './actor-view.ts';
 import { BLOB_SHADOW_LIFT, blobShadowKit, groundTilt } from './blob-shadow.ts';
 import type { MaterialHandle, RoyaleMaterials } from './materials.ts';
-import { MonsterModelLayer, type BossModelLook } from './model-monster-layer.ts';
+import { MonsterModelLayer, type BossBreath, type BossCue, type BossModelLook } from './model-monster-layer.ts';
 import { buildBoss } from './monster-boss.ts';
 import { buildMergedMonsterModels, mergeModel, type MonsterModel } from './monster-models.ts';
 import { inGroundView } from './royale-camera.ts';
@@ -67,6 +68,8 @@ export const BOSS_SPAWN_POP_SECONDS = 0.7;
  * 每一代整体放大 BOSS_SCALE_STEP，最多放大到 BOSS_SCALE_MAX 倍（规则里的碰撞半径不变，只是看起来更大；封顶是为了不盖住整个王座）。
  */
 export const BOSS_LOOK_LEVELS = 5;
+/** 首领离画面边多少米以内也照画（翅膀张开时伸出去的那一截）。 */
+export const BOSS_VIEW_MARGIN = 10;
 export const BOSS_SCALE_STEP = 0.08;
 export const BOSS_SCALE_MAX = 1.4;
 /** 第几代 → 用第几级热度的网格（0 ～ BOSS_LOOK_LEVELS - 1）。 */
@@ -182,7 +185,7 @@ export class MonsterView {
   /** 普通怪由美术模型画的时候用的记录（下标 = 档位 - 1）：只是头顶标签换成模型自己的高度，见 tierModelLabel。 */
   private readonly tierModelLabels: MonsterModel[] = [];
   /** 传给模型层的“首领这一代的外观”（每帧重填同一个对象，不新建）。 */
-  private readonly bossLookScratch: BossModelLook = { scale: 1, level: 0, levels: BOSS_LOOK_LEVELS, spawnSeconds: BOSS_SPAWN_POP_SECONDS };
+  private readonly bossLookScratch: BossModelLook = { scale: 1, level: 0, levels: BOSS_LOOK_LEVELS, spawnSeconds: BOSS_SPAWN_POP_SECONDS, arriveIn: -1, arriveX: 0, arriveZ: 0 };
   private readonly shadowMesh: AssetHandle<'mesh'>;
   /** 排“谁离镜头近”用的分数（下标 = 怪物 id，越小越优先）。 */
   private rank = new Float64Array(0);
@@ -272,15 +275,43 @@ export class MonsterView {
   }
 
   /** 首领这一代的外观，给美术模型用（和占位首领同一套算法：bossScale / bossLookLevel）。 */
-  private bossModelLook(m: Monster): BossModelLook {
+  private bossModelLook(m: Monster, state: MatchState, deadFor: number): BossModelLook {
     const look = this.bossLookScratch;
-    look.scale = bossScale(m.generation);
-    look.level = bossLookLevel(m.generation);
+    const ahead = this.arrivalOverride ?? this.arrivalOf(state);
+    look.arriveIn = m.alive ? -1 : ahead.seconds;
+    look.arriveX = ahead.x;
+    look.arriveZ = ahead.z;
+    // 上一代倒完、下一代正在飞来：大小和热度已经按下一代的来（倒地那几秒还是上一代的）。
+    const next = !m.alive && look.arriveIn >= 0 && look.arriveIn < 3 && deadFor > 3.8;
+    look.scale = bossScale(m.generation + (next ? 1 : 0));
+    look.level = bossLookLevel(m.generation + (next ? 1 : 0));
     return look;
   }
 
+  /** 展台用：不看缩圈的时间表，直接说下一代几秒后到、落在哪（null = 按规则）。 */
+  arrivalOverride: { readonly seconds: number; readonly x: number; readonly z: number } | null = null;
+  private readonly arrival = { seconds: -1, x: 0, z: 0 };
+  /** 下一代首领还有几秒出现、出现在哪（和规则层、和 fx.ts 的预兆同一个算法：老家还在安全区里就在老家，否则在安全区的圆心）。 */
+  private arrivalOf(state: MatchState): { readonly seconds: number; readonly x: number; readonly z: number } {
+    const out = this.arrival, ticks = bossRespawnTicks(state), boss = bossMonster(state);
+    out.seconds = ticks < 0 || boss === undefined ? -1 : ticks / TICKS_PER_SECOND;
+    if (boss === undefined) return out;
+    const c = state.circle, inside = (boss.homeX - c.cx) ** 2 + (boss.homeZ - c.cz) ** 2 <= c.radius * c.radius;
+    out.x = inside ? boss.homeX : c.cx;
+    out.z = inside ? boss.homeZ : c.cz;
+    return out;
+  }
+
+  /** 首领这一帧在喷火吗（给 dragon-fire.ts）；取走首领这一帧做的几件大事（给特效和镜头）。 */
+  get breath(): BossBreath | null {
+    return this.tierModels.breath;
+  }
+  takeBossCues(): readonly BossCue[] {
+    return this.tierModels.takeCues();
+  }
+
   /**
-   * 首领由美术模型画时的头顶标签高度：占位首领的高度（4.4 米，古龙模型待机时角尖约 4.2 米，差不多）× 这一代的放大倍数。
+   * 首领由美术模型画时的头顶标签高度：清单里写的 labelHeight（没写就用占位首领的 4.4 米）× 这一代的放大倍数。
    * 只换记录里的 height，不碰任何实体，也不建各级热度的占位网格。
    */
   private bossModelLabel(scale: number): MonsterModel {
@@ -288,7 +319,7 @@ export class MonsterView {
     let model = this.bossModelLabels.get(key);
     if (model === undefined) {
       const base = this.bossLooks[0]!.model;
-      model = { ...base, height: base.height * scale };
+      model = { ...base, height: (this.tierModels.labelHeight(BOSS_TIER) ?? base.height) * scale };
       this.bossModelLabels.set(key, model);
     }
     return model;
@@ -411,10 +442,14 @@ export class MonsterView {
       const m = state.monsters[i]!, p = this.monsters[i]!;
       // 有美术模型的怪由模型层来画：占位身体不用了，还给池子。没有模型时这一行什么也不做，照旧走下面的占位画法。
       // 首领多传一份“这一代的外观”（多大、多热、出场多久），模型层照着放大、换材质、播出场。
-      const bossLook = m.tier >= BOSS_TIER ? this.bossModelLook(m) : undefined;
+      const bossLook = m.tier >= BOSS_TIER ? this.bossModelLook(m, state, m.deathTick < 0 ? Infinity : simTime - m.deathTick / TICKS_PER_SECOND) : undefined;
+      const coming = bossLook !== undefined && !m.alive && bossLook.arriveIn >= 0;
       // 在圆里、但在画面上下边缘以外的怪谁也不用画：传给模型层的范围改成 0，它就会把占着的模型让出来给画面里的怪。
-      const inView = inGroundView(m.x - focusX, m.z - focusZ, range);
-      if (this.tierModels.drive(m, p, alpha, dt, now, simTime, frozen, focusX, focusZ, inView ? range : 0, bossLook)) {
+      // 首领翼展十几米：身子出了画面边，翅膀还在画面里，所以多留一圈（BOSS_VIEW_MARGIN）；镜头在画面边上来回时它也不会一下子冒出来。
+      const dx = (coming ? bossLook.arriveX : m.x) - focusX, dz = (coming ? bossLook.arriveZ : m.z) - focusZ;
+      const reach = bossLook === undefined ? range : range + BOSS_VIEW_MARGIN;
+      const inView = bossLook === undefined ? inGroundView(dx, dz, range) : inGroundView(dx, Math.sign(dz) * Math.max(0, Math.abs(dz) - BOSS_VIEW_MARGIN), reach);
+      if (this.tierModels.drive(m, p, alpha, dt, now, simTime, frozen, focusX, focusZ, inView ? reach : 0, bossLook)) {
         this.release(p);
         p.drawn = true;
         // 头顶标签跟着这一代的个头抬高（占位画法里这一步在 dressBoss 做，模型接管后走不到那里）。

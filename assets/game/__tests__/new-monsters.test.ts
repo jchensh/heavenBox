@@ -130,7 +130,7 @@ describe.each(SPECS)('$key：清单和文件', (spec) => {
     expect(Object.fromEntries(doc.animationClips.map((c) => [c.name, Math.round(c.duration * 1000) / 1000]))).toEqual(spec.seconds);
     const table = buildClipTable(doc.animationClips.map((c) => ({ name: c.name, duration: c.duration })), slot.clipOverrides);
     // 怪用不到的三种（突进、回旋斩、搜刮）没有就没有。
-    expect(missingStates(table)).toEqual(['dash', 'whirlwind', 'loot']);
+    expect(missingStates(table)).toEqual(['dash', 'whirlwind', 'loot', 'roar', 'arrive']);
     expect(oneShotSeconds(table, 'attack')).toBeLessThan(MONSTER_TIERS[spec.tier - 1]!.attackIntervalSeconds);
   });
 

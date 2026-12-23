@@ -12,7 +12,7 @@ import { refreshFighterStats } from '../sim/gear.ts';
 import { baseItem } from '../sim/items.ts';
 import type { Fighter, Gear, Item, MatchState, Monster, Obstacle, Rarity, SimEvent } from '../sim/types.ts';
 import { DEFAULT_DISTANCE } from './royale-camera.ts';
-import { MOTION_DISTANCE, MOTION_LANES, MOTION_SECONDS, motionBeat, motionStageName } from './showcase-motion.ts';
+import { DRAGON_DISTANCE, DRAGON_SECONDS, dragonBeat, dragonStageName, MOTION_DISTANCE, MOTION_LANES, MOTION_SECONDS, motionBeat, motionStageName } from './showcase-motion.ts';
 import {
   archCoverSpots, clearStation, COVER_ARCH_SPOT, COVER_RINGS, pickOpenField, pickPlainsView, pickRuinView, PLAINS_VIEW_DISTANCE, RUIN_VIEW_DISTANCE, RUIN_VIEW_RECIPES, ruinViewStation,
   THRONE_VIEW_DISTANCE, THRONE_VIEW_SIDES, THRONE_VIEW_STATIONS, type Station,
@@ -69,6 +69,8 @@ export const THRONE_VIEW_STAGE = 12;
 export const PLAINS_VIEW_STAGE = 13;
 /** 怪物动作：五档普通怪各一条道，跑、打、挨打、眩晕、倒地轮着演（时间表见 showcase-motion.ts）。 */
 export const MOTION_STAGE = 14;
+/** 古龙动作：全套动作对着主角演一遍，最后下一代从天而降（时间表也在 showcase-motion.ts）。 */
+export const DRAGON_STAGE = 15;
 /** 这三档里角色怎么站：主角和两个角色站成一小排，当大小的参照就够了，多了挡画面。默认往右排（要看的东西在左边和北边）。 */
 const KIT_VIEW_FIGHTERS: readonly (readonly [number, number])[] = [[0, 0], [2.3, -0.6], [4.6, -0.3]];
 /** 怪物动作那一档在哪个环带（&spot=0～3：古林 / 原野 / 废堡 / 王座），离地图中心多远（米）。王座那一处在首领场地里，首领留在画面最上边。 */
@@ -101,6 +103,7 @@ export function showcaseDistance(stage: number): number {
   if (stage === THRONE_VIEW_STAGE) return THRONE_VIEW_DISTANCE;
   if (stage === PLAINS_VIEW_STAGE) return PLAINS_VIEW_DISTANCE;
   if (stage === MOTION_STAGE) return MOTION_DISTANCE;
+  if (stage === DRAGON_STAGE) return DRAGON_DISTANCE;
   return 26;
 }
 
@@ -202,6 +205,8 @@ export class Showcase {
   private lanes: Lane[] = [];
   private roundTick = -1;
   private motionName = '';
+  /** 古龙动作那一档：下一代还有几秒从天而降、落在哪（交给 MonsterView.arrivalOverride）；别的档恒为 null。 */
+  arrival: { readonly seconds: number; readonly x: number; readonly z: number } | null = null;
 
   get active(): boolean {
     return this.stage > 0;
@@ -320,6 +325,60 @@ export class Showcase {
     this.stepMotion(state.tick);
   }
 
+  /** 古龙动作：古龙在王座的老家，主角站在它南边；附近的怪撤掉。 */
+  private arrangeDragon(state: MatchState): void {
+    this.cx = 0;
+    this.cz = 0;
+    this.roundTick = -1;
+    this.boss = state.monsters.find((m) => m.tier === BOSS_TIER) ?? null;
+    this.dress(state, state.fighters[0]!, 5);
+    for (const m of state.monsters) if (m !== this.boss && Math.hypot(m.homeX, m.homeZ) < 45) m.alive = false;
+    this.pinMonstersAtHome(state);
+    this.pins = this.pins.filter((p) => p.body !== this.boss);
+    this.pin(state.tick);
+    this.stepDragon(state);
+  }
+
+  private stepDragon(state: MatchState): SimEvent[] {
+    const m = this.boss, f = state.fighters[0], tick = state.tick;
+    if (m === null || f === undefined) return [];
+    if (this.roundTick < 0 || tick - this.roundTick >= DRAGON_SECONDS * TICKS_PER_SECOND) {
+      this.roundTick = tick;
+      m.generation = 1;
+    }
+    const t = (tick - this.roundTick) / TICKS_PER_SECOND, beat = dragonBeat(t);
+    const name = dragonStageName(t);
+    if (name !== this.motionName) console.info(`[showcase] 古龙动作：${name}（第 ${tick} 步）`);
+    this.motionName = name;
+    const stamp = (at: number): number => (at < 0 ? -1 : this.roundTick + Math.round(at * TICKS_PER_SECOND));
+    // 人站着不动，龙从北边过来：它的画面全在屏幕上半部，不会被下面的血球挡住。
+    f.x = 0;
+    f.z = -8;
+    f.yaw = 0;
+    f.moveSpeed = 0;
+    f.hp = f.stats.maxHp;
+    m.x = 0;
+    m.z = f.z + beat.gap;
+    m.yaw = Math.PI;
+    m.moveSpeed = beat.running ? m.speed : 0;
+    m.hp = m.maxHp;
+    f.attackCdTicks = m.attackCdTicks = 30;
+    m.targetFighterId = beat.hunting ? 0 : -1;
+    m.returning = false;
+    m.lastAttackTick = stamp(beat.attackAt);
+    m.alive = beat.deadAt < 0;
+    m.deathTick = stamp(beat.deadAt);
+    m.generation = beat.back ? 2 : 1;
+    this.arrival = { seconds: beat.arriveIn, x: 0, z: m.z };
+    if (beat.hitAt >= 0 && stamp(beat.hitAt) === tick) {
+      return [{
+        type: 'attack', attackerKind: 'fighter', attackerId: 0, targetKind: 'monster', targetId: m.id, damage: 50, x: m.x, z: m.z, skill: false,
+        crit: false, dodged: false, combo: false, counter: false, stun: false, lifesteal: 0,
+      }];
+    }
+    return [];
+  }
+
   /** 按时间表把五条道摆到这一步该在的样子；返回这一步该放的“挨打”。 */
   private stepMotion(tick: number): SimEvent[] {
     if (this.roundTick < 0 || tick - this.roundTick >= MOTION_SECONDS * TICKS_PER_SECOND) this.roundTick = tick;
@@ -364,6 +423,11 @@ export class Showcase {
     this.pins = [];
     this.boss = null;
     this.lanes = [];
+    this.arrival = null;
+    if (stage === DRAGON_STAGE) {
+      this.arrangeDragon(state);
+      return;
+    }
     if (stage === COVER_STAGE) {
       this.arrangeCover(state, spot);
       return;
@@ -486,6 +550,7 @@ export class Showcase {
   fxEvents(state: MatchState): SimEvent[] {
     // 树后面和看环境套件的几档不放特效：要看的是景。
     if (this.stage === MOTION_STAGE) return this.stepMotion(state.tick);
+    if (this.stage === DRAGON_STAGE) return this.stepDragon(state);
     if (this.stage === 0 || this.stage >= COVER_STAGE) return [];
     if (this.stage === FX_STAGE) return state.tick % FX_STAGE_PERIOD === 0 ? this.allFx(state) : [];
     if (state.tick % FX_PERIOD !== 0) return [];

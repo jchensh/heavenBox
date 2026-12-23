@@ -236,10 +236,10 @@ describe('真实模型：换动作时武器和脚一帧不许跳太远（跑步�
   });
 });
 
-describe('古龙的脖子叠加（neck 往上只播受击）', () => {
+describe('古龙的叠加（脖子和翅膀的共同上级 upper 往下，播攻击 / 受击 / 怒吼）', () => {
   it('边走边挨打：头照样甩到位，四条腿和尾巴还在走；开始和结束都是淡过去的', () => {
     const rig = rigs.get('monster.ember_dragon')!, v = rig.runSpeed;
-    expect(rig.instance.overlayStates).toEqual(['hit'] satisfies AnimState[]);
+    expect(rig.instance.overlayStates).toEqual(['attack', 'hit', 'roar'] satisfies AnimState[]);
     const head: TipRule = { bone: 'head' }, foot: TipRule = { bone: 'forefoot_l' };
     let step = 0, off = 0;
     for (const n of phases(rig)) {
