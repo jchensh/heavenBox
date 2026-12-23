@@ -38,6 +38,7 @@ import { createCloudShadow } from './cloud-shadow.ts';
 import { buildEmberScarKit } from './ember-scar.ts';
 import { createEnvProps } from './env-props.ts';
 import { createEnvironment } from './environment.ts';
+import { DragonFire } from './dragon-fire.ts';
 import { FxView } from './fx.ts';
 import { GlowLights } from './glow-lights.ts';
 import { HitCounter } from './hit-counter.ts';
@@ -54,8 +55,8 @@ import { minimapTerrainMessage } from './minimap-terrain.ts';
 import { MonsterView } from './monster-view.ts';
 import { clearMoveGoal, createLatch, createMoveGoal, latchKeys, setMoveGoal, takeFighterInput, type KeyReader } from './player-input.ts';
 import { PowerAuraView } from './power-aura.ts';
-import { CAMERA_FOV, CAMERA_YAW_SIM, chooseCameraTarget, createCameraRig, resetCamera, stepCamera, visibleGroundRadius } from './royale-camera.ts';
-import { COVER_LOOK_NAMES, COVER_STAGE, MOTION_STAGE, Showcase, showcaseDistance, type CoverLook } from './showcase.ts';
+import { CAMERA_FOV, CAMERA_YAW_SIM, type CameraShake, chooseCameraTarget, createCameraRig, resetCamera, shakeOffset, startShake, stepCamera, visibleGroundRadius } from './royale-camera.ts';
+import { COVER_LOOK_NAMES, COVER_STAGE, DRAGON_STAGE, MOTION_STAGE, Showcase, showcaseDistance, type CoverLook } from './showcase.ts';
 import { createProjector, screenToGround, type CameraPose, type Projector } from './screen-projection.ts';
 import { StatusView } from './status-view.ts';
 import { spawnStaticKit } from './static-kit.ts';
@@ -152,6 +153,9 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       yield () => circle.dispose();
       const fx = new FxView(world, assets, materials, field);
       yield () => fx.dispose();
+      // 古龙喷的火：1 个实体，借公共的半透明发光材质（见 dragon-fire.ts）。
+      const fire = new DragonFire(world, assets, materials.glowSoft);
+      yield () => fire.dispose();
       // 光照气氛：飘过地面的云影、发光体打出来的小光源（都不带网格，不占网格和材质的预算）。
       const cloudShadow = createCloudShadow(world, assets);
       yield () => cloudShadow.dispose();
@@ -166,7 +170,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         meshEntities:
           terrain.entities.length + crossings.entities.length + embers.entities.length + water.entities.length + props.meshEntityCount + landmark.entities.length + clouds.entities.length + actors.meshEntityCount +
           monsters.meshEntityCount + auras.meshEntityCount + loot.meshEntityCount + bags.meshEntityCount + highlight.meshEntityCount +
-          status.meshEntityCount + circle.meshEntityCount + fx.meshEntityCount + models.registry.meshEntityCount,
+          status.meshEntityCount + circle.meshEntityCount + fx.meshEntityCount + fire.meshEntityCount + models.registry.meshEntityCount,
         materials: materialCount(),
       });
       const budgetWatch = createBudgetWatch({ meshEntities: MESH_ENTITY_BUDGET, materials: MATERIAL_BUDGET });
@@ -174,6 +178,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       fx.setAnchors(actors.fighters);
 
       const rig = createCameraRig();
+      /** 古龙砸地 / 落地 / 怒吼时的镜头抖动。 */
+      const shake: CameraShake = { at: -9, seconds: 1, size: 0 };
       /** 展台调试模式（?showcase=N，默认关）：见 showcase.ts。 */
       const showcase = new Showcase();
       /** 还没摆出来的那一次（第几档、第几个站位）；null = 没有。 */
@@ -385,8 +391,9 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             for (const event of showcase.fxEvents(driver.state)) {
               fx.onEvent(event, now, driver.state);
               // 怪物动作那一档：挨打的假事件也要让怪自己知道，它才会播挨打。别的档的假事件只给特效看（对象是随手写的 0 号怪）。
-              if (showcase.stage === MOTION_STAGE) monsters.onEvent(event, now);
+              if (showcase.stage === MOTION_STAGE || showcase.stage === DRAGON_STAGE) monsters.onEvent(event, now);
             }
+            monsters.arrivalOverride = showcase.arrival;
           }
           // 窗口要跟手：这一步开窗 / 换了一件 / 关窗 / 升了阶位，不等每秒 15 次的节拍，马上发。
           // 防误触时间刚过（按钮从灰变亮）的那一步也补发一包，不然按钮会晚几帧才亮。
@@ -442,6 +449,12 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           viewRange = visibleGroundRadius(Math.max(rig.distance, rig.distanceGoal), aspect);
           actors.update(state, alpha, time.delta, time.elapsed, afterEnd);
           monsters.update(state, alpha, time.delta, time.elapsed, focus.x, focus.z, afterEnd, viewRange);
+          for (const cue of monsters.takeBossCues()) {
+            fx.bossCue(cue, time.elapsed);
+            const [size, seconds] = cue.kind === 'land' ? [0.42, 0.55] : cue.kind === 'slam' ? [0.26, 0.35] : [0.13, 1.1];
+            startShake(shake, time.elapsed, size, seconds, Math.hypot(cue.x - focus.x, cue.z - focus.z));
+          }
+          fire.update(monsters.breath);
           auras.update(state, actors.fighters, time.elapsed);
           // 高亮“现在按 F 会先处理的那一件”；窗口开着时高亮窗口里正在看的那一件。AI 代打 / 死了 / 结束了不画。
           const self = state.fighters[0];
@@ -462,7 +475,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           status.update(state, actors.fighters, monsters.monsters, time.elapsed, focus.x, focus.z, viewRange);
           circle.update(state.circle, time.elapsed, focus.x, focus.z);
           fx.update(time.elapsed);
-          landmark.update(time.elapsed);
+          landmark.update(time.elapsed, focus.x, focus.z);
           clouds.update(time.elapsed);
           const target = actors.fighters[rig.targetId] ?? actors.fighters[0]!;
           environment.update(target.x, target.z, time.delta);
@@ -472,8 +485,9 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           const jumped = rig.snap;
           stepCamera(rig, target.x, target.y, target.z, time.delta, wheel);
           wheel = 0;
-          setTransformLookAt(world, environment.camera, rig.eye, rig.look).unwrap();
-          pose = { eye: [rig.eye[0], rig.eye[1], rig.eye[2]], look: [rig.look[0], rig.look[1], rig.look[2]], fovY: CAMERA_FOV, aspect };
+          const [shakeX, shakeY] = shakeOffset(shake, time.elapsed);
+          pose = { eye: [rig.eye[0] + shakeX, rig.eye[1] + shakeY, rig.eye[2]], look: [rig.look[0] + shakeX, rig.look[1] + shakeY, rig.look[2]], fovY: CAMERA_FOV, aspect };
+          setTransformLookAt(world, environment.camera, pose.eye, pose.look).unwrap();
           project = createProjector(pose);
           // 树挡住人就变半透明：要用这一帧镜头的真实位置，所以放在镜头之后。展台第 10 档会轮流关掉它做对比，平时一直开着。
           const look = showcase.coverLook(state.tick);

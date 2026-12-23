@@ -236,10 +236,10 @@ describe('动画状态', () => {
   const probe = buildClipTable([{ name: 'idle', duration: 1 }, { name: 'run', duration: 0.6 }, { name: 'attack_1', duration: 0.5 }]);
   const nameOf = (table: typeof full, i: number) => (i < 0 ? null : table.clips[i]!.name);
 
-  it('正式战士的 11 个片段覆盖全部九种状态；测试模型缺 6 种', () => {
-    expect(missingStates(full)).toEqual([]);
-    expect(missingStates(probe)).toEqual(['hit', 'death', 'dash', 'whirlwind', 'loot', 'stun']);
-    expect(ANIM_STATES.length).toBe(9);
+  it('正式战士的 11 个片段覆盖除了怒吼、从天而降（只有古龙有）以外的九种状态；测试模型再缺 6 种', () => {
+    expect(missingStates(full)).toEqual(['roar', 'arrive']);
+    expect(missingStates(probe)).toEqual(['hit', 'death', 'dash', 'whirlwind', 'loot', 'stun', 'roar', 'arrive']);
+    expect(ANIM_STATES.length).toBe(11);
   });
 
   it('优先级：倒地 > 眩晕 > 搜刮 > 回旋斩 > 突进 > 攻击 > 受击 > 跑 > 站', () => {
@@ -354,14 +354,14 @@ describe('动画状态', () => {
     expect(new ClipDriver(buildClipTable([])).step({ state: 'run', age: -1, base: 'run' }, DT).clip).toBe(-1);
   });
 
-  it('清单里可以给某个槽位改片段名：古龙现在只登记了“咬”（甩尾还没做）；登记两个就轮换着播', () => {
+  it('清单里可以给某个槽位改片段名：古龙登记了拍地、咬、喷火三段；登记几个就轮换着播几个', () => {
     const clips = [{ name: 'idle', duration: 3 }, { name: 'attack_bite', duration: 1 }, { name: 'attack_tail', duration: 1.2 }];
-    // 现在的清单：攻击只有 attack_bite。就算文件里有 attack_tail，没登记也不会播。
-    expect(MODEL_MANIFEST.slots['monster.ember_dragon'].clips).toEqual({ attack: ['attack_bite'] });
-    const now = buildClipTable(clips, MODEL_MANIFEST.slots['monster.ember_dragon'].clips);
+    expect(MODEL_MANIFEST.slots['monster.ember_dragon'].clips).toEqual({ attack: ['attack_slam', 'attack_bite', 'attack_breath'] });
+    // 只登记 attack_bite：就算文件里有 attack_tail，没登记也不会播。
+    const now = buildClipTable(clips, { attack: ['attack_bite'] });
     expect(now.byState.attack.map((i) => now.clips[i]!.name)).toEqual(['attack_bite']);
     expect(oneShotSeconds(now, 'attack')).toBe(1);
-    // 甩尾做好以后把清单改成两个：咬和甩尾轮换，时长按长的那个算。
+    // 登记两个：咬和甩尾轮换，时长按长的那个算。
     const both = buildClipTable(clips, { attack: ['attack_bite', 'attack_tail'] });
     expect(both.byState.attack.map((i) => both.clips[i]!.name)).toEqual(['attack_bite', 'attack_tail']);
     expect(oneShotSeconds(both, 'attack')).toBe(1.2);

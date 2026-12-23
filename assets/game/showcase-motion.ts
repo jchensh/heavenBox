@@ -9,7 +9,7 @@
  *   站着 → 跑过来（路上挨一下）→ 进了出手距离边跑边打第一下、随后停步 → 站着再打一下
  *   → 人往后退，它追着打一下（打完还在跑，再停）→ 站着挨一下 → 眩晕 → 出手的同时被打死 → 躺着，下一轮重来。
  */
-import { FIGHTER_RADIUS, MONSTER_ATTACK_RANGE, MONSTER_TIERS } from '../sim/config.ts';
+import { BOSS_TIER, FIGHTER_RADIUS, MONSTER_ATTACK_RANGE, MONSTER_TIERS } from '../sim/config.ts';
 
 /**
  * 五条道的左右位置（屏幕坐标，右为正，米）：第 i 条 = 第 i + 1 档。0 那条的靶子是主角（镜头跟着他）。
@@ -32,6 +32,49 @@ const STAGES: readonly (readonly [number, string])[] = [
 ];
 export function motionStageName(t: number): string {
   return STAGES.filter(([from]) => t >= from).at(-1)![1];
+}
+
+/**
+ * 展台第 15 档“古龙动作”（?showcase=15）的时间表：古龙在龙眠王座对着主角把全套动作演一遍。
+ *   站着（中间会张翅膀伸展一次）→ 盯上人，怒吼着追过来 → 咬 / 喷火 / 拍地轮着打 → 站着挨一下 → 倒下 → 下一代从天而降、落地怒吼。
+ */
+export const DRAGON_SECONDS = 27;
+export const DRAGON_DISTANCE = 38;
+const DRAGON_AT = { chase: 6.5, hit: 16.8, death: 17.6, back: 25 } as const;
+const DRAGON_STAGES: readonly (readonly [number, string])[] = [
+  [0, '站着'], [DRAGON_AT.chase, '盯上人，怒吼着追过来'], [8.4, '轮着出手'], [DRAGON_AT.hit, '挨一下'], [DRAGON_AT.death, '倒下'], [DRAGON_AT.back - 2.4, '下一代从天而降'], [DRAGON_AT.back, '落地怒吼'],
+];
+export function dragonStageName(t: number): string {
+  return DRAGON_STAGES.filter(([from]) => t >= from).at(-1)![1];
+}
+export interface DragonBeat {
+  /** 龙和人的圆心距（米）。 */
+  readonly gap: number;
+  readonly running: boolean;
+  readonly hunting: boolean;
+  readonly attackAt: number;
+  readonly hitAt: number;
+  readonly deadAt: number;
+  /** 下一代还有几秒落地（没在等为 -1）；back = 已经是下一代了。 */
+  readonly arriveIn: number;
+  readonly back: boolean;
+}
+export function dragonBeat(t: number): DragonBeat {
+  const { speed, radius, attackIntervalSeconds } = MONSTER_TIERS[BOSS_TIER - 1]!;
+  const stop = (radius + FIGHTER_RADIUS + MONSTER_ATTACK_RANGE) * 0.8, from = 7;
+  const arrive = DRAGON_AT.chase + (from - stop) / speed;
+  const back = t >= DRAGON_AT.back, dead = t >= DRAGON_AT.death && !back;
+  const attacks = [0, 1, 2, 3].map((i) => arrive + i * attackIntervalSeconds);
+  return {
+    gap: t >= DRAGON_AT.death + 5 ? from : stop + (from - stop) - speed * Math.min((from - stop) / speed, Math.max(0, t - DRAGON_AT.chase)),
+    running: t >= DRAGON_AT.chase && t < arrive,
+    hunting: t >= DRAGON_AT.chase && t < DRAGON_AT.death,
+    attackAt: back ? -1 : last(attacks, t),
+    hitAt: last([DRAGON_AT.hit], t),
+    deadAt: dead ? DRAGON_AT.death : -1,
+    arriveIn: dead ? DRAGON_AT.back - t : -1,
+    back,
+  };
 }
 
 export interface MotionBeat {

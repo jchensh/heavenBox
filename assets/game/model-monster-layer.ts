@@ -18,14 +18,17 @@
  *    第 1 代用模型原样，不建材质；之后每一级热度是 1 个材质，记在材质预算里。热度材质是向登记处“借”的（按使用计数）：
  *    换到新的一级时借新的、还旧的，模型收回池子（首领死透了 / 走出镜头 / 新的一局）时也还。
  *    场上只有一只首领，所以同一刻最多留着 1 个热度材质（以前是建过的全留着，最多 levels - 1 = 4 个）。
+ * 古龙第 3 版（2026-12-23）起还有三件事，都只是画面：下一代出现前的最后几秒从天上飞下来（arrive，代替“从地里拔起来”），
+ * 落地后、和每次刚盯上人时吼一声（roar），喷火 / 砸地 / 落地 / 怒吼的时刻报给特效和镜头（breath / takeCues）。
  * 倒地：播完 death 再躺 MONSTER_DEATH_LINGER 秒，模型收回藏好；下一代出现时再拿出来，动作从头播。
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import type { World } from '@forgeax/engine/ecs';
 import { monsterTierSlot, TICKS_PER_SECOND } from '../sim/config.ts';
 import type { Monster } from '../sim/types.ts';
-import { oneShotSeconds, pickAnimState } from './clip-map.ts';
-import type { Rgb } from './mesh-kit.ts';
+import { oneShotSeconds, pickAnimState, type AnimChoice, type ClipTable } from './clip-map.ts';
+import { boneWorldPoint } from './bone-world.ts';
+import type { Rgb, Vec3 } from './mesh-kit.ts';
 import { turnToward, type ModelInstance } from './model-instance.ts';
 import { acquireModelRegistry, type MaterialBaseValues, type ModelRegistryLease } from './model-registry.ts';
 import { MONSTER_TIER_SLOTS, type ModelSlotId } from './model-slots.ts';
@@ -49,6 +52,37 @@ export interface BossModelLook {
   levels: number;
   /** 出场（从很小长到这一代的大小）要多少秒。 */
   spawnSeconds: number;
+  /** 首领死着的时候：离下一代出现还有多少秒、出现在哪；不会再来为 -1。模型有 arrive 动作时，最后那几秒播“从天而降”（上面的 scale / level 那时已经是下一代的）。 */
+  arriveIn: number;
+  arriveX: number;
+  arriveZ: number;
+}
+
+/** 首领盯上人就吼一声：两次怒吼至少隔这么多秒（出了追击范围又回来，不会一直吼）。 */
+export const BOSS_ROAR_COOLDOWN = 12;
+/** 喷火那段动作里，火从第几秒喷到第几秒（嘴张开到合上；第 0.07 秒伤害已经结算）。 */
+export const BREATH_FROM = 0.05;
+export const BREATH_TO = 1.12;
+/** 停喷以后火要多久收干净（秒）。 */
+export const BREATH_FADE = 0.14;
+/** 人立拍地：前爪第几秒砸到地上；从天而降：后脚第几秒着地。画面在这一刻放震荡波、抖一下镜头。 */
+export const SLAM_AT = 0.085;
+export const LAND_AT = 2.05;
+
+/** 首领做了一件“有分量”的事：给特效和镜头用，只影响画面。 */
+export interface BossCue {
+  readonly kind: 'slam' | 'land' | 'roar';
+  readonly x: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly scale: number;
+}
+/** 首领正在喷火：嘴在哪、朝哪喷（单位向量）、喷了多久。 */
+export interface BossBreath {
+  readonly at: Vec3;
+  readonly dir: Vec3;
+  readonly age: number;
+  readonly scale: number;
 }
 
 /** 首领最热的那一级：自发光亮度 = 模型自带的 ×(1 + 这个数)。画面是 HDR 的，越亮泛光越明显。 */
@@ -97,6 +131,11 @@ interface Entry {
   away: number;
   /** 这个实例现在挂着第几级热度的材质（0 = 模型自带的；只有首领会变）。大于 0 = 正借着那一级的变体材质。 */
   heat: number;
+  /** 首领：最近一次开始怒吼的时间、上一帧有没有盯着人、正在（或刚刚）从天而降、已经报过的那几件事（见 BossCue）。 */
+  roarAt: number;
+  hadTarget: boolean;
+  flew: boolean;
+  cue: string;
 }
 
 interface Pool {
@@ -116,9 +155,12 @@ export class MonsterModelLayer {
   private readonly pools = new Map<ModelSlotId, Pool>();
   /** 最近一次 drive 里，模型被换走的那只怪的编号（-1 = 没有）。monster-view.ts 读它，好让那只怪当帧就换上占位身体。 */
   evicted = -1;
+  /** 首领这一帧有没有在喷火（dragon-fire.ts 读）；和这一帧发生的几件事（royale.pack.ts 每帧取走）。 */
+  breath: BossBreath | null = null;
+  private cues: BossCue[] = [];
 
   constructor(
-    world: World,
+    private readonly world: World,
     assets: AssetRegistry,
     private readonly field: HeightField,
   ) {
@@ -141,8 +183,15 @@ export class MonsterModelLayer {
     return this.lease.registry.resolved(MONSTER_TIER_SLOTS[monsterTierSlot(tier, MONSTER_TIER_SLOTS.length)]!)?.labelHeight ?? null;
   }
 
+  /** 取走这一帧首领做的事。 */
+  takeCues(): readonly BossCue[] {
+    return this.cues.length === 0 ? this.cues : this.cues.splice(0);
+  }
+
   /** 新的一局：模型全部收回池子（怪的编号和档位会重排）。 */
   reset(): void {
+    this.breath = null;
+    this.cues.length = 0;
     for (const pool of this.pools.values()) {
       for (const entry of pool.used.values()) this.park(pool, entry);
       pool.used.clear();
@@ -187,6 +236,7 @@ export class MonsterModelLayer {
     const slotId = MONSTER_TIER_SLOTS[monsterTierSlot(m.tier, MONSTER_TIER_SLOTS.length)]!;
     const registry = this.lease.registry;
     this.evicted = -1;
+    if (boss !== undefined) this.breath = null;
     if (!registry.ready(slotId)) {
       this.retire(slotId);
       return false;
@@ -200,10 +250,14 @@ export class MonsterModelLayer {
     }
     let entry = pool.used.get(m.id);
     const deadFor = m.alive ? -1 : m.deathTick < 0 ? Infinity : simTime - m.deathTick / TICKS_PER_SECOND;
-    const away = Math.hypot(m.x - focusX, m.z - focusZ);
+    // 下一代首领快到了：规则层里它还死着，画面上先从天上飞下来，正好在它出现的那一步落稳。上一代还没倒完的（两件事挨得太近）就不飞了。
+    const dying = deadFor >= 0 && deadFor <= oneShotSeconds(table, 'death') + MONSTER_DEATH_LINGER;
+    const flight = oneShotSeconds(table, 'arrive');
+    const arriving = boss !== undefined && !m.alive && !dying && boss.arriveIn >= 0 && boss.arriveIn < flight;
+    const away = arriving ? Math.hypot(boss.arriveX - focusX, boss.arriveZ - focusZ) : Math.hypot(m.x - focusX, m.z - focusZ);
     const near = away < range;
     // 走远了 / 死透了：模型还给池子，这只怪交回 monster-view（它会按自己的规则决定画不画占位身体）。
-    if (!near || deadFor > oneShotSeconds(table, 'death') + MONSTER_DEATH_LINGER) {
+    if (!near || (deadFor >= 0 && !dying && !arriving)) {
       if (entry !== undefined) {
         pool.used.delete(m.id);
         this.park(pool, entry);
@@ -212,19 +266,22 @@ export class MonsterModelLayer {
     }
     if (entry === undefined) {
       // 已经死了的不再新配模型（倒地动作只给本来就在用模型的怪播）。
-      if (!m.alive) return false;
+      if (!m.alive && !arriving) return false;
       entry = pool.free.pop();
       if (entry === undefined && pool.total < slot.maxInstances) {
         const instance = registry.create(slotId);
         if (instance !== null) {
           pool.total += 1;
-          entry = { instance, fresh: true, attackTick: -1, attackCount: 0, away, heat: 0 };
+          entry = { instance, fresh: true, attackTick: -1, attackCount: 0, away, heat: 0, roarAt: -99, hadTarget: false, flew: false, cue: '' };
         }
       }
       entry ??= this.takeFarthest(pool, away);
       if (entry === undefined) return false;
       entry.fresh = true;
       entry.instance.driver?.reset();
+      entry.roarAt = -99;
+      entry.hadTarget = m.targetFighterId >= 0;
+      entry.flew = false;
       pool.used.set(m.id, entry);
     }
     entry.away = m.alive ? away : -1;
@@ -236,8 +293,8 @@ export class MonsterModelLayer {
     p.wasAlive = m.alive;
 
     const jumped = entry.fresh || Math.hypot(m.x - p.prevX, m.z - p.prevZ) > 12;
-    p.x = jumped ? m.x : p.prevX + (m.x - p.prevX) * alpha;
-    p.z = jumped ? m.z : p.prevZ + (m.z - p.prevZ) * alpha;
+    p.x = arriving ? boss.arriveX : jumped ? m.x : p.prevX + (m.x - p.prevX) * alpha;
+    p.z = arriving ? boss.arriveZ : jumped ? m.z : p.prevZ + (m.z - p.prevZ) * alpha;
     p.y = this.field.sample(p.x, p.z);
     p.yaw = jumped ? m.yaw : turnToward(p.yaw, m.yaw, dt);
     entry.fresh = false;
@@ -245,6 +302,14 @@ export class MonsterModelLayer {
     if (m.lastAttackTick !== entry.attackTick) {
       entry.attackTick = m.lastAttackTick;
       entry.attackCount += 1;
+    }
+    if (boss !== undefined) {
+      if (arriving) entry.flew = true;
+      else if (m.alive && !frozen) {
+        // 刚落地，或者刚盯上人（离上一次够久）：吼一声。
+        if ((entry.flew && p.bornAt === now) || (m.targetFighterId >= 0 && !entry.hadTarget && now - entry.roarAt > BOSS_ROAR_COOLDOWN)) entry.roarAt = now;
+        entry.hadTarget = m.targetFighterId >= 0;
+      } else if (dying) entry.flew = false;
     }
     const moveSpeed = frozen ? 0 : m.moveSpeed;
     const choice = pickAnimState(
@@ -256,6 +321,8 @@ export class MonsterModelLayer {
         attackAge: m.lastAttackTick < 0 ? 9 : simTime - m.lastAttackTick / TICKS_PER_SECOND,
         hitAge: now - p.hitAt,
         dashing: false,
+        roarAge: m.alive ? now - entry.roarAt : -1,
+        arriveAge: arriving ? flight - boss.arriveIn : -1,
         moveSpeed,
       },
       table,
@@ -274,12 +341,36 @@ export class MonsterModelLayer {
       // 首领：这一代的大小；刚出场的那一小会儿从很小长上来（先冲到 1.15 倍再落回，和占位首领同一条曲线）。
       size = boss.scale;
       const bornAge = now - p.bornAt;
-      if (m.alive && bornAge >= 0 && bornAge < boss.spawnSeconds) size *= Math.max(0.02, popIn(bornAge / boss.spawnSeconds));
+      if (m.alive && bornAge >= 0 && bornAge < boss.spawnSeconds && !entry.flew) size *= Math.max(0.02, popIn(bornAge / boss.spawnSeconds));
       if (entry.heat !== boss.level) this.dressHeat(slotId, entry, boss);
     }
     instance.setShown(true);
     instance.place(p.x, p.y, p.z, p.yaw, tilt, size);
+    if (boss !== undefined) this.bossActs(entry, table, choice, p, size);
     return true;
+  }
+
+  /** 首领这一帧在喷火吗、有没有刚砸地 / 刚落地 / 刚开口吼（每件事只报一次）。只看动作放到哪了，不碰规则。 */
+  private bossActs(entry: Entry, table: ClipTable, choice: AnimChoice, p: MonsterPuppetLike, scale: number): void {
+    const { state, age } = choice;
+    const list = table.byState[state];
+    const clip = list.length === 0 ? '' : table.clips[list[(state === 'attack' ? entry.attackCount : 0) % list.length]!]!.name;
+    const kind = clip === 'attack_slam' && age >= SLAM_AT ? 'slam' : state === 'arrive' && age >= LAND_AT ? 'land' : state === 'roar' && clip !== '' && age >= 0.35 ? 'roar' : null;
+    const key = kind === null ? '' : `${kind}${kind === 'slam' ? entry.attackTick : kind === 'roar' ? entry.roarAt : 0}`;
+    // 出手 / 落地之后很久才第一次看到（镜头刚转过来）的不补。
+    if (kind !== null && key !== entry.cue && age < (kind === 'slam' ? SLAM_AT : kind === 'land' ? LAND_AT : 0.35) + 0.3) this.cues.push({ kind, x: p.x, z: p.z, yaw: p.yaw, scale });
+    if (kind !== null || state === 'idle' || state === 'run') entry.cue = key;
+    if (clip !== 'attack_breath' || age < BREATH_FROM || age > BREATH_TO + BREATH_FADE) return;
+    const world = this.world;
+    const jaw = entry.instance.nodes.get('jaw'), head = entry.instance.nodes.get('head');
+    if (jaw === undefined || head === undefined) return;
+    // 上颚尖和下颚尖的中间就是嘴；嘴角（下颌骨的根）指向它的方向就是喷的方向。骨骼自己的 +Y 顺着骨头。
+    const hinge = boneWorldPoint(world, jaw, [0, 0, 0]), low = boneWorldPoint(world, jaw, [0, 0.8, 0]), high = boneWorldPoint(world, head, [0, 0.8, 0]);
+    const at: Vec3 = [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2];
+    const d: Vec3 = [at[0] - hinge[0], at[1] - hinge[1], at[2] - hinge[2]];
+    // 不许往天上喷，也不许直直地喷进脚下的地里：往下 4～20 度。
+    const flat = Math.hypot(d[0], d[2]) || 1, pitch = Math.min(-0.07, Math.max(-0.35, Math.atan2(d[1], flat)));
+    this.breath = { at, dir: [(d[0] / flat) * Math.cos(pitch), Math.sin(pitch), (d[2] / flat) * Math.cos(pitch)], age, scale };
   }
 
   /**

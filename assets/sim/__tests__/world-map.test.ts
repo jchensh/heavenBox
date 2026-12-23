@@ -55,4 +55,14 @@ describe('世界地图', () => {
       expect(trees[2]).toBeGreaterThan(5);
     }
   });
+
+  it('山顶给古龙留够地方（翼展约 17 米，下一代从 17 米高、背后 15 米处飞下来）：落点四周 40 米是平的，树石、废墟、岩坎都在 40 米以外', () => {
+    const top = world.height(0, 0);
+    for (let a = 0; a < 360; a += 5) for (let r = 0; r <= 40; r += 2) {
+      const x = Math.sin((a * Math.PI) / 180) * r, z = Math.cos((a * Math.PI) / 180) * r;
+      expect(Math.abs(world.height(x, z) - top)).toBeLessThan(1e-3);
+      expect(world.blockedDistance(x, z)).toBeGreaterThan(5);
+    }
+    for (let seed = 1; seed <= 40; seed += 1) for (const o of generateWorldMap(seed).obstacles) expect(Math.hypot(o.x, o.z) - o.r).toBeGreaterThan(40);
+  });
 });

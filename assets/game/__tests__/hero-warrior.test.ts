@@ -298,7 +298,7 @@ describe('清单和索引', () => {
     const table = buildClipTable(doc.animationClips.map((c) => ({ name: c.name, duration: c.duration })), slot.clipOverrides);
     const names = (state: keyof typeof table.byState) => table.byState[state].map((i) => table.clips[i]!.name);
     expect([names('idle'), names('run'), names('attack'), names('hit'), names('death'), names('whirlwind')]).toEqual([['idle'], ['run'], ['attack_1'], ['hit'], ['death'], ['skill_whirl']]);
-    expect(missingStates(table)).toEqual(['dash', 'loot', 'stun']);
+    expect(missingStates(table)).toEqual(['dash', 'loot', 'stun', 'roar', 'arrive']);
     expect(oneShotSeconds(table, 'death')).toBeCloseTo(1.2, 3);
     // 退路：突进播 run，搜刮 / 眩晕播 idle；回旋斩和倒地都有自己的片段，不用代码转圈 / 放倒。
     const driver = new ClipDriver(table);

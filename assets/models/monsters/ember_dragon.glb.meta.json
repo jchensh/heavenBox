@@ -20,36 +20,44 @@
         "foreleg_r_3",
         "foreleg_r_2",
         "foreleg_r_1",
+        "jaw",
         "head",
         "neck_4",
         "neck_3",
         "neck_2",
         "neck_1",
         "neck",
-        "wing_l_a4",
         "wing_l_a3",
         "wing_l_a2",
         "wing_l_a1",
-        "wing_l_b4",
         "wing_l_b3",
         "wing_l_b2",
         "wing_l_b1",
-        "wing_l_claw",
-        "wing_l_4",
+        "wing_l_c3",
+        "wing_l_c2",
+        "wing_l_c1",
+        "wing_l_d3",
+        "wing_l_d2",
+        "wing_l_d1",
         "wing_l_3",
         "wing_l_2",
         "wing_l_1",
-        "wing_r_a4",
         "wing_r_a3",
         "wing_r_a2",
         "wing_r_a1",
+        "wing_r_b3",
         "wing_r_b2",
         "wing_r_b1",
-        "wing_r_claw",
-        "wing_r_4",
+        "wing_r_c3",
+        "wing_r_c2",
+        "wing_r_c1",
+        "wing_r_d3",
+        "wing_r_d2",
+        "wing_r_d1",
         "wing_r_3",
         "wing_r_2",
         "wing_r_1",
+        "upper",
         "chest",
         "spine",
         "tail_10",
@@ -62,10 +70,6 @@
         "tail_3",
         "tail_2",
         "tail_1",
-        "wing_l_rear_2",
-        "wing_l_rear_1",
-        "wing_r_rear_2",
-        "wing_r_rear_1",
         "root",
         "ember_dragon",
         "ember_dragon_rig"
@@ -155,30 +159,30 @@
     {
       "guid": "01a27dc8-46df-7926-b7be-3e2d5df5d63d",
       "kind": "texture",
-      "name": "ember_dragon_emissive",
+      "name": "ed_emissive",
       "sourceIndex": 0,
-      "sourceKey": "texture:ember_dragon_emissive"
+      "sourceKey": "texture:ed_emissive"
     },
     {
       "guid": "01a27dc8-46df-7926-b7be-3e2e217f5cd0",
       "kind": "texture",
-      "name": "ember_dragon_normal",
+      "name": "ed_normal",
       "sourceIndex": 1,
-      "sourceKey": "texture:ember_dragon_normal"
+      "sourceKey": "texture:ed_normal"
     },
     {
       "guid": "01a27dc8-46df-7926-b7be-3e2f1bc8173a",
       "kind": "texture",
-      "name": "ember_dragon_orm",
+      "name": "ed_basecolor",
       "sourceIndex": 2,
-      "sourceKey": "texture:ember_dragon_orm"
+      "sourceKey": "texture:ed_basecolor"
     },
     {
       "guid": "01a27dc8-46df-7926-b7be-3e30f0e837d9",
       "kind": "texture",
-      "name": "ember_dragon_basecolor",
+      "name": "ed_orm",
       "sourceIndex": 3,
-      "sourceKey": "texture:ember_dragon_basecolor"
+      "sourceKey": "texture:ed_orm"
     },
     {
       "guid": "01a27dc8-46df-7926-b7be-3e3156f7c9fa",
@@ -199,38 +203,66 @@
       "sourceKey": "skin"
     },
     {
+      "guid": "01a2a135-a175-7aa5-9f2d-bd66ca2bf34d",
+      "kind": "animation-clip",
+      "name": "arrive",
+      "sourceIndex": 0,
+      "sourceKey": "animation-clip:arrive"
+    },
+    {
       "guid": "01a27dc8-46df-7926-b7be-3e34d866a975",
       "kind": "animation-clip",
       "name": "attack_bite",
-      "sourceIndex": 0,
+      "sourceIndex": 1,
       "sourceKey": "animation-clip:attack_bite"
+    },
+    {
+      "guid": "01a2a135-a176-7542-b224-a57f40b5a0d5",
+      "kind": "animation-clip",
+      "name": "attack_breath",
+      "sourceIndex": 2,
+      "sourceKey": "animation-clip:attack_breath"
+    },
+    {
+      "guid": "01a2a135-a176-7542-b224-a5806fa979b5",
+      "kind": "animation-clip",
+      "name": "attack_slam",
+      "sourceIndex": 3,
+      "sourceKey": "animation-clip:attack_slam"
     },
     {
       "guid": "01a27dc8-46df-7926-b7be-3e35ee8e4908",
       "kind": "animation-clip",
       "name": "death",
-      "sourceIndex": 1,
+      "sourceIndex": 4,
       "sourceKey": "animation-clip:death"
     },
     {
       "guid": "01a27dc8-46df-7926-b7be-3e3650b5b865",
       "kind": "animation-clip",
       "name": "hit",
-      "sourceIndex": 2,
+      "sourceIndex": 5,
       "sourceKey": "animation-clip:hit"
     },
     {
       "guid": "01a27dc8-46df-7926-b7be-3e371aff68ff",
       "kind": "animation-clip",
       "name": "idle",
-      "sourceIndex": 3,
+      "sourceIndex": 6,
       "sourceKey": "animation-clip:idle"
+    },
+    {
+      "guid": "01a2a135-a176-7542-b224-a581e1cf35a5",
+      "kind": "animation-clip",
+      "name": "roar",
+      "sourceIndex": 7,
+      "sourceKey": "animation-clip:roar"
     },
     {
       "guid": "01a27dc8-46df-7926-b7be-3e387d3c0a1c",
       "kind": "animation-clip",
       "name": "run",
-      "sourceIndex": 4,
+      "sourceIndex": 8,
       "sourceKey": "animation-clip:run"
     }
   ]

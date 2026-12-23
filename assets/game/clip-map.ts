@@ -3,7 +3,7 @@
  *
  * 引擎没有现成的动画状态机：它只提供“一组片段，各自的时间和权重由游戏代码写”。
  * 所以这里做三件事：
- *  1. 约定九种状态（站 / 跑 / 砍 / 受击 / 倒地 / 突进 / 回旋斩 / 搜刮 / 眩晕）各自找哪些名字的片段；
+ *  1. 约定十一种状态（站 / 跑 / 砍 / 受击 / 倒地 / 突进 / 回旋斩 / 搜刮 / 眩晕，和首领才有的怒吼 / 从天而降）各自找哪些名字的片段；
  *  2. 文件里没有某个片段时怎么退（见 FALLBACK 和下面的表）；
  *  3. 每帧算出各片段的时间和权重（状态切换时用约 0.1 秒交叉淡入淡出）；
  *  4. 上半身叠加：清单里给槽位写了 overlay 的模型，边跑边砍 / 边跑边挨打时腿继续播 run，上半身播 attack / hit。
@@ -17,10 +17,11 @@
  *   whirlwind 缺  → 用 attack；再缺就保持站 / 跑，由代码把整个模型转两圈（codeSpin）
  *   hit 缺        → 保持当前动作
  *   stun / loot 缺→ 用 idle（头顶的眩晕 / 搜刮标记照常）
+ *   roar / arrive 缺 → 不进这两种状态（只有古龙有；没有 arrive 的首领照旧“从地里拔起来”）
  *   death 缺      → 停在 idle 的姿势，由代码把整个模型向后放倒（codeTilt）
  */
 
-export const ANIM_STATES = ['idle', 'run', 'attack', 'hit', 'death', 'dash', 'whirlwind', 'loot', 'stun'] as const;
+export const ANIM_STATES = ['idle', 'run', 'attack', 'hit', 'death', 'dash', 'whirlwind', 'loot', 'stun', 'roar', 'arrive'] as const;
 export type AnimState = (typeof ANIM_STATES)[number];
 
 /** 每种状态默认找的片段名（按 docs/asset-list.md 的命名）。写了多个的会轮换着播。 */
@@ -34,13 +35,15 @@ export const DEFAULT_CLIP_NAMES: Readonly<Record<AnimState, readonly string[]>> 
   whirlwind: ['skill_whirl'],
   loot: ['loot_loop'],
   stun: ['stun'],
+  roar: ['roar'],
+  arrive: ['arrive'],
 };
 /** 搜刮的进入动作（播完接 loot 的循环段）；没有就直接进循环段。 */
 export const LOOT_INTRO_CLIP = 'loot_in';
 
 /** 循环播放的状态；其余的播一遍停在最后一帧。 */
 const LOOPING: Readonly<Record<AnimState, boolean>> = {
-  idle: true, run: true, attack: false, hit: false, death: false, dash: false, whirlwind: false, loot: true, stun: true,
+  idle: true, run: true, attack: false, hit: false, death: false, dash: false, whirlwind: false, loot: true, stun: true, roar: false, arrive: false,
 };
 
 /** 没有片段时退到哪个状态；'base' = 保持站 / 跑。 */
@@ -54,10 +57,12 @@ const FALLBACK: Readonly<Record<AnimState, AnimState | 'base' | 'none'>> = {
   whirlwind: 'attack',
   loot: 'idle',
   stun: 'idle',
+  roar: 'base',
+  arrive: 'idle',
 };
 
 /** 没有片段可参考时，各个一次性动作按多长算（秒）。 */
-export const DEFAULT_ONE_SHOT_SECONDS = { attack: 0.5, whirlwind: 0.5, hit: 0.3, death: 0.7, dash: 0.25 } as const;
+export const DEFAULT_ONE_SHOT_SECONDS = { attack: 0.5, whirlwind: 0.5, hit: 0.3, death: 0.7, dash: 0.25, roar: 0, arrive: 0 } as const;
 /** 交叉淡入淡出的时长（秒）。 */
 export const BLEND_SECONDS = 0.1;
 /**
@@ -98,7 +103,7 @@ export function missingStates(table: ClipTable): AnimState[] {
 }
 
 /** 一个一次性动作有多长：有片段用片段的（多个取最长），没有用默认值。 */
-export function oneShotSeconds(table: ClipTable, state: 'attack' | 'whirlwind' | 'hit' | 'death' | 'dash'): number {
+export function oneShotSeconds(table: ClipTable, state: 'attack' | 'whirlwind' | 'hit' | 'death' | 'dash' | 'roar' | 'arrive'): number {
   let best = 0;
   for (const i of table.byState[state]) best = Math.max(best, table.clips[i]!.duration);
   return best > 0 ? best : DEFAULT_ONE_SHOT_SECONDS[state];
@@ -115,6 +120,9 @@ export interface AnimFacts {
   readonly attackAge: number;
   readonly hitAge: number;
   readonly dashing: boolean;
+  /** 首领专用（别的单位不填）：开始怒吼 / 开始从天而降多久了；没在做为 -1。 */
+  readonly roarAge?: number;
+  readonly arriveAge?: number;
   /** 移动速度（米 / 秒）。 */
   readonly moveSpeed: number;
 }
@@ -131,17 +139,20 @@ export interface AnimChoice {
 export const RUN_THRESHOLD = 0.3;
 
 /**
- * 按优先级选状态：倒地 > 眩晕 > 搜刮 > 回旋斩 > 突进 > 攻击 > 受击 > 跑 > 站。
+ * 按优先级选状态：从天而降 > 倒地 > 眩晕 > 搜刮 > 回旋斩 > 突进 > 攻击 > 怒吼 > 受击 > 跑 > 站。
+ * 从天而降排在倒地前面：那时规则层里这只首领还算死着（下一步才活过来）。
  * 没有 hit 片段时不进 hit 状态（否则会打断跑步循环却什么也不演）。
  */
 export function pickAnimState(facts: AnimFacts, table: ClipTable): AnimChoice {
   const base: 'idle' | 'run' = facts.moveSpeed > RUN_THRESHOLD ? 'run' : 'idle';
+  if (facts.arriveAge !== undefined && facts.arriveAge >= 0 && table.byState.arrive.length > 0) return { state: 'arrive', age: facts.arriveAge, base: 'idle' };
   if (facts.deadFor >= 0) return { state: 'death', age: facts.deadFor, base: 'idle' };
   if (facts.stunned) return { state: 'stun', age: -1, base: 'idle' };
   if (facts.looting) return { state: 'loot', age: -1, base: 'idle' };
   if (facts.whirlAge >= 0 && facts.whirlAge < oneShotSeconds(table, 'whirlwind')) return { state: 'whirlwind', age: facts.whirlAge, base };
   if (facts.dashing) return { state: 'dash', age: -1, base: 'run' };
   if (facts.attackAge >= 0 && facts.attackAge < oneShotSeconds(table, 'attack')) return { state: 'attack', age: facts.attackAge, base };
+  if (facts.roarAge !== undefined && facts.roarAge >= 0 && facts.roarAge < oneShotSeconds(table, 'roar')) return { state: 'roar', age: facts.roarAge, base };
   if (table.byState.hit.length > 0 && facts.hitAge >= 0 && facts.hitAge < oneShotSeconds(table, 'hit')) return { state: 'hit', age: facts.hitAge, base };
   return { state: base, age: -1, base };
 }

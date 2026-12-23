@@ -38,6 +38,7 @@ import type { MeshKit } from './mesh-kit.ts';
 import { MONSTERS } from './palette.ts';
 import { colorRarity, gearRarity, lookLevel } from './rarity-look.ts';
 import { CAMERA_PITCH } from './royale-camera.ts';
+import type { BossCue } from './model-monster-layer.ts';
 import type { HeightField } from './terrain-mesh.ts';
 
 export type FxKind = 'spark' | 'slash' | 'burst' | 'ring' | 'puff' | 'pillar' | 'halo' | 'nova' | 'crit' | 'whiff' | 'heal';
@@ -92,10 +93,10 @@ export const MAJOR_UPLIFT_SIZE = 1.3;
 /**
  * pool = 这种特效同时最多几个（每个占 1 个网格实体，循环复用：满了顶掉最老的）。
  * 特效是全图的事件都放（不只镜头附近），怪物密度翻三倍后一刀顺劈 / 一圈钢刃回旋打到的怪更多，
- * 所以命中星 24 → 32、怪物死亡的“噗” 16 → 24、暴击星芒 8 → 12（合计多 20 个实体）；其余和怪物数量无关，不动。
+ * 所以命中星 24 → 31（原来 32，让出 1 个给古龙喷的火，见 dragon-fire.ts，总数不变）、怪物死亡的“噗” 16 → 24、暴击星芒 8 → 12（合计多 20 个实体）；其余和怪物数量无关，不动。
  */
 const SPECS: Record<FxKind, FxSpec> = {
-  spark: { pool: 32, life: 0.22, scaleFrom: 0, scaleTo: 1, rise: 0 },
+  spark: { pool: 31, life: 0.22, scaleFrom: 0, scaleTo: 1, rise: 0 },
   slash: { pool: 12, life: 0.2, scaleFrom: 0.7, scaleTo: 1.25, rise: 0 },
   burst: { pool: 24, life: 0.34, scaleFrom: 0, scaleTo: 1.15, rise: 0.4 },
   ring: { pool: 8, life: 0.4, scaleFrom: 0.8, scaleTo: SKILL_WHIRLWIND.radius, rise: 0 },
@@ -371,6 +372,21 @@ export class FxView {
       }
       default:
         break;
+    }
+  }
+
+  /**
+   * 古龙做了一件有分量的事（人立拍地 / 从天上落地）：两只前爪（落地时是四只脚）底下扬起尘土，地面推出去一圈冲击环。怒吼不放特效，只抖镜头。
+   * 借用现成的池子，不多占实体。环的半径按规则的出手距离来（拍地 5 米左右就是它能打到的地方），不会让人以为站远了也会挨打。
+   */
+  bossCue(cue: BossCue, now: number): void {
+    if (cue.kind === 'roar') return;
+    const s = Math.sin(cue.yaw), c = Math.cos(cue.yaw), land = cue.kind === 'land';
+    const ahead = land ? 0 : 1.6 * cue.scale;
+    const x = cue.x + s * ahead, z = cue.z + c * ahead;
+    this.emit('nova', x, z, 0.14, now, { size: ((land ? 5.5 : 3.6) * cue.scale) / NOVA_RADIUS, variant: beamTint(BOSS_FX_RARITY[0]) });
+    for (const [side, along] of land ? [[1, 1.2], [-1, 1.2], [1.2, -1.4], [-1.2, -1.4]] as const : [[0.9, 0.2], [-0.9, 0.2]] as const) {
+      this.emit('burst', x + c * side * 1.3 + s * along, z - s * side * 1.3 + c * along, 0.25, now, { size: (land ? 2.4 : 1.9) * cue.scale, yaw: side, variant: BURST_SIZE.length - 1 });
     }
   }
 

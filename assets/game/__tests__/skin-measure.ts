@@ -131,6 +131,11 @@ export function measureSkinned(world: World, instance: ModelInstance, doc: Skinn
  * primitive = 在第几个图元里找（doc.meshes 的下标，默认第 0 个：棘妖、古龙只有这一个）。
  */
 export function frontMostVertex(doc: SkinnedDoc, jointName: string, primitive = 0): number {
+  return extremeVertex(doc, jointName, 2, primitive);
+}
+
+/** 同上，不过挑的是沿 axis（0 = X、1 = Y、2 = Z）坐标最大的那一个。古龙的 head、axis 1 → 角尖。 */
+export function extremeVertex(doc: SkinnedDoc, jointName: string, axis: 0 | 1 | 2, primitive = 0): number {
   const skeleton = doc.skeletons[0]!, mesh = doc.meshes[primitive]!;
   const joint = skeleton.jointPaths.findIndex((path) => path.split('/').pop() === jointName);
   if (joint < 0) throw new Error(`骨架里没有 ${jointName}`);
@@ -139,7 +144,7 @@ export function frontMostVertex(doc: SkinnedDoc, jointName: string, primitive = 
     let top = 0;
     for (let k = 1; k < 4; k += 1) if (mesh.weights0[v * 4 + k]! > mesh.weights0[v * 4 + top]!) top = k;
     if (mesh.joints0[v * 4 + top] !== joint) continue;
-    const z = mesh.positions[v * 3 + 2]!;
+    const z = mesh.positions[v * 3 + axis]!;
     if (z > bestZ) [best, bestZ] = [v, z];
   }
   if (best < 0) throw new Error(`没有顶点主要挂在 ${jointName} 上`);

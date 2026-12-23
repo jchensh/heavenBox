@@ -19,7 +19,7 @@ import { ChildOf, collectSubtree, Name, Transform } from '@forgeax/engine/scene'
 import { Skin } from '@forgeax/engine/skinning';
 import type { AssetHandle } from '@forgeax/engine/types';
 import { ClipDriver, type ClipTable } from './clip-map.ts';
-import type { ResolvedSlot } from './model-slots.ts';
+import type { ResolvedSlot, OverlayState } from './model-slots.ts';
 
 type MaterialHandle = AssetHandle<'material'>;
 
@@ -54,7 +54,7 @@ export interface NodeMesh {
 }
 
 const HIDDEN_Y = -500;
-const NO_OVERLAY: readonly ('attack' | 'hit')[] = [];
+const NO_OVERLAY: readonly OverlayState[] = [];
 const MIXED_SKIN_WARNED = new Set<string>();
 
 function yawQuat(yaw: number, pitch = 0): [number, number, number, number] {
@@ -196,7 +196,7 @@ export class ModelInstance {
   }
 
   /** 这个模型能不能做上半身叠加，能的话是哪些状态（传给 ClipDriver.step）。 */
-  get overlayStates(): readonly ('attack' | 'hit')[] {
+  get overlayStates(): readonly OverlayState[] {
     return this.upperMask !== 0 && this.slot.overlay !== null ? this.slot.overlay.states : NO_OVERLAY;
   }
 

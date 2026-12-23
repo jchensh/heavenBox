@@ -83,6 +83,7 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
 - **美术模型**：槽位清单 `assets/models/manifest.ts`（手改）→ 入库工具生成索引 `imported.generated.ts`（不手改）→ `assets/game/model-registry.ts` 加载；用法在 `model-hero-layer.ts` / `model-monster-layer.ts` / `model-loot-kit.ts`。槽位没文件、加载失败都退回代码拼的占位模型。现在接了战士、六种怪（2026-12-22 全齐）和四个环境套件（古林、原野、废堡、王座，都是第 1 版），共十一个槽位；还是占位的只剩散件、遗物、断崖。战士槽位就绪后，占位木偶的部件实体和只给它用的材质会真的删掉（`actor-view.ts` 的 `retirePuppet`），槽位失效时再建回来。
   - **同屏模型上限**是清单里的 `maxInstances`（棘妖 40 / 狼 24 / 兽人 20 / 龙裔 10 / 禁卫 10 / 古龙 1）：每加 1 个，带网格的实体最坏就多 1 个；满了近的优先，最远的那只用占位样子。模型比占位造型矮很多时要写 `labelHeight`，不然血条飘在半空。
   - **动画的先后**：摆画面的系统 `royale-view` 必须写明排在引擎的 `AnimationPlayback` 之前，否则每次换动作都会闪一帧张开双臂的初始姿势（`model-session.test.ts` 守着）。
+  - **古龙的动作**（第 3 版）：三段攻击首尾相接，前一段的结尾就是后一段的蓄力（规则里出手当步结算、没有前摇），所以片段 2.3 秒比出手间隔 1.8 秒长，别去“修正”它，`manifest.ts` 里三段的先后也不能乱换。飞下来、怒吼、喷火（`dragon-fire.ts`，1 个实体）、砸地和镜头抖动都只是画面，由 `model-monster-layer.ts` 按动作播到哪来报，不碰规则。看全套动作用 `showcase=15`。
   - **边跑边打**：上半身和下半身各有一份权重、各自淡入淡出（`clip-map.ts` 的 `lower` / `upper`），遮罩由 `model-instance.ts` 照权重算；不要改回当帧换遮罩，武器会一帧跳出去（`overlay-blend.test.ts` 守着）。
   - 不关心角色的测试用 `__tests__/character-slots.ts` 的 `manifestWithoutCharacters()` 明确停用角色槽位，不要靠“反正加载不出来”。
 - **两条硬预算**（`royale.pack.ts`）：带网格的实体 `MESH_ENTITY_BUDGET`（900）、材质 `MATERIAL_BUDGET`（60），含美术模型占的；是帧率保险，**不要调大**。超了只在控制台打一行 `[budget] 超出预算…`。

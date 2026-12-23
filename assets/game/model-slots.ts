@@ -70,11 +70,14 @@ export interface GearRule {
  * 上半身叠加：边跑边砍 / 边跑边挨打时，腿继续播 run，root 这根骨骼和它下面的全部骨骼播 attack / hit。
  * 不写 = 不叠加（攻击和受击都是整身动作，移动中出手时腿会停在片段的站姿上滑一小段）。
  */
+/** 可以只播上半身的状态（roar 只有古龙有）。 */
+export type OverlayState = 'attack' | 'hit' | 'roar';
+
 export interface OverlayRule {
   /** 上半身的根骨骼名（它和它的全部子骨骼算“上半身”），如 spine。 */
   readonly root: string;
   /** 哪些状态走叠加。 */
-  readonly states: readonly ('attack' | 'hit')[];
+  readonly states: readonly OverlayState[];
 }
 
 /** manifest.ts 里一个槽位的登记项。只有 file 必填。 */

@@ -66,6 +66,30 @@ export function createCameraRig(): CameraRig {
   return { distance: DEFAULT_DISTANCE, distanceGoal: DEFAULT_DISTANCE, eye: cameraOffset(DEFAULT_DISTANCE), look: [0, 0, 0], snap: true, targetId: 0 };
 }
 
+/** 镜头抖动：古龙砸地 / 落地 / 怒吼时轻轻抖一下，越远越轻，最远 SHAKE_REACH 米。只平移镜头，不改注视点的跟随逻辑，也不影响操作。 */
+export const SHAKE_REACH = 34;
+export interface CameraShake {
+  /** 什么时候开始的（画面时间，秒）、多久抖完、最多偏多少米。 */
+  at: number;
+  seconds: number;
+  size: number;
+}
+export function startShake(shake: CameraShake, now: number, size: number, seconds: number, away: number): void {
+  const felt = size * Math.max(0, 1 - away / SHAKE_REACH);
+  // 正抖着更重的一下时，不被轻的顶掉。
+  if (felt <= 0.005 || (now - shake.at < shake.seconds && shake.size * (1 - (now - shake.at) / shake.seconds) > felt)) return;
+  shake.at = now;
+  shake.size = felt;
+  shake.seconds = seconds;
+}
+/** 这一刻镜头偏多少（米，屏幕左右 / 竖直）；没在抖是 [0, 0]。 */
+export function shakeOffset(shake: CameraShake, now: number): readonly [number, number] {
+  const t = (now - shake.at) / shake.seconds;
+  if (!(t >= 0 && t < 1)) return [0, 0];
+  const a = shake.size * (1 - t) ** 2, s = now - shake.at;
+  return [a * 0.6 * Math.sin(s * 61), a * Math.cos(s * 74)];
+}
+
 /** 开局 / 重开：距离回到默认，下一帧直接跳到目标身上。 */
 export function resetCamera(rig: CameraRig): void {
   rig.distance = DEFAULT_DISTANCE;

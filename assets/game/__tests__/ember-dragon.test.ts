@@ -1,14 +1,15 @@
 /**
- * 烬冠古龙第 2 版（assets/models/monsters/ember_dragon.glb，2026-12-16 接进首领槽位试看）的专门测试。
- * 这个文件就是 assets/models/_test/ember_dragon_v2.glb 原样拷过来的（Blender 返工后的交付件，报告在同目录的 ember_dragon_v2.report.md）。
+ * 烬冠古龙第 3 版（assets/models/monsters/ember_dragon.glb，2026-12-23 换上：能张开扇动的大翼、能张开的嘴、9 段动作）的专门测试。
+ * 这个文件就是 assets/models/_test/ember_dragon_v3.glb 原样拷过来的（报告在同目录的 ember_dragon_v3.report.md）。
  *
  * 四层：
- *  1. 清单 / 索引（纯数据）：首领槽位用上了这个文件，5 段动作的名字对得上，受击叠加的根骨骼 neck 在骨架里；
- *  2. 文件本身（用引擎自己的 glTF 解析器读）：动作时长、骨骼数、脖子和头挂在 neck 下面；
+ *  1. 清单 / 索引（纯数据）：首领槽位用上了这个文件，9 段动作的名字对得上，叠加的根骨骼 upper 在骨架里；
+ *  2. 文件本身（用引擎自己的 glTF 解析器读）：动作时长、骨骼数、脖子和两只翅膀挂在 upper 下面；
  *  3. 运行时（真的引擎 World，没有渲染器）：首领换成模型后占位身体藏好；用引擎的蒙皮算式把顶点算出来，
  *     核对脸朝哪、多长多高、脚踩没踩地、身体伸出规则的碰撞圆多少、咬的那一下够不够得着人；
  *  4. 首领换代（美术模型这条路）：倒地后藏好；下一代回来时从很小长到更大一圈、头顶标签抬高、材质换成更“烧”的一份；
- *     材质只按热度级别建（最多 4 个），带网格的实体始终是 1 个。
+ *     材质只按热度级别建（最多 4 个），带网格的实体始终是 1 个；
+ *  5. 第 3 版新加的：翅膀真的在扇、三段攻击首尾接得上、喷火 / 砸地 / 落地 / 怒吼的时刻、下一代从天而降。
  *
  * 这里证明不了的：画面上实际的样子（贴图、自发光亮不亮、双面、影子）、帧率、动作连起来好不好看。要靠构建后截图 / 真人看。
  * 加载用的是 glb-memory-source.ts 的内存加载器（不解贴图、不经过资源包）。
@@ -24,23 +25,27 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { IMPORTED_MODELS } from '../../models/imported.generated.ts';
 import { MODEL_MANIFEST } from '../../models/manifest.ts';
 import { BOSS_TIER, FIGHTER_RADIUS, MONSTER_ATTACK_RANGE, MONSTER_TIERS, TICKS_PER_SECOND } from '../../sim/config.ts';
+import { BOSS_ARENA_RADIUS, bossRespawnTicks } from '../../sim/index.ts';
 import { createMatch } from '../../sim/match.ts';
 import { buildClipTable, missingStates, oneShotSeconds } from '../clip-map.ts';
+import { DragonFire, FIRE_FRAMES, fireKit } from '../dragon-fire.ts';
+import { BEACON_FAR, BEACON_NEAR, beaconWidth } from '../landmark.ts';
 import { createMaterials } from '../materials.ts';
-import { BOSS_HEAT_EMISSIVE, BOSS_HEAT_TINT, BOSS_HEAT_TINT_MIX, bossHeatValues, MONSTER_DEATH_LINGER } from '../model-monster-layer.ts';
+import { BOSS_HEAT_EMISSIVE, BOSS_HEAT_TINT, BOSS_HEAT_TINT_MIX, bossHeatValues, BREATH_FADE, BREATH_TO, MONSTER_DEATH_LINGER } from '../model-monster-layer.ts';
 import { acquireModelRegistry } from '../model-registry.ts';
 import { MONSTER_TIER_SLOTS, resolveSlot, slotReport } from '../model-slots.ts';
 import { BOSS_LOOK_LEVELS, BOSS_SCALE_MAX, BOSS_SPAWN_POP_SECONDS, bossLookLevel, bossScale, MonsterView } from '../monster-view.ts';
+import { SHAKE_REACH, shakeOffset, startShake } from '../royale-camera.ts';
 import { MATERIAL_BUDGET } from '../royale.pack.ts';
 import { createHeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
-import { frontMostVertex, measureSkinned, skinnedVertex, type SkinnedDoc } from './skin-measure.ts';
+import { extremeVertex, frontMostVertex, measureSkinned, skinnedVertex, type SkinnedDoc } from './skin-measure.ts';
 
 const SLOT = 'monster.ember_dragon';
 const DRAGON = 'monsters/ember_dragon.glb';
 const DRAGON_PATH = `assets/models/${DRAGON}`;
-const SOURCE_PATH = 'assets/models/_test/ember_dragon_v2.glb';
+const SOURCE_PATH = 'assets/models/_test/ember_dragon_v3.glb';
 const MATERIAL = 'ember_dragon';
 const MESH_NODE = 'ember_dragon';
 const DT = 1 / 60;
@@ -80,41 +85,47 @@ describe('清单和索引', () => {
     expect(Object.keys(slot.materials)).toEqual([MATERIAL]);
     // 不染色、没有装备。
     expect([slot.tints, slot.gear]).toEqual([[], null]);
-    // 受击只叠加在 neck 往上；neck 在文件的节点里（否则会报“缺骨骼 neck”）。
-    expect(slot.overlay).toEqual({ root: 'neck', states: ['hit'] });
-    expect(slot.nodes).toContain('neck');
+    // 叠加的根是 upper（脖子和翅膀的共同上级）；它在文件的节点里（否则会报“缺骨骼 upper”）。
+    expect(slot.overlay).toEqual({ root: 'upper', states: ['attack', 'hit', 'roar'] });
+    expect(slot.nodes).toContain('upper');
   });
 
-  it('就是 _test/ember_dragon_v2.glb 原样拷过来的（原件还在的话逐字节相同）', () => {
+  it('就是 _test/ember_dragon_v3.glb 原样拷过来的（原件还在的话逐字节相同）', () => {
     if (!existsSync(SOURCE_PATH)) return;
     const sha = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
     expect(sha(DRAGON_PATH)).toBe(sha(SOURCE_PATH));
   });
 
-  it('5 段动作的名字和索引一致、时长等于规格；攻击只有“咬”（甩尾还没做）；眩晕没有片段，走退路（首领本来也不吃眩晕）', async () => {
+  it('9 段动作的名字和索引一致、时长等于规格；攻击是拍地、咬、喷火三段；眩晕没有片段，走退路（首领本来也不吃眩晕）', async () => {
     const slot = resolveSlot(SLOT, MODEL_MANIFEST, IMPORTED_MODELS)!;
     const doc = await parseDragon();
-    expect(Object.keys(slot.clips).sort()).toEqual(['attack_bite', 'death', 'hit', 'idle', 'run']);
+    expect(Object.keys(slot.clips).sort()).toEqual(['arrive', 'attack_bite', 'attack_breath', 'attack_slam', 'death', 'hit', 'idle', 'roar', 'run']);
     expect(doc.animationClips.map((c) => c.name).sort()).toEqual(Object.keys(slot.clips).sort());
     const durations = Object.fromEntries(doc.animationClips.map((c) => [c.name, Math.round(c.duration * 1000) / 1000]));
-    expect(durations).toEqual({ idle: 3, run: 1, attack_bite: 1, hit: 0.3, death: 2.5 });
-    expect(slot.clipOverrides).toEqual({ attack: ['attack_bite'] });
+    expect(durations).toEqual({ idle: 6, run: 1, attack_bite: 2.3, attack_breath: 2.3, attack_slam: 2.3, hit: 0.3, death: 3.2, roar: 2.6, arrive: 2.4 });
+    expect(slot.clipOverrides).toEqual({ attack: ['attack_slam', 'attack_bite', 'attack_breath'] });
     const table = buildClipTable(doc.animationClips.map((c) => ({ name: c.name, duration: c.duration })), slot.clipOverrides);
     const names = (state: keyof typeof table.byState) => table.byState[state].map((i) => table.clips[i]!.name);
-    expect([names('idle'), names('run'), names('attack'), names('hit'), names('death')]).toEqual([['idle'], ['run'], ['attack_bite'], ['hit'], ['death']]);
+    expect([names('idle'), names('run'), names('attack'), names('hit'), names('death')]).toEqual([['idle'], ['run'], ['attack_slam', 'attack_bite', 'attack_breath'], ['hit'], ['death']]);
+    expect([names('roar'), names('arrive')]).toEqual([['roar'], ['arrive']]);
     // 怪物用不到突进 / 回旋斩 / 搜刮；眩晕没有片段时用 idle。
     expect(missingStates(table)).toContain('stun');
-    expect(oneShotSeconds(table, 'death')).toBeCloseTo(2.5, 3);
-    // 咬一口 1.0 秒，首领每 1.8 秒出手一次：一口播完还有 0.8 秒回到待机，不会被下一口打断。
-    expect(oneShotSeconds(table, 'attack')).toBeLessThan(BOSS.attackIntervalSeconds);
+    expect(oneShotSeconds(table, 'death')).toBeCloseTo(3.2, 3);
+    // 首领每 1.8 秒出手一次，每一段在那之前蓄好下一段的力；没等到下一次出手，再用半秒收回站姿。所以片段比间隔长半秒（见 manifest.ts）。
+    expect(oneShotSeconds(table, 'attack')).toBeCloseTo(BOSS.attackIntervalSeconds + 0.5, 3);
   });
 
-  it('骨架：63 根骨骼（上限 70）；neck 下面只有 4 节脖子和头，一共 6 根（受击时只有它们动）；1 个网格、1 个材质', async () => {
+  it('骨架：67 根骨骼（上限 70）；upper 下面是脖子、头、下颌和两只翅膀，没有腿；1 个网格、1 个材质、面数在规格以内', async () => {
     const doc = await parseDragon();
     const skeleton = doc.skeletons[0]!;
-    expect(skeleton.jointCount).toBe(63);
-    const upper = skeleton.jointPaths.filter((p) => p.split('/').includes('neck')).map((p) => p.split('/').pop()!);
-    expect(upper.sort()).toEqual(['head', 'neck', 'neck_1', 'neck_2', 'neck_3', 'neck_4']);
+    expect(skeleton.jointCount).toBe(67);
+    const under = (root: string) => skeleton.jointPaths.filter((p) => p.split('/').includes(root)).map((p) => p.split('/').pop()!);
+    expect(under('neck').sort()).toEqual(['head', 'jaw', 'neck', 'neck_1', 'neck_2', 'neck_3', 'neck_4']);
+    const upper = under('upper');
+    expect(upper.filter((n) => n.startsWith('wing_'))).toHaveLength(30);
+    expect(upper.filter((n) => /leg|foot|tail|root|spine|chest/.test(n))).toEqual([]);
+    expect(upper).toHaveLength(1 + 7 + 30);
+    expect(doc.meshes[0]!.positions.length / 3).toBeLessThan(13_000);
     expect(doc.meshes).toHaveLength(1);
     expect(doc.materials.map((m) => m.name)).toEqual([MATERIAL]);
     expect(new Set(doc.nodes.map((n) => n.name)).size).toBe(doc.nodes.length);
@@ -159,10 +170,13 @@ async function dragonWorld() {
   /** 鼻尖（绑定姿势下头上最靠前的那个顶点）现在的世界位置。 */
   const snoutVertex = frontMostVertex(doc, 'head');
   const snout = () => skinnedVertex(world, instance()!, doc, snoutVertex);
-  return { world, assets, materials, registry: lease.registry, view, state, boss, puppet: view.monsters[boss.id]!, frame, instance, rootOf, hidden, materialsOf, valuesOf, measure, snout };
+  /** 角尖现在的世界位置。 */
+  const hornVertex = extremeVertex(doc, 'head', 1);
+  const horn = () => skinnedVertex(world, instance()!, doc, hornVertex);
+  return { world, assets, materials, registry: lease.registry, view, state, boss, puppet: view.monsters[boss.id]!, frame, instance, rootOf, hidden, materialsOf, valuesOf, measure, snout, horn, doc };
 }
 
-describe('运行时：首领用 ember_dragon 第 2 版', () => {
+describe('运行时：首领用 ember_dragon 第 3 版', () => {
   it('镜头附近的首领换成模型：1 个带网格的实体，占位身体（含光环、软阴影）藏好；受击叠加可用；头顶标签照常', async () => {
     const { registry, view, boss, puppet, frame, instance, hidden, rootOf } = await dragonWorld();
     expect(registry.report().find((r) => r.id === SLOT)).toMatchObject({ status: 'ready', file: DRAGON, error: '' });
@@ -176,7 +190,7 @@ describe('运行时：首领用 ember_dragon 第 2 版', () => {
     expect(model.meshNodeNames()).toEqual([MESH_NODE]);
     expect([registry.instanceCount, registry.meshEntityCount, view.tierModels.count]).toEqual([1, 1, 1]);
     expect(model.driver).not.toBeNull();
-    expect(model.overlayStates).toEqual(['hit']);
+    expect(model.overlayStates).toEqual(['attack', 'hit', 'roar']);
     expect(model.isShown).toBe(true);
     // 占位首领不画了：身体还给池子，池子里那一套（身体 + 光环 + 软阴影）全藏着。
     expect(view.bodyOf(boss.id)).toBeNull();
@@ -194,7 +208,7 @@ describe('运行时：首领用 ember_dragon 第 2 版', () => {
 
   it('朝向、大小、落地（按引擎的蒙皮算式算全部顶点）：脸朝首领的朝向，体长 9 米，脚底贴地，头顶标签够高', async () => {
     const ctx = await dragonWorld();
-    const { boss, puppet, frame, measure } = ctx;
+    const { boss, puppet, frame, measure, horn } = ctx;
     for (const yaw of [0, Math.PI / 2, -2.2]) {
       boss.yaw = yaw;
       for (let i = 0; i < 40; i += 1) frame(1 + i * DT);
@@ -213,10 +227,10 @@ describe('运行时：首领用 ember_dragon 第 2 版', () => {
       expect(front - back).toBeGreaterThan(8.2);
       expect(front - back).toBeLessThan(9.4);
       expect(Math.abs(left + right)).toBeLessThan(0.6);
-      // 脚底贴地（不悬空、不陷地）；待机时最高点（角尖）约 4.2 米，头顶标签的高度（4.4 米）在它上面。
+      // 脚底贴地（不悬空、不陷地）；待机时角尖约 4 米，头顶标签的高度（5.2 米）在它上面（伸展翅膀那两秒，翅膀会高过标签，没关系）。
       expect(Math.abs(m.minY - puppet.y)).toBeLessThan(0.02);
-      expect(m.maxY - puppet.y).toBeGreaterThan(3.6);
-      expect(m.maxY - puppet.y).toBeLessThan(puppet.model.height);
+      expect(horn()[1] - puppet.y).toBeGreaterThan(3.3);
+      expect(horn()[1] - puppet.y).toBeLessThan(puppet.model.height);
     }
   });
 
@@ -274,8 +288,8 @@ describe('运行时：首领用 ember_dragon 第 2 版', () => {
     // 头压低到 1.5 米以下（玩家身高 1.8 米）：是往人身上咬，不是在头顶上空咬。
     expect(lowestHead).toBeLessThan(1.5);
     expect(lowestHead).toBeLessThan(idleHead[1] - puppet.y - 1);
-    // 一口播完（1.0 秒）再过一会儿：回到待机的姿势。
-    state.tick += Math.round(1.3 * TICKS_PER_SECOND);
+    // 一口播完（2.3 秒，含蓄下一段的力）再过一会儿：回到待机的姿势。
+    state.tick += Math.round(2.6 * TICKS_PER_SECOND);
     for (let i = 0; i < 30; i += 1) frame(4 + i * DT);
     const after = measure();
     expect(after.along(0, 1)[1]).toBeCloseTo(idleFront, 0);
@@ -318,7 +332,7 @@ describe('运行时：首领用 ember_dragon 第 2 版', () => {
     expect(Math.min(...gaps)).toBeGreaterThanOrEqual(6);
   });
 
-  it('受击：只有脖子和头甩一下（叠加在 neck 往上），四只脚不动', async () => {
+  it('受击：脖子和头甩一下、翅膀一抖，四只脚不动', async () => {
     const { view, state, boss, frame, measure } = await dragonWorld();
     boss.yaw = 0;
     for (let i = 0; i < 40; i += 1) frame(1 + i * DT);
@@ -375,10 +389,10 @@ describe('首领换代：美术模型也跟着变（更大、更热、标签更�
     const model = instance()!;
     const headUp = measure().bone('head')[1] - puppet.y;
     expect(headUp).toBeGreaterThan(2);
-    // 第 1 代被打死：这一帧起播 death（2.5 秒），模型还在。
+    // 第 1 代被打死：这一帧起播 death（3.2 秒），模型还在。
     boss.alive = false;
     boss.deathTick = state.tick;
-    for (let i = 1; i <= 150; i += 1) {
+    for (let i = 1; i <= 192; i += 1) {
       state.tick += 1;
       frame(1 + i * DT);
     }
@@ -390,7 +404,7 @@ describe('首领换代：美术模型也跟着变（更大、更热、标签更�
     expect(down.bone('head')[1] - puppet.y).toBeLessThan(1.2);
     expect(down.maxY - puppet.y).toBeLessThan(2.6);
     expect(down.minY - puppet.y).toBeGreaterThan(-0.03);
-    // death 播完（2.5 秒）+ 再躺 MONSTER_DEATH_LINGER 秒之后：模型收回藏好（挪到地下），占位身体也不出来顶替，头顶标签不画。
+    // death 播完（3.2 秒）+ 再躺 MONSTER_DEATH_LINGER 秒之后：模型收回藏好（挪到地下），占位身体也不出来顶替，头顶标签不画。
     state.tick += Math.round((MONSTER_DEATH_LINGER + 0.2) * TICKS_PER_SECOND);
     frame(5);
     expect(instance()).toBeNull();
@@ -413,33 +427,34 @@ describe('首领换代：美术模型也跟着变（更大、更热、标签更�
     expect([registry.instanceCount, registry.meshEntityCount]).toEqual([1, 1]);
     expect(model.isShown).toBe(true);
     expect(puppet.drawn).toBe(true);
-    expect(measure().bone('head')[1] - puppet.y).toBeCloseTo(headUp * bossScale(2), 1);
+    // 第 3 版待机时头会慢慢起伏（呼吸、转头），两次量的相位不同，差几厘米是正常的；躺在地上的话头不到 1.2 米。
+    expect(Math.abs(measure().bone('head')[1] - puppet.y - headUp * bossScale(2))).toBeLessThan(0.25);
   });
 
   it('新一代：从很小拔起来，长到比上一代大一圈；头顶标签按倍数抬高；材质换成更热的一份（每级只建 1 个）；重开一局回到原样', async () => {
-    const { registry, materials, view, state, boss, puppet, frame, instance, rootOf, materialsOf, valuesOf, measure } = await dragonWorld();
+    const { registry, materials, view, state, boss, puppet, frame, instance, rootOf, materialsOf, valuesOf, horn } = await dragonWorld();
     frame(1);
     const model = instance()!;
     const mesh = model.nodes.get(MESH_NODE)! as unknown as number;
     const baseHandle = registry.baseMaterial(SLOT, MATERIAL)! as unknown as number;
     const baseValues = valuesOf(baseHandle);
     const height1 = puppet.model.height;
-    /** 待机一个循环（3 秒，呼吸时角尖会起伏十几厘米）里全身最高到过多少米：每 0.1 秒量一次。 */
+    /** 待机时角尖最高到过多少米：量 6 秒，每 0.1 秒一次。 */
     const idlePeak = (from: number): number => {
       let peak = 0;
-      for (let i = 0; i < 180; i += 1) {
+      for (let i = 0; i < 360; i += 1) {
         frame(from + i * DT);
-        if (i % 6 === 0) peak = Math.max(peak, measure().maxY - puppet.y);
+        if (i % 6 === 0) peak = Math.max(peak, horn()[1] - puppet.y);
       }
       return peak;
     };
     const tall1 = idlePeak(1);
-    // 待机时最高点（角尖）在头顶标签（4.4 米）下面。
-    expect(tall1).toBeGreaterThan(4);
+    // 待机时角尖在头顶标签（5.2 米）下面。
+    expect(tall1).toBeGreaterThan(3.5);
     expect(tall1).toBeLessThan(height1);
-    // 第 1 代：模型原样（没有替换材质），大小 1，标签高度就是占位首领的 4.4 米。
+    // 第 1 代：模型原样（没有替换材质），大小 1，标签高度就是清单里的 5.2 米。
     expect(materialsOf(mesh)).toEqual([]);
-    expect(height1).toBeCloseTo(4.4, 6);
+    expect(height1).toBeCloseTo(5.2, 6);
     expect(registry.materialCount).toBe(1);
     // 文件里的自发光：系数 [1,1,1]、亮度 1（靠自发光贴图决定哪里亮）。
     expect([baseValues.emissive, baseValues.emissiveIntensity]).toEqual([[1, 1, 1], 1]);
@@ -554,5 +569,225 @@ describe('首领换代：美术模型也跟着变（更大、更热、标签更�
     expect(instance()).toBe(model);
     expect(rootOf(model.root).scale[0]).toBeCloseTo(bossScale(3), 5);
     expect(materialsOf(mesh)).toHaveLength(1);
+  });
+});
+
+describe('第 3 版：翅膀、三段攻击、喷火、怒吼、从天而降', () => {
+  const tipOf = (m: { bone(name: string): [number, number, number] }) => m.bone('wing_l_a3');
+
+  it('翅膀真的在动：站着时每 6 秒伸展一次（翼展十几米），跑起来每秒大扇一下；收拢时贴着身子', async () => {
+    const { boss, frame, measure } = await dragonWorld();
+    boss.yaw = 0;
+    const width = (): number => {
+      const [a, b] = measure().along(1, 0);
+      return b - a;
+    };
+    let widest = 0, narrowest = Infinity, high = -Infinity, low = Infinity;
+    for (let i = 0; i < 360; i += 1) {
+      frame(1 + i * DT);
+      if (i % 5 !== 0) continue;
+      const w = width();
+      [widest, narrowest] = [Math.max(widest, w), Math.min(narrowest, w)];
+    }
+    expect(widest).toBeGreaterThan(14);
+    expect(narrowest).toBeLessThan(4.5);
+    boss.moveSpeed = 4.8;
+    for (let i = 0; i < 90; i += 1) {
+      frame(8 + i * DT);
+      if (i < 20) continue;
+      const y = tipOf(measure())[1] ;
+      [high, low] = [Math.max(high, y), Math.min(low, y)];
+    }
+    console.log(`[古龙·翅膀] 收拢时宽 ${narrowest.toFixed(1)} 米，张开最宽 ${widest.toFixed(1)} 米；跑动时翅尖上下 ${(high - low).toFixed(1)} 米`);
+    expect(high - low).toBeGreaterThan(4);
+  });
+
+  it('三段攻击轮着来，前一段的结尾就是后一段的开头：下一次出手的那一刻，头和翅尖都不会跳', async () => {
+    const { state, boss, frame, measure } = await dragonWorld();
+    boss.yaw = 0;
+    for (let i = 0; i < 30; i += 1) frame(1 + i * DT);
+    const every = Math.round(BOSS.attackIntervalSeconds * TICKS_PER_SECOND);
+    let head: number[] | null = null, tip: number[] | null = null, worst = 0;
+    const far = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
+    for (let i = 0; i < every * 4; i += 1) {
+      if (i % every === 0) boss.lastAttackTick = state.tick;
+      state.tick += 1;
+      frame(2 + i * DT);
+      const m = measure();
+      // 出手后的第一拍（还没开始往前扑）：和上一拍比。第一次出手是从站姿来的，不算。
+      if (i > every && i % every === 0) worst = Math.max(worst, far(m.bone('head'), head!), far(tipOf(m), tip!));
+      [head, tip] = [[...m.bone('head')], [...tipOf(m)]];
+    }
+    console.log(`[古龙·连招] 换段的那一拍，头和翅尖最多挪 ${worst.toFixed(2)} 米`);
+    expect(worst).toBeLessThan(0.9);
+  });
+
+  it('喷火只在喷火那一段里、嘴张着的时候：从嘴边往前、往下斜着喷；火只占 1 个实体，喷完藏好，不漏句柄', async () => {
+    const { world, assets, materials, view, state, boss, frame, measure } = await dragonWorld();
+    const fire = new DragonFire(world, assets, materials.glowSoft);
+    cleanups.push(() => fire.dispose());
+    boss.yaw = 0;
+    for (let i = 0; i < 30; i += 1) frame(1 + i * DT);
+    const burning: string[] = [];
+    for (const n of [0, 1, 2]) {
+      boss.lastAttackTick = state.tick;
+      let first = -1, end = -1;
+      for (let i = 0; i < 108; i += 1) {
+        state.tick += 1;
+        frame(2 + n * 1.8 + i * DT);
+        fire.update(view.breath);
+        expect(fire.visible).toBe(view.breath !== null);
+        const b = view.breath;
+        if (b === null) continue;
+        if (first < 0) first = i * DT;
+        end = i * DT;
+        if (i % 10 !== 0 || i < 12) continue;
+        // 嘴在头骨前面、离地一到三米；朝前（+Z）、朝下。
+        const head = measure().bone('head');
+        expect(b.at[2]).toBeGreaterThan(head[2]);
+        expect(b.at[1]).toBeGreaterThan(0.6);
+        expect(b.at[1]).toBeLessThan(3);
+        expect(b.dir[2]).toBeGreaterThan(0.8);
+        expect(b.dir[1]).toBeLessThan(0);
+        expect(Math.hypot(...b.dir)).toBeCloseTo(1, 5);
+      }
+      if (first >= 0) burning.push(`第 ${n + 1} 段 ${first.toFixed(2)}～${end.toFixed(2)} 秒`);
+      if (first >= 0) {
+        expect(first).toBeLessThan(0.1);
+        expect(end).toBeCloseTo(BREATH_TO + BREATH_FADE, 1);
+      }
+    }
+    expect(burning).toHaveLength(1);
+    console.log(`[古龙·喷火] ${burning.join('、')}`);
+    expect(fire.meshEntityCount).toBe(1);
+    expect(fireKit(0).triangleCount).toBeLessThan(5000);
+    // 首尾相接的翻页动画：每张都不一样。
+    expect(new Set(Array.from({ length: FIRE_FRAMES }, (_, i) => fireKit(i).positions[0]!.toFixed(4))).size).toBe(FIRE_FRAMES);
+  });
+
+  it('盯上人就吼一声（隔得太近不重复）；砸地、怒吼各报一次给特效和镜头', async () => {
+    const { view, state, boss, frame, instance } = await dragonWorld();
+    boss.yaw = 0;
+    const seen: string[] = [];
+    let now = 1;
+    const run = (beats: number) => {
+      for (let i = 0; i < beats; i += 1) {
+        state.tick += 1;
+        frame((now += DT));
+        for (const cue of view.takeBossCues()) seen.push(cue.kind);
+      }
+    };
+    run(60);
+    expect(seen).toEqual([]);
+    boss.targetFighterId = 0;
+    run(60);
+    expect(seen).toEqual(['roar']);
+    const driver = instance()!.driver!;
+    expect(driver.table.clips[driver.weights.indexOf(Math.max(...driver.weights))]!.name).toBe('roar');
+    // 跟丢了马上又盯上：不再吼。
+    boss.targetFighterId = -1;
+    run(20);
+    boss.targetFighterId = 0;
+    run(60);
+    expect(seen).toEqual(['roar']);
+    // 连着出手三次：拍地那一段报一次。
+    for (let n = 0; n < 3; n += 1) {
+      boss.lastAttackTick = state.tick;
+      run(108);
+    }
+    expect(seen).toEqual(['roar', 'slam']);
+  });
+
+  it('下一代从天而降：规则里还死着的最后 2.4 秒，画面上从十几米高飞下来，出现的那一步正好落稳，接着怒吼；不再“从地里拔起来”；规则状态一点没动', async () => {
+    const { registry, view, state, boss, puppet, frame, instance, rootOf, measure } = await dragonWorld();
+    boss.yaw = 0;
+    frame(1);
+    boss.alive = false;
+    boss.deathTick = state.tick;
+    state.tick += 12 * TICKS_PER_SECOND;
+    frame(13);
+    expect(instance()).toBeNull();
+    const seen: string[] = [];
+    let highest = 0, now = 20;
+    for (let i = 0; i < 143; i += 1) {
+      view.arrivalOverride = { seconds: 2.4 - i * DT, x: boss.x, z: boss.z };
+      const before = JSON.stringify(boss);
+      state.tick += 1;
+      frame((now += DT));
+      expect(JSON.stringify(boss)).toBe(before);
+      for (const cue of view.takeBossCues()) seen.push(cue.kind);
+      if (i === 5) {
+        highest = measure().bone('head')[1] - puppet.y;
+        // 飞来的已经是下一代：大小按第 2 代。
+        expect(rootOf(instance()!.root).scale[0]).toBeCloseTo(bossScale(2), 5);
+      }
+    }
+    expect(highest).toBeGreaterThan(12);
+    expect(seen).toEqual(['land']);
+    const feet = () => ['forefoot_l', 'forefoot_r', 'hindfoot_l', 'hindfoot_r'].map((n) => measure().bone(n));
+    const landed = feet();
+    expect(Math.max(...landed.map((p) => p[1] - puppet.y))).toBeLessThan(0.8);
+    const model = instance();
+    boss.alive = true;
+    boss.deathTick = -1;
+    boss.generation = 2;
+    view.arrivalOverride = null;
+    for (let i = 0; i < 40; i += 1) {
+      state.tick += 1;
+      frame((now += DT));
+      expect(rootOf(instance()!.root).scale[0]).toBeCloseTo(bossScale(2), 5);
+      for (const cue of view.takeBossCues()) seen.push(cue.kind);
+    }
+    expect(instance()).toBe(model);
+    expect(seen).toEqual(['land', 'roar']);
+    feet().forEach((p, i) => expect(Math.hypot(p[0] - landed[i]![0], p[2] - landed[i]![2])).toBeLessThan(0.35));
+    expect([registry.instanceCount, registry.meshEntityCount]).toEqual([1, 1]);
+  });
+
+  it('按规则的时间表：缩圈缩完前 2.4 秒开始飞来，落点和规则层出现的位置一致', async () => {
+    const { view, state, boss, instance, world } = await dragonWorld();
+    boss.alive = false;
+    boss.deathTick = state.tick;
+    const total = bossRespawnTicks(state);
+    expect(total).toBeGreaterThan(20 * TICKS_PER_SECOND);
+    state.tick += total - Math.round(3 * TICKS_PER_SECOND);
+    const look = () => {
+      view.update(state, 1, DT, state.tick / TICKS_PER_SECOND, boss.homeX, boss.homeZ, 0, 8);
+      world.update(DT).unwrap();
+    };
+    look();
+    expect(instance()).toBeNull();
+    state.tick += Math.round(1 * TICKS_PER_SECOND);
+    look();
+    const p = view.monsters[boss.id]!;
+    expect(instance()!.isShown).toBe(true);
+    expect([p.x, p.z]).toEqual([boss.homeX, boss.homeZ]);
+  });
+});
+
+describe('中心的热气柱不罩在龙身上', () => {
+  it('镜头在首领场地里（半径 30 米）时没有，走远了慢慢变粗到原样', () => {
+    expect(beaconWidth(0)).toBe(0);
+    expect(beaconWidth(BOSS_ARENA_RADIUS)).toBe(0);
+    expect(beaconWidth((BEACON_NEAR + BEACON_FAR) / 2)).toBeCloseTo(0.5, 9);
+    expect([beaconWidth(BEACON_FAR), beaconWidth(300), beaconWidth(Infinity)]).toEqual([1, 1, 1]);
+  });
+});
+
+describe('镜头抖动', () => {
+  it('离得越远抖得越轻、超过范围不抖；抖完归零；轻的一下顶不掉正在抖的重的一下', () => {
+    const shake = { at: -9, seconds: 1, size: 0 };
+    startShake(shake, 10, 0.4, 0.5, SHAKE_REACH + 1);
+    expect(shakeOffset(shake, 10.05)).toEqual([0, 0]);
+    startShake(shake, 10, 0.4, 0.5, 0);
+    let most = 0;
+    for (let t = 10; t < 10.5; t += DT) most = Math.max(most, Math.hypot(...shakeOffset(shake, t)));
+    expect(most).toBeGreaterThan(0.2);
+    expect(most).toBeLessThanOrEqual(0.4 * Math.hypot(1, 0.6));
+    expect(shakeOffset(shake, 10.51)).toEqual([0, 0]);
+    startShake(shake, 10.05, 0.1, 0.5, 0);
+    expect(shake.at).toBe(10);
+    startShake(shake, 20, 0.4, 0.5, SHAKE_REACH / 2);
+    expect(shake.size).toBeCloseTo(0.2, 6);
   });
 });
