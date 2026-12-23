@@ -708,10 +708,10 @@ export const WORLD = {
   bumps: [0.35, 17],
   hills: [
     { name: '北岭', from: [28, 118], to: [-16, 214], halfWidth: 36, rise: 6.2, flat: 0.1 },
-    { name: '东南岗', from: [139, 116], to: [152, 226], halfWidth: 34, rise: 5.2, flat: 0.14 },
-    { name: '西南台地', from: [232, 200], to: [238, 214], halfWidth: 42, rise: 6, flat: 0.5 },
+    { name: '西南岗', from: [139, 116], to: [152, 226], halfWidth: 34, rise: 5.2, flat: 0.14 },
+    { name: '东南台地', from: [232, 200], to: [238, 214], halfWidth: 42, rise: 6, flat: 0.5 },
     { name: '瞭望丘', from: [58, 214], to: [58, 214], halfWidth: 38, rise: 5.8, flat: 0.24 },
-    { name: '西北丘', from: [300, 262], to: [312, 268], halfWidth: 27, rise: 3.6, flat: 0.16 },
+    { name: '东北丘', from: [300, 262], to: [312, 268], halfWidth: 27, rise: 3.6, flat: 0.16 },
     { name: '沉谷', from: [340, 160], to: [334, 186], halfWidth: 28, rise: -3.8, flat: 0.25 },
   ] as readonly WorldHillConfig[],
   /**
@@ -785,7 +785,7 @@ export const WORLD = {
   fordExtra: 4,
   /** 水有多深（米，只管画面）：深水、浅溪和水塘、浅滩、深水边上人还走得到的地方最深多少。 */
   depths: { deep: 2.3, brook: 0.42, ford: 0.24, wade: 0.6 },
-  /** 这几个显眼的地方固定有一处大废墟（当地标，认路用）：瞭望丘、西南台地上两处、东南岗、北岭、镜湖边、霜潭边。 */
+  /** 这几个显眼的地方固定有一处大废墟（当地标，认路用）：瞭望丘、东南台地上两处、西南岗、北岭、镜湖边、霜潭边。 */
   ruinSites: [[58, 214], [231, 203], [239, 219], [147, 196], [4, 178], [84, 214], [296, 222]] as readonly PolarPoint[],
   /** 障碍和深水、和路中线之间至少留多宽（米）。 */
   obstacleWaterGap: 2.5,

@@ -256,6 +256,8 @@ export interface DecorItem {
 
 /** 土坎的顶面往坡上伸多远才接回地面（米）。 */
 export const STEP_DEPTH = 0.85;
+/** 主光从哪一边照过来（水平方向 [x, z]，environment.ts 的太阳）。 */
+const SUN_SIDE: Point2 = [0.754, -0.657];
 
 /**
  * 坡上的一小段土坎：顶面往坡上缓缓接回地面，朝下的一面是露出来的深色土。不到半膝高，人直接踩过去。
@@ -281,14 +283,17 @@ export function addTurfStep(kit: MeshKit, field: HeightField, item: DecorItem): 
   if (up) kit.indices.push(top0, back1, top1, top0, back0, back1);
   else kit.indices.push(top0, top1, back1, top0, back1, back0);
   // 立面：露出来的褐土；坎脚再往外一条慢慢淡掉的软影。收到 0 的那一头和地面同色，所以两头是渐隐的，不是地上的一条裂缝。
-  const face = (c: Rgb, h: number): Rgb => mix(c, [c[0] * 0.5, c[1] * 0.42, c[2] * 0.4], Math.min(1, h * 4));
-  const shadow = (c: Rgb, h: number): Rgb => shade(c, 1 - Math.min(0.42, h * 1.5));
+  // 背着光的坡本来就暗，立面再压一遍就成了地上的一条黑线：越背光压得越轻。
+  const weight = (u: Point2): number => 1 - 0.65 * Math.min(1, Math.max(0, u[0] * SUN_SIDE[0] + u[1] * SUN_SIDE[1]) * 1.3);
+  const wa = weight(ua), wb = weight(ub);
+  const face = (c: Rgb, h: number, w: number): Rgb => mix(c, [c[0] * 0.5, c[1] * 0.42, c[2] * 0.4], Math.min(1, h * 4) * w);
+  const shadow = (c: Rgb, h: number, w: number): Rgb => shade(c, 1 - Math.min(0.42, h * 1.5) * w);
   // 法线往上抬：背着光的坡上立面只是暗一点的土，不会变成一条全黑的带子。
   const fa: Vec3 = [-ua[0], 1.7, -ua[1]], fb: Vec3 = [-ub[0], 1.7, -ub[1]];
-  const edge0 = kit.vert(at(a, ua, 0, 0.012 + high[0]), fa, face(ground[2], high[0])), edge1 = kit.vert(at(b, ub, 0, 0.012 + high[1]), fb, face(ground[3], high[1]));
+  const edge0 = kit.vert(at(a, ua, 0, 0.012 + high[0]), fa, face(ground[2], high[0], wa)), edge1 = kit.vert(at(b, ub, 0, 0.012 + high[1]), fb, face(ground[3], high[1], wb));
   const out0 = -0.16 - high[0] * 0.75, out1 = -0.16 - high[1] * 0.75;
-  const foot0 = kit.vert(at(a, ua, out0, 0.008), fa, face(ground[2], high[0])), foot1 = kit.vert(at(b, ub, out1, 0.008), fb, face(ground[3], high[1]));
-  const near0 = kit.vert(at(a, ua, out0, 0.022), na, shadow(ground[2], high[0])), near1 = kit.vert(at(b, ub, out1, 0.022), nb, shadow(ground[3], high[1]));
+  const foot0 = kit.vert(at(a, ua, out0, 0.008), fa, face(ground[2], high[0], wa)), foot1 = kit.vert(at(b, ub, out1, 0.008), fb, face(ground[3], high[1], wb));
+  const near0 = kit.vert(at(a, ua, out0, 0.022), na, shadow(ground[2], high[0], wa)), near1 = kit.vert(at(b, ub, out1, 0.022), nb, shadow(ground[3], high[1], wb));
   const far0 = kit.vert(at(a, ua, out0 - 0.6, 0.02), na, ground[2]), far1 = kit.vert(at(b, ub, out1 - 0.6, 0.02), nb, ground[3]);
   if (up) kit.indices.push(edge0, edge1, foot1, edge0, foot1, foot0, near0, near1, far1, near0, far1, far0);
   else kit.indices.push(edge0, foot1, edge1, edge0, foot0, foot1, near0, far1, near1, near0, far0, far1);

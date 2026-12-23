@@ -239,3 +239,21 @@
 - Actual: 引擎里一个片段只有一个权重，遮罩是给每根骨骼再乘一个数，乘完按骨骼归一化。遮罩一撤，上半身当帧变成两个动作的平均：兽人的棒子一帧跳 1.42 米，禁卫的戟 1.95 米（被打死那一下 3.39 米）
 - Evidence: `@forgeax/engine-animation/README.md`（“A mask multiplies slot weight before the existing per-channel normalization”）；`assets/game/clip-map.ts` 的 `lower` / `upper`、`assets/game/model-instance.ts` 的 `maskFor`；`assets/game/__tests__/overlay-blend.test.ts`（第二组钉着引擎的混合规则，换引擎版本时先看它）
 - Status: workaround — 游戏代码给上半身和下半身各记一份权重、各自淡入淡出，过渡的那几帧现做一个遮罩、用完就还
+
+### 2026-12-23 — 引擎自带的水要占十来个材质，材质预算紧的项目用不上
+
+- Scope: Engine（water）
+- Reproduction: 按 forgeax-engine-water 的说明给一张 600 米的地图做三条河、七片湖和水塘
+- Expected: 有一个轻量档：一个材质、一张网格，只要深浅、流动和岸边白沫
+- Actual（读文档得出，没有接进来实测）: 自带的那一套有 17 种材质（河、湖、河口过渡、远景、水下……），说明要求把用到的分支在第一帧前全部预载，河加湖至少十来个，而本项目材质上限 60 已经排满，只腾得出 1 个
+- Evidence: `docs/engine-plan.md` 的水面一行；`assets/materials/water.wgsl`、`assets/game/water-view.ts`
+- Status: workaround — 自写一个表面着色器，水深、流向、离岸远近烘在顶点里
+
+### 2026-12-23 — 半透明物体按实体原点排先后，铺满全图的大网格没有办法指定“最先画”
+
+- Scope: Engine（render）
+- Reproduction: 一张盖住全图的半透明水面，上面还要叠影子、脚下的光圈、风暴的压暗
+- Expected: 材质或 `MeshRenderer` 上能给一个排序偏移 / 画的先后
+- Actual: 在 API 索引和 render-pipeline / material 两个 skill 里没找到；水面原点在地图正中时，镜头南边的影子和光圈会先画、再被水盖掉
+- Evidence: `assets/game/water-view.ts` 的 `WATER_ORIGIN_Z`
+- Status: workaround — 实体原点挪到地图北边两公里外，网格顶点反着挪回来，画面位置不变，排序时永远最远、最先画

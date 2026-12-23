@@ -17,7 +17,7 @@ const SCORCHED = c('#46291f'), WETLAND = c('#30452f'), SCREE = c('#6d675f');
 export const MINIMAP_WATER = { deep: '#256f8c', shallow: '#4f9aa0', bridge: '#f0cf8c' } as const;
 const DEEP = c(MINIMAP_WATER.deep), SHALLOW = c(MINIMAP_WATER.shallow), BRIDGE = c(MINIMAP_WATER.bridge);
 const ROAD = c('#a48f64'), LEDGE = c('#15110f'), LEDGE_TOP = c('#a59c8d');
-/** 光从左上来（和场景的主光同一边）；坡面明暗的力度。 */
+/** 光从左上来（地图画高低的老规矩，看着才是凸的；场景里的主光在左下）；坡面明暗的力度。 */
 const LIGHT = { x: 0.62, z: 0.5, gain: 1.5 } as const;
 
 /** (x, z) 在小地图上是什么颜色。 */

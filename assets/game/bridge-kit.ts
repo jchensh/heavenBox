@@ -118,9 +118,26 @@ export function addFord(kit: MeshKit, ford: Crossing): void {
   }
 }
 
-/** 全部的桥和浅滩拼成一张网格。 */
+/** 河面每走一米降这么多以上算跌水；两岸各放几块水冲石（盖住水和陡岸相交的尖角）。 */
+const FALL_SLOPE = 0.3;
+export function addRapids(kit: MeshKit): void {
+  const world = worldTerrain();
+  for (const river of world.rivers) for (let i = 0; i + 1 < river.points.length; i += 1) {
+    const a = river.points[i]!, b = river.points[i + 1]!, len = Math.hypot(b.x - a.x, b.z - a.z);
+    if ((a.level - b.level) / len < FALL_SLOPE || Math.hypot(b.x, b.z) > 294) continue;
+    const dx = (b.x - a.x) / len, dz = (b.z - a.z) / len;
+    for (const side of [-1, 1]) for (let n = 0; n < 5; n += 1) {
+      const k = hash2(Math.round(a.x * 9) + n * 17, Math.round(a.z * 9) + side * 5), along = len * (n / 4) + k * 0.5, off = (a.wide + b.wide) / 2 + 0.1 + (hash2(n * 7 + side, Math.round(a.x)) - 0.4) * 1.3;
+      const x = a.x + dx * along + dz * side * off, z = a.z + dz * along - dx * side * off, r = 0.55 + k * 0.6;
+      kit.blob(x, Math.max(world.height(x, z), world.waterLevel(x, z) - 0.2) + r * 0.1, z, r, r * 0.7, r * (0.8 + k * 0.3), 7, 4, WET, mix(STONE[0], SLAB[1], k));
+    }
+  }
+}
+
+/** 全部的桥和浅滩（连同跌水两边的石头）拼成一张网格。 */
 export function buildCrossingsKit(): MeshKit {
   const kit = new MeshKit();
+  addRapids(kit);
   for (const c of worldTerrain().crossings) {
     if (c.kind === 'bridge') addBridge(kit, c);
     else addFord(kit, c);

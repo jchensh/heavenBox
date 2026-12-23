@@ -86,13 +86,21 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
   - **边跑边打**：上半身和下半身各有一份权重、各自淡入淡出（`clip-map.ts` 的 `lower` / `upper`），遮罩由 `model-instance.ts` 照权重算；不要改回当帧换遮罩，武器会一帧跳出去（`overlay-blend.test.ts` 守着）。
   - 不关心角色的测试用 `__tests__/character-slots.ts` 的 `manifestWithoutCharacters()` 明确停用角色槽位，不要靠“反正加载不出来”。
 - **两条硬预算**（`royale.pack.ts`）：带网格的实体 `MESH_ENTITY_BUDGET`（900）、材质 `MATERIAL_BUDGET`（60），含美术模型占的；是帧率保险，**不要调大**。超了只在控制台打一行 `[budget] 超出预算…`。
-  现在的余量有两本账（整机测试实测）：**不算环境套件**（`hero-session.test.ts`）材质开局 28、最坏 35 / 60，带网格的实体开局约 674、最坏 769 / 900；**现状，接了四个环境套件**（`all-kits-session.test.ts`）材质开局 41、最坏 48 / 60，实体开局约 696、最坏 791 / 900（任何地图都不超过 795）。最坏值和材质数有断言钉着，开局实体数只是测试打印的数（取决于模型加载完那一步镜头里有几只怪）。按现规格把清单上的模型全部接完，**推算**（不是实测）是材质 60（**正好用满、一个都不剩**）、实体不超过 889（`env-rules.ts` 的 `ENV_ENTITY_CAP` 那条等式）。战士模型中途失效时实测材质 54，首领烧着时 55；全部接完以后再碰上，推算 67，会超。
+  现在的余量有两本账（整机测试实测）：**不算环境套件**（`hero-session.test.ts`）材质开局 29、最坏 36 / 60，带网格的实体开局约 675、最坏 772 / 900；**现状，接了四个环境套件**（`all-kits-session.test.ts`）材质开局 42、最坏 49 / 60，实体开局约 696、最坏 793 / 900（任何地图都不超过 798）。最坏值和材质数有断言钉着，开局实体数只是测试打印的数（取决于模型加载完那一步镜头里有几只怪）。按现规格把清单上的模型全部接完，**推算**（不是实测）是材质 60（**正好用满、一个都不剩**）、实体不超过 892（`env-rules.ts` 的 `ENV_ENTITY_CAP` 那条等式；不含断崖套件，它的材质名额 2026-12-23 给了水面）。战士模型中途失效时实测材质 55，首领烧着时 56；全部接完以后再碰上，推算 67，会超。
   这笔余量有两个前提：① 要染色的材质（`team_cloth` / `gear_metal` / `gear_trim`）自带底色是纯白、镶边不带自发光——不满足的那个材质会自动退回“每种颜色一个材质”，控制台有 `[models] … 不能用顶点色染色` 的警告；② 每个环境套件只用 `docs/asset-list.md` 3.5 规定的 1～3 个材质。接带材质的新模型前先看 `assets/models/README.md` 第 6 节。
 - **染色分两条路**（`model-registry.ts` 的 `tintPlan` 定，判定和账本在 `model-vertex-tint.ts`）：
   - **顶点色（不占材质）**：队伍色、装备金属色、不发光的镶边色（品质 0）写在网格副本的顶点色里（`tintedMesh`），材质用模型自带的。网格副本建了就留到登记处拆除，句柄一直有效，可以存、可以跨帧比较。地上散件的金属色、所有品质光（光柱 / 光环 / 刀光，1 个 `materials.beam` + 每档颜色一张网格，`beam-tint.ts`）也是这条路。
   - **材质（占预算）**：会发光的镶边（品质 1 以上）和首领的热度。战士身上的用 `acquireTint` / `releaseTint`、首领的用 `acquireVariant` / `releaseVariant` **按使用借还**，没人用就当场归还、再用时重建，所以**归还后旧句柄就作废了、再借拿到的是新句柄，不要把借来的句柄存起来以后再用或跨帧比较**；只查不建用 `peekTint` / `peekVariant`。顺序一律是先借新的挂上、再还旧的。地上散件的发光镶边是常驻的 `tint()`（槽位现在没有模型）。
   - 验收看控制台那一行 `[models] 顶点色染色：网格 N 份，退回 M 处`：`退回` 必须是 0，后面不能跟“不合规格…的材质”（对应 `registry.vertexTintFallbacks` / `vertexTintBlocked`）。要染色的槽位加载时不要加 `usage: 'render'`（读不出网格数据，会整条退回材质染色）。
   - `materials.ts` 里公共材质**建的先后不能调换**（`glowSoft < glowAdd < blobShadow < beam < wall`）：半透明的东西叠在同一个世界 Z 上时，引擎按材质句柄大小决定谁先画（`loot-views.test.ts` 守着）。
+- **世界地形**（2026-12-23，全貌和改之前要知道的事见 `docs/world-terrain.md`）：
+  - 高低**只是画面**，规则还是平面；规则上只多了“深水和岩坎走不进去”（`world-terrain.ts` 的 `blockedDistance`）。数值全在 `config.ts` 的 `WORLD`，那里的方位角 90 度在画面**左边**（+X 在左）。
+  - **旧地图不要删、不要改结果**：`generateMap` / `terrainHeight` / 不带参数的 `createHeightField()` / `planDecor` / `groundColor` 只给金样测试（`scenery-golden.test.ts`）当固定考题，游戏用的是 `generateWorldMap` / `worldTerrain()` / `createWorldField()` / `planWorldDecor` / `worldGroundColor`。制作人定的是“底片不动”，两份 `*.baseline.json` 永远不重录。看一张地图是哪一套：`GameMap.terrain === 'world'`。
+  - 摆东西按**踩在哪一层**选高度：人、怪、散件、光圈用 `field.sample`（桥上是桥面），贴花和摆设用 `field.ground`，大片半透明的面（风暴压暗、圈线）用 `field.cover`。
+  - 会走路的东西隔着水或坎时必须走 `world-water.ts` 的绕路（`detourAroundWater`），直线冲会顶在岸边不动；改了河、坎、桥以后 `routePieces()` 必须还是 1。
+  - 水面是 1 张网格 1 个材质（`water-view.ts` + `assets/materials/water.wgsl`）；测试里没有资源包，夹具用 `water-fixtures.ts` 的 `memoryWaterSource` 顶替，不顶替材质数会少 1。
+  - 小地图的地形底图由引擎画好发给 HUD（`br-minimap` 消息），HUD 不读规则层。
+  - 看风景用 `--query "tour=K"`（0 全图俯瞰、1 王座山丘、2 桥、3 镜湖……到 14）。
 - **场景摆设读美术模型（环境套件 `env.*`）**：
   - **规则表** `assets/game/env-rules.ts`（纯数据，Node 能直接读，不要引入引擎）：哪个节点顶替哪种树 / 石头、废墟的哪一段、地标的哪个构件、哪种小件，占地 / 限高 / 影子。加一种摆设先在这里登记。
   - **总管** `env-props.ts`：根插件只和它打交道（`beginMatch` / 每帧 `refresh` / `meshEntityCount`）。四个规划器（`env-plan-obstacles / ruins / landmark / decor.ts`，纯函数）出“每种节点一批矩阵 + 接管表”，占位那一头（`scenery.ts` / `landmark.ts` / `ground-decor.ts`）照接管表少画。
@@ -104,7 +112,7 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
   - **调试开关用完改回**：清单的 `debug.envProbe`（默认 `[]`）列上槽位，就改用 `_test/env_probe_*.glb`（古林 / 原野 / 废堡 / 王座四个，断崖没有）。开：写槽位 → `node tools/models-sync.mjs` → 构建；关：改回 `[]` → 删 `_test/env_probe_*.glb.meta.json` → 再跑一次 `models-sync`（有测试守着“关着时磁盘上没有那些 `.meta.json`”）。细节在清单 `debug.envProbe` 旁边的注释里。测试小人 `debug.probeAsHero`（默认 `false`）现在也是同样的三步：开：改 `true` → `models-sync` → 构建（只改开关不入库，战士会退回占位木偶，`--check` 也会报不通过）；关：改回 `false` → 删 `_test/pipeline_probe.glb.meta.json` → 再跑一次 `models-sync`（同样有看门测试；测试里用的是存档 `__tests__/pipeline-probe.import-record.json`，不依赖磁盘上有没有入库）。还有 `model-hero-layer.ts` 的 `tintCompare`（顶点色 / 材质染色同屏对照）。都是看完改回默认。
   - **构建时间**：预览工具“构建 + 起预览”只给 150 秒。2026-12-22 做了两件事：① `assets/build/build-cache.pack.ts` + `forge.json#roots.build`，有这个构建插件在，引擎才会缓存模型的导入结果，**不要删**；② 上面说的压缩补丁。四个套件和六种怪都接着时实测：缓存在的时候 60～80 秒，缓存空的时候 3～4 分钟，**超过 150 秒**。新克隆、改任何 `.wgsl`、改引擎启动设置（`engine-settings.ts`）、换引擎文件、打补丁或还原以后缓存是空的，要先在命令行跑一次 `forgeax project build`，再叫预览工具。
   - **一次搬给显卡的数据有上限**（`assets/build/engine-settings.ts`，由上面那个构建插件递给引擎）：引擎默认 256 MiB，超了游戏直接停掉，所以调到 640 MiB；现在全部贴图 399 MiB、其余约 180 MiB，一次全搬也放得下。加模型时 `engine-settings.test.ts` 会重新算账，红了先想贴图能不能做小。
-  - 没做的：断崖套件（`env.cliff_kit`，没有任何节点登记）、沿路小件的摆放、立石和高草（节点登记了但关着）。看废墟、地标、原野的摆设用 `showcase=11～13`，不用再临时改 `showcase.ts`。
+  - 没做的：断崖套件（`env.cliff_kit`，没有任何节点登记，也没有材质名额了）、沿路小件的摆放、立石和高草（节点登记了但关着）。看废墟、地标、原野的摆设用 `showcase=11～13`，不用再临时改 `showcase.ts`。
 
 契约文件（改之前要想清楚，三层都依赖它们；不要改已导出的名字和结构）：
 
