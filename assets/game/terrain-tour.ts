@@ -25,19 +25,19 @@ function beside(kind: 'bridge' | 'ford', index: number, dx: number, dz: number, 
 export function tourSpots(): readonly TourSpot[] {
   return [
     { x: 0, z: -34, distance: 1130, clear: true },
-    { x: 4, z: -62, distance: MAX_DISTANCE },
+    { x: -26, z: -76, distance: MAX_DISTANCE },
     beside('bridge', 0, -2, -3, 40),
     { x: 160, z: -78, distance: MAX_DISTANCE },
     { x: 0, z: 270, distance: DEFAULT_DISTANCE },
     { x: 3, z: -204, distance: 44 },
-    { x: 26, z: 140, distance: MAX_DISTANCE },
+    { x: 44, z: 124, distance: MAX_DISTANCE },
     beside('ford', 1, 0, -4, DEFAULT_DISTANCE),
-    { x: 48, z: -78, distance: 44 },
+    { x: 62, z: -64, distance: 44 },
     beside('bridge', 2, -3, -3, 40),
     { x: 203, z: -208, distance: 44 },
-    { x: -137, z: 4, distance: MAX_DISTANCE },
-    { x: -160, z: 98, distance: MAX_DISTANCE },
-    { x: -168, z: -150, distance: MAX_DISTANCE },
+    { x: -124, z: 4, distance: MAX_DISTANCE },
+    { x: -138, z: 98, distance: MAX_DISTANCE },
+    { x: -168, z: -132, distance: MAX_DISTANCE },
   ];
 }
 

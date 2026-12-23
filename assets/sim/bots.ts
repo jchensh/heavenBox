@@ -171,6 +171,8 @@ const LOOK_AHEAD = 5;
 /** 判断卡住：这么多步里位移不到 STUCK_DISTANCE 米（而且本来想走）。 */
 /** 隔着深水时隔多少步重新找一次路。 */
 const ROUTE_TICKS = 12;
+/** 新找到的路要比正在走的这条近这么多米以上才改道。 */
+const ROUTE_STICK = 8;
 /** 对手在河对岸、绕过去要多走这么多米以上：不去打他，也不当他是眼前的威胁。 */
 const ACROSS_WATER_IGNORE = 26;
 /** 逃跑方向前面多少米以内是深水就算“前面没路”；一头撞上水的代价（和撞上怪窝是同一把尺子，1 = 掉光血）。 */
@@ -362,9 +364,13 @@ function resolveGoal(state: MatchState, f: Fighter): void {
   }
 }
 
-/** 从 f 走到 (x, z) 比直线多走多少米（隔着深水才大于 0）。d = 直线距离。 */
-function extraWalk(state: MatchState, f: Fighter, x: number, z: number, d: number): number {
+/**
+ * 从 f 走到 (x, z) 比直线多走多少米（隔着深水才大于 0）。d = 直线距离。
+ * 绕路的第一站就在 within 米（离地图中心）以外的，算走不到：半路会变成“先回圈里”，在两个目标之间来回横跳。
+ */
+function extraWalk(state: MatchState, f: Fighter, x: number, z: number, d: number, within = Infinity): number {
   if (!hasWater(state.map) || !detourAroundWater(state.map, f.x, f.z, x, z, route)) return 0;
+  if (route.x * route.x + route.z * route.z > within * within) return Infinity;
   return route.length > d ? route.length - d : 0;
 }
 
@@ -378,9 +384,22 @@ function followRoute(state: MatchState, f: Fighter): boolean {
   const nearStop = (b.routeX - f.x) * (b.routeX - f.x) + (b.routeZ - f.z) * (b.routeZ - f.z) < 0.8;
   if (state.tick >= b.routeTick || (b.routing && nearStop)) {
     b.routeTick = state.tick + ROUTE_TICKS;
+    const was = b.routing && !nearStop;
+    const wasX = b.routeX;
+    const wasZ = b.routeZ;
     b.routing = detourAroundWater(state.map, f.x, f.z, goalPoint.x, goalPoint.z, route);
     b.routeX = route.x;
     b.routeZ = route.z;
+    if (b.routing && was && (wasX !== b.routeX || wasZ !== b.routeZ)) {
+      // 两条路差不多远时认准原来那条，别走两步就掉头（目标跟着人动的时候，两边的路程会一直差不多）。
+      const fresh = route.length;
+      const back = Math.sqrt((wasX - f.x) * (wasX - f.x) + (wasZ - f.z) * (wasZ - f.z));
+      detourAroundWater(state.map, wasX, wasZ, goalPoint.x, goalPoint.z, route);
+      if (back + route.length < fresh + ROUTE_STICK && !waterBetween(state.map, f.x, f.z, wasX, wasZ)) {
+        b.routeX = wasX;
+        b.routeZ = wasZ;
+      }
+    }
   }
   return b.routing;
 }
@@ -963,7 +982,7 @@ function pickLoot(state: MatchState, f: Fighter, planR: number): boolean {
     // 能变强的优先（距离折半）；一样的话取近的、先散件后遗物、id 小的（循环顺序保证）。
     if ((gain > 0 ? d * 0.5 : d) >= bestScore) continue;
     // 隔着河的按绕过去的路程算；绕得比“肯专门去捡”的距离还远就不去了。
-    const walk = d + extraWalk(state, f, src.x, src.z, d);
+    const walk = d + extraWalk(state, f, src.x, src.z, d, safeR);
     if (walk > LOOT_SEEK_RADIUS * 1.5) continue;
     const score = gain > 0 ? walk * 0.5 : walk;
     if (score >= bestScore) continue;
@@ -1013,7 +1032,7 @@ function pickMonster(state: MatchState, f: Fighter, planR: number): boolean {
     if (m.targetFighterId !== f.id && isContested(state, f, m, d)) continue;
     if (!botCanKill(state, f, m)) continue;
     // 隔着河的怪按绕过去的路程重新算划不划算。
-    const extra = extraWalk(state, f, m.x, m.z, d);
+    const extra = extraWalk(state, f, m.x, m.z, d, safe + 1);
     if (extra > 0) {
       rate = value / ((d + extra) / f.stats.speed + m.hp / myDps + 2);
       if (rate <= bestRate) continue;

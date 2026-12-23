@@ -73,12 +73,12 @@ fn evaluate_surface(input : SurfaceInput) -> SurfaceData {
   // 白沫：贴着岸的一条细碎边（跟着波纹一涨一退），外面再一道更淡的；急流里是顺流的一道道。
   let lap = off + sin(t * 0.8 + p.x * 0.31 + p.y * 0.23) * 0.1;
   let crumbs = noised(p * 2.1 + vec2<f32>(t * 0.15, -t * 0.1)).x;
-  let edge = (1.0 - smoothstep(0.1, 0.42, lap)) * smoothstep(0.38, 0.72, crumbs);
+  let edge = (1.0 - smoothstep(0.06, 0.34, lap)) * smoothstep(0.42, 0.78, crumbs);
   let second = (1.0 - smoothstep(0.0, 0.14, abs(lap - 1.05 - patches * 0.5))) * smoothstep(0.5, 0.8, crumbs) * 0.45;
   let rush = smoothstep(0.7 - rapid * 0.22, 0.92 - rapid * 0.16, streak + (wave.x - 0.5) * 0.12) * smoothstep(0.12, 0.6, rapid);
   // 平缓的河面上也有几丝顺流的亮纹，看得出往哪边流。
   let drift = smoothstep(0.7, 0.86, streak) * smoothstep(0.35, 1.1, speed) * (1.0 - rapid) * 0.16;
-  let foam = clamp(max(max(edge * 0.62, second), max(rush * 0.8, drift)), 0.0, 1.0);
+  let foam = clamp(max(max(edge * 0.5, second * 0.8), max(rush * 0.8, drift)), 0.0, 1.0);
   color = mix(color, material.foamColor.rgb, foam);
   alpha = max(alpha, foam * 0.85);
 

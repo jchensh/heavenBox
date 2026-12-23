@@ -34,6 +34,7 @@ import { createBudgetWatch } from './budget-watch.ts';
 import { CircleView } from './circle-view.ts';
 import { createCloudSea } from './cloud-sea.ts';
 import { createCloudShadow } from './cloud-shadow.ts';
+import { buildEmberScarKit } from './ember-scar.ts';
 import { createEnvProps } from './env-props.ts';
 import { createEnvironment } from './environment.ts';
 import { FxView } from './fx.ts';
@@ -118,6 +119,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       // 桥、浅滩和岩坎拼成一张网格，只占 1 个实体。
       const crossings = spawnStaticKit(world, assets, materials.scenery, buildLedgeKit(buildCrossingsKit()));
       yield () => crossings.dispose();
+      const embers = spawnStaticKit(world, assets, materials.glow, buildEmberScarKit(field.ground), true);
+      yield () => embers.dispose();
       const water = createWaterView(world, assets, materials.glowSoft, field);
       yield () => water.dispose();
       const landmark = createLandmark(world, assets, materials, field);
@@ -159,7 +162,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       const materialCount = () => materials.count + models.registry.materialCount + props.materialCount + water.materialCount;
       const budget = () => ({
         meshEntities:
-          terrain.entities.length + crossings.entities.length + water.entities.length + props.meshEntityCount + landmark.entities.length + clouds.entities.length + actors.meshEntityCount +
+          terrain.entities.length + crossings.entities.length + embers.entities.length + water.entities.length + props.meshEntityCount + landmark.entities.length + clouds.entities.length + actors.meshEntityCount +
           monsters.meshEntityCount + auras.meshEntityCount + loot.meshEntityCount + bags.meshEntityCount + highlight.meshEntityCount +
           status.meshEntityCount + circle.meshEntityCount + fx.meshEntityCount + models.registry.meshEntityCount,
         materials: materialCount(),

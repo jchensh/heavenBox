@@ -6,24 +6,27 @@
  *  - 中环不再放代码拼的橙色灌木（没有对应的模型，摆在一堆正式素材里很突兀），换成枯草。
  */
 import { MAP_RADIUS } from '../sim/config.ts';
-import { scorchedAt, screeAt, shoreAt, wetlandAt, worldRing, worldTerrain } from '../sim/index.ts';
+import { ringBlend, scorchedAt, screeAt, shoreAt, wetlandAt, worldRing, worldTerrain } from '../sim/index.ts';
 import type { Obstacle } from '../sim/types.ts';
 import type { GroundStyle } from './env-props.ts';
 import {
-  BUSH, DECOR_GRID, DRY_GRASS, GRASS, MOSS_GRASS, PATCH_TONES, PATH_LIFT, PATH_TONES, PEBBLE, RING_BASE, RUBBLE, TRUNK, type DecorItem, type DecorKind, type Tone,
+  BUSH, DECOR_GRID, DRY_GRASS, GRASS, MOSS_GRASS, PATCH_TONES, PATH_LIFT, PATH_TONES, PEBBLE, RING_BASE, RUBBLE, STEP_DEPTH, TRUNK, type DecorItem, type DecorKind, type Tone,
 } from './ground-decor.ts';
 import { hex, mix, shade } from './mesh-kit.ts';
 import type { Point2 } from './ground-patch.ts';
-import { CREAM, LANDFORM, PATH } from './palette.ts';
-import { hash2, RING_ARENA, type HeightField } from './terrain-mesh.ts';
+import { LANDFORM, PATH } from './palette.ts';
+import { hash2, RING_ARENA, TERRAIN_CELL, TERRAIN_HALF, valueNoise, type HeightField } from './terrain-mesh.ts';
 import { worldBridges } from './world-field.ts';
+import { meshGroundColor, worldGroundColor } from './world-ground.ts';
 
 /** 候选位置的间距（米）；和旧规划一样，画面的疏密不变。 */
 const SPACING = 3.6;
 const PATCH_SPACING = 12;
-/** 路面的半宽、中间踩实的那一条的半宽（米）。 */
-const PATH_HALF = 2.05;
-const PATH_TRACK = 1.05;
+/** 路面从外到里三层：半宽（米）、里面掺几成路的颜色（其余是地面本来的颜色）。 */
+const PATH_LAYERS: readonly (readonly [number, number])[] = [[2.25, 0.42], [1.7, 0.74], [1.1, 1]];
+const PATH_HALF = PATH_LAYERS[0]![0];
+/** 土坎：每升高多少米一道；坡度在这之间才有；最高多少米。 */
+const STEP = { every: 1.45, from: 0.17, full: 0.32, high: 0.34 } as const;
 
 const REED: Tone = [hex('#4a4a26'), hex('#7c7a3a'), hex('#b5a75e')];
 const SEDGE: Tone = [hex('#24381f'), hex('#48642f'), hex('#7d9148')];
@@ -38,7 +41,8 @@ const cellAt = (x: number, z: number): number => cellOf(z) * DECOR_GRID + cellOf
 
 /** 路面在 (x, z) 处的颜色。 */
 function pathColor(x: number, z: number) {
-  const base = PATH_TONES[Math.min(2, worldRing(x, z))]!;
+  const { plains, ruins } = ringBlend(x, z, 34);
+  const base = mix(mix(PATH_TONES[0]!, PATH_TONES[1]!, plains * 0.8), PATH_TONES[2]!, ruins);
   return mix(mix(base, WET_PATH, wetlandAt(x, z) * 0.7), SCORCHED_PATH, scorchedAt(x, z));
 }
 
@@ -173,13 +177,67 @@ export function planWorldDecor(field: HeightField, obstacles: readonly Obstacle[
       const onBridge = bridges.some((c) => Math.abs((x - c.x) * c.dx + (z - c.z) * c.dz) < c.half + 0.2 && Math.abs((x - c.x) * c.dz - (z - c.z) * c.dx) < 4);
       if (onBridge || (world.waterDistance(x, z) < 0.8 && !bridges.some((c) => Math.hypot(x - c.x, z - c.z) < c.half + 5))) continue;
       const base = { kind: 'path' as const, cell: cellAt(x, z), ring: Math.min(2, worldRing(x, z)), x, y: 0, z, rnd: 0, scale: PATH_HALF };
-      const color = pathColor(x, z);
-      items.push({ ...base, color, outline: [width(i, -1, PATH_HALF), width(i + 1, -1, PATH_HALF), width(i + 1, 1, PATH_HALF), width(i, 1, PATH_HALF)], lift: PATH_LIFT });
-      items.push({ ...base, color: mix(color, hex(CREAM), 0.1), outline: [width(i, -1, PATH_TRACK), width(i + 1, -1, PATH_TRACK), width(i + 1, 1, PATH_TRACK), width(i, 1, PATH_TRACK)], lift: PATH_LIFT + 0.012 });
+      const color = pathColor(x, z), ground = worldGroundColor(x, z);
+      // 从外到里三层，颜色从地面慢慢变成路：没有一道硬边。
+      PATH_LAYERS.forEach(([half, blend], layer) => {
+        items.push({ ...base, color: mix(ground, color, blend), outline: [width(i, -1, half), width(i + 1, -1, half), width(i + 1, 1, half), width(i, 1, half)], lift: PATH_LIFT - 0.022 + layer * 0.011 });
+      });
     }
   });
+  planTurfSteps(field, items);
   return items;
 }
 
+/** 坡面上顺着等高线的土坎。沿地形的三角面切等高线，所以每一小段首尾相接；高低处处不同，断断续续。 */
+function planTurfSteps(field: HeightField, items: DecorItem[]): void {
+  const world = worldTerrain();
+  const count = (TERRAIN_HALF * 2) / TERRAIN_CELL;
+  const at = (i: number) => -TERRAIN_HALF + i * TERRAIN_CELL;
+  // 等高线本身弯一弯，不是一圈圈整齐的靶子。
+  const height = (x: number, z: number) => field.sample(x, z) + (valueNoise(x + 60, z - 20, 14) - 0.5) * 1.5;
+  /** 这一处的土坎有多高：太平、太靠近路和水和岩坎、和噪声说“这里断开”的地方是 0。 */
+  const strength = (x: number, z: number): number => {
+    const slope = world.slope(x, z);
+    if (slope < STEP.from) return 0;
+    const open = Math.min(1, Math.max(0, (world.waterDistance(x, z) - 4) / 3)) * Math.min(1, Math.max(0, (world.roadDistance(x, z) - 2.6) / 2)) * Math.min(1, Math.max(0, (world.blockedDistance(x, z) - 2.2) / 2));
+    const patchy = Math.min(1, Math.max(0, (valueNoise(x - 210, z + 330, 12) - 0.4) / 0.24));
+    return open * patchy * Math.min(1, (slope - STEP.from) / (STEP.full - STEP.from)) * STEP.high;
+  };
+  const uphill = (x: number, z: number): Point2 => {
+    const e = 2, dx = field.sample(x + e, z) - field.sample(x - e, z), dz = field.sample(x, z + e) - field.sample(x, z - e), len = Math.hypot(dx, dz) || 1;
+    return [dx / len, dz / len];
+  };
+  const far = MAP_RADIUS - 5, close = RING_ARENA * MAP_RADIUS + 16;
+  for (let j = 0; j < count; j += 1) {
+    for (let i = 0; i < count; i += 1) {
+      const x0 = at(i), z0 = at(j), r = Math.hypot(x0, z0);
+      if (r > far || r < close || world.slope(x0 + 1.5, z0 + 1.5) < STEP.from) continue;
+      const corner = (di: number, dj: number) => ({ x: x0 + di * TERRAIN_CELL, z: z0 + dj * TERRAIN_CELL, h: height(x0 + di * TERRAIN_CELL, z0 + dj * TERRAIN_CELL) });
+      const p00 = corner(0, 0), p10 = corner(1, 0), p01 = corner(0, 1), p11 = corner(1, 1);
+      for (const tri of [[p00, p11, p10], [p00, p01, p11]] as const) {
+        const low = Math.min(tri[0].h, tri[1].h, tri[2].h), high = Math.max(tri[0].h, tri[1].h, tri[2].h);
+        for (let level = Math.ceil(low / STEP.every) * STEP.every; level < high; level += STEP.every) {
+          const cut: Point2[] = [];
+          for (let e = 0; e < 3; e += 1) {
+            const p = tri[e]!, q = tri[(e + 1) % 3]!;
+            if (p.h < level === q.h < level) continue;
+            const t = (level - p.h) / (q.h - p.h);
+            cut.push([p.x + (q.x - p.x) * t, p.z + (q.z - p.z) * t]);
+          }
+          if (cut.length !== 2) continue;
+          const [a, b] = cut as [Point2, Point2], ha = strength(a[0], a[1]), hb = strength(b[0], b[1]);
+          if (ha + hb < 0.06 || Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.05) continue;
+          const x = (a[0] + b[0]) / 2, z = (a[1] + b[1]) / 2, ua = uphill(a[0], a[1]), ub = uphill(b[0], b[1]);
+          const ground = (p: Point2, up: Point2) => meshGroundColor(field, p[0] + up[0] * STEP_DEPTH, p[1] + up[1] * STEP_DEPTH);
+          items.push({
+            kind: 'step', cell: cellAt(x, z), ring: Math.min(2, worldRing(x, z)), x, y: 0, z, rnd: 0, scale: 1,
+            step: { line: [a, b, ua, ub], high: [ha, hb], ground: [ground(a, ua), ground(b, ub)] },
+          });
+        }
+      }
+    }
+  }
+}
+
 /** 游戏用的地貌（交给 env-props.ts）。 */
-export const WORLD_STYLE: GroundStyle = { ring: worldRing, planDecor: planWorldDecor };
+export const WORLD_STYLE: GroundStyle = { ring: worldRing, planDecor: planWorldDecor, ruinSlab: false };

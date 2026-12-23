@@ -47,7 +47,7 @@ import { planDecor, type DecorItem } from './ground-decor.ts';
 import type { LandmarkPartId } from './landmark-layout.ts';
 import type { MaterialHandle } from './materials.ts';
 import { acquireModelRegistry } from './model-registry.ts';
-import { createScenery, type SceneryView } from './scenery.ts';
+import { createScenery, RUIN_NO_SLAB, type SceneryView } from './scenery.ts';
 import { groundRing, type HeightField } from './terrain-mesh.ts';
 
 export interface EnvProps {
@@ -120,9 +120,11 @@ interface EnvPlan {
 export interface GroundStyle {
   readonly ring: (x: number, z: number) => number;
   readonly planDecor: (field: HeightField, obstacles: readonly Obstacle[]) => DecorItem[];
+  /** 废墟由美术模型画时，地基上还画不画代码拼的那块铜绿屋面板。 */
+  readonly ruinSlab: boolean;
 }
 /** 旧地图的四个正圆环带（测试用；游戏里传 world-decor.ts 的 WORLD_STYLE）。 */
-export const CLASSIC_STYLE: GroundStyle = { ring: groundRing, planDecor };
+export const CLASSIC_STYLE: GroundStyle = { ring: groundRing, planDecor, ruinSlab: true };
 
 /** 占位地标里总管要用到的那一个入口（landmark.ts 的 LandmarkView）。 */
 export interface LandmarkClaimTarget {
@@ -173,7 +175,7 @@ export function createEnvProps(
     const decor = planDecorProps(decorItems, ctx);
     // 树石的 0 / 1 和废墟的段落位掩码各占各的格子，叠在一起就是整张障碍接管表。
     const claims = new Uint8Array(trees.claims.obstacles);
-    for (let i = 0; i < claims.length; i += 1) claims[i] = claims[i]! | ruins.masks[i]!;
+    for (let i = 0; i < claims.length; i += 1) claims[i] = claims[i]! | ruins.masks[i]! | (!style.ruinSlab && ruins.masks[i] !== 0 ? RUIN_NO_SLAB : 0);
     return {
       batches: mergeBatches([trees.batches, ruins.batches, throne?.batches ?? [], decor.batches]),
       claims: { obstacles: claims, decor: decor.claims },

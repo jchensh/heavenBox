@@ -7,8 +7,9 @@ import { WORLD } from '../sim/config.ts';
 import { scorchedAt, worldRing, worldTerrain } from '../sim/index.ts';
 import type { LedgeLine } from '../sim/world-terrain.ts';
 import { hex, MeshKit, mix, shade, type Rgb, type Vec3 } from './mesh-kit.ts';
-import { GROUND, LANDFORM, PROPS } from './palette.ts';
+import { LANDFORM, PROPS } from './palette.ts';
 import { hash2 } from './terrain-mesh.ts';
+import { worldGroundColor } from './world-ground.ts';
 
 type Tone = readonly [Rgb, Rgb, Rgb];
 const ROCK: readonly Tone[] = [
@@ -18,9 +19,10 @@ const ROCK: readonly Tone[] = [
 ];
 const CHAR: Tone = [shade(hex(LANDFORM.scorched[2]), 0.9), hex(LANDFORM.scorched[0]), hex(LANDFORM.scorched[1])];
 
-/** 每隔多少米一块；岩块的半径（米）。 */
-const STEP = 1.35;
-const RADIUS = 1.05;
+/** 主墙每隔多少米一块、半径（米）；前面矮一排的半径。 */
+const STEP = 1.2;
+const RADIUS = 1.25;
+const FRONT_RADIUS = 0.8;
 
 /** 一块岩柱：底 y0、顶 y1，中心 (x, z)，半径 r。 */
 export function addCrag(kit: MeshKit, x: number, z: number, y0: number, y1: number, r: number, seed: number, tone: Tone, cap: Rgb): void {
@@ -57,12 +59,18 @@ export function addLedge(kit: MeshKit, ledge: LedgeLine): void {
       const t = carry / len, drop = a.drop + (b.drop - a.drop) * t;
       if (drop < 0.9) continue;
       const seed = Math.abs(Math.round((a.x + (b.x - a.x) * t) * 19 + (a.z + (b.z - a.z) * t) * 23));
-      const k = hash2(seed, seed + 5), off = (k - 0.5) * 0.5;
+      const k = hash2(seed, seed + 5), off = (k - 0.35) * 0.95;
       const x = a.x + (b.x - a.x) * t + a.upX * off, z = a.z + (b.z - a.z) * t + a.upZ * off;
       const reach = 2.6, high = world.height(x + a.upX * reach, z + a.upZ * reach), low = world.height(x - a.upX * reach, z - a.upZ * reach);
       const ring = Math.min(2, worldRing(x, z)), burnt = scorchedAt(x, z) > 0.45;
-      const tone = burnt ? CHAR : ROCK[ring]!, cap = burnt ? CHAR[1] : shade(hex(GROUND[ring]!.base), 0.95);
-      addCrag(kit, x, z, low - 0.6, high + 0.05 + k * 0.3, RADIUS * (0.85 + hash2(seed + 3, seed) * 0.35), seed, tone, cap);
+      const tone = burnt ? CHAR : ROCK[ring]!, cap = worldGroundColor(x + a.upX * 2.4, z + a.upZ * 2.4);
+      // 主墙：大小高矮不一的岩块挤成一片，顶面是坎上那块地的颜色，和坎顶连成一片。
+      addCrag(kit, x, z, low - 0.6, high - 0.12 + k * 0.34, RADIUS * (0.72 + hash2(seed + 3, seed) * 0.6), seed, tone, cap);
+      // 前面错落的一排矮的：墙不是一刀切的平面。
+      if (k > 0.32) {
+        const out = 0.75 + hash2(seed + 9, seed - 2) * 0.35, side = (hash2(seed - 4, seed + 8) - 0.5) * 0.9, fx = x - a.upX * out - a.upZ * side, fz = z - a.upZ * out + a.upX * side;
+        addCrag(kit, fx, fz, low - 0.6, low + (high - low) * (0.22 + k * 0.42), FRONT_RADIUS * (0.7 + k * 0.45), seed + 31, tone, tone[2]);
+      }
       // 坎脚的碎块：离坎的中线不超过走不进去的那一条，不会绊住人。
       if (k > 0.55) {
         const s = 0.3 + (k - 0.55) * 0.7, fx = x - a.upX * (WORLD.ledges.halfThickness + 0.1), fz = z - a.upZ * (WORLD.ledges.halfThickness + 0.1);

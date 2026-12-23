@@ -24,6 +24,7 @@
 import { BOSS_TIER, MONSTER_TIERS, monsterTierSlot, NORMAL_MONSTER_TIER_COUNT, RAINBOW_RARITY, RARITY_COLORS } from '../sim/config.ts';
 import type { HudState } from '../shared/royale-protocol.ts';
 import { setStyle } from './dom-util.ts';
+import { createTerrainImage } from './minimap-terrain.ts';
 import { isNotableRarity, isRareDrop } from './rarity-style.ts';
 
 export interface MinimapGeo {
@@ -308,8 +309,9 @@ function strokeWithHalo(ctx: CanvasRenderingContext2D, color: string, width: num
 /**
  * 把一帧状态画到 canvas 上。dpr = 设备像素比（画布边长 ÷ dpr = 小地图在屏幕上的大小；线宽和标记按它们一起放大）。
  * nowMs = 现在的时间，只有王冠决战的闪动用它；null = 不闪，停在最亮的样子。
+ * terrain = 地形底图（minimap-terrain.ts：河、湖、桥、路、高低），盖在环带上面；null = 只画环带。
  */
-export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data: MinimapData, dpr = 1, nowMs: number | null = null): void {
+export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data: MinimapData, dpr = 1, nowMs: number | null = null, terrain: CanvasImageSource | null = null): void {
   const { size } = geo;
   const s = minimapScale(geo);
   const c = size / 2;
@@ -337,6 +339,11 @@ export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data
     ctx.arc(mx, my, mapR * band.outer, 0, TAU);
     ctx.fillStyle = band.color;
     ctx.fill();
+  }
+  // 地形底图：北朝上画好的一张图，贴到地图范围上（朝向转过的小地图贴不了，只有环带）。
+  if (terrain !== null && geo.heading === 0) {
+    const [left, top] = worldToMinimap(geo, geo.mapRadius, geo.mapRadius);
+    ctx.drawImage(terrain, left, top, mapR * 2, mapR * 2);
   }
 
   // 普通怪（1～5 档）：垫在最底下，只表示“这一片有怪”。风暴、圈线、掉落、玩家、首领都画在它上面。
@@ -570,6 +577,8 @@ export function createMinimapView(host: HTMLElement, devicePixelRatio = 1): Mini
   host.replaceChildren(canvas);
   let dpr = 1;
   let size = 0;
+  /** 地形底图：第一次画的时候才知道地图多大，画一次一直用。undefined = 还没画过。 */
+  let terrain: HTMLCanvasElement | null | undefined;
   const currentRatio = () => Math.min(MAX_PIXEL_RATIO, Math.max(1, doc.defaultView?.devicePixelRatio || devicePixelRatio));
   const refit = () => {
     dpr = currentRatio();
@@ -588,7 +597,8 @@ export function createMinimapView(host: HTMLElement, devicePixelRatio = 1): Mini
     draw(data, nowMs = null) {
       // 窗口被拖到另一台缩放比例不同的显示器上时，不一定有 resize 事件，这里顺手核一下（只读一个数，很便宜）。
       if (size <= 0 || dpr !== currentRatio()) refit();
-      drawMinimap(ctx, createGeo(size, data.mapRadius, 0, 3 * dpr, minimapFocus(data)), data, dpr, data.showdown && !calm() ? nowMs : null);
+      if (terrain === undefined) terrain = createTerrainImage(doc, data.mapRadius);
+      drawMinimap(ctx, createGeo(size, data.mapRadius, 0, 3 * dpr, minimapFocus(data)), data, dpr, data.showdown && !calm() ? nowMs : null, terrain);
     },
   };
 }

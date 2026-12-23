@@ -197,7 +197,7 @@ function jagged(points: readonly (readonly [number, number])[], seed: number, pi
  * 一道余烬裂纹：底下一条烧焦的黑缝（宽一点，两头收尖），缝里一线暗红的余烬，只有零星几小段是烧得发亮的“热点”。
  * width = 最宽处的缝宽（米）；heat = 整条的冷热（0～1，越靠王庭中心越热）。
  */
-function emberCrack(kit: MeshKit, field: HeightField, raw: readonly (readonly [number, number])[], seed: number, width: number, heat: number): void {
+export function emberCrack(kit: MeshKit, field: HeightField, raw: readonly (readonly [number, number])[], seed: number, width: number, heat: number): void {
   const points = jagged(raw, seed, 4, width * 1.6);
   const n = points.length;
   // 两头收尖、中间鼓，再叠一层逐点的粗细抖动。

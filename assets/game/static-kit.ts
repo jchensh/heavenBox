@@ -1,4 +1,4 @@
-/** 把一个拼好的 MeshKit 摆进世界：不会动、投影也接收影子的 1 个实体（桥和浅滩用）。空的就什么也不建。 */
+/** 把一个拼好的 MeshKit 摆进世界：不会动的 1 个实体（桥、浅滩、岩坎、焦土上的裂纹用）。空的就什么也不建。 */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import type { EntityHandle, World } from '@forgeax/engine/ecs';
 import { MeshFilter, MeshRenderer, ShadowParticipation } from '@forgeax/engine/render';
@@ -11,7 +11,8 @@ export interface StaticKit {
   dispose(): void;
 }
 
-export function spawnStaticKit(world: World, assets: AssetRegistry, material: MaterialHandle, kit: MeshKit): StaticKit {
+/** glowing = 自己发光的贴地图案：不投影也不接收影子。 */
+export function spawnStaticKit(world: World, assets: AssetRegistry, material: MaterialHandle, kit: MeshKit, glowing = false): StaticKit {
   const entities: EntityHandle[] = [];
   if (kit.triangleCount > 0) {
     const mesh = assets.createOwned(kit.toMeshAsset()).unwrap();
@@ -21,7 +22,7 @@ export function spawnStaticKit(world: World, assets: AssetRegistry, material: Ma
           { component: Transform, data: { pos: [0, 0, 0] } },
           { component: MeshFilter, data: { assetHandle: mesh } },
           { component: MeshRenderer, data: { materials: [material] } },
-          { component: ShadowParticipation, data: { cast: true, receive: true } },
+          { component: ShadowParticipation, data: { cast: !glowing, receive: !glowing } },
           { component: Mobility, data: { kind: MobilityKindValue.static } },
         )
         .unwrap(),

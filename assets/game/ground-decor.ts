@@ -220,7 +220,7 @@ export function addStoneBlock(kit: MeshKit, x: number, y: number, z: number, rnd
 }
 
 /** 一件地面装饰是哪一类（= 用哪个 add* 函数画）。 */
-export type DecorKind = 'tuft' | 'root' | 'flower' | 'pebble' | 'bush' | 'mushrooms' | 'leaves' | 'crystals' | 'block' | 'patch' | 'path';
+export type DecorKind = 'tuft' | 'root' | 'flower' | 'pebble' | 'bush' | 'mushrooms' | 'leaves' | 'crystals' | 'block' | 'patch' | 'path' | 'step';
 
 /**
  * 规划出来的一件地面装饰：画它要的全部参数（位置、随机量、大小、颜色）。
@@ -249,7 +249,49 @@ export interface DecorItem {
   readonly edge?: Rgb;
   /** 路面不画圆片，画这块凸多边形（世界地形的路是一节节接起来的带子）；lift = 离地多高（米）。 */
   readonly outline?: readonly Point2[];
+  /** 土坎（只有世界地形用）：[起点, 终点, 起点处上坡的方向, 终点处上坡的方向]，和两头各有多高（米）。 */
+  readonly step?: { readonly line: readonly [Point2, Point2, Point2, Point2]; readonly high: readonly [number, number]; /** 起点、终点往坡上 STEP_DEPTH 米处的地面颜色（顶面从它渐变到坎沿）。 */ readonly ground: readonly [Rgb, Rgb] };
   readonly lift?: number;
+}
+
+/** 土坎的顶面往坡上伸多远才接回地面（米）。 */
+export const STEP_DEPTH = 1.6;
+const STEP_SOIL: Rgb = hex(PATH[0]);
+
+/**
+ * 坡上的一小段土坎：顶面往坡上缓缓接回地面，朝下的一面是露出来的深色土。不到半膝高，人直接踩过去。
+ * 它是给俯视镜头看的：缓坡从高处看和平地一个样，一道道顺着等高线的土坎一出来，哪边高、坡有多陡就都有了。
+ */
+export function addTurfStep(kit: MeshKit, field: HeightField, item: DecorItem): void {
+  const { line: [a, b, ua, ub], high, ground } = item.step!;
+  const at = (p: Point2, up: Point2, along: number, lift: number): Vec3 => {
+    const x = p[0] + up[0] * along, z = p[1] + up[1] * along;
+    return [x, field.sample(x, z) + lift, z];
+  };
+  const normalAt = (p: Point2): Vec3 => {
+    const d = 1.5;
+    return [-(field.sample(p[0] + d, p[1]) - field.sample(p[0] - d, p[1])) / (2 * d), 1, -(field.sample(p[0], p[1] + d) - field.sample(p[0], p[1] - d)) / (2 * d)];
+  };
+  const na = normalAt(a), nb = normalAt(b);
+  // 顶面：里沿和地面同色同法线，外沿亮一点——看不出是贴上去的一块，只看得见坎沿。颜色和法线都按端点给，首尾相接的两段之间没有接缝。
+  const lip = (c: Rgb, h: number): Rgb => shade(c, 1 + h * 1.3);
+  const back0 = kit.vert(at(a, ua, STEP_DEPTH, 0.012), na, ground[0]), back1 = kit.vert(at(b, ub, STEP_DEPTH, 0.012), nb, ground[1]);
+  const top0 = kit.vert(at(a, ua, 0, 0.012 + high[0]), na, lip(ground[0], high[0])), top1 = kit.vert(at(b, ub, 0, 0.012 + high[1]), nb, lip(ground[1], high[1]));
+  // 朝哪边绕由上坡方向定：保证面朝上。
+  const up = (b[0] - a[0]) * ua[1] - (b[1] - a[1]) * ua[0] > 0;
+  if (up) kit.indices.push(top0, back1, top1, top0, back0, back1);
+  else kit.indices.push(top0, top1, back1, top0, back1, back0);
+  // 立面：露出来的褐土；坎脚再往外一条慢慢淡掉的软影。收到 0 的那一头和地面同色，所以两头是渐隐的，不是地上的一条裂缝。
+  const face = (c: Rgb, h: number): Rgb => mix(c, mix(shade(c, 0.5), STEP_SOIL, 0.55), Math.min(1, h * 4));
+  const shadow = (c: Rgb, h: number): Rgb => shade(c, 1 - Math.min(0.42, h * 1.5));
+  const fa: Vec3 = [-ua[0], 0.5, -ua[1]], fb: Vec3 = [-ub[0], 0.5, -ub[1]];
+  const edge0 = kit.vert(at(a, ua, 0, 0.012 + high[0]), fa, face(ground[0], high[0])), edge1 = kit.vert(at(b, ub, 0, 0.012 + high[1]), fb, face(ground[1], high[1]));
+  const out0 = -0.16 - high[0] * 0.75, out1 = -0.16 - high[1] * 0.75;
+  const foot0 = kit.vert(at(a, ua, out0, 0.008), fa, face(ground[0], high[0])), foot1 = kit.vert(at(b, ub, out1, 0.008), fb, face(ground[1], high[1]));
+  const near0 = kit.vert(at(a, ua, out0, 0.014), na, shadow(ground[0], high[0])), near1 = kit.vert(at(b, ub, out1, 0.014), nb, shadow(ground[1], high[1]));
+  const far0 = kit.vert(at(a, ua, out0 - 0.95, 0.014), na, ground[0]), far1 = kit.vert(at(b, ub, out1 - 0.95, 0.014), nb, ground[1]);
+  if (up) kit.indices.push(edge0, edge1, foot1, edge0, foot1, foot0, near0, near1, far1, near0, far1, far0);
+  else kit.indices.push(edge0, foot1, edge1, edge0, foot0, foot1, near0, far1, near1, near0, far0, far1);
 }
 
 /** 画一件装饰（和拆成两步之前调的是同一个函数、同样的参数）。 */
@@ -270,6 +312,7 @@ export function drawDecorItem(kit: MeshKit, field: HeightField, item: DecorItem)
       if (item.outline !== undefined) addDecal(kit, field, item.outline, item.lift ?? PATH_LIFT, item.color!);
       else addPathDisc(kit, field, x, z, item.scale, item.color!);
       break;
+    case 'step': addTurfStep(kit, field, item); break;
   }
 }
 

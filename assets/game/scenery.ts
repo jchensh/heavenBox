@@ -157,6 +157,8 @@ const SKIP_ARCH = ruinSectionBit('arch');
 const SKIP_PILLAR = ruinSectionBit('pillar');
 const SKIP_RUBBLE = ruinSectionBit('rubble');
 const SKIP_BANNER = ruinSectionBit('banner');
+/** 接管表里多出来的一位：不画那块铜绿屋面板（段落只用到低六位）。 */
+export const RUIN_NO_SLAB = 64;
 
 /** 一块石灰岩方料：k（0～1）决定它偏暗还是偏亮，越高的地方越亮一点（风吹日晒的顶面）。 */
 function block(ruin: MeshKit, x: number, bottom: number, z: number, sx: number, sy: number, sz: number, k: number, yaw = 0): void {
@@ -239,9 +241,9 @@ export function addRuin(kit: MeshKit, o: Obstacle, y: number, skip = 0): void {
     const size = 0.22 + rand(88 + i) * 0.25;
     ruin.blob(Math.sin(a) * d, RUIN_FLOOR + size * 0.25, Math.cos(a) * d, size, size * 0.6, size * 0.8, 5, 3, STONE[0], STONE[1]);
   }
-  // 一块掉下来的铜绿屋面板（平放在地基上）。它和地基一样永远由程序画。
-  block(ruin, -dir * r * 0.5, RUIN_FLOOR, r * 0.3, r * 0.2, 0.07, r * 0.13, 0, rnd * 2);
-  ruin.box(-dir * r * 0.5, RUIN_FLOOR + 0.1, r * 0.3, r * 0.18, 0.05, r * 0.11, COPPER[1], 1, rnd * 2);
+  // 一块掉下来的铜绿屋面板（平放在地基上）。它和地基一样由程序画；换成美术模型以后它显得突兀，世界地形上不画（RUIN_NO_SLAB）。
+  if ((skip & RUIN_NO_SLAB) === 0) block(ruin, -dir * r * 0.5, RUIN_FLOOR, r * 0.3, r * 0.2, 0.07, r * 0.13, 0, rnd * 2);
+  if ((skip & RUIN_NO_SLAB) === 0) ruin.box(-dir * r * 0.5, RUIN_FLOOR + 0.1, r * 0.3, r * 0.18, 0.05, r * 0.11, COPPER[1], 1, rnd * 2);
   if (r >= 2.4 && (skip & SKIP_BANNER) === 0) {
     // 破旗：一根木旗杆+ 横杆 + 两条长短不一的褪色绯红布。
     const px = -dir * r * 0.62, pz = -r * 0.1;
