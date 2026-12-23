@@ -5,13 +5,14 @@
  * 索引里只留古林这一套正式环境套件（importedWithOnlyEnvKits），八个正式文件的字节由内存加载器读进来（不解贴图、不经过资源包），其余和正式运行走同一条路。
  *
  * 和另外三个整机测试的分工：
- *  - hero-session.test.ts 量的是“环境套件之前”的账（索引里拿掉正式环境套件）：材质开局 28、最坏 35；实体开局 674（随近处有几只怪变，这里是 10 只）、最坏 769；
+ *  - hero-session.test.ts 量的是“环境套件之前”的账（索引里拿掉正式环境套件）：材质开局 29、最坏 36；实体开局约 677（随近处有几只怪变）、最坏 772；
  *  - env-session.test.ts 守的是“占位那一头”和四个试验套件；
  *  - all-kits-session.test.ts 是真实现状：四套全接；
  *  - 这里把古林接上以后的数钉死，并且和第一本账逐项对上：
- *      材质 = 之前的 + 套件自带的 2 个（forest / forest_leaf）+ 橡树的淡化材质 1 个 → 开局 31、最坏 38 / 60；
- *      实体 = 之前的 + 9 个实例实体（古林用上的 9 种摆设）− 空掉的占位块 → 这张地图上开局 674 + 9 − 3 = 680、最坏 769 + 9 − 3 = 775 / 900。
- *    “空掉的占位块”：一块摆设块里的东西全让给了模型时，那一块不建实体（哪张地图空几块不一定，所以最坏按“一块都不空”算是 778）。
+ *      材质 = 之前的 + 套件自带的 2 个（forest / forest_leaf）+ 橡树的淡化材质 1 个 → 开局 32、最坏 39 / 60；
+ *      实体 = 之前的 + 9 个实例实体（古林用上的 9 种摆设）− 空掉的占位块 → 这张地图上最坏 772 + 9 − 3 = 778 / 900。
+ *    （2026-12-23 换上世界地形：水面多 1 个材质，桥和岩坎、焦土裂纹、水面多 3 个实体，所以比原来的 31 / 38、775 都多出这些；接管的树石和小件的数也按新地图重量。）
+ *    “空掉的占位块”：一块摆设块里的东西全让给了模型时，那一块不建实体（哪张地图空几块不一定，所以最坏按“一块都不空”算是 781）。
  * 淡化材质：树挡住人就变半透明，每个带树的套件多 1 个（fade-materials.ts）；实体一个不多。
  * 实体数一律写等式，做法和 env-session.test.ts 一样：拿一局“没有环境套件”的对照局走到同一步，逐项对。
  *
@@ -50,7 +51,7 @@ afterEach(() => {
 });
 
 describe('只接古林一套时的预算：战士、六种怪和古林套件都用美术模型', () => {
-  it('开局：古林接上 9 种摆设；材质 31 / 60（之前的 28 + 套件自带的 2 + 淡化材质 1）、最坏 38；带网格的实体 = 之前的 + 9 个实例实体 − 3 块空掉的占位块，最坏 775 / 900；重开一局不涨；环境上限那条等式照旧成立', async () => {
+  it('开局：古林接上 9 种摆设；材质 32 / 60（之前的 29 + 套件自带的 2 + 淡化材质 1）、最坏 39；带网格的实体 = 之前的 + 9 个实例实体 − 3 块空掉的占位块，最坏 778 / 900；重开一局不涨；环境上限那条等式照旧成立', async () => {
     const plain = await installReal([]);
     const h = await installReal(FOREST_ONLY);
     await sameTick(plain, h);
@@ -68,7 +69,7 @@ describe('只接古林一套时的预算：战士、六种怪和古林套件都�
     expect(read.envProps.kits).toEqual(['env.forest_kit']);
     expect(read.envProps.instanceEntities).toBe(FOREST_ENTITIES);
     // 这张地图上由模型画的：古林的树和石头 172 个、小件（灌木 / 蕨 / 蘑菇）1164 件；一处障碍 / 一件小件 = 一处实例。
-    expect([read.envProps.claimedObstacles, read.envProps.claimedDecor]).toEqual([172, 1164]);
+    expect([read.envProps.claimedObstacles, read.envProps.claimedDecor]).toEqual([235, 1107]);
     expect(read.envProps.instances).toBe(read.envProps.claimedObstacles + read.envProps.claimedDecor);
     // 占位块：32 块里空了 3 块（那几块摆设块里只有古林的树和石头，全让给了模型）。
     expect(read.envProps.placeholderEntities).toBe(32 - FREED_BLOCKS);
@@ -76,9 +77,9 @@ describe('只接古林一套时的预算：战士、六种怪和古林套件都�
     // ── 材质：多套件自带的 2 个，加橡树的淡化材质 1 个；没有别的。
     expect(base.materials).toBe(MATERIALS_BEFORE_ENV);
     expect(read.materials).toBe(base.materials + FOREST_MATERIALS + FADE_MATERIALS);
-    expect(read.materials).toBe(31);
+    expect(read.materials).toBe(32);
     const materialsWorst = read.materials + RARITY_TINTS_MAX + BOSS_HEAT_MAX;
-    expect(materialsWorst).toBe(38);
+    expect(materialsWorst).toBe(39);
     expect(materialsWorst).toBeLessThanOrEqual(MATERIAL_BUDGET);
     // 顶点色染色照旧一处没退回；套件的材质不在染色账上。
     expect([registry.vertexTintFallbacks, registry.vertexTintBlocked, registry.tintMaterialCount]).toEqual([0, [], 0]);
@@ -89,19 +90,19 @@ describe('只接古林一套时的预算：战士、六种怪和古林套件都�
     expect(read.modelInstances).toBe(base.modelInstances);
     expect(others(read)).toBe(others(base));
     expect(read.meshEntities).toBe(base.meshEntities + FOREST_ENTITIES - FREED_BLOCKS);
-    // 最坏情况（怪物模型池全满）：之前是 769，现在是 769 + 9 − 3 = 775；别的地图一块都不空时是 778。
+    // 最坏情况（怪物模型池全满）：之前是 772，现在是 772 + 9 − 3 = 778；别的地图一块都不空时是 781。
     expect(entitiesWorstAt(base)).toBe(ENTITIES_WORST_BEFORE_ENV);
     expect(entitiesWorstAt(read)).toBe(ENTITIES_WORST_BEFORE_ENV + FOREST_ENTITIES - FREED_BLOCKS);
-    expect(entitiesWorstAt(read)).toBe(775);
-    expect(ENTITIES_WORST_BEFORE_ENV + FOREST_ENTITIES).toBe(778);
+    expect(entitiesWorstAt(read)).toBe(778);
+    expect(ENTITIES_WORST_BEFORE_ENV + FOREST_ENTITIES).toBe(781);
     expect(read.meshEntities).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
     expect(ENTITIES_WORST_BEFORE_ENV + FOREST_ENTITIES).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
 
     // ── 环境上限那条账（env-rules.ts）：古林的 9 个算在 44 的上限里，还剩 35 个给别的套件（原野 3、废堡 12、王座 4，见 all-kits-session.test.ts）；
-    //    769 + 44 + 后面还要到货的 76 = 889 ≤ 900 这条等式不变，古林接上并没有动它。
+    //    772 + 44 + 后面还要到货的 76 = 892 ≤ 900 这条等式不变，古林接上并没有动它。
     expect(read.envProps.instanceEntities).toBeLessThanOrEqual(ENV_ENTITY_CAP);
     expect(ENV_ENTITY_CAP - FOREST_ENTITIES).toBe(35);
-    expect(ENTITIES_WORST_BEFORE_ENV + ENV_ENTITY_CAP + ENTITIES_RESERVED_AFTER_ENV).toBe(889);
+    expect(ENTITIES_WORST_BEFORE_ENV + ENV_ENTITY_CAP + ENTITIES_RESERVED_AFTER_ENV).toBe(892);
     expect(ENTITIES_WORST_BEFORE_ENV + ENV_ENTITY_CAP + ENTITIES_RESERVED_AFTER_ENV).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
     console.log(
       `[预算·只接古林] 开局：带网格的实体 ${read.meshEntities} / ${MESH_ENTITY_BUDGET}（没有环境套件时 ${base.meshEntities}；实例实体 ${read.envProps.instanceEntities} 个、占位块 ${read.envProps.placeholderEntities} 块；` +
@@ -127,11 +128,11 @@ describe('只接古林一套时的预算：战士、六种怪和古林套件都�
     expect(registry.baseMaterialCount).toBe(CHARACTER_MATERIALS + FOREST_MATERIALS);
   });
 
-  it('最坏情况（实测）：同一刻 7 档品质的装备都有人穿着、首领烧着热度——材质 38 / 60，余量 22；带网格的实体最坏 775 / 900；重开后回到开局的数', async () => {
+  it('最坏情况（实测）：同一刻 7 档品质的装备都有人穿着、首领烧着热度——材质 39 / 60，余量 21；带网格的实体最坏 778 / 900；重开后回到开局的数', async () => {
     const h = await installReal(FOREST_ONLY);
     const registry = registryOf(h);
     const start = h.read();
-    expect(start.materials).toBe(31);
+    expect(start.materials).toBe(32);
     const worstAtStart = entitiesWorstAt(start);
     expect(worstAtStart).toBe(ENTITIES_WORST_BEFORE_ENV + FOREST_ENTITIES - FREED_BLOCKS);
     // 和 hero-session.test.ts 的“最坏情况”同一个摆法：借展台把首领的 6 代轮一遍，同时让 5～7 号战士穿上展台上没有的那几档。
@@ -154,7 +155,7 @@ describe('只接古林一套时的预算：战士、六种怪和古林套件都�
     // 材质：开局 31 + 6 个镶边染色 + 1 个首领热度 = 38，一个不多。
     expect(peakTints).toBe(RARITY_TINTS_MAX + BOSS_HEAT_MAX);
     expect(peakMaterials).toBe(start.materials + RARITY_TINTS_MAX + BOSS_HEAT_MAX);
-    expect(peakMaterials).toBe(38);
+    expect(peakMaterials).toBe(39);
     expect(peakMaterials).toBeLessThanOrEqual(MATERIAL_BUDGET);
     // 实体：展台把散件、遗物、六种怪和首领都摆出来了，最坏（怪物模型池全满）也还是开局那个数。
     expect(peakWorstEntities).toBe(worstAtStart);
@@ -170,12 +171,12 @@ describe('只接古林一套时的预算：战士、六种怪和古林套件都�
     expect([again.envProps.kits, again.envProps.instanceEntities]).toEqual([['env.forest_kit'], FOREST_ENTITIES]);
   });
 
-  it('AI 接管 + 16 倍速打完一整局：不报错；材质全程不超过 38、带网格的实体最坏全程就是 775；重开后回到开局的数', async () => {
+  it('AI 接管 + 16 倍速打完一整局：不报错；材质全程不超过 39、带网格的实体最坏全程就是 778；重开后回到开局的数', async () => {
     const h = await installReal(FOREST_ONLY);
     const registry = registryOf(h);
     const start = h.read();
     const worstAtStart = entitiesWorstAt(start);
-    expect([start.materials, worstAtStart]).toEqual([31, ENTITIES_WORST_BEFORE_ENV + FOREST_ENTITIES - FREED_BLOCKS]);
+    expect([start.materials, worstAtStart]).toEqual([32, ENTITIES_WORST_BEFORE_ENV + FOREST_ENTITIES - FREED_BLOCKS]);
     h.send({ type: 'br-command', kind: 'autopilot', value: 1 });
     h.send({ type: 'br-command', kind: 'timescale', value: 16 });
     await h.frame(2);

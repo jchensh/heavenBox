@@ -193,9 +193,10 @@ describe('根插件（无渲染器）', () => {
     // 烬冠禁卫一共就这么多只，池子给满了。
     expect(MONSTER_BODY_POOL[4]).toBe(MONSTER_TIERS[4]!.count);
     // 这些数字写在 monster-view.ts 的注释里：密度、环带或镜头距离一改，这里会先红，提醒重新定池子。
-    // （镜头最远 26 米时是 30 / 27 / 21 / 13 / 10 和 41 / 43 / 35 / 19 / 23；拉高到 48 米、加上“横带子”筛选以后是下面这两组。）
-    expect(normal.peak).toEqual([39, 38, 34, 18, 17]);
-    expect(wide.peak).toEqual([58, 54, 47, 26, 18]);
+    // （镜头最远 26 米时是 30 / 27 / 21 / 13 / 10 和 41 / 43 / 35 / 19 / 23；拉高到 48 米、加上“横带子”筛选以后是 39 / 38 / 34 / 18 / 17 和 58 / 54 / 47 / 26 / 18；
+    // 2026-12-23 换上世界地形、怪窝摆得更匀以后是下面这两组：只有 32:9 的龙裔从 26 变 28，其余都不比以前多；池子的大小没有动。）
+    expect(normal.peak).toEqual([34, 32, 27, 17, 16]);
+    expect(wide.peak).toEqual([48, 50, 47, 28, 17]);
     console.log(`[池子实测] 16:9（可见半径 ${ranges[0]!.toFixed(1)} 米）每档峰值 ${normal.peak.join(' / ')}，五档合计最多 ${normal.all}；32:9（${ranges[1]!.toFixed(1)} 米）${wide.peak.join(' / ')}，合计最多 ${wide.all}；池子 ${MONSTER_BODY_POOL.join(' / ')}`);
   });
 

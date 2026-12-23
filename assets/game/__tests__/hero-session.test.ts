@@ -6,16 +6,16 @@
  * 这里用内存加载器把 assets/models 下七个正式文件的字节直接读进来（不解贴图、不经过资源包），其余和正式运行走同一条路。
  * 证明不了的：真机上按资产编号从资源包加载、帧率、画面的样子。
  *
- * 这里量的是“环境套件之前”的账（env-rules.ts 的 ENTITIES_WORST_BEFORE_ENV = 769 就是这里钉的）：2026-12-22 起古林、原野、废堡、王座四套正式环境套件已经入库，
+ * 这里量的是“环境套件之前”的账（env-rules.ts 的 ENTITIES_WORST_BEFORE_ENV = 772 就是这里钉的）：2026-12-22 起古林、原野、废堡、王座四套正式环境套件已经入库，
  * 所以这里装机时明确用一份拿掉了正式环境套件的索引（importedWithoutEnvKits），五个环境槽位全是占位——不靠“测试里没给它字节、碰巧加载不出来”。
  * 四套都接着的真实现状（材质开局 41、最坏 48；实体在这里的数上加 28 个实例实体、减去不用再建的占位）在 all-kits-session.test.ts；只接古林的那本账在 forest-session.test.ts。
  *
- * 材质这条预算：18 个公共材质 + 战士文件自带 4 个 + 六种怪各 1 个 = 28 个是常驻的
+ * 材质这条预算：18 个公共材质 + 水面 1 个 + 战士文件自带 4 个 + 六种怪各 1 个 = 29 个是常驻的
  *（队伍色、装备金属色、第 0 档的镶边色不再是材质：写在网格副本的顶点色里，见 model-vertex-tint.ts；品质光 8 个材质并成了 1 个，见 beam-tint.ts）；
  * 另外两样是“按使用借”的，没人用了当场归还（model-registry.ts 的 acquireTint / acquireVariant）：
  *  - 镶边染色：只有会发光的镶边（第 1 档以上）还要另建材质，此刻有人穿着几档（第 1～6 档；烬冠是在这几档之间轮换）就留几个，上限 6 个。
  *  - 首领的热度材质：场上只有一只首领，只留正在用的那一级，最多 1 个。
- * 所以理论最坏 = 28 + 6 + 1 = 35 / 60，余量 25。下面“最坏情况”那个测试把这 35 个真的摆出来数了一遍。
+ * 所以理论最坏 = 29 + 6 + 1 = 36 / 60，余量 24。下面“最坏情况”那个测试把这 36 个真的摆出来数了一遍。
  * （2026-12-22 狼、兽人、龙裔、禁卫到货：每个文件正好 1 个材质，24 / 31 → 28 / 35；网格实体按“每只 1 个”早就留着名额，只因为把兽人 / 龙裔 / 禁卫的上限从 12 / 8 / 8 提到 20 / 10 / 10 多了 12 个，757 → 769。）
  * 余量是留给环境套件和还没到货的模型的：四套环境件自带 9 + 淡化 4 → 48（all-kits-session.test.ts 实测）；
  * 再加散件 9（自带 2 + 会发光的镶边 7 档，常驻）、遗物 2、断崖 1（docs/asset-list.md 第 7 节的规格），正好 60，一个不剩；上限不能调大。
@@ -153,7 +153,7 @@ const glowingTiers = (tiers: readonly number[]): number[] => tiers.filter((tier)
 const GUARD_FRAMES = Math.round(LOOT_HUMAN_DECISION_GUARD_SECONDS * TICKS_PER_SECOND) + 2;
 
 describe('预算：战士和六种怪用美术模型时（环境套件之前的账：索引里拿掉了正式环境套件）', () => {
-  it('开局：两条预算都不超；比全部占位模型时少 64 个网格实体、少 7 个材质（镜头附近的怪物模型另算）；最坏情况算下来实体 769 / 900、材质 35 / 60', async () => {
+  it('开局：两条预算都不超；比全部占位模型时少 64 个网格实体、少 7 个材质（镜头附近的怪物模型另算）；最坏情况算下来实体 772 / 900、材质 36 / 60', async () => {
     // 先量一遍“全部占位模型”的数（模型加载不出来）。
     const plain = install();
     await plain.frame(5);
@@ -173,9 +173,10 @@ describe('预算：战士和六种怪用美术模型时（环境套件之前的�
     expect(read.meshEntities).toBe(base.meshEntities - 8 * 14 + 8 * HERO_MESH_NODES + monsterModels);
     // 材质：35 个公共材质里只给占位战士用的 17 个还掉了；战士模型自带 4 个（8 个人的队伍色在网格里，不占材质）；六种怪的模型各自带 1 个。
     // 开局谁都没有装备，镶边染色一个都还没建（穿到会发光的那一档才借）。
-    expect(base.materials).toBe(35);
+    // 2026-12-23 世界地形的水面占 1 个：35 → 36、28 → 29、最坏 35 → 36；网格实体多 3 个（桥和岩坎、焦土裂纹、水面）。
+    expect(base.materials).toBe(36);
     expect(read.materials).toBe(base.materials - 17 + HERO_MATERIALS + MONSTER_MATERIALS);
-    expect(read.materials).toBe(28);
+    expect(read.materials).toBe(29);
     expect(read.meshEntities).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
     expect(read.materials).toBeLessThanOrEqual(MATERIAL_BUDGET);
     // 顶点色染色这条路走通了：没有一处退回材质染色（退回了材质数也不会超预算，所以要单独看这个数）。
@@ -186,9 +187,9 @@ describe('预算：战士和六种怪用美术模型时（环境套件之前的�
     expect(registry.tintMaterialCount).toBe(0);
     // 材质的最坏情况：同一刻第 1～6 档品质的装备都有人穿着（6 个镶边染色；没人穿的档会归还，所以只算“此刻”）
     // + 首领正烧着某一级热度（只留正在用的那一级，1 个）。
-    // 28 + 6 + 1 = 35，余量 25；下面“最坏情况”那个测试把它们真的摆出来数了一遍，数字一样。
+    // 29 + 6 + 1 = 36，余量 24；下面“最坏情况”那个测试把它们真的摆出来数了一遍，数字一样。
     const materialsWorst = read.materials + RARITY_TINTS_MAX + BOSS_HEAT_MAX;
-    expect(materialsWorst).toBe(35);
+    expect(materialsWorst).toBe(36);
     expect(materialsWorst).toBeLessThanOrEqual(MATERIAL_BUDGET);
     // 实体的最坏情况：六种怪的模型池全部摆满（40 + 24 + 20 + 10 + 10 + 1 = 105 个实例，每个正好 1 个网格实体）。
     expect(MONSTER_MODEL_RESERVE).toBe(105);
@@ -369,7 +370,7 @@ describe('预算：战士和六种怪用美术模型时（环境套件之前的�
     );
   }, 180_000);
 
-  it('最坏情况（实测）：同一刻 7 档品质的装备都有人穿着、首领烧着热度——材质 35 / 60，余量 25；脱掉 / 首领换回原样后回落', async () => {
+  it('最坏情况（实测）：同一刻 7 档品质的装备都有人穿着、首领烧着热度——材质 36 / 60，余量 24；脱掉 / 首领换回原样后回落', async () => {
     const h = await installWithModels();
     const registry = registryOf(h);
     await h.frame(5);
@@ -414,7 +415,7 @@ describe('预算：战士和六种怪用美术模型时（环境套件之前的�
     // 文件自带的：战士 4 + 六种怪各 1。
     expect(registry.baseMaterialCount).toBe(HERO_MATERIALS + MONSTER_MATERIALS);
     expect(peakMaterials).toBe(start.materials + RARITY_TINTS_MAX + BOSS_HEAT_MAX);
-    expect(peakMaterials).toBe(35);
+    expect(peakMaterials).toBe(36);
     // 顶点色染色全程没有退回；染色网格就是预建的那 36 份。
     expect([registry.tintedMeshCount, registry.vertexTintFallbacks]).toEqual([TINTED_MESHES, 0]);
     expect(registry.vertexTintBlocked).toEqual([]);

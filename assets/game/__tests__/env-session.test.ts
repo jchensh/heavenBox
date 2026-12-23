@@ -116,12 +116,12 @@ describe('环境套件和两条硬预算', () => {
     expect(read.envProps).toEqual(ALL_PLACEHOLDER);
     expect(read.meshEntities).toBe(plain.read().meshEntities);
     expect(read.materials).toBe(base.materials);
-    // 全部占位时的材质数：任务“再省一批材质”之后是 42，占位战士的 8 个队伍色并成 1 个以后是 35。
-    expect(read.materials).toBe(35);
+    // 全部占位时的材质数：任务“再省一批材质”之后是 42，占位战士的 8 个队伍色并成 1 个以后是 35，2026-12-23 世界地形的水面加 1 个是 36。
+    expect(read.materials).toBe(36);
     expect(read.modelInstances).toBe(0);
   });
 
-  it('打开古林试验套件：加载完成前和默认一样；换装后实体 = 默认 + 6 个实例实体（占位块一块没空），材质 = 默认 + 套件自带的 2 个；重开一局还是这个数；不超预算', async () => {
+  it('打开古林试验套件：加载完成前和默认一样；换装后实体 = 默认 + 6 个实例实体 − 1 个空掉的占位块，材质 = 默认 + 套件自带的 2 个；重开一局还是这个数；不超预算', async () => {
     const plain = await installWith([]);
     // 一帧都没走时的数（怪物的身体池、散件图标要走过一帧才摆出来，所以和走过几帧以后的数分开记）。
     const fresh = plain.read();
@@ -148,22 +148,22 @@ describe('环境套件和两条硬预算', () => {
     expect(read.envProps.claimedDecor).toBeGreaterThan(700);
     // 古林这几种都是“一处障碍 / 一件小件 = 一处实例”：实例数正好 = 接管的障碍 + 接管的小件。
     expect(read.envProps.instances).toBe(read.envProps.claimedObstacles + read.envProps.claimedDecor);
-    // 带网格的实体，逐项对上：环境以外的一个不差；占位块只会减不会增（这张地图上一块都没空）；再加 6 个实例实体。
+    // 带网格的实体，逐项对上：环境以外的一个不差；占位块只会减不会增（世界地形的这张地图上空了 1 块，旧地图上一块没空）；再加 6 个实例实体。
     //（根插件算预算时要是漏掉实例实体，others() 会比对照局少 6；多算一遍则多 6。）
     expect(others(read)).toBe(others(base));
-    expect(read.envProps.placeholderEntities).toBe(32);
-    expect(read.meshEntities).toBe(base.meshEntities + 6);
+    expect(read.envProps.placeholderEntities).toBe(32 - 1);
+    expect(read.meshEntities).toBe(base.meshEntities + 6 - 1);
     // 材质：只多套件自带的 forest / forest_leaf；程序这边没有复制、没有染色。
     expect(read.materials).toBe(base.materials + 2);
     // 模型登记处那边没有留下实例（取完节点就拆了）。
     expect(read.modelInstances).toBe(0);
     expect(read.meshEntities).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
     expect(read.materials).toBeLessThanOrEqual(MATERIAL_BUDGET);
-    // 最坏情况的账：环境这条线新增的实体不超过上限，769 + 上限 + 后面还要到货的 76 ≤ 900。
+    // 最坏情况的账：环境这条线新增的实体不超过上限，772 + 上限 + 后面还要到货的 76 ≤ 900。
     expect(read.envProps.instanceEntities).toBeLessThanOrEqual(ENV_ENTITY_CAP);
     expect(ENTITIES_WORST_BEFORE_ENV + ENV_ENTITY_CAP + ENTITIES_RESERVED_AFTER_ENV).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
 
-    // 重开一局（新地图）：实例实体还是 6 个，实体还是对照局 + 6，材质不变。
+    // 重开一局（新地图）：实例实体还是 6 个，实体还是对照局 + 6 − 空掉的占位块（哪张地图空几块不一定），材质不变。
     await restartBoth(plain, h);
     const again = h.read(), baseAgain = plain.read();
     expect(again.matchId).toBe(read.matchId + 1);
@@ -173,12 +173,12 @@ describe('环境套件和两条硬预算', () => {
     expect(again.envProps.instances).toBe(again.envProps.claimedObstacles + again.envProps.claimedDecor);
     expect(again.materials).toBe(read.materials);
     expect(others(again)).toBe(others(baseAgain));
-    expect(again.envProps.placeholderEntities).toBe(32);
-    expect(again.meshEntities).toBe(baseAgain.meshEntities + 6);
+    expect(again.envProps.placeholderEntities).toBeLessThanOrEqual(32);
+    expect(again.meshEntities).toBe(baseAgain.meshEntities + 6 - (32 - again.envProps.placeholderEntities));
     // 拆除后不漏资产：由 afterEach 里夹具的 dispose 核对。
   });
 
-  it('四个试验套件全开（古林、原野、废堡、王座）：实例实体 24 个、占位地标从 5 个实体变成 3 个，实体正好是默认 + 24 − 2，材质多 9 个；都在预算以内；重开一局还是这个数', async () => {
+  it('四个试验套件全开（古林、原野、废堡、王座）：实例实体 24 个、占位地标从 5 个实体变成 3 个，实体正好是默认 + 24 − 2 − 3 个空掉的占位块，材质多 9 个；都在预算以内；重开一局还是这个数', async () => {
     const plain = await installWith([]);
     const h = await installWith(['env.forest_kit', 'env.plains_kit', 'env.ruins_kit', 'env.throne_landmark']);
     for (let i = 0; i < 400 && h.read().envProps.kits.length < 4; i += 1) {
@@ -194,24 +194,24 @@ describe('环境套件和两条硬预算', () => {
     // 古林 6 + 原野 3 + 废堡 11 + 王座 4。
     expect(read.envProps.instanceEntities).toBe(24);
     expect(read.envProps.instanceEntities).toBeLessThanOrEqual(ENV_ENTITY_CAP);
-    // 带网格的实体，逐项对上：环境以外的只少 2 个占位地标实体（立体构件和它的发光件全让给了模型）；占位块一块没空；再加 24 个实例实体。
+    // 带网格的实体，逐项对上：环境以外的只少 2 个占位地标实体（立体构件和它的发光件全让给了模型）；占位块空了 3 块（旧地图上一块没空）；再加 24 个实例实体。
     expect(others(read)).toBe(others(base) - 2);
-    expect(read.envProps.placeholderEntities).toBe(32);
-    expect(read.meshEntities).toBe(base.meshEntities + 24 - 2);
-    // 材质：只多四个套件自带的 2 + 2 + 3 + 2 = 9 个；全部占位时是 35，加上 9 是 44，在 60 以内。
+    expect(read.envProps.placeholderEntities).toBe(32 - 3);
+    expect(read.meshEntities).toBe(base.meshEntities + 24 - 2 - 3);
+    // 材质：只多四个套件自带的 2 + 2 + 3 + 2 = 9 个；全部占位时是 36，加上 9 是 45，在 60 以内。
     expect(read.materials).toBe(base.materials + 9);
-    expect(read.materials).toBe(44);
+    expect(read.materials).toBe(45);
     expect(read.materials).toBeLessThanOrEqual(MATERIAL_BUDGET);
     expect(read.meshEntities).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
     expect(read.modelInstances).toBe(0);
-    // 重开一局：实例实体还是 24 个，实体还是对照局 + 24 − 2，材质不变。
+    // 重开一局：实例实体还是 24 个，实体还是对照局 + 24 − 2 − 空掉的占位块，材质不变。
     await restartBoth(plain, h);
     const again = h.read(), baseAgain = plain.read();
     expect(again.matchId).toBe(read.matchId + 1);
     expect(again.envProps.instanceEntities).toBe(24);
     expect(again.materials).toBe(read.materials);
     expect(others(again)).toBe(others(baseAgain) - 2);
-    expect(again.envProps.placeholderEntities).toBe(32);
-    expect(again.meshEntities).toBe(baseAgain.meshEntities + 24 - 2);
+    expect(again.envProps.placeholderEntities).toBeLessThanOrEqual(32);
+    expect(again.meshEntities).toBe(baseAgain.meshEntities + 24 - 2 - (32 - again.envProps.placeholderEntities));
   });
 });

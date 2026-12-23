@@ -26,8 +26,10 @@ export const modelBytes = (file: string): Uint8Array => new Uint8Array(readFileS
 
 /** 角色文件自带的材质：战士 4 个，六种怪各 1 个。 */
 export const CHARACTER_MATERIALS = 4 + 6;
-/** “环境套件之前”的材质账（hero-session.test.ts 钉的）：公共 18 + 角色自带 10 = 开局 28；镶边染色同一刻最多 6 个、首领热度最多 1 个，最坏 35。 */
-export const MATERIALS_BEFORE_ENV = 18 + CHARACTER_MATERIALS;
+/** 水面自己的 1 个材质（2026-12-23 世界地形加的，用的是原来留给断崖套件的那个名额）。 */
+export const WATER_MATERIALS = 1;
+/** “环境套件之前”的材质账（hero-session.test.ts 钉的）：公共 18 + 水面 1 + 角色自带 10 = 开局 29；镶边染色同一刻最多 6 个、首领热度最多 1 个，最坏 36。 */
+export const MATERIALS_BEFORE_ENV = 18 + WATER_MATERIALS + CHARACTER_MATERIALS;
 export const RARITY_TINTS_MAX = 6;
 export const BOSS_HEAT_MAX = 1;
 /** 六种怪的模型池全部摆满是多少个实例。 */

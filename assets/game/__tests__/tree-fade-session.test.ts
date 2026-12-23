@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FADE_FOCUS_NAMES, FADE_GATE_NAMES } from '../../materials/tree-fade-names.ts';
 import { TICKS_PER_SECOND } from '../../sim/config.ts';
-import { FADE_IN_SECONDS, FADE_OUT_SECONDS } from '../fade-targets.ts';
+import { FADE_HOLD_SECONDS, FADE_IN_SECONDS, FADE_OUT_SECONDS } from '../fade-targets.ts';
 import { FADE_SHAPE, PRIMARY_RADIUS } from '../fade-cut.ts';
 import { setFadeMaterialSource, type FadeMaterialSource } from '../fade-materials.ts';
 import type { MaterialHandle } from '../materials.ts';
@@ -182,6 +182,11 @@ describe('树挡住人就变半透明（整机）', () => {
     await h.frame(3);
     await toLook(h, 2);
     const state = h.driver.state, self = state.fighters[0]!;
+    // 路过的野怪先清掉，只留展台自己摆的那几只（每档编号最小的一只）：名额一共 8 个，2026-12-23 换了地形，展台旁边多了一窝野怪，树后面站满了，
+    // 掉落物要等别人淡完才轮得到（满员时怎么排队由 fade-targets.test.ts 守着）；这里要看的是有空名额时它马上占一个。
+    const shown = new Set([1, 2, 3, 4, 5].map((tier) => state.monsters.find((m) => m.tier === tier)!.id));
+    for (const m of state.monsters) if (!shown.has(m.id) && Math.hypot(m.x - self.x, m.z - self.z) < 40) m.alive = false;
+    await h.frame(Math.ceil((FADE_HOLD_SECONDS + FADE_OUT_SECONDS) * TICKS_PER_SECOND) + 2);
     // 主角脚边放一件：他自己在树后面，这一件也在树后面。
     const loot = placeLoot(state, self.x + 0.4, self.z, 'weapon', 3);
     const fading: number[] = [];
