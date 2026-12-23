@@ -227,12 +227,15 @@ function campAllowed(map: GameMap, x: number, z: number): boolean {
 
 /** 摆匀：窝和窝互相推开几轮；多远以内会推（米）、一轮最多挪多远（米）。 */
 const EVEN_ROUNDS = 60;
-const EVEN_REACH = 23;
+const EVEN_REACH = 26;
 const EVEN_STEP = 1.1;
+/** 窝的中心离地图中心最多这么远（米）才会重生。 */
+const EVEN_EDGE = MAP_RADIUS - MONSTER_RESPAWN_EDGE_MARGIN - 1;
 
 /**
  * 有河有湖有岩坎的地图上，能放怪的地方被切得一块一块，随机摆会这里一堆、那里一片空。选完以后让挨得近的窝互相推开一点：
  * 每个窝只在自己那一环里、只往能放的地方挪，而且不会因此离别的窝更近（低于 CAMP_MIN_SPACING 的话）。不用随机数。
+ * 贴着地图边的窝另外往里拉：离风暴边缘不到 MONSTER_RESPAWN_EDGE_MARGIN 米的窝不会重生，开局圈就在地图边上，那儿的怪打掉就没了。
  */
 function evenOutCamps(map: GameMap, campXs: number[], campZs: number[], inner: readonly number[], outer: readonly number[]): void {
   const n = campXs.length;
@@ -260,6 +263,11 @@ function evenOutCamps(map: GameMap, campXs: number[], campZs: number[], inner: r
         px += dx * push;
         pz += dz * push;
       }
+      const from = Math.sqrt(campXs[i]! * campXs[i]! + campZs[i]! * campZs[i]!);
+      if (from > EVEN_EDGE) {
+        px -= (campXs[i]! / from) * 0.5;
+        pz -= (campZs[i]! / from) * 0.5;
+      }
       const len = Math.sqrt(px * px + pz * pz);
       if (len < 0.02) continue;
       const step = Math.min(EVEN_STEP, len * 4) / len;
@@ -271,7 +279,7 @@ function evenOutCamps(map: GameMap, campXs: number[], campZs: number[], inner: r
         const x = campXs[i]! + (px * cos + pz * sin) * step;
         const z = campZs[i]! + (pz * cos - px * sin) * step;
         const r = Math.sqrt(x * x + z * z);
-        if (r < inner[i]! || r > outer[i]! || !campAllowed(map, x, z)) continue;
+        if (r < inner[i]! || r > outer[i]! || (r > EVEN_EDGE && r > from) || !campAllowed(map, x, z)) continue;
         if (nearest(x, z, i) < Math.min(now, CAMP_MIN_SPACING + 1.5)) continue;
         campXs[i] = x;
         campZs[i] = z;

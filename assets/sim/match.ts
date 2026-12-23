@@ -29,6 +29,7 @@ import { nextInt, seedToState } from './rng.ts';
 import { beginShowdown, stepShowdown } from './showdown.ts';
 import type { CreateMatchOptions, Fighter, FighterInput, MatchState } from './types.ts';
 import { generateWorldMap } from './world-map.ts';
+import { prepareRoutes } from './world-water.ts';
 
 /** 全零输入：不动、不放技能、不按 F、不选。 */
 export const NO_INPUT: FighterInput = Object.freeze({
@@ -162,6 +163,7 @@ export function createMatch(options: CreateMatchOptions): MatchState {
   }
 
   spawnMonsters(state);
+  prepareRoutes(state.map);
   return state;
 }
 

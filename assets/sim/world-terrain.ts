@@ -347,6 +347,18 @@ function build(): WorldTerrain {
   const lakeLevel = lakes.map((lake) => {
     let h = lake.level;
     for (const river of rivers) for (const p of river.points) if (lake.shape(p.x, p.z, 4) < 0) h = Math.min(h, p.level);
+    // 湿地的水塘和旁边的溪是同一片地下水：水面差不多高。各按各的地势算的话，挨着的两片水能差出四五米，中间就是一堵土墙。
+    if (!lake.deep) {
+      let near = 45;
+      let beside = h;
+      for (const river of rivers) for (const p of river.points) {
+        const d = Math.hypot(p.x - lake.x, p.z - lake.z);
+        if (d >= near) continue;
+        near = d;
+        beside = p.level + 0.25;
+      }
+      h = Math.min(h, beside);
+    }
     return h;
   });
 
@@ -630,10 +642,26 @@ function build(): WorldTerrain {
     const w = water[at]!;
     // 河床从水边往里斜下去：浅水一条，再往里才深。水边往外两三米的地面也压到比水面低一指——
     // 地形是 3 米一格的，拿它和水面相交会切出锯齿；这样水边在哪由水面自己画（water.wgsl 按离岸远近淡掉），岸线才是顺的。
-    if (w < SHORE_FLAT[1] && road[at]! > halfWidth + 1) h = lerp(level[at]! - 0.05 - bedDepth[at]! * smoothstep(0.1, 3.4, -w), h, smoothstep(SHORE_FLAT[0], SHORE_FLAT[1], w));
-    else if (w < 1.2) h = lerp(level[at]! - 0.05 - bedDepth[at]! * smoothstep(0.1, 3.4, -w), h, smoothstep(-0.2, 1.2, w));
+    // 路和桥头的引道本来就垫高了，那里不压平（慢慢过渡，不留台阶）。
+    if (w < SHORE_FLAT[1]) {
+      const bed = level[at]! - 0.05 - bedDepth[at]! * smoothstep(0.1, 3.4, -w);
+      const embanked = 1 - smoothstep(halfWidth + 0.5, halfWidth + 7, road[at]!);
+      h = lerp(bed, h, Math.max(smoothstep(SHORE_FLAT[0], SHORE_FLAT[1], w), embanked * smoothstep(-0.2, 1.2, w)));
+    } else if (w < 10) {
+      // 水边的地不会比水面还低（河斜着穿过山坡时，下坡那一侧会有这种地方）：补成一道矮堤，往外慢慢接回去。
+      h = lerp(Math.max(h, level[at]! + 0.15), h, smoothstep(7, 10, w));
+    }
     heights[at] = h;
+    // 水里和水边那一条已经定了，下面再塌一遍时不许动。
+    if (w < SHORE_FLAT[0]) fixed[at] = 1;
   }
+  // 河岸收得急的地方再塌一遍。
+  settle(heights, fixed, cut);
+  // 王座的平顶一丝不差地平：路的尽头不许把它带歪。
+  const flat = WORLD.summitRadius + WORLD_CELL;
+  stamp(-flat, flat, -flat, flat, (at, x, z) => {
+    if (x * x + z * z <= flat * flat) heights[at] = SUMMIT_HEIGHT;
+  });
 
   const height = (x: number, z: number) => sampleGrid(heights, x, z);
   return {
@@ -656,8 +684,8 @@ function build(): WorldTerrain {
 }
 
 /** 坡最陡到多少（每走 1 米升降几米）。再陡的地方往下塌：高的一头削掉一点、低的一头垫高一点，来回扫几遍。 */
-const MAX_SLOPE = 0.5;
-const SETTLE_PASSES = 24;
+const MAX_SLOPE = 0.47;
+const SETTLE_PASSES = 32;
 
 /** fixed = 这个点不许动；cut = 岩坎上的点，两个都是坎上的点之间不管多陡都不塌。 */
 function settle(heights: Float32Array, fixed: Uint8Array, cut: Uint8Array): void {

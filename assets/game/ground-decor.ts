@@ -255,7 +255,7 @@ export interface DecorItem {
 }
 
 /** 土坎的顶面往坡上伸多远才接回地面（米）。 */
-export const STEP_DEPTH = 1.6;
+export const STEP_DEPTH = 0.85;
 
 /**
  * 坡上的一小段土坎：顶面往坡上缓缓接回地面，朝下的一面是露出来的深色土。不到半膝高，人直接踩过去。
@@ -274,7 +274,7 @@ export function addTurfStep(kit: MeshKit, field: HeightField, item: DecorItem): 
   const na = normalAt(a), nb = normalAt(b);
   // 顶面：里沿和地面同色同法线，外沿亮一点——看不出是贴上去的一块，只看得见坎沿。颜色和法线都按端点给，首尾相接的两段之间没有接缝。
   const lip = (c: Rgb, h: number): Rgb => shade(c, 1 + h * 1.3);
-  const back0 = kit.vert(at(a, ua, STEP_DEPTH, 0.012), na, ground[0]), back1 = kit.vert(at(b, ub, STEP_DEPTH, 0.012), nb, ground[1]);
+  const back0 = kit.vert(at(a, ua, STEP_DEPTH, 0.02), na, ground[0]), back1 = kit.vert(at(b, ub, STEP_DEPTH, 0.02), nb, ground[1]);
   const top0 = kit.vert(at(a, ua, 0, 0.012 + high[0]), na, lip(ground[2], high[0])), top1 = kit.vert(at(b, ub, 0, 0.012 + high[1]), nb, lip(ground[3], high[1]));
   // 朝哪边绕由上坡方向定：保证面朝上。
   const up = (b[0] - a[0]) * ua[1] - (b[1] - a[1]) * ua[0] > 0;
@@ -287,8 +287,8 @@ export function addTurfStep(kit: MeshKit, field: HeightField, item: DecorItem): 
   const edge0 = kit.vert(at(a, ua, 0, 0.012 + high[0]), fa, face(ground[2], high[0])), edge1 = kit.vert(at(b, ub, 0, 0.012 + high[1]), fb, face(ground[3], high[1]));
   const out0 = -0.16 - high[0] * 0.75, out1 = -0.16 - high[1] * 0.75;
   const foot0 = kit.vert(at(a, ua, out0, 0.008), fa, face(ground[2], high[0])), foot1 = kit.vert(at(b, ub, out1, 0.008), fb, face(ground[3], high[1]));
-  const near0 = kit.vert(at(a, ua, out0, 0.014), na, shadow(ground[2], high[0])), near1 = kit.vert(at(b, ub, out1, 0.014), nb, shadow(ground[3], high[1]));
-  const far0 = kit.vert(at(a, ua, out0 - 0.95, 0.014), na, ground[2]), far1 = kit.vert(at(b, ub, out1 - 0.95, 0.014), nb, ground[3]);
+  const near0 = kit.vert(at(a, ua, out0, 0.022), na, shadow(ground[2], high[0])), near1 = kit.vert(at(b, ub, out1, 0.022), nb, shadow(ground[3], high[1]));
+  const far0 = kit.vert(at(a, ua, out0 - 0.6, 0.02), na, ground[2]), far1 = kit.vert(at(b, ub, out1 - 0.6, 0.02), nb, ground[3]);
   if (up) kit.indices.push(edge0, edge1, foot1, edge0, foot1, foot0, near0, near1, far1, near0, far1, far0);
   else kit.indices.push(edge0, foot1, edge1, edge0, foot0, foot1, near0, far1, near1, near0, far0, far1);
 }

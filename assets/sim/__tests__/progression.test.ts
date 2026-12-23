@@ -214,10 +214,14 @@ describe('成长节奏（全 AI 对局）', () => {
   it('最高两档不是人手一件：5 分钟时星陨 / 烬冠不到六分之一，8 分钟时不到一半、烬冠不到一成', () => {
     expect(shareAtLeast(3, 6)).toBeLessThan(0.16);
     expect(shareAtLeast(4, 6)).toBeLessThan(0.46);
-    expect(shareAtLeast(4, 7)).toBeLessThan(0.1);
+    // 8 分钟时还活着的人不多（16 局加起来三十来个），烬冠多一两件就差一个百分点，所以这一条再加 16 局一起算（2026-12-23 换世界地形时加的，上限没动）：
+    // 换地形前后各 400 局全 AI 实测是 5.9% 和 6.0%，没有变化；只看这 16 局会在 4%～10% 之间跳。
+    const more = Array.from({ length: 16 }, (_, i) => runMatch(201 + i).progress[4]).filter((p) => p !== undefined);
+    const counts = [...samplesAt(4).filter((p) => p !== undefined), ...more].map((p) => p!.gearCounts);
+    expect(counts.reduce((n, c) => n + c[8]!, 0) / counts.reduce((n, c) => n + c.reduce((x, y) => x + y, 0), 0)).toBeLessThan(0.1);
     // 3 分钟时（首领第 2 代刚出来不久）还很少见：实测 0.7%～2.4%。
     expect(shareAtLeast(2, 6)).toBeLessThan(0.06);
-  });
+  }, 60_000);
 
   // 三倍后实测（四组）：冠军平均品质 5.09～5.31（之前 4.80～5.00）；每个冠军平均 0.69～1.19 件星陨以上（之前 0.19～0.81，带子 ≤ 1）、
   // 0～0.25 件烬冠（之前 0～0.19，带子 ≤ 0.25）；16 局里带两件以上星陨 / 烬冠的冠军 2～6 个（之前 0～3 个，带子 ≤ 4 个）；满身星陨以上的 0 个。

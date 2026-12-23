@@ -43,7 +43,8 @@ const cellAt = (x: number, z: number): number => cellOf(z) * DECOR_GRID + cellOf
 function pathColor(x: number, z: number) {
   const { plains, ruins } = ringBlend(x, z, 34);
   const base = mix(mix(PATH_TONES[0]!, PATH_TONES[1]!, plains * 0.8), PATH_TONES[2]!, ruins);
-  return mix(mix(base, WET_PATH, wetlandAt(x, z) * 0.7), SCORCHED_PATH, scorchedAt(x, z));
+  // 踩出来的土路：掺一点脚下的地面色，不要一条鲜亮的橙带子。
+  return mix(mix(mix(base, WET_PATH, wetlandAt(x, z) * 0.7), SCORCHED_PATH, scorchedAt(x, z)), worldGroundColor(x, z), 0.12);
 }
 
 export function planWorldDecor(field: HeightField, obstacles: readonly Obstacle[]): DecorItem[] {
@@ -176,12 +177,15 @@ export function planWorldDecor(field: HeightField, obstacles: readonly Obstacle[
       const a = line[i]!, b = line[i + 1]!, x = (a.x + b.x) / 2, z = (a.z + b.z) / 2, r = Math.hypot(x, z);
       if (r > MAP_RADIUS - 4 || r < summit + 1.5 || inSolid(x, z, 0.5, PATH_HALF)) continue;
       const onBridge = bridges.some((c) => Math.abs((x - c.x) * c.dx + (z - c.z) * c.dz) < c.half + 0.2 && Math.abs((x - c.x) * c.dz - (z - c.z) * c.dx) < 4);
-      if (onBridge || (world.waterDistance(x, z) < 0.8 && !bridges.some((c) => Math.hypot(x - c.x, z - c.z) < c.half + 5))) continue;
+      // 浅溪照样铺过去（隔着水看得见水底的路），深水上只有桥。
+      if (onBridge || world.blockedDistance(x, z) < 1.2) continue;
       const base = { kind: 'path' as const, cell: cellAt(x, z), ring: Math.min(2, worldRing(x, z)), x, y: 0, z, rnd: 0, scale: PATH_HALF };
       const color = pathColor(x, z), ground = worldGroundColor(x, z);
+      // 上山的路到王座跟前慢慢没进焦土里，出生点那一头也是：不是齐刷刷切断的一条带子。
+      const fade = Math.min(1, Math.max(0, (r - summit - 3) / 14)) * Math.min(1, Math.max(0, Math.min(i, line.length - 2 - i) / 5 + (r < 200 ? 1 : 0)));
       // 从外到里三层，颜色从地面慢慢变成路：没有一道硬边。
       PATH_LAYERS.forEach(([half, blend], layer) => {
-        items.push({ ...base, color: mix(ground, color, blend), outline: [width(i, -1, half), width(i + 1, -1, half), width(i + 1, 1, half), width(i, 1, half)], lift: PATH_LIFT - 0.022 + layer * 0.011 });
+        items.push({ ...base, color: mix(ground, color, blend * fade), outline: [width(i, -1, half), width(i + 1, -1, half), width(i + 1, 1, half), width(i, 1, half)], lift: PATH_LIFT - 0.022 + layer * 0.011 });
       });
     }
   });

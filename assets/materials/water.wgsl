@@ -21,8 +21,9 @@ fn hash21(p : vec2<f32>) -> f32 {
 fn noised(p : vec2<f32>) -> vec3<f32> {
   let i = floor(p);
   let f = p - i;
-  let u = f * f * (3.0 - 2.0 * f);
-  let du = 6.0 * f * (1.0 - f);
+  // 五次曲线：坡度在格子边上也是连续的，反光才不会露出一格格的方块。
+  let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  let du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
   let a = hash21(i);
   let b = hash21(i + vec2<f32>(1.0, 0.0));
   let c = hash21(i + vec2<f32>(0.0, 1.0));
@@ -34,8 +35,11 @@ fn noised(p : vec2<f32>) -> vec3<f32> {
 // 波纹：大小两种尺寸叠起来。返回 x = 高低，yz = 坡度。
 fn ripples(p : vec2<f32>, t : f32) -> vec3<f32> {
   let big = noised(p * 0.5 + vec2<f32>(t * 0.19, -t * 0.15));
-  let small = noised(p * 1.5 + vec2<f32>(-t * 0.31, t * 0.25) + big.yz * 0.25);
-  return vec3<f32>(big.x * 0.62 + small.x * 0.38, big.yz * 0.5 * 0.62 + small.yz * 1.5 * 0.38);
+  // 小的一层转 37 度：两层的格子对不齐，看不出横平竖直。
+  let q = vec2<f32>(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8);
+  let small = noised(q * 1.35 + vec2<f32>(-t * 0.31, t * 0.25) + big.yz * 0.22);
+  let turned = vec2<f32>(small.y * 0.8 + small.z * 0.6, -small.y * 0.6 + small.z * 0.8);
+  return vec3<f32>(big.x * 0.62 + small.x * 0.38, big.yz * 0.5 * 0.62 + turned * 1.35 * 0.38);
 }
 
 // 顺流拉长的水纹（河自己的坐标）。
@@ -88,10 +92,11 @@ fn evaluate_surface(input : SurfaceInput) -> SurfaceData {
 
   var out = SurfaceData();
   out.baseColor = mix(vec3<f32>(0.035, 0.03, 0.022), color, water);
-  let steep = material.rippleStrength * (1.0 + rapid * 1.2) * water;
+  let steep = material.rippleStrength * (1.0 + rapid * 0.4) * water;
   out.normalWS = normalize(input.vertexNormalWS + vec3<f32>(-wave.y * steep, 0.0, -wave.z * steep));
   out.metallic = 0.0;
-  out.roughness = mix(0.9, mix(material.roughness, 0.75, foam), water);
+  // 急流是碎的，不是镜子：越急越糙。
+  out.roughness = mix(0.9, mix(material.roughness + rapid * 0.3, 0.75, foam), water);
   out.occlusion = 1.0;
   out.opacity = mix(damp, alpha, water);
   out.alphaClipThreshold = 0.0;

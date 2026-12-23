@@ -16,7 +16,10 @@ const CLEARANCE = 0.9;
 /** 路标放在离深水多远的地方、沿岸每隔多少米一个（米）。 */
 const POST_OFFSET = 2.3;
 const POST_STEP = 12;
-/** 两个路标离得比这还远就不直接相连（米）。 */
+/**
+ * 找“我看得见哪些路标”时先看多远以内的（米）；一个都没有再看全图。
+ * 路标和路标之间相连不限距离：开阔地上相邻的路标能隔一百多米，限了距离，整张网会断成几块、有的地方就算不出路（2026-12-23 测试抓到过）。
+ */
 const LINK_REACH = 70;
 /** 离路标这么近（米）就算到了。 */
 const ARRIVED = 1;
@@ -156,7 +159,7 @@ function buildRoute(world: WorldTerrain): Route {
     far[i * n + i] = 0;
     for (let j = i + 1; j < n; j++) {
       const d = Math.hypot(posts[i]!.x - posts[j]!.x, posts[i]!.z - posts[j]!.z);
-      if (d > LINK_REACH || blocked(world, posts[i]!.x, posts[i]!.z, posts[j]!.x, posts[j]!.z)) continue;
+      if (blocked(world, posts[i]!.x, posts[i]!.z, posts[j]!.x, posts[j]!.z)) continue;
       far[i * n + j] = d;
       far[j * n + i] = d;
       next[i * n + j] = j;
@@ -184,6 +187,23 @@ export function waterPosts(): readonly Vec2[] {
   return Array.from({ length: route.count }, (_, i) => ({ x: route!.x[i]!, z: route!.z[i]! }));
 }
 
+/** 把路标网提前算好（几十毫秒）：开局时做掉，免得打到一半第一次有人要绕路时卡一下。旧地图没有水，什么也不做。 */
+export function prepareRoutes(map: GameMap): void {
+  if (hasWater(map)) route ??= buildRoute(worldTerrain());
+}
+
+/** 路标网断成了几块（测试用）：必须是 1，不然有的地方永远算不出绕路。 */
+export function routePieces(): number {
+  route ??= buildRoute(worldTerrain());
+  let pieces = 0;
+  for (let i = 0; i < route.count; i++) {
+    let first = true;
+    for (let j = 0; j < i; j++) if (route.far[i * route.count + j]! < Infinity) first = false;
+    if (first) pieces++;
+  }
+  return pieces;
+}
+
 /**
  * 从某一点出发，走到每个路标最短多远、第一站是谁。同一个人一次要比较很多个目标（怪、装备、对手），出发点都一样，所以只算一次、接着用。
  * 只是算过的结果留着再用：同样的位置永远得到同样的答案，不影响对局的确定性。
@@ -208,12 +228,17 @@ function lookAround(world: WorldTerrain, r: Route, x: number, z: number): FromHe
   out.z = z;
   out.far.fill(Infinity);
   out.first.fill(-1);
-  for (let i = 0; i < n; i++) {
+  // 平时只看 LINK_REACH 以内的；站在偏僻的地方、近处一个都看不见时，再把全部看一遍。
+  let seen = 0;
+  for (let k = 0; k < n * 2; k++) {
+    if (k === n && seen > 0) break;
+    const i = k % n;
     const dx = r.x[i]! - x;
     const dz = r.z[i]! - z;
-    if (dx > LINK_REACH || dx < -LINK_REACH || dz > LINK_REACH || dz < -LINK_REACH) continue;
+    if (k < n && (dx > LINK_REACH || dx < -LINK_REACH || dz > LINK_REACH || dz < -LINK_REACH)) continue;
     const d = Math.sqrt(dx * dx + dz * dz);
-    if (d > LINK_REACH || (d > 1.2 && blocked(world, x, z, r.x[i]!, r.z[i]!))) continue;
+    if ((k < n && d > LINK_REACH) || (d > 1.2 && blocked(world, x, z, r.x[i]!, r.z[i]!))) continue;
+    seen++;
     const row = i * n;
     for (let j = 0; j < n; j++) {
       const total = d + r.far[row + j]!;

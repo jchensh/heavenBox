@@ -94,12 +94,12 @@ export function generateWorldMap(seed: number): GameMap {
   // ── 废墟：先占高处的地标，再随机找平地。 ──
   for (const site of WORLD.ruinSites) {
     const at = polar(site);
-    for (let attempt = 0; attempt < 80; attempt++) {
+    for (let attempt = 0; attempt < 160; attempt++) {
       const r = nextRange(rng, 3.9, OBSTACLE_RADIUS.ruin[1]);
-      anywhere(rng, 4 + attempt * 0.12);
+      anywhere(rng, 4 + attempt * 0.07);
       const x = at.x + spot.x;
       const z = at.z + spot.z;
-      if (unevenness(x, z, r) > RUIN_LEVEL[0] || !canPlace(obstacles, spawnPoints, x, z, r)) continue;
+      if (unevenness(x, z, r) > RUIN_LEVEL[attempt < 90 ? 0 : 1] || !canPlace(obstacles, spawnPoints, x, z, r)) continue;
       obstacles.push({ kind: 'ruin', x, z, r, variant: nextFloat(rng) });
       break;
     }
