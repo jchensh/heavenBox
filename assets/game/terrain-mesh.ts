@@ -1,5 +1,7 @@
 /**
- * 地形：一张 3 米一格的高度网格，高度来自模拟层的 terrainHeight(x, z)（所以和规则用的是同一份地形）。
+ * 地形：一张 3 米一格的高度网格。
+ * 游戏里高度和颜色来自世界地形（world-field.ts、world-ground.ts 传进来）；这里的默认值是旧的平缓丘陵和四个正圆环带，
+ * 只有测试还在用（金样的固定考题，见 docs/world-terrain.md），不要改。
  * - HeightField.sample() 按网格三角形插值取高度，和画出来的三角面完全一致，角色的脚正好踩在面上；
  * - 顶点色按“离中心多远”分四环（颜色来自 palette.ts 的 GROUND）：外环苍翠古林 → 中环荒风原野 → 内环残垣废堡 → 正中龙眠王座，
  *   每一环是“主色 + 大块亮斑 / 暗斑”的干净色块，环与环之间约 15 米渐变；
@@ -73,17 +75,19 @@ export function valueNoise(x: number, z: number, scale: number): number {
   return a + (b - a) * sx + (c - a) * sz + (a - b - c + d) * sx * sz;
 }
 
-function cliffDrop(r: number): number {
+/** 离中心 r 米处，悬崖往下掉了多少（地图半径以内是 0）。瀑布贴着它往下流。 */
+export function cliffDrop(r: number): number {
   const t = Math.min(1, Math.max(0, (r - CLIFF_START) / CLIFF_WIDTH));
   return t * t * (3 - 2 * t) * CLIFF_DROP;
 }
 
-export function createHeightField(): HeightField {
+/** heightAt = 地面多高（不传 = 旧地形）。地图半径之外自动往下掉成悬崖。 */
+export function createHeightField(heightAt: (x: number, z: number) => number = terrainHeight): HeightField {
   const heights = new Float32Array(POINTS * POINTS);
   for (let j = 0; j < POINTS; j += 1) {
     for (let i = 0; i < POINTS; i += 1) {
       const x = -TERRAIN_HALF + i * TERRAIN_CELL, z = -TERRAIN_HALF + j * TERRAIN_CELL;
-      heights[j * POINTS + i] = terrainHeight(x, z) - cliffDrop(Math.hypot(x, z));
+      heights[j * POINTS + i] = heightAt(x, z) - cliffDrop(Math.hypot(x, z));
     }
   }
   const at = (i: number, j: number) => heights[j * POINTS + i] ?? 0;
@@ -101,7 +105,7 @@ export function createHeightField(): HeightField {
   };
 }
 
-function smooth(edge0: number, edge1: number, v: number): number {
+export function smooth(edge0: number, edge1: number, v: number): number {
   const t = Math.min(1, Math.max(0, (v - edge0) / (edge1 - edge0)));
   return t * t * (3 - 2 * t);
 }
@@ -119,7 +123,7 @@ export function groundRing(x: number, z: number): 0 | 1 | 2 | 3 {
 }
 
 /** 一环之内的颜色：主色上浮着大块的亮斑和暗斑（各占四分之一左右），边界是柔的，没有细碎噪点。 */
-function ringColor(ring: number, x: number, z: number): Rgb {
+export function ringColor(ring: number, x: number, z: number): Rgb {
   const c = RING_COLORS[ring]!;
   const size = PATCH_SIZE[ring]!;
   const v = valueNoise(x + ring * 311, z - ring * 173, size) * 0.7 + valueNoise(x - 700, z + 500, size * 0.45) * 0.3;
@@ -154,7 +158,7 @@ export interface TerrainView {
   dispose(): void;
 }
 
-function buildChunk(field: HeightField, ci: number, cj: number) {
+function buildChunk(field: HeightField, ci: number, cj: number, colorAt: GroundColor) {
   const size = CHUNK_CELLS + 1;
   const position = new Float32Array(size * size * 3);
   const normal = new Float32Array(size * size * 3);
@@ -175,7 +179,7 @@ function buildChunk(field: HeightField, ci: number, cj: number) {
       normal.set([-dx / nl, 1 / nl, -dz / nl], v * 3);
       const tl = Math.hypot(1, dx);
       tangent.set([1 / tl, dx / tl, 0, 1], v * 4);
-      const c = groundColor(x, z);
+      const c = colorAt(x, z);
       // 陡坡（主要是悬崖）压暗一点，显出立面。
       const steep = Math.min(1, Math.hypot(dx, dz) * 0.6);
       color.set([c[0] * (1 - steep * 0.25), c[1] * (1 - steep * 0.25), c[2] * (1 - steep * 0.25), 1], v * 4);
@@ -197,12 +201,15 @@ function buildChunk(field: HeightField, ci: number, cj: number) {
   return builder.build().unwrap();
 }
 
-/** 建地形实体。material 是一个白色的受光材质（颜色全在顶点色里）。 */
-export function createTerrain(world: World, assets: AssetRegistry, material: AssetHandle<'material'>, field: HeightField): TerrainView {
+/** 地面上某处的颜色（线性）。 */
+export type GroundColor = (x: number, z: number) => Rgb;
+
+/** 建地形实体。material 是一个白色的受光材质（颜色全在顶点色里）。colorAt 不传 = 旧的四环颜色。 */
+export function createTerrain(world: World, assets: AssetRegistry, material: AssetHandle<'material'>, field: HeightField, colorAt: GroundColor = groundColor): TerrainView {
   const entities: EntityHandle[] = [];
   for (let cj = 0; cj < CHUNKS; cj += 1) {
     for (let ci = 0; ci < CHUNKS; ci += 1) {
-      const asset = buildChunk(field, ci, cj);
+      const asset = buildChunk(field, ci, cj, colorAt);
       if (asset === null) continue;
       const mesh = assets.createOwned(asset).unwrap();
       entities.push(

@@ -24,10 +24,12 @@ import { PropagateTransforms, setTransformLookAt } from '@forgeax/engine/scene';
 import { ok } from '@forgeax/engine/types';
 import { isHudCommand, type HudCommand } from '../shared/royale-protocol.ts';
 import { isShowcaseMessage } from '../shared/showcase-message.ts';
+import { isTerrainTourMessage } from '../shared/terrain-tour-message.ts';
 import { bossMonster, lootReach } from '../sim/index.ts';
 import type { SimEvent } from '../sim/types.ts';
 import { ActorView } from './actor-view.ts';
 import { BagView } from './bag-view.ts';
+import { buildCrossingsKit } from './bridge-kit.ts';
 import { createBudgetWatch } from './budget-watch.ts';
 import { CircleView } from './circle-view.ts';
 import { createCloudSea } from './cloud-sea.ts';
@@ -40,6 +42,7 @@ import { HitCounter } from './hit-counter.ts';
 import { bossChangeEvent, bossKillEvent, buildHudState, buildLabels, selfLootEvent, toHudEvent } from './hud-bridge.ts';
 import { buildLootLabels } from './hud-loot.ts';
 import { createLandmark } from './landmark.ts';
+import { buildLedgeKit } from './ledge-kit.ts';
 import { LootHighlight, type ReachMark } from './loot-highlight.ts';
 import { LootView, NO_LOOT_FOCUS, type LootFocus } from './loot-view.ts';
 import { createMaterials } from './materials.ts';
@@ -52,8 +55,14 @@ import { CAMERA_FOV, CAMERA_YAW_SIM, chooseCameraTarget, createCameraRig, resetC
 import { COVER_LOOK_NAMES, COVER_STAGE, MOTION_STAGE, Showcase, showcaseDistance, type CoverLook } from './showcase.ts';
 import { createProjector, screenToGround, type CameraPose, type Projector } from './screen-projection.ts';
 import { StatusView } from './status-view.ts';
-import { createHeightField, createTerrain } from './terrain-mesh.ts';
+import { spawnStaticKit } from './static-kit.ts';
+import { createTerrain } from './terrain-mesh.ts';
+import { TerrainTour } from './terrain-tour.ts';
 import { TreeFade } from './tree-fade.ts';
+import { createWaterView } from './water-view.ts';
+import { WORLD_STYLE } from './world-decor.ts';
+import { createWorldField } from './world-field.ts';
+import { worldGroundColor } from './world-ground.ts';
 
 /** HUD 状态的发送间隔（秒）：约每秒 15 次。 */
 const HUD_INTERVAL = 1 / 15;
@@ -102,15 +111,21 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       yield () => environment.dispose();
       const materials = createMaterials(assets);
       yield () => materials.dispose();
-      const field = createHeightField();
-      const terrain = createTerrain(world, assets, materials.ground, field);
+      // 世界地形：有高低、有河有湖。field = 人踩的那一层（桥上是桥面），field.ground = 露着的地面，field.cover = 从天上看的那一层（水面盖住河床）。
+      const field = createWorldField();
+      const terrain = createTerrain(world, assets, materials.ground, field, worldGroundColor);
       yield () => terrain.dispose();
+      // 桥、浅滩和岩坎拼成一张网格，只占 1 个实体。
+      const crossings = spawnStaticKit(world, assets, materials.scenery, buildLedgeKit(buildCrossingsKit()));
+      yield () => crossings.dispose();
+      const water = createWaterView(world, assets, materials.glowSoft, field);
+      yield () => water.dispose();
       const landmark = createLandmark(world, assets, materials, field);
       yield () => landmark.dispose();
       const clouds = createCloudSea(world, assets, materials.scenery);
       yield () => clouds.dispose();
       // 场景摆设的总管：障碍、地面装饰和地标的立体构件。环境套件（env.*）到货的部分用美术模型画，其余用代码拼的占位（见 env-props.ts）。
-      const props = createEnvProps(world, assets, materials.scenery, field, driver.state.map.obstacles, landmark);
+      const props = createEnvProps(world, assets, materials.scenery, field.ground, driver.state.map.obstacles, landmark, WORLD_STYLE);
       yield () => props.dispose();
       /** 树挡住人时变半透明：这一帧要露出来的是谁（见 tree-fade.ts）。 */
       const treeFade = new TreeFade(props);
@@ -128,7 +143,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       yield () => highlight.dispose();
       const status = new StatusView(world, assets, materials);
       yield () => status.dispose();
-      const circle = new CircleView(world, assets, materials, field);
+      const circle = new CircleView(world, assets, materials, field.cover);
       yield () => circle.dispose();
       const fx = new FxView(world, assets, materials, field);
       yield () => fx.dispose();
@@ -141,10 +156,10 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       const models = acquireModelRegistry(world, assets);
       yield () => models.release();
       /** 全部材质：公共的 + 美术模型的（自带的和染色的）+ 树木淡化的（每个带树的套件 1 个）。 */
-      const materialCount = () => materials.count + models.registry.materialCount + props.materialCount;
+      const materialCount = () => materials.count + models.registry.materialCount + props.materialCount + water.materialCount;
       const budget = () => ({
         meshEntities:
-          terrain.entities.length + props.meshEntityCount + landmark.entities.length + clouds.entities.length + actors.meshEntityCount +
+          terrain.entities.length + crossings.entities.length + water.entities.length + props.meshEntityCount + landmark.entities.length + clouds.entities.length + actors.meshEntityCount +
           monsters.meshEntityCount + auras.meshEntityCount + loot.meshEntityCount + bags.meshEntityCount + highlight.meshEntityCount +
           status.meshEntityCount + circle.meshEntityCount + fx.meshEntityCount + models.registry.meshEntityCount,
         materials: materialCount(),
@@ -158,6 +173,9 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       const showcase = new Showcase();
       /** 还没摆出来的那一次（第几档、第几个站位）；null = 没有。 */
       let showcaseWanted: { readonly stage: number; readonly spot: number } | null = null;
+      /** 看风景调试模式（?tour=K，默认关）：见 terrain-tour.ts。 */
+      const tour = new TerrainTour();
+      let tourWanted = -1;
       /** 展台第 10 档上一帧用的是哪种画法（换的时候在控制台留一行，截图才知道拍到的是哪一种）。 */
       let coverLook: CoverLook = 'on';
       const latch = createLatch();
@@ -197,6 +215,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         const state = driver.state;
         if (rebuildScenery) props.beginMatch(state.map.obstacles);
         showcase.reset();
+        tour.reset();
         treeFade.reset();
         actors.beginMatch(state);
         monsters.beginMatch(state);
@@ -225,6 +244,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         const onMessage = (event: MessageEvent) => {
           if (isHudCommand(event.data)) pending.push(event.data);
           else if (isShowcaseMessage(event.data)) showcaseWanted = { stage: event.data.stage, spot: event.data.spot ?? 0 };
+          else if (isTerrainTourMessage(event.data)) tourWanted = event.data.spot;
         };
         port.addEventListener('message', onMessage);
         port.start();
@@ -330,6 +350,14 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             actors.beginMatch(driver.state);
             rig.snap = true;
           }
+          if (tourWanted >= 0) {
+            const spot = tour.arrange(driver.state, tourWanted);
+            tourWanted = -1;
+            rig.distanceGoal = rig.distance = spot.distance;
+            environment.setFog(spot.clear !== true);
+            actors.beginMatch(driver.state);
+            rig.snap = true;
+          }
           const self = driver.state.fighters[0];
           // HUD 上点了“按 F 拾取”：和按 F 一样，先取消“朝指针走”的目的地。
           if (driver.interactPending) clearMoveGoal(goal);
@@ -344,6 +372,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           });
           // 首领出场前的预兆（地面上一圈圈往外长的红环）：只读模拟状态。
           fx.bossOmen(driver.state, world.getResource(Time).elapsed);
+          if (tour.active) tour.pin();
           if (showcase.active) {
             showcase.pin(driver.state.tick);
             const now = world.getResource(Time).elapsed;

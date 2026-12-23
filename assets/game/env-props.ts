@@ -116,6 +116,14 @@ interface EnvPlan {
   readonly reports: readonly FitReport[];
 }
 
+/** 地貌：哪里是哪一环（决定用哪个套件的树和石头）、地面小件怎么撒。 */
+export interface GroundStyle {
+  readonly ring: (x: number, z: number) => number;
+  readonly planDecor: (field: HeightField, obstacles: readonly Obstacle[]) => DecorItem[];
+}
+/** 旧地图的四个正圆环带（测试用；游戏里传 world-decor.ts 的 WORLD_STYLE）。 */
+export const CLASSIC_STYLE: GroundStyle = { ring: groundRing, planDecor };
+
 /** 占位地标里总管要用到的那一个入口（landmark.ts 的 LandmarkView）。 */
 export interface LandmarkClaimTarget {
   applyClaims(skip: ReadonlySet<LandmarkPartId>): void;
@@ -131,6 +139,7 @@ export function createEnvProps(
   field: HeightField,
   firstObstacles: readonly Obstacle[],
   landmark: LandmarkClaimTarget | null = null,
+  style: GroundStyle = CLASSIC_STYLE,
 ): EnvProps {
   const models = acquireModelRegistry(world, assets);
   const registry = models.registry;
@@ -148,7 +157,7 @@ export function createEnvProps(
   const warned = new Set<string>();
   let obstacles = firstObstacles;
   /** 这张地图的地面装饰规划（哪里放什么）：小件的规划器要看它，画占位装饰也用它，一局只算一次。 */
-  let decorItems: readonly DecorItem[] = planDecor(field, obstacles);
+  let decorItems: readonly DecorItem[] = style.planDecor(field, obstacles);
   let disposed = false;
   let swaps = 0;
   let lastSwapMs = 0;
@@ -176,7 +185,7 @@ export function createEnvProps(
   /** 按现在到货的套件规划；有批次的矩阵核对不过，就把那个节点记成坏的、重新规划（最多重来“节点种数”次）。 */
   const plan = (): EnvPlan => {
     for (let attempt = 0; attempt <= ENV_ENTITY_CAP; attempt += 1) {
-      const result = planAll({ lookup, sample: field.sample, ring: groundRing });
+      const result = planAll({ lookup, sample: field.sample, ring: style.ring });
       let bad = false;
       for (const batch of result.batches) {
         const problem = checkInstanceTransforms(batch.transforms);
@@ -187,7 +196,7 @@ export function createEnvProps(
       }
       if (!bad) return result;
     }
-    return planAll({ lookup: () => null, sample: field.sample, ring: groundRing });
+    return planAll({ lookup: () => null, sample: field.sample, ring: style.ring });
   };
 
   /** 退回占位的原因，每个节点每种原因只在控制台报一次（只报已经到货的套件：没到货的套件全是占位，不用说）。 */
@@ -331,7 +340,7 @@ export function createEnvProps(
     beginMatch(next) {
       if (disposed) return;
       obstacles = next;
-      decorItems = planDecor(field, obstacles);
+      decorItems = style.planDecor(field, obstacles);
       apply(plan(), true);
     },
     refresh() {

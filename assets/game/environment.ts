@@ -113,6 +113,8 @@ export function exposureAt(distance: number): number {
 
 export interface Environment {
   readonly camera: EntityHandle;
+  /** 要不要雾（只有“看风景”的全图俯瞰会关掉）。 */
+  setFog(on: boolean): void;
   /** 每帧调用：按镜头正在看的位置把曝光慢慢调到那一环的档位。dt = 这一帧的秒数。 */
   update(focusX: number, focusZ: number, dt: number): void;
   dispose(): void;
@@ -172,7 +174,7 @@ export function createEnvironment(world: World, assets?: AssetRegistry): Environ
       ? { equirect: sky, color: [1, 1, 1], intensity: LOOK.skyImageIntensity }
       : { color: [...LIGHT.skyColor], groundColor: [...LIGHT.bounceColor], intensity: LOOK.skyIntensity },
   }).unwrap());
-  keep(world.spawn({
+  const fog = keep(world.spawn({
     component: Fog,
     data: { mode: FogModeValue.linear, near: LOOK.fogNear, far: LOOK.fogFar, color: [...LIGHT.fogColor], maxOpacity: LOOK.fogMaxOpacity },
   }).unwrap());
@@ -197,6 +199,9 @@ export function createEnvironment(world: World, assets?: AssetRegistry): Environ
   let exposure = -1;
   return {
     camera,
+    setFog(on) {
+      world.set(fog, Fog, { maxOpacity: on ? LOOK.fogMaxOpacity : 0 }).unwrap();
+    },
     update(focusX, focusZ, dt) {
       const goal = exposureAt(Math.hypot(focusX, focusZ));
       const next = exposure < 0 ? goal : exposure + (goal - exposure) * (1 - Math.exp(-Math.max(0, dt) * LOOK.exposureFollow));

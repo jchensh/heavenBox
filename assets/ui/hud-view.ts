@@ -58,6 +58,7 @@ import { createUiPointerTracker, trackHover } from './ui-pointer.ts';
 import { createUpgradeBannerView, UPGRADE_PARTS } from './upgrade-banner-view.ts';
 import { parseUrlOptions } from './url-options.ts';
 import { parseShowcaseSpot, parseShowcaseStage, type ShowcaseMessage } from '../shared/showcase-message.ts';
+import { parseTerrainTour, type TerrainTourMessage } from '../shared/terrain-tour-message.ts';
 
 /** HUD 需要的全部 data-ui-part（hud.ui.html 里每个都要有且只出现一次；有测试检查）。 */
 export const HUD_PARTS = [
@@ -116,6 +117,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
   /** 看画面用的调试参数 ?showcase=N（0 = 关）和 &spot=K（那一档里的第几个站位，不写 = 0）。 */
   const showcaseStage = parseShowcaseStage(env.search ?? '');
   const showcaseSpot = parseShowcaseSpot(env.search ?? '');
+  /** 看风景的调试参数 ?tour=K（-1 = 关）。 */
+  const tourSpot = parseTerrainTour(env.search ?? '');
   const sfx = env.sfx;
   const part = (name: (typeof HUD_PARTS)[number]) => requirePart(root, name);
   const send = (command: HudCommand) => port.postMessage(command);
@@ -450,6 +453,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
         if (options.speed !== null) send({ type: 'br-command', kind: 'timescale', value: options.speed });
         sendAutoDismantle();
         if (showcaseStage > 0) port.postMessage({ type: 'br-debug', kind: 'showcase', stage: showcaseStage, spot: showcaseSpot } satisfies ShowcaseMessage);
+        if (tourSpot >= 0) port.postMessage({ type: 'br-debug', kind: 'terrain-tour', spot: tourSpot } satisfies TerrainTourMessage);
       }
       renderState(r.state);
     } else {

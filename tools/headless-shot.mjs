@@ -26,6 +26,7 @@ const USAGE = `用法：node tools/headless-shot.mjs <输出目录> --url <previ
   --width <像素>        画面宽，默认 1600
   --height <像素>       画面高，默认 900
   --ready-timeout <秒>  最多等多久算加载完成，默认 90；超时后照样按 --times 截图
+  --hide-ui             截图前把界面藏起来（只看场景时用）
   --help                显示这段说明
 
 输出：<label>-t<秒>.png、<label>-console.txt（控制台和页面报错）、<label>-run.txt（时间线）
@@ -42,7 +43,9 @@ const options = {};
 const positional = [];
 for (let i = 0; i < argv.length; i++) {
   const arg = argv[i];
-  if (VALUE_FLAGS.includes(arg)) {
+  if (arg === '--hide-ui') {
+    options[arg] = true;
+  } else if (VALUE_FLAGS.includes(arg)) {
     if (i + 1 >= argv.length) fail(`${arg} 后面缺少值`);
     options[arg] = argv[++i];
   } else if (arg.startsWith('--')) {
@@ -181,6 +184,7 @@ try {
       const waitMs = readyAt + t * 1000 - Date.now();
       if (waitMs > 0) await page.waitForTimeout(waitMs);
       const file = `${label}-t${t}.png`;
+      if (options['--hide-ui']) await page.addStyleTag({ content: '#game-ui { visibility: hidden !important; }' });
       await page.screenshot({ path: join(outDir, file) });
       shots++;
       const state = await page.evaluate(probePage).catch(() => null);

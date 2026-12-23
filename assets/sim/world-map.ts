@@ -55,7 +55,7 @@ function canPlace(obstacles: readonly Obstacle[], spawnPoints: readonly SpawnPoi
   const world = worldTerrain();
   const dc = Math.sqrt(x * x + z * z);
   if (dc + r > MAP_RADIUS - 2 || dc - r < SUMMIT_CLEAR) return false;
-  if (world.waterDistance(x, z) - r < 0.6 || world.deepDistance(x, z) - r < WORLD.obstacleWaterGap) return false;
+  if (world.waterDistance(x, z) - r < 0.6 || world.blockedDistance(x, z) - r < WORLD.obstacleWaterGap) return false;
   if (world.roadDistance(x, z) - r < WORLD.obstacleRoadGap) return false;
   for (const s of spawnPoints) if (Math.hypot(x - s.x, z - s.z) - r < SPAWN_CLEAR_RADIUS) return false;
   for (const c of world.crossings) if (Math.hypot(x - c.x, z - c.z) - r < c.half + 3.5) return false;

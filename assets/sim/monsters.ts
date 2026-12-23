@@ -211,7 +211,7 @@ function campAllowed(map: GameMap, x: number, z: number): boolean {
   if (!clearOfSpawnPoints(map.spawnPoints, x, z)) return false;
   if (!hasWater(map)) return true;
   const world = worldTerrain();
-  return world.deepDistance(x, z) >= WORLD.campWaterGap && world.waterDistance(x, z) >= 3;
+  return world.blockedDistance(x, z) >= WORLD.campWaterGap && world.waterDistance(x, z) >= 3;
 }
 
 /** (x, z) 到已有的窝中心的最近距离的平方（还没有窝时为无穷大）。 */

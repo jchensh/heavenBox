@@ -4,13 +4,14 @@
  *
  * 哪些是规则、哪些只是画面：
  *  - 高度 height：只管画面（和以前一样，移动、战斗都按平面算），规则层只在摆废墟时拿它挑平地；
- *  - 深水 deepDistance：是规则。人和怪都走不进去，只能从桥和浅滩过；
+ *  - 深水和岩坎 blockedDistance：是规则。人和怪都走不进去，只能从桥、浅滩、坎的缺口过；
  *  - 浅水（岸边一条、整条芦溪、湿地的水塘、浅滩）只是画面，随便走，不减速。
  * 为什么这么定：全图可以蹚水的话，河只是一条蓝颜色，桥没有用；深水挡路，桥和浅滩才成了要抢、要守、能甩开追兵的地方。
  * 不做减速，是因为割草要一路顺畅，而且电脑玩家和怪不用为“慢一点的路”重新算账，平衡不动。
  * 过河的地方隔得不远（每条河 4～5 处），离中心 80 米以内没有水，所以缩圈后期和王冠决战不受影响。
  *
- * 推的顺序：台地和丘陵（macro）→ 河面高度（沿着河取地面高度、只降不升）→ 河谷（岸边往水面收）→ 路（沿路把高度抹匀）→ 河床。
+ * 岩坎是台地边上一段段的矮崖：镜头从高处往下看，缓坡看着和平地差不多，有了坎才一眼分得清哪边高；路和缺口就是上山的地方。
+ * 推的顺序：台地和丘陵（macro）→ 河面高度（沿着河取地面高度、只降不升）→ 河谷（岸边往水面收）→ 岩坎 → 路（沿路把高度抹匀）→ 太陡的地方塌平 → 河床。
  */
 import { MAP_RADIUS, SPAWN_POINT_COUNT, SPAWN_RADIUS_FRACTION, WORLD, type PolarPoint } from './config.ts';
 
@@ -32,7 +33,7 @@ export interface Crossing extends Vec2 {
   readonly kind: 'bridge' | 'ford';
   /** 是哪条河（WORLD.rivers 的下标）。 */
   readonly river: number;
-  /** 过河的方向（单位向量，垂直于河）。 */
+  /** 过河的方向（单位向量；浅滩垂直于河，桥朝着路的方向斜一点）。 */
   readonly dx: number;
   readonly dz: number;
   /** 桥：桥面半长；浅滩：半径（米）。 */
@@ -48,6 +49,11 @@ export interface RiverLine {
   readonly points: readonly (Vec2 & { readonly level: number; readonly deep: number; readonly wide: number })[];
 }
 
+/** 一段岩坎：中线上的点、坎有多高（两头收到 0）、哪边是高处（单位向量）。 */
+export interface LedgeLine {
+  readonly points: readonly (Vec2 & { readonly drop: number; readonly upX: number; readonly upZ: number })[];
+}
+
 export interface WorldTerrain {
   /** 地面高度（米；桥底下是河床）。 */
   height(x: number, z: number): number;
@@ -55,8 +61,8 @@ export interface WorldTerrain {
   waterDistance(x: number, z: number): number;
   /** 附近那片水的水面高度（米；离水超过 WATER_REACH 的地方没有意义）。 */
   waterLevel(x: number, z: number): number;
-  /** 离走不进去的深水多远（米，负数 = 在里面；桥面和浅滩已经挖掉）。 */
-  deepDistance(x: number, z: number): number;
+  /** 离走不进去的地方（深水、岩坎）多远（米，负数 = 在里面；桥面和浅滩已经挖掉）。 */
+  blockedDistance(x: number, z: number): number;
   /** 离路中线多远（米，最远记到 ROAD_REACH）。 */
   roadDistance(x: number, z: number): number;
   /** 坡度（每走 1 米升降几米）。 */
@@ -64,6 +70,7 @@ export interface WorldTerrain {
   readonly rivers: readonly RiverLine[];
   readonly roads: readonly (readonly Vec2[])[];
   readonly crossings: readonly Crossing[];
+  readonly ledges: readonly LedgeLine[];
   /** 高度表原样（WORLD_POINTS × WORLD_POINTS，先 z 后 x）。画面层建地形网格时隔点取。 */
   readonly heights: Float32Array;
 }
@@ -136,14 +143,20 @@ const SPAWN_RADIUS = MAP_RADIUS * SPAWN_RADIUS_FRACTION;
 const SPAWNS: readonly Vec2[] = Array.from({ length: SPAWN_POINT_COUNT }, (_, i) => polar([(i * 360) / SPAWN_POINT_COUNT, SPAWN_RADIUS]));
 const HILLS = WORLD.hills.map((h) => ({ ...h, a: polar(h.from), b: polar(h.to) }));
 
-/** 台地、丘陵和起伏（还没有河和路）。 */
-function rawMacro(x: number, z: number): number {
+/** 按台地的边“掰直”以后离中心多远：拿它和 WORLD.terraces 的 inner / outer 比，就知道在哪一级台地的坡上。 */
+function terraceDistance(x: number, z: number): number {
   const r = Math.sqrt(x * x + z * z);
   const angle = Math.atan2(x, z);
   // 台地的边偏离正圆：几个大弯，再加一点随位置变的小弯；越靠中心偏得越少。
   const bend = Math.sin(angle * 2 + 0.7) * 0.55 + Math.sin(angle * 3 + 2.4) * 0.45;
   const ease = smoothstep(WORLD.summitRadius, 130, r);
-  const at = r * (1 + bend * WORLD.terraceWobble * ease) + worldNoise(x, z, 64) * 9 * ease;
+  return r * (1 + bend * WORLD.terraceWobble * ease) + worldNoise(x, z, 64) * 9 * ease;
+}
+
+/** 台地、丘陵和起伏（还没有河和路）。 */
+function rawMacro(x: number, z: number): number {
+  const r = Math.sqrt(x * x + z * z);
+  const at = terraceDistance(x, z);
   let h: number = WORLD.lowland;
   for (const t of WORLD.terraces) h += t.rise * (1 - smoothstep(t.inner, t.outer, at));
   for (const hill of HILLS) {
@@ -192,6 +205,72 @@ function lakeShape(center: Vec2, radii: readonly [number, number], turn: number)
   };
 }
 
+/** 水边往外多远以内地面压平到水面高度、到多远恢复原样（米）。 */
+const SHORE_FLAT = [2.4, 6] as const;
+
+/** 沿着台地的边找出每一段岩坎（只看台地，不看丘陵和起伏）。 */
+function traceLedges(rivers: readonly RiverLine[], lakes: readonly Lake[]): LedgeLine[] {
+  const { clear, drop, shortest } = WORLD.ledges;
+  const roads = WORLD.roads.map((points) => curve(points.map(polar), 4));
+  const open = (x: number, z: number): boolean => {
+    for (const s of SPAWNS) if (Math.hypot(x - s.x, z - s.z) < clear.spawn) return false;
+    for (const line of roads) for (const p of line) if (Math.hypot(x - p.x, z - p.z) < clear.road + 2) return false;
+    for (const river of rivers) for (const p of river.points) if (Math.hypot(x - p.x, z - p.z) < p.wide + clear.water) return false;
+    for (const lake of lakes) if (lake.shape(x, z, 0) < clear.water) return false;
+    return true;
+  };
+  const out: LedgeLine[] = [];
+  for (const { terrace, spans } of WORLD.ledges.spans) {
+    const edge = WORLD.terraces[terrace]!;
+    const want = (edge.inner + edge.outer) / 2;
+    for (const [from, to] of spans) {
+      const run: Vec2[] = [];
+      const finish = () => {
+        const length = run.reduce((sum, p, i) => sum + (i === 0 ? 0 : Math.hypot(p.x - run[i - 1]!.x, p.z - run[i - 1]!.z)), 0);
+        if (length >= shortest) {
+          let walked = 0;
+          out.push({
+            points: run.map((p, i) => {
+              if (i > 0) walked += Math.hypot(p.x - run[i - 1]!.x, p.z - run[i - 1]!.z);
+              const a = run[Math.max(0, i - 1)]!;
+              const b = run[Math.min(run.length - 1, i + 1)]!;
+              const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+              // 垂直于坎、朝着地图中心的那一边是高处。
+              let upX = (b.z - a.z) / len;
+              let upZ = -(b.x - a.x) / len;
+              if (upX * p.x + upZ * p.z > 0) {
+                upX = -upX;
+                upZ = -upZ;
+              }
+              const height = lerp(drop[1], drop[0], smoothstep(-0.35, 0.45, upZ)) * (0.9 + 0.1 * worldNoise(p.x, p.z, 11));
+              return { ...p, upX, upZ, drop: height * smoothstep(-1.5, 5, walked) * smoothstep(-1.5, 5, length - walked) };
+            }),
+          });
+        }
+        run.length = 0;
+      };
+      const steps = Math.ceil(((to - from) * Math.PI * want) / 180 / 2.2);
+      for (let i = 0; i <= steps; i++) {
+        const degrees = from + ((to - from) * i) / steps;
+        // 这个方位上，从里往外二分找“掰直”以后正好是 want 的地方。
+        let low = want * 0.6;
+        let high = want * 1.5;
+        for (let k = 0; k < 24; k++) {
+          const middle = (low + high) / 2;
+          const p = polar([degrees, middle]);
+          if (terraceDistance(p.x, p.z) < want) low = middle;
+          else high = middle;
+        }
+        const p = polar([degrees, low]);
+        if (open(p.x, p.z)) run.push(p);
+        else finish();
+      }
+      finish();
+    }
+  }
+  return out;
+}
+
 /** 湿地水塘、浅溪没有深水；深水湖的岸边也有一条能踩的浅水。 */
 const LAKE_SHALLOW = 1.8;
 /** 岸边比水面高多少（米），以及河谷从水边往外多宽才回到原来的地面（米）：河、湖、浅溪和水塘。 */
@@ -202,7 +281,8 @@ function build(): WorldTerrain {
   const total = n * n;
   const water = new Float32Array(total).fill(WATER_REACH);
   const level = new Float32Array(total);
-  const deep = new Float32Array(total).fill(WATER_REACH);
+  /** 离走不进去的地方多远：深水、岩坎。 */
+  const blocked = new Float32Array(total).fill(WATER_REACH);
   const road = new Float32Array(total).fill(ROAD_REACH);
   const roadHeight = new Float32Array(total);
   // 几片水的河谷叠在一起时按远近混合（见 addValley）：岸边高度的加权和、权重和、“一点都不受水影响”的比例。
@@ -309,7 +389,7 @@ function build(): WorldTerrain {
       const pad = WATER_REACH + Math.max(a.wide, b.wide);
       stamp(Math.min(a.x, b.x) - pad, Math.max(a.x, b.x) + pad, Math.min(a.z, b.z) - pad, Math.max(a.z, b.z) + pad, (at, x, z) => {
         nearSegment(x, z, a, b);
-        if (!brook) deep[at] = Math.min(deep[at]!, near.d - lerp(a.deep, b.deep, near.t));
+        if (!brook) blocked[at] = Math.min(blocked[at]!, near.d - lerp(a.deep, b.deep, near.t));
         note(at, near.d - lerp(a.wide, b.wide, near.t), lerp(a.level, b.level, near.t));
       });
     }
@@ -318,7 +398,7 @@ function build(): WorldTerrain {
   lakes.forEach((lake, k) => {
     const pad = WATER_REACH + lake.reach + 4;
     stamp(lake.x - pad, lake.x + pad, lake.z - pad, lake.z + pad, (at, x, z) => {
-      if (lake.deep) deep[at] = Math.min(deep[at]!, lake.shape(x, z, -LAKE_SHALLOW));
+      if (lake.deep) blocked[at] = Math.min(blocked[at]!, lake.shape(x, z, -LAKE_SHALLOW));
       note(at, lake.shape(x, z, 0), lakeLevel[k]!);
     });
     merge(lake.deep ? BANK.lake : BANK.brook, lake.deep ? WORLD.depths.deep : WORLD.depths.brook);
@@ -343,21 +423,51 @@ function build(): WorldTerrain {
     return top + (bottom - top) * tz;
   };
 
+  // ── 岩坎：沿着台地的边走一遍，避开路、水和出生点；坎顶抬高、坎脚压低。 ──
+  const ledges = traceLedges(rivers, lakes);
+  /** 离坎的中线多远（带正负：正 = 高的一边），和这一处坎有多高。 */
+  const ledgeSide = new Float32Array(total).fill(WATER_REACH);
+  const ledgeDrop = new Float32Array(total);
+  const { skirt, halfThickness } = WORLD.ledges;
+  for (const ledge of ledges) {
+    for (let i = 0; i + 1 < ledge.points.length; i++) {
+      const a = ledge.points[i]!;
+      const b = ledge.points[i + 1]!;
+      const solid = Math.min(a.drop, b.drop) > 1;
+      // “离走不进去的地方多远”要一直记到 WATER_REACH：绕路时拿它判断前面有没有东西，少记了就会以为一路畅通。
+      const pad = WATER_REACH + 1;
+      stamp(Math.min(a.x, b.x) - pad, Math.max(a.x, b.x) + pad, Math.min(a.z, b.z) - pad, Math.max(a.z, b.z) + pad, (at, x, z) => {
+        nearSegment(x, z, a, b);
+        if (solid) blocked[at] = Math.min(blocked[at]!, near.d - halfThickness);
+        if (near.d >= Math.abs(ledgeSide[at]!)) return;
+        const px = x - lerp(a.x, b.x, near.t);
+        const pz = z - lerp(a.z, b.z, near.t);
+        ledgeSide[at] = px * a.upX + pz * a.upZ >= 0 ? near.d : -near.d;
+        ledgeDrop[at] = lerp(a.drop, b.drop, near.t);
+      });
+    }
+  }
+
   const limit = WORLD_HALF + WORLD_CELL;
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
       const x = coord(i);
       const z = coord(j);
       const at = j * n + i;
-      heights[at] = x * x + z * z > limit * limit ? 0 : valley(at, macro(x, z));
+      let h = x * x + z * z > limit * limit ? 0 : valley(at, macro(x, z));
+      const side = ledgeSide[at]!;
+      if (side < skirt && side > -skirt) h += (side >= 0 ? 0.5 : -0.5) * ledgeDrop[at]! * (1 - smoothstep(1, skirt, Math.abs(side)));
+      heights[at] = h;
     }
   }
 
   // ── 路：和深水相交的地方架桥；沿路把高度抹匀，桥头垫高到桥面。 ──
-  const roads = WORLD.roads.map((points) => curve(points.map(polar), 3));
+  const roads: Vec2[][] = WORLD.roads.map((points) => curve(points.map(polar), 3));
   const crossings: Crossing[] = [];
   const bridgeAt = (roadIndex: number, pointIndex: number): Crossing | undefined => bridgeOfRoad.get(roadIndex * 10000 + pointIndex);
   const bridgeOfRoad = new Map<number, Crossing>();
+  /** 每条路上架了哪几座桥（按走过的先后）。 */
+  const bridgesOn: Crossing[][] = roads.map(() => []);
   roads.forEach((line, roadIndex) => {
     for (let i = 0; i + 1 < line.length; i++) {
       const p = line[i]!;
@@ -373,24 +483,50 @@ function build(): WorldTerrain {
           const t = ((a.x - p.x) * (q.z - p.z) - (a.z - p.z) * (q.x - p.x)) / den;
           if (s < 0 || s >= 1 || t < 0 || t >= 1) continue;
           const len = Math.hypot(b.x - a.x, b.z - a.z);
-          // 桥垂直于河，方向顺着路往前走的那一头。
+          // 先取垂直于河的方向，朝着路往前走的那一头。
           let dx = (b.z - a.z) / len;
           let dz = -(b.x - a.x) / len;
           if (dx * (q.x - p.x) + dz * (q.z - p.z) < 0) {
             dx = -dx;
             dz = -dz;
           }
-          const half = lerp(a.deep, b.deep, t) + WORLD.bridge.overhang;
+          // 路斜着过来时，桥也朝路的方向斜一半：桥头的路就不用急拐弯。
+          const stride = Math.hypot(q.x - p.x, q.z - p.z) || 1;
+          const nx = dx;
+          const nz = dz;
+          dx += ((q.x - p.x) / stride) * 0.9;
+          dz += ((q.z - p.z) / stride) * 0.9;
+          const size = Math.hypot(dx, dz);
+          dx /= size;
+          dz /= size;
+          const half = lerp(a.deep, b.deep, t) / Math.max(0.75, dx * nx + dz * nz) + WORLD.bridge.overhang;
           const x = a.x + (b.x - a.x) * t;
           const z = a.z + (b.z - a.z) * t;
           const h = lerp(a.level, b.level, t);
           const end = (side: number) => Math.max(h + WORLD.bridge.clearance, Math.min(h + WORLD.bridge.clearance + 1.2, sampleGrid(heights, x + dx * half * 1.6 * side, z + dz * half * 1.6 * side)));
           const bridge: Crossing = { kind: 'bridge', river: riverIndex, x, z, dx, dz, half, ends: [end(-1), end(1)], level: h };
           crossings.push(bridge);
-          for (let m = 0; m < line.length; m++) if (Math.hypot(line[m]!.x - x, line[m]!.z - z) < half + 2.5) bridgeOfRoad.set(roadIndex * 10000 + m, bridge);
+          bridgesOn[roadIndex]!.push(bridge);
         }
       });
     }
+  });
+  // 把桥头附近的路改成先对正桥头再上桥。
+  bridgesOn.forEach((bridges, roadIndex) => {
+    for (const c of bridges) {
+      const line = roads[roadIndex]!;
+      const clear = c.half + 16;
+      const first = line.findIndex((p) => Math.hypot(p.x - c.x, p.z - c.z) < clear);
+      let last = first;
+      while (last + 1 < line.length && Math.hypot(line[last + 1]!.x - c.x, line[last + 1]!.z - c.z) < clear) last++;
+      const on = (along: number): Vec2 => ({ x: c.x + c.dx * along, z: c.z + c.dz * along });
+      const middle = curve([line[Math.max(0, first - 4)]!, line[Math.max(0, first - 1)]!, on(-c.half - 4), on(-c.half), on(c.half), on(c.half + 4), line[Math.min(line.length - 1, last + 1)]!, line[Math.min(line.length - 1, last + 4)]!], 2.5);
+      const kept = middle.filter((p) => p.at >= 1 && p.at <= 6);
+      roads[roadIndex] = [...line.slice(0, Math.max(0, first - 1)), ...kept.map(({ x, z }) => ({ x, z })), ...line.slice(last + 2)];
+    }
+    roads[roadIndex]!.forEach((p, m) => {
+      for (const c of bridges) if (Math.hypot(p.x - c.x, p.z - c.z) < c.half + 1.5) bridgeOfRoad.set(roadIndex * 10000 + m, c);
+    });
   });
   const roadLevels = roads.map((line, roadIndex) => {
     const raw = line.map((p, i) => {
@@ -459,13 +595,13 @@ function build(): WorldTerrain {
       const rz = z - c.z;
       if (c.kind === 'ford') {
         const d = Math.sqrt(rx * rx + rz * rz);
-        deep[at] = Math.max(deep[at]!, c.half - d);
+        blocked[at] = Math.max(blocked[at]!, c.half - d);
         const shallow = 1 - smoothstep(c.half - 1.5, c.half + 4, d);
         bedDepth[at] = lerp(bedDepth[at]!, WORLD.depths.ford, shallow);
       } else {
         const along = Math.abs(rx * c.dx + rz * c.dz) - c.half;
         const side = Math.abs(rx * c.dz - rz * c.dx) - WORLD.bridge.halfWidth;
-        deep[at] = Math.max(deep[at]!, -Math.max(along, side));
+        blocked[at] = Math.max(blocked[at]!, -Math.max(along, side));
       }
     });
   }
@@ -485,12 +621,17 @@ function build(): WorldTerrain {
     const d = road[at]!;
     if (d < shoulder) heights[at] = lerp(roadHeight[at]!, heights[at]!, smoothstep(halfWidth, shoulder, d));
   }
-  settle(heights, fixed);
+  // 坎的两边不许互相塌平。
+  const cut = new Uint8Array(total);
+  for (let at = 0; at < total; at++) if (Math.abs(ledgeSide[at]!) < 2.4 && ledgeDrop[at]! > 0.6) cut[at] = 1;
+  settle(heights, fixed, cut);
   for (let at = 0; at < total; at++) {
     let h = heights[at]!;
     const w = water[at]!;
-    // 河床从水边往里斜下去：浅水一条，再往里才深。地面本来就低的地方（路堤之外）不会高过水面。
-    if (w < 1.2) h = lerp(level[at]! - bedDepth[at]! * smoothstep(0.1, 3.4, -w) - 0.05, h, smoothstep(-0.2, 1.2, w));
+    // 河床从水边往里斜下去：浅水一条，再往里才深。水边往外两三米的地面也压到比水面低一指——
+    // 地形是 3 米一格的，拿它和水面相交会切出锯齿；这样水边在哪由水面自己画（water.wgsl 按离岸远近淡掉），岸线才是顺的。
+    if (w < SHORE_FLAT[1] && road[at]! > halfWidth + 1) h = lerp(level[at]! - 0.05 - bedDepth[at]! * smoothstep(0.1, 3.4, -w), h, smoothstep(SHORE_FLAT[0], SHORE_FLAT[1], w));
+    else if (w < 1.2) h = lerp(level[at]! - 0.05 - bedDepth[at]! * smoothstep(0.1, 3.4, -w), h, smoothstep(-0.2, 1.2, w));
     heights[at] = h;
   }
 
@@ -499,7 +640,7 @@ function build(): WorldTerrain {
     height,
     waterDistance: (x, z) => sampleGrid(water, x, z),
     waterLevel: (x, z) => sampleGrid(level, x, z),
-    deepDistance: (x, z) => sampleGrid(deep, x, z),
+    blockedDistance: (x, z) => sampleGrid(blocked, x, z),
     roadDistance: (x, z) => sampleGrid(road, x, z),
     slope(x, z) {
       const dx = height(x + WORLD_CELL, z) - height(x - WORLD_CELL, z);
@@ -509,6 +650,7 @@ function build(): WorldTerrain {
     rivers,
     roads,
     crossings,
+    ledges,
     heights,
   };
 }
@@ -517,10 +659,12 @@ function build(): WorldTerrain {
 const MAX_SLOPE = 0.5;
 const SETTLE_PASSES = 24;
 
-function settle(heights: Float32Array, fixed: Uint8Array): void {
+/** fixed = 这个点不许动；cut = 岩坎上的点，两个都是坎上的点之间不管多陡都不塌。 */
+function settle(heights: Float32Array, fixed: Uint8Array, cut: Uint8Array): void {
   const n = WORLD_POINTS;
   const most = MAX_SLOPE * WORLD_CELL;
   const pull = (a: number, b: number): boolean => {
+    if (cut[a] === 1 && cut[b] === 1) return false;
     const gap = heights[a]! - heights[b]!;
     const over = Math.abs(gap) - most;
     if (over <= 0) return false;

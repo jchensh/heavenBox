@@ -34,6 +34,21 @@ export const GROUND_ALT = [
   ['#b59a52', '#7a5a3a'],
   ['#7d7468', '#56605a'],
 ] as const;
+/**
+ * 世界地形上的地貌（2026-12-23，world-ground.ts 用）：盖在四环主色上面的几种地。每种给“主 / 亮 / 暗”三色，规矩同上：低饱和、不发光。
+ * scorched 焦土（被龙焰烧过，暖的炭褐）· wetland 湿地（发黑的泥炭绿）· scree 碎石坡（冷暖之间的风化岩）· meadow 河岸的湿草 · gravel 河滩的卵石 · sand 湖滨的沙 · bed 水底
+ */
+export const LANDFORM = {
+  scorched: ['#40332c', '#55443a', '#241c19'],
+  wetland: ['#3f4a30', '#566138', '#2a3126'],
+  scree: ['#77706a', '#928a80', '#575049'],
+  meadow: ['#4c7038', '#6a8c48', '#355230'],
+  gravel: ['#82796a', '#9c927f', '#645c50'],
+  sand: ['#a39270', '#b9a985', '#857555'],
+  bed: ['#5b5f4a', '#6f705a', '#26342f'],
+} as const;
+/** 水：浅处、深处、岸边和急流的白沫。 */
+export const WATER = { shallow: '#5b9a8c', deep: '#1d5563', foam: '#dfe8e0' } as const;
 /** 踩出来的小路（下标同上）：古林里是落叶土路，原野上是踩实的车辙，废堡里是磨亮的旧石板。 */
 export const PATH = ['#8a7350', '#7d6a45', '#8d8a80'] as const;
 

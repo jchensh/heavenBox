@@ -16,7 +16,7 @@
 import { MAP_RADIUS } from '../sim/config.ts';
 import type { Obstacle } from '../sim/types.ts';
 import { chain } from './actor-parts.ts';
-import { addDecal, ellipseOutline } from './ground-patch.ts';
+import { addDecal, ellipseOutline, type Point2 } from './ground-patch.ts';
 import { hex, MeshKit, mix, shade, type Rgb, type Vec3 } from './mesh-kit.ts';
 import { GROUND, GROUND_ALT, PATH, PROPS } from './palette.ts';
 import { GROUND_GAIN, groundRing, hash2, RING_ARENA, type HeightField } from './terrain-mesh.ts';
@@ -26,27 +26,27 @@ export const DECOR_GRID = 4;
 /** 每隔这么多米一个候选位置（位置在格子里再随机偏一点），每格最多放一件。 */
 const SPACING = 3.6;
 
-type Tone = readonly [Rgb, Rgb, Rgb];
-const tone = (t: readonly [string, string, string]): Tone => [hex(t[0]), hex(t[1]), hex(t[2])];
-const GRASS = tone(PROPS.grassTuft);
+export type Tone = readonly [Rgb, Rgb, Rgb];
+export const tone = (t: readonly [string, string, string]): Tone => [hex(t[0]), hex(t[1]), hex(t[2])];
+export const GRASS = tone(PROPS.grassTuft);
 /** 原野上的枯草：暖色石头的亮色到秋叶的金黄。 */
-const DRY_GRASS: Tone = [hex(GROUND[1].dark), hex(PROPS.rockWarm[2]), hex(PROPS.leafAutumn[2])];
+export const DRY_GRASS: Tone = [hex(GROUND[1].dark), hex(PROPS.rockWarm[2]), hex(PROPS.leafAutumn[2])];
 /** 三种花色：暗红、黄、白（都是低饱和的）。 */
 const PETALS: readonly Rgb[] = PROPS.flower.map((c) => hex(c));
 const FLOWER_CORE = hex(GROUND[0].accent);
 const FLOWER_CORE_DARK = hex(PROPS.leafAutumn[1]);
 const LEAF_SCRAP = hex(GROUND[1].accent);
-const PEBBLE: readonly Tone[] = [tone(PROPS.rock), tone(PROPS.rockWarm), tone(PROPS.rock)];
+export const PEBBLE: readonly Tone[] = [tone(PROPS.rock), tone(PROPS.rockWarm), tone(PROPS.rock)];
 const CRYSTAL = tone(PROPS.crystal);
-const BUSH = tone(PROPS.bush);
+export const BUSH = tone(PROPS.bush);
 const BUSH_AUTUMN = tone(PROPS.leafAutumn);
 const MUSHROOM = tone(PROPS.mushroom);
 /** 废堡石缝里的苔草：这一环地面的点缀色（灰绿），从暗到亮。 */
-const MOSS_GRASS: Tone = [shade(hex(GROUND[2].accent), 0.55), hex(GROUND[2].accent), mix(hex(GROUND[2].accent), hex(PROPS.grassTuft[2]), 0.5)];
+export const MOSS_GRASS: Tone = [shade(hex(GROUND[2].accent), 0.55), hex(GROUND[2].accent), mix(hex(GROUND[2].accent), hex(PROPS.grassTuft[2]), 0.5)];
 /** 废堡的瓦砾：风化石灰岩的碎块。 */
-const RUBBLE: Tone = [shade(hex(PROPS.marble[0]), 0.7), shade(hex(PROPS.marble[1]), 0.72), shade(hex(PROPS.marble[2]), 0.72)];
+export const RUBBLE: Tone = [shade(hex(PROPS.marble[0]), 0.7), shade(hex(PROPS.marble[1]), 0.72), shade(hex(PROPS.marble[2]), 0.72)];
 /** 露出地面的树根 / 枯枝：树干的颜色。 */
-const TRUNK = tone(PROPS.trunk);
+export const TRUNK = tone(PROPS.trunk);
 /** 贴地色斑的间距（米）。 */
 const PATCH_SPACING = 12;
 /** 色斑外圈、内芯、小路各抬高多少（米）：三层互相差 1.5 厘米，都在脚下软阴影（0.07）的下面。 */
@@ -58,14 +58,14 @@ const dim = (c: string): Rgb => shade(hex(c), GROUND_GAIN);
  * 每一环四种色斑：[这一环的深色, 浅色, 点缀 A, 点缀 B]（点缀是不同色相的第二组颜色，见 palette.ts 的 GROUND_ALT）。
  * 深 / 浅两种落在这一环地面色的明暗范围里；点缀和主色各掺一半，不会跳得比角色还显眼。
  */
-const PATCH_TONES: readonly (readonly Rgb[])[] = GROUND.slice(0, 3).map((g, ring) => [
+export const PATCH_TONES: readonly (readonly Rgb[])[] = GROUND.slice(0, 3).map((g, ring) => [
   mix(dim(g.base), dim(g.dark), 0.5),
   mix(dim(g.base), dim(g.light), 0.45),
   mix(dim(g.base), dim(GROUND_ALT[ring]![0]), 0.32),
   mix(dim(g.base), dim(GROUND_ALT[ring]![1]), 0.36),
 ]);
-const RING_BASE: readonly Rgb[] = GROUND.slice(0, 3).map((g) => dim(g.base));
-const PATH_TONES: readonly Rgb[] = PATH.map((c, ring) => mix(dim(c), RING_BASE[ring]!, 0.25));
+export const RING_BASE: readonly Rgb[] = GROUND.slice(0, 3).map((g) => dim(g.base));
+export const PATH_TONES: readonly Rgb[] = PATH.map((c, ring) => mix(dim(c), RING_BASE[ring]!, 0.25));
 /** 小路：几条、每隔多少米一个圆片、圆片的半径（米）。 */
 export const PATH_COUNT = 5;
 const PATH_STEP = 1.6;
@@ -247,6 +247,9 @@ export interface DecorItem {
   /** 色斑的主色和外圈色、小路圆片的颜色。 */
   readonly color?: Rgb;
   readonly edge?: Rgb;
+  /** 路面不画圆片，画这块凸多边形（世界地形的路是一节节接起来的带子）；lift = 离地多高（米）。 */
+  readonly outline?: readonly Point2[];
+  readonly lift?: number;
 }
 
 /** 画一件装饰（和拆成两步之前调的是同一个函数、同样的参数）。 */
@@ -263,7 +266,10 @@ export function drawDecorItem(kit: MeshKit, field: HeightField, item: DecorItem)
     case 'crystals': addCrystals(kit, x, y, z, rnd); break;
     case 'block': addStoneBlock(kit, x, y, z, rnd, item.tone!); break;
     case 'patch': addPatch(kit, field, x, z, item.scale, rnd, item.color!, item.edge!); break;
-    case 'path': addPathDisc(kit, field, x, z, item.scale, item.color!); break;
+    case 'path':
+      if (item.outline !== undefined) addDecal(kit, field, item.outline, item.lift ?? PATH_LIFT, item.color!);
+      else addPathDisc(kit, field, x, z, item.scale, item.color!);
+      break;
   }
 }
 
