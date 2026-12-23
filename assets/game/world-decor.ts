@@ -10,7 +10,7 @@ import { ringBlend, scorchedAt, screeAt, shoreAt, wetlandAt, worldRing, worldTer
 import type { Obstacle } from '../sim/types.ts';
 import type { GroundStyle } from './env-props.ts';
 import {
-  BUSH, DECOR_GRID, DRY_GRASS, GRASS, MOSS_GRASS, PATCH_TONES, PATH_LIFT, PATH_TONES, PEBBLE, RING_BASE, RUBBLE, STEP_DEPTH, TRUNK, type DecorItem, type DecorKind, type Tone,
+  BUSH, DECOR_GRID, DRY_GRASS, GRASS, MOSS_GRASS, PATCH_TONES, PATH_LIFT, PATH_TONES, PEBBLE, RUBBLE, STEP_DEPTH, TRUNK, type DecorItem, type DecorKind, type Tone,
 } from './ground-decor.ts';
 import { hex, mix, shade } from './mesh-kit.ts';
 import type { Point2 } from './ground-patch.ts';
@@ -159,8 +159,9 @@ export function planWorldDecor(field: HeightField, obstacles: readonly Obstacle[
       if (r + reach > MAP_RADIUS - 2 || r - reach < summit + 1 || inSolid(x, z, 0.5, reach)) continue;
       if (world.waterDistance(x, z) < reach + 4 || world.roadDistance(x, z) < reach + 1.5 || scorchedAt(x, z) > 0.1 || wetlandAt(x, z) > 0.1 || screeAt(x, z) > 0.2) continue;
       const ring = Math.min(2, worldRing(x, z)), tones = PATCH_TONES[ring]!;
-      const color = tones[pick < 0.2 ? 0 : pick < 0.36 ? 1 : pick < 0.52 ? 2 : 3]!;
-      items.push({ kind: 'patch', cell: cellAt(x, z), ring, x, y: 0, z, rnd, scale: radius, color, edge: mix(color, RING_BASE[ring]!, 0.5) });
+      // 掺一半脚下的地面色：只是“这一片草不一样”，不是贴在地上的一个圆片。
+      const ground = worldGroundColor(x, z), color = mix(tones[pick < 0.2 ? 0 : pick < 0.36 ? 1 : pick < 0.52 ? 2 : 3]!, ground, 0.5);
+      items.push({ kind: 'patch', cell: cellAt(x, z), ring, x, y: 0, z, rnd, scale: radius, color, edge: mix(color, ground, 0.55) });
     }
   }
   // 路：一节节接起来的带子，两边不齐；中间一条踩得更实的浅色。桥面上、水里和石头底下不铺。
@@ -231,7 +232,7 @@ function planTurfSteps(field: HeightField, items: DecorItem[]): void {
           const ground = (p: Point2, up: Point2) => meshGroundColor(field, p[0] + up[0] * STEP_DEPTH, p[1] + up[1] * STEP_DEPTH);
           items.push({
             kind: 'step', cell: cellAt(x, z), ring: Math.min(2, worldRing(x, z)), x, y: 0, z, rnd: 0, scale: 1,
-            step: { line: [a, b, ua, ub], high: [ha, hb], ground: [ground(a, ua), ground(b, ub)] },
+            step: { line: [a, b, ua, ub], high: [ha, hb], ground: [ground(a, ua), ground(b, ub), meshGroundColor(field, a[0], a[1]), meshGroundColor(field, b[0], b[1])] },
           });
         }
       }

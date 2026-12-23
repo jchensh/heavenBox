@@ -15,7 +15,7 @@ type Tone = readonly [Rgb, Rgb, Rgb];
 const ROCK: readonly Tone[] = [
   [shade(hex(LANDFORM.scree[2]), 0.8), hex(LANDFORM.scree[0]), hex(LANDFORM.scree[1])],
   [shade(hex(PROPS.rockWarm[0]), 0.85), mix(hex(PROPS.rockWarm[1]), hex(LANDFORM.scree[0]), 0.5), mix(hex(PROPS.rockWarm[2]), hex(LANDFORM.scree[1]), 0.5)],
-  [shade(hex(PROPS.rock[0]), 0.9), hex(PROPS.rock[1]), hex(PROPS.rock[2])],
+  [shade(hex(LANDFORM.scree[2]), 0.7), mix(hex(PROPS.rock[0]), hex(LANDFORM.scree[0]), 0.5), mix(hex(PROPS.rock[1]), hex(LANDFORM.scree[0]), 0.5)],
 ];
 const CHAR: Tone = [shade(hex(LANDFORM.scorched[2]), 0.9), hex(LANDFORM.scorched[0]), hex(LANDFORM.scorched[1])];
 

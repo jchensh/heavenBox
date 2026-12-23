@@ -1,11 +1,11 @@
 /**
  * 小地图的地形底图：河、湖、桥、浅滩、路、岩坎、地貌和高低明暗，全都从规则层的世界地形（sim/world-terrain.ts）推出来，和场景是同一份数据。
- * 每局一样，所以只在小地图建好时画一次，存成一张小图，之后每帧整张贴上去（minimap.ts）。
+ * 在引擎这边画（HUD 不直接读规则层）：HUD 要一次，这里画一次、整张发过去（shared/minimap-terrain-message.ts），HUD 之后每帧贴上去（ui/minimap.ts）。
  * 比地面本身压暗两三成：它是垫在怪物点、玩家、圈线下面的底，不能抢。王座在最亮的高处，越往外越暗，一眼看得出中间高、边上低。
  */
-import { BOSS_ARENA_RADIUS } from '../sim/map.ts';
-import { worldTerrain } from '../sim/world-terrain.ts';
-import { scorchedAt, screeAt, wetlandAt, worldRing } from '../sim/world-zones.ts';
+import type { MinimapTerrainImage } from '../shared/minimap-terrain-message.ts';
+import { MAP_RADIUS } from '../sim/config.ts';
+import { BOSS_ARENA_RADIUS, scorchedAt, screeAt, wetlandAt, worldRing, worldTerrain } from '../sim/index.ts';
 
 type Rgb = readonly [number, number, number];
 const c = (hex: string): Rgb => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as unknown as Rgb;
@@ -70,16 +70,11 @@ export function terrainPixels(size: number, mapRadius: number): Uint8ClampedArra
 }
 
 /** 底图的边长（像素）：地图直径 600 米，约 1.4 米一个像素，放大到 5 倍时也还认得出桥。 */
-export const TERRAIN_IMAGE_SIZE = 440;
+export const TERRAIN_IMAGE_SIZE = 420;
 
-/** 画好底图；画不了（没有真的 canvas，比如测试里）返回 null，小地图照旧只有环带。 */
-export function createTerrainImage(doc: Document, mapRadius: number): HTMLCanvasElement | null {
-  const canvas = doc.createElement('canvas');
-  canvas.width = canvas.height = TERRAIN_IMAGE_SIZE;
-  const ctx = canvas.getContext('2d');
-  const image = ctx?.createImageData?.(TERRAIN_IMAGE_SIZE, TERRAIN_IMAGE_SIZE) as ImageData | undefined;
-  if (!ctx || image?.data === undefined) return null;
-  image.data.set(terrainPixels(TERRAIN_IMAGE_SIZE, mapRadius));
-  ctx.putImageData(image, 0, 0);
-  return canvas;
+let painted: Uint8ClampedArray | null = null;
+/** 发给 HUD 的那条消息（底图每局一样，只画一次）。 */
+export function minimapTerrainMessage(): MinimapTerrainImage {
+  painted ??= terrainPixels(TERRAIN_IMAGE_SIZE, MAP_RADIUS);
+  return { type: 'br-minimap', kind: 'terrain', size: TERRAIN_IMAGE_SIZE, pixels: painted };
 }

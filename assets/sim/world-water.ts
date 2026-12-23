@@ -15,14 +15,11 @@ import { WATER_REACH, WORLD_CELL, worldTerrain, type Vec2, type WorldTerrain } f
 const CLEARANCE = 0.9;
 /** 路标放在离深水多远的地方、沿岸每隔多少米一个（米）。 */
 const POST_OFFSET = 2.3;
-const POST_STEP = 8;
+const POST_STEP = 12;
 /** 两个路标离得比这还远就不直接相连（米）。 */
 const LINK_REACH = 70;
 /** 离路标这么近（米）就算到了。 */
 const ARRIVED = 1;
-/** 先看离得最近的几个路标；一头最多记下几个。 */
-const NEAREST = 10;
-const MOST = 96;
 
 /** 这张地图有没有深水。 */
 export const hasWater = (map: GameMap): boolean => map.terrain === 'world';
@@ -147,7 +144,7 @@ function buildRoute(world: WorldTerrain): Route {
       add(tip.x + ox * 3.4, tip.z + oz * 3.4, 1.5);
       for (const side of [-1, 1]) add(tip.x + ox * 1.5 + tip.upX * side * 3, tip.z + oz * 1.5 + tip.upZ * side * 3, 1.5);
     }
-    for (let i = 5; i + 5 < line.length; i += 6) {
+    for (let i = 8; i + 8 < line.length; i += 9) {
       const p = line[i]!;
       for (const side of [-1, 1]) add(p.x + p.upX * side * 3.4, p.z + p.upZ * side * 3.4);
     }
@@ -187,80 +184,48 @@ export function waterPosts(): readonly Vec2[] {
   return Array.from({ length: route.count }, (_, i) => ({ x: route!.x[i]!, z: route!.z[i]! }));
 }
 
-/** 一头（出发点或目的地）看得见的路标。 */
-interface Seen {
-  readonly index: Int32Array;
-  readonly d: Float64Array;
-  n: number;
-}
-const seenFrom: Seen = { index: new Int32Array(MOST), d: new Float64Array(MOST), n: 0 };
-const seenTo: Seen = { index: new Int32Array(MOST), d: new Float64Array(MOST), n: 0 };
-
-/** 离 (x, z) 最近的 NEAREST 个路标里，直着走得到的。 */
-function nearestPosts(world: WorldTerrain, r: Route, x: number, z: number, out: Seen): void {
-  let n = 0;
-  for (let i = 0; i < r.count; i++) {
-    const dx = r.x[i]! - x;
-    const dz = r.z[i]! - z;
-    const d = Math.sqrt(dx * dx + dz * dz);
-    if (n === NEAREST && d >= out.d[n - 1]!) continue;
-    let k = n < NEAREST ? n++ : NEAREST - 1;
-    while (k > 0 && out.d[k - 1]! > d) {
-      out.d[k] = out.d[k - 1]!;
-      out.index[k] = out.index[k - 1]!;
-      k--;
-    }
-    out.d[k] = d;
-    out.index[k] = i;
-  }
-  let kept = 0;
-  for (let k = 0; k < n; k++) {
-    if (out.d[k]! > 1.2 && blocked(world, x, z, r.x[out.index[k]!]!, r.z[out.index[k]!]!)) continue;
-    out.index[kept] = out.index[k]!;
-    out.d[kept] = out.d[k]!;
-    kept++;
-  }
-  out.n = kept;
-}
-
 /**
- * 已经有一条长 limit 的路了：把“经过它有可能更近”的路标（走到它 + 从它直飞另一头 < limit）全部补看一遍。
- * 只看最近几个会漏：开阔地上离得最近的路标多半和要去的方向无关，真正该走的那个岩坎尖可能在六十米外。
+ * 从某一点出发，走到每个路标最短多远、第一站是谁。同一个人一次要比较很多个目标（怪、装备、对手），出发点都一样，所以只算一次、接着用。
+ * 只是算过的结果留着再用：同样的位置永远得到同样的答案，不影响对局的确定性。
  */
-function usefulPosts(world: WorldTerrain, r: Route, x: number, z: number, otherX: number, otherZ: number, limit: number, out: Seen): void {
-  let n = 0;
-  for (let i = 0; i < r.count && n < MOST; i++) {
+interface FromHere {
+  x: number;
+  z: number;
+  far: Float64Array;
+  first: Int32Array;
+}
+const fromHere: FromHere = { x: NaN, z: NaN, far: new Float64Array(0), first: new Int32Array(0) };
+
+function lookAround(world: WorldTerrain, r: Route, x: number, z: number): FromHere {
+  const out = fromHere;
+  if (out.x === x && out.z === z) return out;
+  const n = r.count;
+  if (out.far.length !== n) {
+    out.far = new Float64Array(n);
+    out.first = new Int32Array(n);
+  }
+  out.x = x;
+  out.z = z;
+  out.far.fill(Infinity);
+  out.first.fill(-1);
+  for (let i = 0; i < n; i++) {
     const dx = r.x[i]! - x;
     const dz = r.z[i]! - z;
+    if (dx > LINK_REACH || dx < -LINK_REACH || dz > LINK_REACH || dz < -LINK_REACH) continue;
     const d = Math.sqrt(dx * dx + dz * dz);
-    if (d > LINK_REACH) continue;
-    const ox = r.x[i]! - otherX;
-    const oz = r.z[i]! - otherZ;
-    if (d + Math.sqrt(ox * ox + oz * oz) >= limit) continue;
-    if (d > 1.2 && blocked(world, x, z, r.x[i]!, r.z[i]!)) continue;
-    out.index[n] = i;
-    out.d[n] = d;
-    n++;
-  }
-  out.n = n;
-}
-
-const found = { length: Infinity, from: -1, to: -1 };
-/** 在两头看得见的路标里挑总路程最短的一对，写进 found（比已有的更短才换）。 */
-function pickPair(r: Route): void {
-  for (let i = 0; i < seenFrom.n; i++) {
-    const a = seenFrom.index[i]!;
-    for (let j = 0; j < seenTo.n; j++) {
-      const b = seenTo.index[j]!;
-      const total = seenFrom.d[i]! + r.far[a * r.count + b]! + seenTo.d[j]!;
-      if (total >= found.length - 1e-9) continue;
-      found.length = total;
-      found.from = a;
-      found.to = b;
+    if (d > LINK_REACH || (d > 1.2 && blocked(world, x, z, r.x[i]!, r.z[i]!))) continue;
+    const row = i * n;
+    for (let j = 0; j < n; j++) {
+      const total = d + r.far[row + j]!;
+      if (total >= out.far[j]!) continue;
+      out.far[j] = total;
+      out.first[j] = i;
     }
   }
+  return out;
 }
 
+const totals: number[] = [];
 export interface WaterDetour {
   /** 先往哪走。 */
   x: number;
@@ -292,16 +257,34 @@ export function detourAroundWater(map: GameMap, ax: number, az: number, bx: numb
     out.z = bz;
     if (!blocked(world, ax, az, bx, bz)) return true;
   }
-  found.length = Infinity;
-  found.from = -1;
-  found.to = -1;
-  nearestPosts(world, r, ax, az, seenFrom);
-  nearestPosts(world, r, bx, bz, seenTo);
-  pickPair(r);
-  usefulPosts(world, r, ax, az, bx, bz, found.length, seenFrom);
-  usefulPosts(world, r, bx, bz, ax, az, found.length, seenTo);
-  pickPair(r);
-  const { from, to } = found;
+  // 最后一站是谁：按“走到它 + 从它直着走到目的地”从近到远试，第一个直着走得到的就是。
+  const here = lookAround(world, r, ax, az);
+  const n = r.count;
+  for (let k = 0; k < n; k++) {
+    const dx = r.x[k]! - bx;
+    const dz = r.z[k]! - bz;
+    totals[k] = here.far[k]! + Math.sqrt(dx * dx + dz * dz);
+  }
+  let from = -1;
+  let to = -1;
+  let best = Infinity;
+  for (;;) {
+    let k = -1;
+    let least = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (totals[i]! >= least) continue;
+      least = totals[i]!;
+      k = i;
+    }
+    if (k < 0) break;
+    if (Math.abs(r.x[k]! - bx) + Math.abs(r.z[k]! - bz) < 1 || !blocked(world, bx, bz, r.x[k]!, r.z[k]!)) {
+      best = least;
+      to = k;
+      from = here.first[k]!;
+      break;
+    }
+    totals[k] = Infinity;
+  }
   // 从第一站往后看：直接走得到的最远的那一站才是真正要奔的地方。不这么做的话，刚离开一个路标、下一站又很远时，会被拉回来原地打转。
   let at = from;
   for (let hop = 0; hop < 8 && at >= 0; hop++) {
@@ -316,7 +299,7 @@ export function detourAroundWater(map: GameMap, ax: number, az: number, bx: numb
     out.x = at < 0 ? bx : r.x[at]!;
     out.z = at < 0 ? bz : r.z[at]!;
   }
-  out.length = found.length;
+  out.length = best;
   return true;
 }
 const shore = { x: 0, z: 0 };

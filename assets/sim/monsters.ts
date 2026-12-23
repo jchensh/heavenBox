@@ -139,6 +139,8 @@ const CAMP_SLICE_ATTEMPTS = 24;
 const CAMP_TOTAL_ATTEMPTS = 240;
 /** 回家路上的移速倍率和每秒回血比例。 */
 const RETURN_SPEED_MULTIPLIER = 1.6;
+/** 绕着深水回家时，朝着当前方向“看出去”多远（米）；只要比一步长就行。 */
+const RETURN_STRIDE = 5;
 const RETURN_HEAL_PERCENT_PER_SECOND = 25;
 
 /**
@@ -211,8 +213,74 @@ function campAllowed(map: GameMap, x: number, z: number): boolean {
   if (!clearOfSpawnPoints(map.spawnPoints, x, z)) return false;
   if (!hasWater(map)) return true;
   const world = worldTerrain();
-  return world.blockedDistance(x, z) >= WORLD.campWaterGap && world.waterDistance(x, z) >= 3;
+  if (world.blockedDistance(x, z) < WORLD.campWaterGap || world.waterDistance(x, z) < 3) return false;
+  // 窝的正中压着大石头或废墟的话，一窝怪会被挤散。
+  const obstacles = map.obstacles;
+  for (let i = 0; i < obstacles.length; i++) {
+    const o = obstacles[i]!;
+    if (o.kind === 'tree') continue;
+    const reach = o.r + 1.5;
+    if ((o.x - x) * (o.x - x) + (o.z - z) * (o.z - z) < reach * reach) return false;
+  }
+  return true;
 }
+
+/** 摆匀：窝和窝互相推开几轮；多远以内会推（米）、一轮最多挪多远（米）。 */
+const EVEN_ROUNDS = 60;
+const EVEN_REACH = 23;
+const EVEN_STEP = 1.1;
+
+/**
+ * 有河有湖有岩坎的地图上，能放怪的地方被切得一块一块，随机摆会这里一堆、那里一片空。选完以后让挨得近的窝互相推开一点：
+ * 每个窝只在自己那一环里、只往能放的地方挪，而且不会因此离别的窝更近（低于 CAMP_MIN_SPACING 的话）。不用随机数。
+ */
+function evenOutCamps(map: GameMap, campXs: number[], campZs: number[], inner: readonly number[], outer: readonly number[]): void {
+  const n = campXs.length;
+  const nearest = (x: number, z: number, self: number): number => {
+    let best = Infinity;
+    for (let k = 0; k < n; k++) {
+      if (k === self) continue;
+      const d2 = (campXs[k]! - x) * (campXs[k]! - x) + (campZs[k]! - z) * (campZs[k]! - z);
+      if (d2 < best) best = d2;
+    }
+    return Math.sqrt(best);
+  };
+  for (let round = 0; round < EVEN_ROUNDS; round++) {
+    for (let i = 0; i < n; i++) {
+      if (outer[i]! <= 0) continue;
+      let px = 0;
+      let pz = 0;
+      for (let k = 0; k < n; k++) {
+        if (k === i) continue;
+        const dx = campXs[i]! - campXs[k]!;
+        const dz = campZs[i]! - campZs[k]!;
+        const d = Math.sqrt(dx * dx + dz * dz);
+        if (d >= EVEN_REACH || d < 1e-6) continue;
+        const push = (EVEN_REACH - d) / EVEN_REACH / d;
+        px += dx * push;
+        pz += dz * push;
+      }
+      const len = Math.sqrt(px * px + pz * pz);
+      if (len < 0.02) continue;
+      const step = Math.min(EVEN_STEP, len * 4) / len;
+      const now = nearest(campXs[i]!, campZs[i]!, i);
+      // 正对着推不动（那边是水、是坎、出了环带）就往两边偏着试。
+      for (const turn of EVEN_TURNS) {
+        const cos = Math.cos(turn);
+        const sin = Math.sin(turn);
+        const x = campXs[i]! + (px * cos + pz * sin) * step;
+        const z = campZs[i]! + (pz * cos - px * sin) * step;
+        const r = Math.sqrt(x * x + z * z);
+        if (r < inner[i]! || r > outer[i]! || !campAllowed(map, x, z)) continue;
+        if (nearest(x, z, i) < Math.min(now, CAMP_MIN_SPACING + 1.5)) continue;
+        campXs[i] = x;
+        campZs[i] = z;
+        break;
+      }
+    }
+  }
+}
+const EVEN_TURNS: readonly number[] = [0, 0.7, -0.7, 1.4, -1.4];
 
 /** (x, z) 到已有的窝中心的最近距离的平方（还没有窝时为无穷大）。 */
 function nearestCampD2(campXs: readonly number[], campZs: readonly number[], x: number, z: number): number {
@@ -306,10 +374,12 @@ export function spawnMonsters(state: MatchState, campsOut?: CampCenter[]): void 
   const campXs: number[] = [];
   const campZs: number[] = [];
 
+  // 先把全部的窝选好（外环 → 内环 → 首领），再一窝一窝地放怪：摆匀的时候要看得到所有的窝。
+  const inners: number[] = [];
+  const outers: number[] = [];
   for (let t = 0; t < MONSTER_TIERS.length; t++) {
     const cfg = MONSTER_TIERS[t]!;
-    const campMembers = TIER_CAMP_MEMBERS[t]!;
-    const campCount = campMembers.length;
+    const campCount = TIER_CAMP_MEMBERS[t]!.length;
     const phase = nextFloat(state) * Math.PI * 2;
     const inner = cfg.ringInner * MAP_RADIUS;
     const outer = Math.min(cfg.ringOuter * MAP_RADIUS, MAP_RADIUS - 8);
@@ -324,6 +394,19 @@ export function spawnMonsters(state: MatchState, campsOut?: CampCenter[]): void 
       }
       campXs.push(cx);
       campZs.push(cz);
+      inners.push(inner);
+      outers.push(cfg.ringOuter > 0 ? outer : 0);
+    }
+  }
+  if (hasWater(state.map)) evenOutCamps(state.map, campXs, campZs, inners, outers);
+
+  let camp = 0;
+  for (let t = 0; t < MONSTER_TIERS.length; t++) {
+    const cfg = MONSTER_TIERS[t]!;
+    const campMembers = TIER_CAMP_MEMBERS[t]!;
+    for (let c = 0; c < campMembers.length; c++, camp++) {
+      const cx = campXs[camp]!;
+      const cz = campZs[camp]!;
       if (campsOut !== undefined) campsOut.push({ tier: cfg.tier, x: cx, z: cz });
 
       const members = campMembers[c]!;
@@ -569,18 +652,23 @@ export function respawnBossAfterShrink(state: MatchState): boolean {
 
 const detour: WaterDetour = { x: 0, z: 0, length: 0 };
 
-/** 绕着深水追一步：朝 detour 里的第一站走（这时候够不着人，不出手）。 */
+/** 被深水或岩坎隔开的怪每隔这么多步找一次路（各只怪错开），中间照着上一次的方向走。 */
+const FIND_WAY_TICKS = 10;
+
+/** 这一步轮到它找路的话，把绕路的第一站和路程写进 detour 并返回 true；没轮到返回 false（接着朝 m.yaw 走）。 */
+function findsWay(state: MatchState, m: Monster, x: number, z: number): boolean {
+  if ((state.tick + m.id) % FIND_WAY_TICKS !== 0) return false;
+  detourAroundWater(state.map, m.x, m.z, x, z, detour);
+  return true;
+}
+
+/** 绕着深水追一步：朝 m.yaw 走（这时候够不着人，不出手）。 */
 function chaseAround(state: MatchState, m: Monster, index: number): void {
-  const dx = detour.x - m.x;
-  const dz = detour.z - m.z;
-  const d = Math.sqrt(dx * dx + dz * dz);
-  if (d < 1e-6) return;
-  const go = Math.min(m.speed * DT, d) / d;
+  const step = m.speed * DT;
   const ox = m.x;
   const oz = m.z;
-  m.yaw = Math.atan2(dx, dz);
-  m.x += dx * go;
-  m.z += dz * go;
+  m.x += Math.sin(m.yaw) * step;
+  m.z += Math.cos(m.yaw) * step;
   separateFromMonsters(state, m);
   resolveObstacles(state.map, m, m.radius);
   clampToMap(m, m.radius);
@@ -613,9 +701,10 @@ export function stepMonsters(state: MatchState): void {
       // 回家：走直线、无视障碍（保证一定回得去；隔着深水就先绕到桥或浅滩），路上快速回血，到家回满。
       m.hp += (m.maxHp * RETURN_HEAL_PERCENT_PER_SECOND * DT) / 100;
       if (m.hp > m.maxHp) m.hp = m.maxHp;
-      const around = detourAroundWater(state.map, m.x, m.z, m.homeX, m.homeZ, detour);
-      const dx = (around ? detour.x : m.homeX) - m.x;
-      const dz = (around ? detour.z : m.homeZ) - m.z;
+      const around = waterBetween(state.map, m.x, m.z, m.homeX, m.homeZ);
+      if (around && findsWay(state, m, m.homeX, m.homeZ)) m.yaw = Math.atan2(detour.x - m.x, detour.z - m.z);
+      const dx = around ? Math.sin(m.yaw) * RETURN_STRIDE : m.homeX - m.x;
+      const dz = around ? Math.cos(m.yaw) * RETURN_STRIDE : m.homeZ - m.z;
       const d = Math.sqrt(dx * dx + dz * dz);
       const step = m.speed * RETURN_SPEED_MULTIPLIER * DT;
       if (!around && d <= step) {
@@ -672,11 +761,14 @@ export function stepMonsters(state: MatchState): void {
       continue;
     }
     const d = Math.sqrt(d2);
-    // 他过了河：绕过去不远就从桥或浅滩追，太远就放弃。
-    if (detourAroundWater(state.map, m.x, m.z, target.x, target.z, detour)) {
-      if (detour.length > MONSTER_LEASH_RADIUS) {
-        startReturning(m);
-        continue;
+    // 他过了河、上了坎：绕过去不远就从桥、浅滩或缺口追，太远就放弃。
+    if (waterBetween(state.map, m.x, m.z, target.x, target.z)) {
+      if (findsWay(state, m, target.x, target.z)) {
+        if (detour.length > MONSTER_LEASH_RADIUS) {
+          startReturning(m);
+          continue;
+        }
+        m.yaw = Math.atan2(detour.x - m.x, detour.z - m.z);
       }
       chaseAround(state, m, i);
       continue;

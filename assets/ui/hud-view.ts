@@ -27,6 +27,7 @@
 import { BOSS_TIER, SKILLS } from '../sim/config.ts';
 import { createAttrsView, ATTR_PARTS } from './attrs-view.ts';
 import { clampAutoDismantle, loadAutoDismantle, saveAutoDismantle, type StorageLike } from './auto-dismantle-setting.ts';
+import { isMinimapTerrainImage, type MinimapTerrainRequest } from '../shared/minimap-terrain-message.ts';
 import { isHudMessage, type HudCommand, type HudEvent, type HudState } from '../shared/royale-protocol.ts';
 import { createDamageView } from './damage-view.ts';
 import { createFootView, FOOT_PARTS } from './foot-view.ts';
@@ -415,6 +416,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
 
   const onMessage = (e: MessageEvent) => {
     const data: unknown = e.data;
+    if (isMinimapTerrainImage(data)) minimap?.setTerrain(data);
     if (!isHudMessage(data)) return;
     const r = applyMessage(store, data, now());
     if (r.kind === 'stale') return;
@@ -452,6 +454,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
         if (options.auto) send({ type: 'br-command', kind: 'autopilot', value: 1 });
         if (options.speed !== null) send({ type: 'br-command', kind: 'timescale', value: options.speed });
         sendAutoDismantle();
+        if (minimap?.wantsTerrain === true) port.postMessage({ type: 'br-minimap', kind: 'request' } satisfies MinimapTerrainRequest);
         if (showcaseStage > 0) port.postMessage({ type: 'br-debug', kind: 'showcase', stage: showcaseStage, spot: showcaseSpot } satisfies ShowcaseMessage);
         if (tourSpot >= 0) port.postMessage({ type: 'br-debug', kind: 'terrain-tour', spot: tourSpot } satisfies TerrainTourMessage);
       }

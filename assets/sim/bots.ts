@@ -53,6 +53,7 @@ import { currentLootItem } from './looting.ts';
 import { isMonsterGridFresh, monsterQuery, queryMonstersNear } from './monster-grid.ts';
 import { bossDropCount, bossDropRarityWeights, campRange } from './monsters.ts';
 import { getObstacleGrid, gridCellIndex } from './movement.ts';
+import { worldTerrain } from './world-terrain.ts';
 import { detourAroundWater, hasWater, waterBetween, type WaterDetour } from './world-water.ts';
 import { nextFloat } from './rng.ts';
 import type { Fighter, FighterInput, Item, MatchState, Monster, ShowdownState } from './types.ts';
@@ -201,6 +202,10 @@ const tierValue: number[] = MONSTER_TIERS.map(() => 0);
 const fleeRelX: number[] = [];
 const fleeRelZ: number[] = [];
 const fleeWeight: number[] = [];
+/** 挑怪时的候选：id、直线距离、划算程度的上限（不算绕路）。 */
+const farmId: number[] = [];
+const farmDist: number[] = [];
+const farmRate: number[] = [];
 
 function inputFor(id: number): FighterInput {
   while (botInputs.length <= id) {
@@ -766,7 +771,7 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
   if (outside && !finalBrawl) {
     // 1. 已经在圈外：什么都不管，先进圈。
     if (showdown !== null && c.toRadius > 0) setArenaGoal(state, f);
-    else setRotateGoal(f, cdx, cdz, distC, Math.min(planR, c.radius));
+    else setRotateGoal(state, f, cdx, cdz, distC, Math.min(planR, c.radius));
     if (dashReady && distC > c.radius + 2) input.dash = true;
   } else if (threatened && !endgame) {
     // 2. 逃跑：背离威胁；快出圈了就改成贴着圈往里拐。
@@ -823,7 +828,7 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
     if (showdown.stage !== 'warning' || monstersOnMe || !pickLoot(state, f, c.radius)) setArenaGoal(state, f);
   } else if (distC > planR - ROTATE_MARGIN) {
     // 4. 提前转移进下一个圈。
-    setRotateGoal(f, cdx, cdz, distC, planR);
+    setRotateGoal(state, f, cdx, cdz, distC, planR);
   } else if (!(!monstersOnMe && pickLoot(state, f, planR)) && !pickMonster(state, f, planR) && !pickHunt(state, f)) {
     // 5～7 都没有合适的：沿着适合自己战力的环带游走。
     setRoamGoal(state, f, cdx, cdz, planR);
@@ -860,8 +865,32 @@ function wouldWakeBoss(state: MatchState, f: Fighter): boolean {
   return dx * dx + dz * dz <= reach * reach;
 }
 
+/**
+ * 随手定的目标点（转移、游走）要是落在湖里、河里、岩坎上：顺着往圆心的方向挪到第一处站得住的地方。
+ * 往里挪总不会错（圈往里收）；要是就近挪上岸，湖心的点会一会儿算左岸、一会儿算右岸，人就在原地来回掉头。
+ */
+function settleGoal(state: MatchState, f: Fighter): void {
+  if (!hasWater(state.map)) return;
+  const b = f.brain;
+  const world = worldTerrain();
+  const cx = state.circle.cx;
+  const cz = state.circle.cz;
+  let dx = b.goalX - cx;
+  let dz = b.goalZ - cz;
+  const r = Math.sqrt(dx * dx + dz * dz);
+  if (r < 1e-6) return;
+  dx /= r;
+  dz /= r;
+  for (let d = r; d > 0; d -= 2) {
+    if (world.blockedDistance(cx + dx * d, cz + dz * d) < 1.5) continue;
+    b.goalX = cx + dx * d;
+    b.goalZ = cz + dz * d;
+    return;
+  }
+}
+
 /** 往圆心方向走到规划圈里面去。 */
-function setRotateGoal(f: Fighter, cdx: number, cdz: number, distC: number, planR: number): void {
+function setRotateGoal(state: MatchState, f: Fighter, cdx: number, cdz: number, distC: number, planR: number): void {
   const b = f.brain;
   let targetR = planR - ROTATE_DEPTH;
   if (targetR < planR * 0.4) targetR = planR * 0.4;
@@ -870,6 +899,7 @@ function setRotateGoal(f: Fighter, cdx: number, cdz: number, distC: number, plan
   b.goalId = -1;
   b.goalX = cdx * k;
   b.goalZ = cdz * k;
+  settleGoal(state, f);
 }
 
 /** 王冠决战的风暴已经收到决战场了。 */
@@ -1012,8 +1042,9 @@ function pickMonster(state: MatchState, f: Fighter, planR: number): boolean {
   const myDps = (f.stats.atk / ATTACK_INTERVAL_SECONDS) * SKILL_DPS_BONUS;
   const safe = planR - ROTATE_MARGIN - 2 > 0 ? planR - ROTATE_MARGIN - 2 : 0;
   const phase = state.circle.phase;
-  let best = -1;
-  let bestRate = 0;
+  // 先按“直线走过去”算出每只的上限，再从最划算的往下试：第一只各项都过关、而且算上绕路仍然最划算的就是它。
+  // 结果和“逐只比较”完全一样（一样划算时取 id 小的），但贵的几项（有没有人在打、打不打得过、要不要绕路）只算最前面几只。
+  let count = 0;
   for (let i = 0; i < monsters.length; i++) {
     const m = monsters[i]!;
     if (!m.alive || m.returning) continue;
@@ -1027,17 +1058,33 @@ function pickMonster(state: MatchState, f: Fighter, planR: number): boolean {
     const dx = m.x - f.x;
     const dz = m.z - f.z;
     const d = Math.sqrt(dx * dx + dz * dz);
-    let rate = value / (d / f.stats.speed + m.hp / myDps + 2);
-    if (rate <= bestRate) continue;
+    farmId[count] = i;
+    farmDist[count] = d;
+    farmRate[count] = value / (d / f.stats.speed + m.hp / myDps + 2);
+    count++;
+  }
+  let best = -1;
+  let bestRate = 0;
+  for (;;) {
+    let k = -1;
+    let top = bestRate;
+    for (let j = 0; j < count; j++) {
+      // 一样划算时 id 小的优先：已经选中的那只 id 更小就不换。
+      if (farmRate[j]! < top || (farmRate[j] === top && (k >= 0 || best < 0 || farmId[j]! > best))) continue;
+      top = farmRate[j]!;
+      k = j;
+    }
+    if (k < 0) break;
+    farmRate[k] = -1;
+    const m = monsters[farmId[k]!]!;
+    const d = farmDist[k]!;
     if (m.targetFighterId !== f.id && isContested(state, f, m, d)) continue;
     if (!botCanKill(state, f, m)) continue;
     // 隔着河的怪按绕过去的路程重新算划不划算。
     const extra = extraWalk(state, f, m.x, m.z, d, safe + 1);
-    if (extra > 0) {
-      rate = value / ((d + extra) / f.stats.speed + m.hp / myDps + 2);
-      if (rate <= bestRate) continue;
-    }
-    best = i;
+    const rate = extra > 0 ? tierValue[m.tier - 1]! / ((d + extra) / f.stats.speed + m.hp / myDps + 2) : top;
+    if (rate < bestRate || (rate === bestRate && (best < 0 || m.id > best))) continue;
+    best = m.id;
     bestRate = rate;
   }
   if (best < 0) return false;
@@ -1135,6 +1182,7 @@ function setRoamGoal(state: MatchState, f: Fighter, cdx: number, cdz: number, pl
   b.goalId = -1;
   b.goalX = state.circle.cx + Math.sin(angle) * ringR;
   b.goalZ = state.circle.cz + Math.cos(angle) * ringR;
+  settleGoal(state, f);
 }
 
 /** “走”：朝当前目标点移动，带探路绕障。 */

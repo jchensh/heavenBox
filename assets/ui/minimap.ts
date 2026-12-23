@@ -23,8 +23,8 @@
  */
 import { BOSS_TIER, MONSTER_TIERS, monsterTierSlot, NORMAL_MONSTER_TIER_COUNT, RAINBOW_RARITY, RARITY_COLORS } from '../sim/config.ts';
 import type { HudState } from '../shared/royale-protocol.ts';
+import type { MinimapTerrainImage } from '../shared/minimap-terrain-message.ts';
 import { setStyle } from './dom-util.ts';
-import { createTerrainImage } from './minimap-terrain.ts';
 import { isNotableRarity, isRareDrop } from './rarity-style.ts';
 
 export interface MinimapGeo {
@@ -309,7 +309,7 @@ function strokeWithHalo(ctx: CanvasRenderingContext2D, color: string, width: num
 /**
  * 把一帧状态画到 canvas 上。dpr = 设备像素比（画布边长 ÷ dpr = 小地图在屏幕上的大小；线宽和标记按它们一起放大）。
  * nowMs = 现在的时间，只有王冠决战的闪动用它；null = 不闪，停在最亮的样子。
- * terrain = 地形底图（minimap-terrain.ts：河、湖、桥、路、高低），盖在环带上面；null = 只画环带。
+ * terrain = 地形底图（引擎发来的一张图：河、湖、桥、路、高低），盖在环带上面；null = 只画环带。
  */
 export function drawMinimap(ctx: CanvasRenderingContext2D, geo: MinimapGeo, data: MinimapData, dpr = 1, nowMs: number | null = null, terrain: CanvasImageSource | null = null): void {
   const { size } = geo;
@@ -556,6 +556,10 @@ export interface MinimapView {
   draw(data: MinimapData, nowMs?: number | null): void;
   /** 窗口大小变了之后重新量画布。 */
   refit(): void;
+  /** 还没有地形底图、而且画得了（真的浏览器里）：该向引擎要一张。 */
+  readonly wantsTerrain: boolean;
+  /** 收到引擎画好的地形底图。 */
+  setTerrain(image: MinimapTerrainImage): void;
 }
 
 /** 设备像素比最多按 3 算（再高肉眼分不出，白白多画）。 */
@@ -577,8 +581,8 @@ export function createMinimapView(host: HTMLElement, devicePixelRatio = 1): Mini
   host.replaceChildren(canvas);
   let dpr = 1;
   let size = 0;
-  /** 地形底图：第一次画的时候才知道地图多大，画一次一直用。undefined = 还没画过。 */
-  let terrain: HTMLCanvasElement | null | undefined;
+  /** 地形底图。没收到之前只画环带。 */
+  let terrain: HTMLCanvasElement | null = null;
   const currentRatio = () => Math.min(MAX_PIXEL_RATIO, Math.max(1, doc.defaultView?.devicePixelRatio || devicePixelRatio));
   const refit = () => {
     dpr = currentRatio();
@@ -594,10 +598,22 @@ export function createMinimapView(host: HTMLElement, devicePixelRatio = 1): Mini
   const calm = () => doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
   return {
     refit,
+    get wantsTerrain() {
+      return terrain === null && (ctx.createImageData?.(1, 1) as ImageData | undefined)?.data !== undefined;
+    },
+    setTerrain(image) {
+      const sheet = doc.createElement('canvas');
+      sheet.width = sheet.height = image.size;
+      const target = sheet.getContext('2d');
+      const pixels = target?.createImageData(image.size, image.size) as ImageData | undefined;
+      if (!target || pixels?.data === undefined) return;
+      pixels.data.set(image.pixels);
+      target.putImageData(pixels, 0, 0);
+      terrain = sheet;
+    },
     draw(data, nowMs = null) {
       // 窗口被拖到另一台缩放比例不同的显示器上时，不一定有 resize 事件，这里顺手核一下（只读一个数，很便宜）。
       if (size <= 0 || dpr !== currentRatio()) refit();
-      if (terrain === undefined) terrain = createTerrainImage(doc, data.mapRadius);
       drawMinimap(ctx, createGeo(size, data.mapRadius, 0, 3 * dpr, minimapFocus(data)), data, dpr, data.showdown && !calm() ? nowMs : null, terrain);
     },
   };

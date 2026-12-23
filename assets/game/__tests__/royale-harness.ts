@@ -15,7 +15,9 @@ import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { isHudMessage, type HudCommand, type HudEvent, type HudState } from '../../shared/royale-protocol.ts';
 import type { MatchDriver } from '../match-driver.ts';
 import { royale, type RoyaleConfig } from '../royale.pack.ts';
+import { setWaterMaterialSource } from '../water-view.ts';
 import { assetWorld, type AssetWorld } from './asset-world.ts';
+import { memoryWaterSource } from './water-fixtures.ts';
 
 export const DT = 1 / 60;
 
@@ -179,6 +181,7 @@ export function install(options: { port?: boolean; config?: RoyaleConfig; canvas
       for (let r = it.next(); !r.done; r = it.next()) if (typeof r.value === 'function') cleanups.push(r.value);
     },
   };
+  setWaterMaterialSource(memoryWaterSource);
   let driver: MatchDriver | null = null;
   (royale.apply as unknown as (c: typeof ctx, config: RoyaleConfig) => void)(ctx, {
     ...(options.config ?? { seed: 20261211 }),

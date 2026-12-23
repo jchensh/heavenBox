@@ -21,7 +21,7 @@ const SUMMIT_CLEAR = WORLD.summitRadius + 3;
 /** 废墟脚下的地面高低最多差多少（米）；实在找不到就放宽到第二个数。 */
 const RUIN_LEVEL = [0.7, 1.1] as const;
 /** 环带对树 / 石头的偏好（下标 = 环带）。 */
-const TREE_LIKES = [1, 0.4, 0.34, 0] as const;
+const TREE_LIKES = [1, 0.46, 0.42, 0] as const;
 const ROCK_LIKES = [0.35, 0.62, 0.55, 0] as const;
 
 /** (x, z) 有多适合长树 / 摆石头（0～1）。 */
@@ -127,7 +127,7 @@ export function generateWorldMap(seed: number): GameMap {
     const gz = spot.z;
     for (let k = 0; k < groveSize && planted < groveTrees; k++) {
       for (let attempt = 0; attempt < 12; attempt++) {
-        anywhere(rng, 16);
+        anywhere(rng, 13.5);
         const x = gx + spot.x;
         const z = gz + spot.z;
         const r = nextRange(rng, OBSTACLE_RADIUS.tree[0], OBSTACLE_RADIUS.tree[1]);

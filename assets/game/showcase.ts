@@ -10,12 +10,14 @@
 import { BOSS_TIER, CIRCLE_PHASES, MAP_RADIUS, monsterTierSlot, MONSTER_TIERS, SLOTS, TICKS_PER_SECOND } from '../sim/config.ts';
 import { refreshFighterStats } from '../sim/gear.ts';
 import { baseItem } from '../sim/items.ts';
+import { worldTerrain } from '../sim/world-terrain.ts';
+import { worldRing } from '../sim/world-zones.ts';
 import type { Fighter, Gear, Item, MatchState, Monster, Obstacle, Rarity, SimEvent } from '../sim/types.ts';
 import { DEFAULT_DISTANCE } from './royale-camera.ts';
 import { MOTION_DISTANCE, MOTION_LANES, MOTION_SECONDS, motionBeat, motionStageName } from './showcase-motion.ts';
 import {
   archCoverSpots, clearStation, COVER_ARCH_SPOT, COVER_RINGS, pickOpenField, pickPlainsView, pickRuinView, PLAINS_VIEW_DISTANCE, RUIN_VIEW_DISTANCE, RUIN_VIEW_RECIPES, ruinViewStation,
-  THRONE_VIEW_DISTANCE, THRONE_VIEW_SIDES, THRONE_VIEW_STATIONS, type Station,
+  THRONE_VIEW_DISTANCE, THRONE_VIEW_SIDES, THRONE_VIEW_STATIONS, type RingAt, type Station,
 } from './showcase-spots.ts';
 import { groundRing } from './terrain-mesh.ts';
 
@@ -104,6 +106,12 @@ export function showcaseDistance(stage: number): number {
   return 26;
 }
 
+/** 这一局的地图按哪套环带换树换石头：世界地形有自己的（边是弯的），旧地图是正圆。 */
+const ringOf = (state: MatchState): RingAt => (state.map.terrain === 'world' ? worldRing : groundRing);
+
+/** 离水和岩坎都有 room 米以上（旧地图没有这些，一律算开阔）。 */
+const openGround = (state: MatchState, at: Station, room: number): boolean => state.map.terrain !== 'world' || (worldTerrain().waterDistance(at.x, at.z) > room && worldTerrain().blockedDistance(at.x, at.z) > room);
+
 /** 树林里：数“这棵树周围多少米以内有几棵树”。 */
 export const GROVE_RADIUS = 12;
 /** 古林是哪个环带（terrain-mesh.ts 的 groundRing：0 = 外环苍翠古林；这个环带的树才会换成橡树，见 env-rules.ts 的 TREE_RULES）。 */
@@ -122,10 +130,10 @@ export function groveStandZ(tree: Obstacle): number {
  * 这张地图的古林里一棵树都没有（正常地图不会）时，退回原来的做法：全图最密的那一棵。全图没有树返回 null。
  * ring = 换成别的环带来挑（“树后面”那一档看桦树、霜松时用），规则一样。
  */
-export function pickGroveTree(obstacles: readonly Obstacle[], ring: number = GROVE_RING): Obstacle | null {
+export function pickGroveTree(obstacles: readonly Obstacle[], ring: number = GROVE_RING, ringAt: RingAt = groundRing): Obstacle | null {
   const trees = obstacles.filter((o) => o.kind === 'tree');
-  const inGrove = trees.filter((o) => groundRing(o.x, o.z) === ring);
-  const candidates = inGrove.filter((o) => groundRing(o.x, groveStandZ(o)) === ring);
+  const inGrove = trees.filter((o) => ringAt(o.x, o.z) === ring);
+  const candidates = inGrove.filter((o) => ringAt(o.x, groveStandZ(o)) === ring);
   // 候选和“周围的树”用同一批：古林里有合适的树就只看古林，没有就看全图。
   const pool = candidates.length > 0 ? candidates : trees;
   const around = candidates.length > 0 ? inGrove : trees;
@@ -154,13 +162,13 @@ const COVER_VIEW = { side: 14, up: 9, down: 7 } as const;
  * 树后面那一档的站位：第 0 个是主角（那个环带里最密的那棵树的北边），后面是附近别的树的北边，近的在前。ring 不写 = 古林。
  * 只要那个环带里的树、在画面里、站得下人（不在别的障碍的碰撞圆里）、并且和已经选好的站位隔开 2.5 米以上的。
  */
-export function coverSpots(obstacles: readonly Obstacle[], ring: number = GROVE_RING): { x: number; z: number; tree: Obstacle }[] {
-  const first = pickGroveTree(obstacles, ring);
+export function coverSpots(obstacles: readonly Obstacle[], ring: number = GROVE_RING, ringAt: RingAt = groundRing): { x: number; z: number; tree: Obstacle }[] {
+  const first = pickGroveTree(obstacles, ring, ringAt);
   if (first === null) return [];
   const hero = { x: first.x, z: coverStandZ(first), tree: first };
   const out = [hero];
   const near = obstacles
-    .filter((o) => o.kind === 'tree' && o !== first && groundRing(o.x, o.z) === ring)
+    .filter((o) => o.kind === 'tree' && o !== first && ringAt(o.x, o.z) === ring)
     .map((tree) => ({ x: tree.x, z: coverStandZ(tree), tree }))
     .filter((p) => Math.abs(p.x - hero.x) < COVER_VIEW.side && p.z - hero.z < COVER_VIEW.up && hero.z - p.z < COVER_VIEW.down)
     .sort((a, b) => Math.hypot(a.x - hero.x, a.z - hero.z) - Math.hypot(b.x - hero.x, b.z - hero.z));
@@ -245,7 +253,7 @@ export class Showcase {
 
   /** 树后面：主角、1 号角色、棘妖、狼、兽人、烬鳞龙裔依次站到几棵树的北边（树不够就少站几个）。spot = 看哪种树，最后一个看王座的断拱。 */
   private arrangeCover(state: MatchState, spot: number): void {
-    const spots: readonly Station[] = spot === COVER_ARCH_SPOT ? archCoverSpots(state.map.obstacles) : coverSpots(state.map.obstacles, COVER_RINGS[spot] ?? COVER_RINGS[0]);
+    const spots: readonly Station[] = spot === COVER_ARCH_SPOT ? archCoverSpots(state.map.obstacles) : coverSpots(state.map.obstacles, COVER_RINGS[spot] ?? COVER_RINGS[0], ringOf(state));
     const hero = state.fighters[0]!;
     const lead = spots[0] ?? { x: hero.x, z: hero.z };
     this.cx = lead.x;
@@ -282,7 +290,7 @@ export class Showcase {
     } else if (stage === THRONE_VIEW_STAGE) {
       at = clearStation(obstacles, THRONE_VIEW_STATIONS[spot] ?? THRONE_VIEW_STATIONS[0]!);
       side = THRONE_VIEW_SIDES[spot] ?? THRONE_VIEW_SIDES[0]!;
-    } else at = pickPlainsView(obstacles);
+    } else at = pickPlainsView(obstacles, ringOf(state));
     this.pinMonstersAtHome(state);
     this.cx = at?.x ?? hero.x;
     this.cz = at?.z ?? hero.z;
@@ -298,7 +306,7 @@ export class Showcase {
    * 空地上原来住着的怪撤掉（当成已经死透的），别处的都钉在窝里：不然它们站在道上，和要看的那几只叠在一起分不清。
    */
   private arrangeMotion(state: MatchState, spot: number): void {
-    const at = pickOpenField(state.map.obstacles, MOTION_RINGS[spot] ?? MOTION_RINGS[0]!);
+    const at = pickOpenField(state.map.obstacles, MOTION_RINGS[spot] ?? MOTION_RINGS[0]!, (p) => ringOf(state)(p.x, p.z) === (spot in MOTION_RINGS ? spot : 0) && openGround(state, p, 15));
     this.cx = at.x;
     this.cz = at.z;
     this.roundTick = -1;
@@ -398,7 +406,7 @@ export class Showcase {
       this.cz = (best?.z ?? hero.z) - (best === null ? 0 : best.r + RUIN_STAND_OFF);
     } else if (stage === GROVE_STAGE) {
       // 树林里：站到古林（外环）里最密的那片树丛南边，见 pickGroveTree。
-      const best = pickGroveTree(state.map.obstacles);
+      const best = pickGroveTree(state.map.obstacles, GROVE_RING, ringOf(state));
       this.cx = best?.x ?? hero.x;
       this.cz = best === null ? hero.z : groveStandZ(best);
     } else if (stage === CLIFF_STAGE) {
@@ -406,7 +414,14 @@ export class Showcase {
       this.cx = 0;
       this.cz = MAP_RADIUS - 5;
     } else if (ring > 0) {
-      const angle = Math.atan2(hero.x, hero.z);
+      // 那个方向上正好是水或岩坎的话，沿着圈往旁边挪到开阔的地方。
+      let angle = Math.atan2(hero.x, hero.z);
+      for (let k = 0; k < 40 && stage !== BOSS_STAGE; k += 1) {
+        const turned = angle + (k % 2 === 0 ? 1 : -1) * Math.ceil(k / 2) * 0.08;
+        if (!openGround(state, { x: Math.sin(turned) * ring * MAP_RADIUS, z: Math.cos(turned) * ring * MAP_RADIUS }, 13)) continue;
+        angle = turned;
+        break;
+      }
       // 龙眠王座那一档放在首领的南边，其余放在主角出生方向的那条半径上。
       this.cx = stage === BOSS_STAGE ? 0 : Math.sin(angle) * ring * MAP_RADIUS;
       this.cz = stage === BOSS_STAGE ? -ring * MAP_RADIUS : Math.cos(angle) * ring * MAP_RADIUS;

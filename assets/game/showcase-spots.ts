@@ -14,6 +14,9 @@ import { CAMERA_FOV, cameraOffset, DEFAULT_DISTANCE, MAX_DISTANCE } from './roya
 import { createProjector } from './screen-projection.ts';
 import { groundRing } from './terrain-mesh.ts';
 
+/** (x, z) 在哪个环带。默认是旧地图的正圆环带；游戏里传世界地形的（sim 的 worldRing），和套件换树换石头用的是同一个。 */
+export type RingAt = (x: number, z: number) => number;
+
 export interface Station {
   readonly x: number;
   readonly z: number;
@@ -33,7 +36,7 @@ const RUIN_VIEW_CLEAR = 9;
 
 /** 废墟这一档，主角站在哪：废墟在屏幕左边，人站它右边，不挡它。 */
 export function ruinViewStation(ruin: Obstacle): Station {
-  return { x: ruin.x - (ruin.r + RUIN_VIEW_GAP), z: ruin.z - RUIN_VIEW_SOUTH };
+  return { x: ruin.x - ruin.r - RUIN_VIEW_GAP, z: ruin.z - RUIN_VIEW_SOUTH };
 }
 
 type Circle = Pick<Obstacle, 'x' | 'z' | 'r'>;
@@ -100,7 +103,7 @@ const HUD_BOXES: readonly (readonly [number, number, number, number])[] = [[0.36
 const PLAINS_TOP = 4.5;
 
 /** 从这个站位看，各种原野摆设各有几处整个露在 HUD 外面（16:9）。 */
-export function plainsInView(obstacles: readonly Obstacle[], at: Station): Readonly<Record<'birch_a' | 'birch_b' | 'cairn_a', number>> {
+export function plainsInView(obstacles: readonly Obstacle[], at: Station, ringAt: RingAt = groundRing): Readonly<Record<'birch_a' | 'birch_b' | 'cairn_a', number>> {
   const look: [number, number, number] = [at.x, 1, at.z];
   const off = cameraOffset(PLAINS_VIEW_DISTANCE);
   const project = createProjector({ eye: [look[0] + off[0], look[1] + off[1], look[2] + off[2]], look, fovY: CAMERA_FOV, aspect: 16 / 9 });
@@ -110,7 +113,7 @@ export function plainsInView(obstacles: readonly Obstacle[], at: Station): Reado
   };
   const seen = { birch_a: 0, birch_b: 0, cairn_a: 0 };
   for (const o of obstacles) {
-    if (o.kind === 'ruin' || groundRing(o.x, o.z) !== PLAINS_RING || Math.hypot(o.x - at.x, o.z - at.z) > 30) continue;
+    if (o.kind === 'ruin' || ringAt(o.x, o.z) !== PLAINS_RING || Math.hypot(o.x - at.x, o.z - at.z) > 30) continue;
     const node = pickObstacleRule(o, PLAINS_RING)?.node;
     if (node !== 'birch_a' && node !== 'birch_b' && node !== 'cairn_a') continue;
     if (free(o.x, 0, o.z) && free(o.x, node === 'cairn_a' ? 1.5 : PLAINS_TOP, o.z)) seen[node] += 1;
@@ -122,15 +125,15 @@ export function plainsInView(obstacles: readonly Obstacle[], at: Station): Reado
  * 原野这一档站在哪：挨个试“每个中环障碍的旁边”（人也要站在中环里），要画面里三种摆设都有，再比谁的数量多（多到五棵树、三堆石头就够了）。
  * 地图上没有中环的树石（正常地图不会）返回 null。
  */
-export function pickPlainsView(obstacles: readonly Obstacle[]): Station | null {
+export function pickPlainsView(obstacles: readonly Obstacle[], ringAt: RingAt = groundRing): Station | null {
   let best: Station | null = null;
   let bestScore = -Infinity;
   for (const [side, south] of PLAINS_STANDS) {
     for (const o of obstacles) {
-      if (o.kind === 'ruin' || groundRing(o.x, o.z) !== PLAINS_RING) continue;
+      if (o.kind === 'ruin' || ringAt(o.x, o.z) !== PLAINS_RING) continue;
       const at = { x: o.x + side, z: o.z - (o.r + south) };
-      if (groundRing(at.x, at.z) !== PLAINS_RING || !standable(obstacles, at)) continue;
-      const { birch_a, birch_b, cairn_a } = plainsInView(obstacles, at);
+      if (ringAt(at.x, at.z) !== PLAINS_RING || !standable(obstacles, at)) continue;
+      const { birch_a, birch_b, cairn_a } = plainsInView(obstacles, at, ringAt);
       const kinds = Number(birch_a > 0) + Number(birch_b > 0) + Number(cairn_a > 0);
       const score = kinds * 100 + Math.min(birch_a + birch_b, 5) * 3 + Math.min(cairn_a, 3) * 4;
       if (score > bestScore) {
@@ -167,13 +170,15 @@ export function archCoverSpots(obstacles: readonly Circle[] = []): Station[] {
 const FIELD = { left: 16, right: 9, north: 11, south: 8 } as const;
 
 /** 在离地图中心 distance 米的那一圈上，挑一块障碍最少的空地（正常地图上都找得到一个障碍都没有的；一样少时取先试到的，从正南边试起）。 */
-export function pickOpenField(obstacles: readonly Circle[], distance: number): Station {
+/** clear = 这一处开不开阔（世界地形上还要避开水、岩坎和桥；不传 = 哪里都行）。 */
+export function pickOpenField(obstacles: readonly Circle[], distance: number, clear: (at: Station) => boolean = () => true): Station {
   let best: Station = { x: 0, z: -distance }, fewest = Infinity;
   for (let ring = 0; ring < 5 && fewest > 0; ring += 1) {
     // 先试正中那一圈，再往里往外各挪几米。
     const r = distance + [0, 4, -4, 8, -8][ring]!;
     for (let i = 0; i < 120 && fewest > 0; i += 1) {
       const angle = (i / 120) * Math.PI * 2, at = { x: Math.sin(angle) * r, z: -Math.cos(angle) * r };
+      if (!clear(at)) continue;
       const blocking = obstacles.filter((o) => o.x - at.x < FIELD.left + o.r && at.x - o.x < FIELD.right + o.r && o.z - at.z < FIELD.north + o.r && at.z - o.z < FIELD.south + o.r).length;
       if (blocking < fewest) [best, fewest] = [at, blocking];
     }
