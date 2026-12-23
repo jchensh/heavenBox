@@ -15,7 +15,7 @@ import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { isHudMessage, type HudCommand, type HudEvent, type HudState } from '../../shared/royale-protocol.ts';
 import type { MatchDriver } from '../match-driver.ts';
 import { royale, type RoyaleConfig } from '../royale.pack.ts';
-import { setWaterMaterialSource } from '../water-view.ts';
+import { setWaterMaterialSource, type WaterMaterialSource } from '../water-view.ts';
 import { assetWorld, type AssetWorld } from './asset-world.ts';
 import { memoryWaterSource } from './water-fixtures.ts';
 
@@ -148,7 +148,7 @@ export const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0)
  * base：用调用方先准备好的 World（比如先装上引擎的场景 / 动画插件——要在测试里真的加载带骨骼和动画的模型时需要，
  * 见 hero-session.test.ts）。不传就新建一个空的。
  */
-export function install(options: { port?: boolean; config?: RoyaleConfig; canvas?: { width: number; height: number }; base?: AssetWorld } = {}): Harness {
+export function install(options: { port?: boolean; config?: RoyaleConfig; canvas?: { width: number; height: number }; base?: AssetWorld; water?: WaterMaterialSource } = {}): Harness {
   const { world, assets, liveAssets } = options.base ?? assetWorld();
   const keyboard = new FakeKeyboard();
   const mouse = new FakeMouse();
@@ -181,7 +181,7 @@ export function install(options: { port?: boolean; config?: RoyaleConfig; canvas
       for (let r = it.next(); !r.done; r = it.next()) if (typeof r.value === 'function') cleanups.push(r.value);
     },
   };
-  setWaterMaterialSource(memoryWaterSource);
+  setWaterMaterialSource(options.water ?? memoryWaterSource);
   let driver: MatchDriver | null = null;
   (royale.apply as unknown as (c: typeof ctx, config: RoyaleConfig) => void)(ctx, {
     ...(options.config ?? { seed: 20261211 }),

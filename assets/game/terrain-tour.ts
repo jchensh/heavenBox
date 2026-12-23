@@ -38,6 +38,7 @@ export function tourSpots(): readonly TourSpot[] {
     { x: -124, z: 4, distance: MAX_DISTANCE },
     { x: -138, z: 98, distance: MAX_DISTANCE },
     { x: -168, z: -132, distance: MAX_DISTANCE },
+    { x: 160, z: -34, distance: 40 },
   ];
 }
 

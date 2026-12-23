@@ -88,7 +88,8 @@ export function addBridge(kit: MeshKit, bridge: Crossing): void {
     for (const end of [-1, 1]) {
       const along = (half - RAIL.post / 2) * end, k = rand(end * 3 + side * 5);
       const tall = RAIL.postHeight * (k > 0.8 ? 0.62 : 1);
-      const p = at(along, (WORLD.bridge.halfWidth + RAIL.thick / 2) * side, deck(along));
+      // 柱子比栏杆粗，往外让：不占能走的宽度。
+      const p = at(along, (WORLD.bridge.halfWidth + RAIL.post / 2) * side, deck(along));
       kit.box(p[0], p[1] + tall / 2 - 0.4, p[2], RAIL.post, tall + 0.8, RAIL.post, mix(STONE[1], STONE[2], 0.3), 0.9, yaw);
       kit.box(p[0], p[1] + tall + 0.08, p[2], RAIL.post + 0.12, 0.2, RAIL.post + 0.12, STONE[2], 0.7, yaw);
     }

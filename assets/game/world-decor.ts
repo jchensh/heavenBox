@@ -75,7 +75,7 @@ export function planWorldDecor(field: HeightField, obstacles: readonly Obstacle[
       };
       // 浅水里：湿地和溪边长芦苇，别处什么都不放。
       if (water < 0.35) {
-        if (water > -1.5 && world.blockedDistance(x, z) > 0.5 && pick < (wet > 0.3 ? 0.42 : 0.12)) reeds(1.25);
+        if (water > -1.5 && world.blockedDistance(x, z) > 0.5 && world.roadDistance(x, z) > 2.8 && pick < (wet > 0.3 ? 0.42 : 0.12)) reeds(1.25);
         continue;
       }
       if (world.roadDistance(x, z) < 2.7 || inSolid(x, z, 1, 0.3)) continue;
@@ -131,7 +131,7 @@ export function planWorldDecor(field: HeightField, obstacles: readonly Obstacle[
       const k = hash2(Math.round(o.x * 5) + n * 13, Math.round(o.z * 5) - n * 7);
       const a = seed * 6.3 + (n / count) * Math.PI * 2 + k, d = o.r + 0.55 + k * 1.1;
       const x = o.x + Math.sin(a) * d, z = o.z + Math.cos(a) * d;
-      if (Math.hypot(x, z) > limit || world.waterDistance(x, z) < 0.3 || inSolid(x, z, 1, 0.1)) continue;
+      if (Math.hypot(x, z) > limit || world.waterDistance(x, z) < 0.3 || world.roadDistance(x, z) < 2 || inSolid(x, z, 1, 0.1)) continue;
       const ring = Math.min(2, worldRing(x, z)), kind = (n + Math.floor(seed * 4)) % 4;
       const put = (what: DecorKind, more: Partial<DecorItem> = {}) => items.push({ kind: what, cell: cellAt(o.x, o.z), ring, x, y: field.sample(x, z), z, rnd: k, scale: 1, ...more });
       if (screeAt(x, z) > 0.5) put('pebble', { tone: SCREE });
@@ -182,7 +182,7 @@ export function planWorldDecor(field: HeightField, obstacles: readonly Obstacle[
       const base = { kind: 'path' as const, cell: cellAt(x, z), ring: Math.min(2, worldRing(x, z)), x, y: 0, z, rnd: 0, scale: PATH_HALF };
       const color = pathColor(x, z), ground = worldGroundColor(x, z);
       // 上山的路到王座跟前慢慢没进焦土里，出生点那一头也是：不是齐刷刷切断的一条带子。
-      const fade = Math.min(1, Math.max(0, (r - summit - 3) / 14)) * Math.min(1, Math.max(0, Math.min(i, line.length - 2 - i) / 5 + (r < 200 ? 1 : 0)));
+      const fade = Math.min(1, Math.max(0, (r - summit - 3) / 14)) * Math.min(1, Math.max(0, Math.min(i, line.length - 2 - i) / 10 + (r < 200 ? 1 : 0)));
       // 从外到里三层，颜色从地面慢慢变成路：没有一道硬边。
       PATH_LAYERS.forEach(([half, blend], layer) => {
         items.push({ ...base, color: mix(ground, color, blend * fade), outline: [width(i, -1, half), width(i + 1, -1, half), width(i + 1, 1, half), width(i, 1, half)], lift: PATH_LIFT - 0.022 + layer * 0.011 });

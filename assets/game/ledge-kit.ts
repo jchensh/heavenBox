@@ -56,8 +56,9 @@ export function addLedge(kit: MeshKit, ledge: LedgeLine): void {
   for (let i = 0; i + 1 < ledge.points.length; i += 1) {
     const a = ledge.points[i]!, b = ledge.points[i + 1]!, len = Math.hypot(b.x - a.x, b.z - a.z);
     for (; carry < len; carry += STEP) {
-      const t = carry / len, drop = a.drop + (b.drop - a.drop) * t;
-      if (drop < 0.9) continue;
+      const t = carry / len;
+      // 和规则层“这一段挡不挡人”是同一个条件：坎的两头越来越矮，放人过去的地方不立石头。
+      if (Math.min(a.drop, b.drop) <= 1) continue;
       const seed = Math.abs(Math.round((a.x + (b.x - a.x) * t) * 19 + (a.z + (b.z - a.z) * t) * 23));
       const k = hash2(seed, seed + 5), off = (k - 0.35) * 0.95;
       const x = a.x + (b.x - a.x) * t + a.upX * off, z = a.z + (b.z - a.z) * t + a.upZ * off;

@@ -644,7 +644,9 @@ function build(): WorldTerrain {
     // 地形是 3 米一格的，拿它和水面相交会切出锯齿；这样水边在哪由水面自己画（water.wgsl 按离岸远近淡掉），岸线才是顺的。
     // 路和桥头的引道本来就垫高了，那里不压平（慢慢过渡，不留台阶）。
     if (w < SHORE_FLAT[1]) {
-      const bed = level[at]! - 0.05 - bedDepth[at]! * smoothstep(0.1, 3.4, -w);
+      // 走得进去的浅水最深到大腿；进了深水再一米一米地往下沉。
+      const wade = WORLD.depths.wade + Math.max(0, -blocked[at]!) * 0.55;
+      const bed = level[at]! - 0.05 - Math.min(wade, bedDepth[at]! * smoothstep(0.1, 3.4, -w));
       const embanked = 1 - smoothstep(halfWidth + 0.5, halfWidth + 7, road[at]!);
       h = lerp(bed, h, Math.max(smoothstep(SHORE_FLAT[0], SHORE_FLAT[1], w), embanked * smoothstep(-0.2, 1.2, w)));
     } else if (w < 10) {
@@ -657,6 +659,20 @@ function build(): WorldTerrain {
   }
   // 河岸收得急的地方再塌一遍。
   settle(heights, fixed, cut);
+  // 桥头垫一块和桥面一样高的土台：河斜着过来时，桥头有一角还在水里，不垫的话人上桥那一步会跳起来一米。
+  for (const c of crossings) {
+    if (c.kind !== 'bridge') continue;
+    const pad = c.half + 10;
+    stamp(c.x - pad, c.x + pad, c.z - pad, c.z + pad, (at, x, z) => {
+      const along = (x - c.x) * c.dx + (z - c.z) * c.dz;
+      const out = Math.abs(along) - c.half;
+      const side = Math.abs((x - c.x) * c.dz - (z - c.z) * c.dx) - WORLD.bridge.halfWidth - 2.8;
+      // 岸上那头平着伸出去两米再慢慢接回地面，河里那头收得快一些。
+      const away = out < 0 ? Math.hypot(Math.max(0, -out - 2.6) * 1.6, Math.max(0, side + 1.4) * 1.3) : Math.hypot(Math.max(0, out - 3), Math.max(0, side));
+      const pull = 1 - smoothstep(0, 5, away);
+      if (pull > 0) heights[at] = lerp(heights[at]!, c.ends[along < 0 ? 0 : 1], pull);
+    });
+  }
   // 王座的平顶一丝不差地平：路的尽头不许把它带歪。
   const flat = WORLD.summitRadius + WORLD_CELL;
   stamp(-flat, flat, -flat, flat, (at, x, z) => {

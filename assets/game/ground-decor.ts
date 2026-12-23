@@ -283,7 +283,8 @@ export function addTurfStep(kit: MeshKit, field: HeightField, item: DecorItem): 
   // 立面：露出来的褐土；坎脚再往外一条慢慢淡掉的软影。收到 0 的那一头和地面同色，所以两头是渐隐的，不是地上的一条裂缝。
   const face = (c: Rgb, h: number): Rgb => mix(c, [c[0] * 0.5, c[1] * 0.42, c[2] * 0.4], Math.min(1, h * 4));
   const shadow = (c: Rgb, h: number): Rgb => shade(c, 1 - Math.min(0.42, h * 1.5));
-  const fa: Vec3 = [-ua[0], 0.5, -ua[1]], fb: Vec3 = [-ub[0], 0.5, -ub[1]];
+  // 法线往上抬：背着光的坡上立面只是暗一点的土，不会变成一条全黑的带子。
+  const fa: Vec3 = [-ua[0], 1.7, -ua[1]], fb: Vec3 = [-ub[0], 1.7, -ub[1]];
   const edge0 = kit.vert(at(a, ua, 0, 0.012 + high[0]), fa, face(ground[2], high[0])), edge1 = kit.vert(at(b, ub, 0, 0.012 + high[1]), fb, face(ground[3], high[1]));
   const out0 = -0.16 - high[0] * 0.75, out1 = -0.16 - high[1] * 0.75;
   const foot0 = kit.vert(at(a, ua, out0, 0.008), fa, face(ground[2], high[0])), foot1 = kit.vert(at(b, ub, out1, 0.008), fb, face(ground[3], high[1]));
