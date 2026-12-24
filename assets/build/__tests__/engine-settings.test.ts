@@ -52,7 +52,7 @@ describe('引擎启动设置：一次最多搬多少数据', () => {
     expect(textures + NOT_TEXTURES).toBeLessThanOrEqual(RENDER_TRANSFER_LIMIT_BYTES);
   });
 
-  it('构建插件把它递给了引擎；引擎认这份设置，除了这一项别的都是默认值', () => {
+  it('构建插件把它递给了引擎；引擎认这份设置，除了这一项和“体积雾、环境遮蔽各降一档”，别的都是默认值', () => {
     const provided: Record<string, unknown> = {};
     (build as { apply(ctx: unknown): void }).apply({ provide: (key: string, value: unknown) => void (provided[key] = value) });
     expect(provided).toEqual({ devkitAppOptions: { configuration: ENGINE_CONFIGURATION } });
@@ -60,6 +60,13 @@ describe('引擎启动设置：一次最多搬多少数据', () => {
     const plan = resolveEngineStartup(ENGINE_CONFIGURATION, facts), plain = resolveEngineStartup({}, facts);
     if (!plan.ok || !plain.ok) throw new Error('引擎不认这份设置');
     expect(plan.value.settings.execution).toEqual({ renderPublicationTransferBudgetBytes: 640 * MIB });
-    expect({ ...plan.value, settings: null, sources: null }).toEqual({ ...plain.value, settings: null, sources: null });
+    // 体积雾降到省电档（画面分成 16 像素一格算）、环境遮蔽降到中档；影子、贴图、分辨率、反射这些照旧是最高档。云的两项跟着体积雾一起降，但我们没有用引擎的体积云。
+    expect(plan.value.effectiveGroups).toEqual({ ...plain.value.effectiveGroups, volumetrics: 'low', ambientOcclusion: 'medium' });
+    expect(plan.value.rendering.profile.volumetricFog).toEqual({ quality: 'low', depth: 48, tileSize: 16 });
+    const same = ({ rendering, facts: seen, profileId, constraints }: typeof plan.value) => ({
+      seen, profileId, constraints, textureMipSkip: rendering.textureMipSkip,
+      profile: { ...rendering.profile, volumetricFog: null, ambientOcclusion: null, quality: { ...rendering.profile.quality, ambientOcclusion: null, cloudSampleScale: null, cloudShadowSamples: null } },
+    });
+    expect(same(plan.value)).toEqual(same(plain.value));
   });
 });

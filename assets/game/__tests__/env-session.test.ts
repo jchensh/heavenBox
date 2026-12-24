@@ -159,7 +159,7 @@ describe('环境套件和两条硬预算', () => {
     expect(read.modelInstances).toBe(0);
     expect(read.meshEntities).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
     expect(read.materials).toBeLessThanOrEqual(MATERIAL_BUDGET);
-    // 最坏情况的账：环境这条线新增的实体不超过上限，772 + 上限 + 后面还要到货的 76 ≤ 900。
+    // 最坏情况的账：环境这条线新增的实体不超过上限，774 + 上限 + 后面还要到货的 76 ≤ 900。
     expect(read.envProps.instanceEntities).toBeLessThanOrEqual(ENV_ENTITY_CAP);
     expect(ENTITIES_WORST_BEFORE_ENV + ENV_ENTITY_CAP + ENTITIES_RESERVED_AFTER_ENV).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
 

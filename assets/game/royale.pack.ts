@@ -24,6 +24,7 @@ import { PropagateTransforms, setTransformLookAt } from '@forgeax/engine/scene';
 import { ok } from '@forgeax/engine/types';
 import { isMinimapTerrainRequest } from '../shared/minimap-terrain-message.ts';
 import { isHudCommand, type HudCommand } from '../shared/royale-protocol.ts';
+import { isLightLabMessage, type LightLabMessage } from '../shared/light-lab-message.ts';
 import { isShowcaseMessage } from '../shared/showcase-message.ts';
 import { isTerrainTourMessage } from '../shared/terrain-tour-message.ts';
 import { bossMonster, lootReach } from '../sim/index.ts';
@@ -62,6 +63,7 @@ import { StatusView } from './status-view.ts';
 import { spawnStaticKit } from './static-kit.ts';
 import { createTerrain } from './terrain-mesh.ts';
 import { TerrainTour } from './terrain-tour.ts';
+import { ThroneMood } from './throne-mood.ts';
 import { TreeFade } from './tree-fade.ts';
 import { createWaterView } from './water-view.ts';
 import { WORLD_STYLE } from './world-decor.ts';
@@ -107,7 +109,9 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       // ── 对局：种子来自模拟之外（时间 + 局数），模拟内部保持确定。
       let seedCounter = 0;
       const baseSeed = config?.seed ?? Date.now();
-      const driver = new MatchDriver(() => (baseSeed + seedCounter++ * 7919) >>> 0);
+      /** 比光影效果时固定的种子（?seed=N）；null = 照常。 */
+      let fixedSeed: number | null = null;
+      const driver = new MatchDriver(() => fixedSeed ?? (baseSeed + seedCounter++ * 7919) >>> 0);
       config?.debugDriver?.(driver);
 
       // ── 场景和画面模块（建的顺序 = 拆的逆序）。
@@ -161,6 +165,9 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       yield () => cloudShadow.dispose();
       const glowLights = new GlowLights(world, field);
       yield () => glowLights.dispose();
+      // 王座山顶的光影：热雾、光束、火星、裂纹光晕（见 throne-mood.ts）。
+      const throneMood = new ThroneMood(world, assets, materials.glowAdd, field, environment.sun);
+      yield () => throneMood.dispose();
       // 模型登记处（和各画面模块共用同一个）：只为了把美术模型占的实体和材质算进预算。
       const models = acquireModelRegistry(world, assets);
       yield () => models.release();
@@ -170,7 +177,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         meshEntities:
           terrain.entities.length + crossings.entities.length + embers.entities.length + water.entities.length + props.meshEntityCount + landmark.entities.length + clouds.entities.length + actors.meshEntityCount +
           monsters.meshEntityCount + auras.meshEntityCount + loot.meshEntityCount + bags.meshEntityCount + highlight.meshEntityCount +
-          status.meshEntityCount + circle.meshEntityCount + fx.meshEntityCount + fire.meshEntityCount + models.registry.meshEntityCount,
+          status.meshEntityCount + circle.meshEntityCount + fx.meshEntityCount + fire.meshEntityCount + throneMood.meshEntityCount + models.registry.meshEntityCount,
         materials: materialCount(),
       });
       const budgetWatch = createBudgetWatch({ meshEntities: MESH_ENTITY_BUDGET, materials: MATERIAL_BUDGET });
@@ -187,6 +194,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       /** 看风景调试模式（?tour=K，默认关）：见 terrain-tour.ts。 */
       const tour = new TerrainTour();
       let tourWanted = -1;
+      /** 比光影效果的调试消息（?seed=N&light=…）；null = 没有。 */
+      let labWanted: LightLabMessage | null = null;
       /** 展台第 10 档上一帧用的是哪种画法（换的时候在控制台留一行，截图才知道拍到的是哪一种）。 */
       let coverLook: CoverLook = 'on';
       const latch = createLatch();
@@ -256,6 +265,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           if (isHudCommand(event.data)) pending.push(event.data);
           else if (isShowcaseMessage(event.data)) showcaseWanted = { stage: event.data.stage, spot: event.data.spot ?? 0 };
           else if (isTerrainTourMessage(event.data)) tourWanted = event.data.spot;
+          else if (isLightLabMessage(event.data)) labWanted = event.data;
           else if (isMinimapTerrainRequest(event.data)) post(minimapTerrainMessage());
         };
         port.addEventListener('message', onMessage);
@@ -352,6 +362,16 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
               driver.restart();
               restarted = true;
             }
+          }
+          if (labWanted !== null) {
+            throneMood.setParts(labWanted.parts);
+            environment.setMood(throneMood.has('mood'));
+            if (labWanted.seed !== null) {
+              fixedSeed = labWanted.seed;
+              driver.restart();
+              restarted = true;
+            }
+            labWanted = null;
           }
           if (restarted) enterMatch(true);
           if (showcaseWanted !== null) {
@@ -451,6 +471,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           monsters.update(state, alpha, time.delta, time.elapsed, focus.x, focus.z, afterEnd, viewRange);
           for (const cue of monsters.takeBossCues()) {
             fx.bossCue(cue, time.elapsed);
+            if (throneMood.has('fire')) glowLights.bossCue(cue, time.elapsed);
             const [size, seconds] = cue.kind === 'land' ? [0.42, 0.55] : cue.kind === 'slam' ? [0.26, 0.35] : [0.13, 1.1];
             startShake(shake, time.elapsed, size, seconds, Math.hypot(cue.x - focus.x, cue.z - focus.z));
           }
@@ -480,7 +501,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           const target = actors.fighters[rig.targetId] ?? actors.fighters[0]!;
           environment.update(target.x, target.z, time.delta);
           cloudShadow.update(time.elapsed);
-          glowLights.update(state.loot, state.bags, target.x, target.y, target.z, time.elapsed);
+          glowLights.update(state.loot, state.bags, target.x, target.y, target.z, time.elapsed, throneMood.has('fire') ? monsters.breath : null);
+          throneMood.update(time.elapsed, target.x, target.z);
           // 镜头这一帧是不是跳过去的（stepCamera 会清掉这个标记，先记下来）。
           const jumped = rig.snap;
           stepCamera(rig, target.x, target.y, target.z, time.delta, wheel);

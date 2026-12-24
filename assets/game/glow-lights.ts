@@ -1,12 +1,13 @@
 /**
  * 小光源：让“会发光的东西”真的把周围照亮（在这之前，全场只有一盏太阳 + 一盏轮廓光，发光体只是自己亮）。
  *
- * 四类，全部是引擎的点光源（PointLight，不投影，开销很小）：
+ * 五类，全部是引擎的点光源（PointLight，不投影，开销很小）：
  *  1. 王庭：正中和一圈余烬裂纹上的橙色火光（会轻微闪动）、四座方尖碑符文的青光——固定的；
  *  2. 掉落物：每件散件按品质色在脚下打一小圈色光，品质越高越亮、照得越远；遗物是暖金色。
  *     光源是一个固定大小的池子，每帧分给离镜头焦点最近（高品质优先）的那几件，画面外的不占名额；
  *  3. 主角补光：跟着镜头正在看的人，从镜头这一侧的斜上方打一盏很弱的暖光，让画面中心比四周亮一点、人脸和盔甲正面不发闷；
- *  4. 战斗闪光：暴击、钢刃回旋、升阶位的一瞬间闪一下，很快熄掉。
+ *  4. 战斗闪光：暴击、钢刃回旋、升阶位、古龙砸地 / 落地 / 怒吼的一瞬间闪一下，很快熄掉；
+ *  5. 古龙喷火时跟着火焰走的一盏橙光：把地面、王座和身边的人都照红。
  *
  * 亮度的参照：太阳照在地面上约 3.5（见 environment.ts 的 LOOK），点光源在 d 米外是 强度 / d²。
  * 数值集中在 GLOW_LOOK 里，对着截图调。这里不建网格、不占材质，也不碰规则。
@@ -19,6 +20,7 @@ import type { Loot, LootBag, SimEvent } from '../sim/types.ts';
 import { RARITY_LINEAR } from './materials.ts';
 import { hex, type Rgb } from './mesh-kit.ts';
 import { FX, GROUND, PROPS } from './palette.ts';
+import { BREATH_FADE, BREATH_FROM, BREATH_TO, type BossBreath, type BossCue } from './model-monster-layer.ts';
 import type { HeightField } from './terrain-mesh.ts';
 
 export const GLOW_LOOK = {
@@ -49,6 +51,12 @@ export const GLOW_LOOK = {
   realmFlash: 44,
   flashSeconds: 0.22,
   realmSeconds: 0.7,
+  /** 古龙砸地 / 落地 / 怒吼：峰值强度、照多远（米）、持续多少秒。跟着首领的个头放大。 */
+  boss: { slam: [130, 15, 0.4], land: [220, 20, 0.6], roar: [70, 18, 1.1] },
+  /** 古龙喷火的光：强度、照多远（米）、在火焰的几米处。 */
+  breath: 190,
+  breathRange: 15,
+  breathAhead: 2.6,
 } as const;
 
 /** 给掉落物用的光源个数、给战斗闪光用的个数。 */
@@ -60,6 +68,8 @@ const EMBER: Rgb = hex(GROUND[3].accent);
 const RUNE: Rgb = hex(PROPS.crystal[1]);
 const BAG_GOLD: Rgb = hex(PROPS.gold[2]);
 const HERO_WARM: Rgb = [1, 0.9, 0.74];
+/** 龙火的颜色（线性）。 */
+const FIRE: Rgb = [1, 0.36, 0.07];
 const OFF: [number, number, number] = [0, -500, 0];
 
 interface Flash {
@@ -121,6 +131,8 @@ export class GlowLights {
   private readonly lootSlots: EntityHandle[] = [];
   private readonly flashSlots: EntityHandle[] = [];
   private readonly hero: EntityHandle;
+  private readonly breath: EntityHandle;
+  private breathing = false;
   private readonly flashes: Flash[] = [];
 
   constructor(private readonly world: World, private readonly field: HeightField) {
@@ -142,6 +154,7 @@ export class GlowLights {
     for (let i = 0; i < LOOT_LIGHTS; i += 1) this.lootSlots.push(this.spawn(OFF, [1, 1, 1], 0, 1));
     for (let i = 0; i < FLASH_LIGHTS; i += 1) this.flashSlots.push(this.spawn(OFF, [1, 1, 1], 0, 1));
     this.hero = this.spawn(OFF, HERO_WARM, 0, GLOW_LOOK.heroRange);
+    this.breath = this.spawn(OFF, FIRE, 0, GLOW_LOOK.breathRange);
   }
 
   /** 光源实体的个数（不带网格，不算进网格预算；给测试核对用）。 */
@@ -176,15 +189,40 @@ export class GlowLights {
       flash = { x: event.x, y: 1.8, z: event.z, color: hex(FX.levelUp), peak: GLOW_LOOK.realmFlash * (event.major ? 1.5 : 1), range: 10, start: now, seconds: GLOW_LOOK.realmSeconds };
     }
     if (flash === null) return;
+    this.push(flash);
+  }
+
+  /** 古龙做了一件有分量的事：砸地在它身前闪，落地和怒吼在它身上闪。 */
+  bossCue(cue: BossCue, now: number): void {
+    const [peak, range, seconds] = GLOW_LOOK.boss[cue.kind], ahead = cue.kind === 'slam' ? 1.8 * cue.scale : 0;
+    this.push({ x: cue.x + Math.sin(cue.yaw) * ahead, y: cue.kind === 'roar' ? 3 : 1.6, z: cue.z + Math.cos(cue.yaw) * ahead, color: FIRE, peak: peak * cue.scale, range: range * cue.scale, start: now, seconds });
+  }
+
+  private push(flash: Flash): void {
     flash.y += this.field.sample(flash.x, flash.z);
     // 池子满了就顶掉最老的那一个。
     if (this.flashes.length >= FLASH_LIGHTS) this.flashes.shift();
     this.flashes.push(flash);
   }
 
-  /** 每帧调用。focus = 镜头正在看的人在画面上的位置（已插值）。 */
-  update(loot: readonly Loot[], bags: readonly LootBag[], focusX: number, focusY: number, focusZ: number, elapsed: number): void {
+  /** 喷火的光有多亮（0～1）：张嘴就亮、收火时跟着暗下去，中间像火一样跳。纯函数。 */
+  static breathCurve(age: number, elapsed: number): number {
+    const on = Math.min(1, Math.max(0, (age - BREATH_FROM) / 0.1)), off = Math.min(1, Math.max(0, (BREATH_TO + BREATH_FADE - age) / (BREATH_FADE + 0.05)));
+    return on * off * (0.82 + 0.18 * Math.sin(elapsed * 31) * Math.sin(elapsed * 17 + 1));
+  }
+
+  /** 每帧调用。focus = 镜头正在看的人在画面上的位置（已插值）；breath = 古龙这一帧喷不喷火。 */
+  update(loot: readonly Loot[], bags: readonly LootBag[], focusX: number, focusY: number, focusZ: number, elapsed: number, breath: BossBreath | null = null): void {
     const world = this.world;
+    if (breath !== null) {
+      const reach = GLOW_LOOK.breathAhead * breath.scale, k = GlowLights.breathCurve(breath.age, elapsed);
+      // 光抬高一点：贴着地面的话只照亮一小块，照不到人。
+      this.place(this.breath, breath.at[0] + breath.dir[0] * reach, breath.at[1] + breath.dir[1] * reach + 0.9, breath.at[2] + breath.dir[2] * reach, FIRE, GLOW_LOOK.breath * breath.scale * k, GLOW_LOOK.breathRange * breath.scale);
+      this.breathing = true;
+    } else if (this.breathing) {
+      this.breathing = false;
+      world.set(this.breath, PointLight, { intensity: 0 }).unwrap();
+    }
     // 余烬的火光轻微闪动（两个不同频率的正弦相乘，不规则但不抖）。
     for (const ember of this.embers) {
       const flicker = 0.88 + 0.12 * Math.sin(elapsed * 6.3 + ember.phase) * Math.sin(elapsed * 2.7 + ember.phase * 0.6);

@@ -59,6 +59,7 @@ import { createUiPointerTracker, trackHover } from './ui-pointer.ts';
 import { createUpgradeBannerView, UPGRADE_PARTS } from './upgrade-banner-view.ts';
 import { parseUrlOptions } from './url-options.ts';
 import { parseShowcaseSpot, parseShowcaseStage, type ShowcaseMessage } from '../shared/showcase-message.ts';
+import { parseLightLab } from '../shared/light-lab-message.ts';
 import { parseTerrainTour, type TerrainTourMessage } from '../shared/terrain-tour-message.ts';
 
 /** HUD 需要的全部 data-ui-part（hud.ui.html 里每个都要有且只出现一次；有测试检查）。 */
@@ -120,6 +121,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
   const showcaseSpot = parseShowcaseSpot(env.search ?? '');
   /** 看风景的调试参数 ?tour=K（-1 = 关）。 */
   const tourSpot = parseTerrainTour(env.search ?? '');
+  /** 比光影效果用的调试参数 ?seed=N&light=…（null = 没写）；整个页面只发一次。 */
+  let lightLab = parseLightLab(env.search ?? '');
   const sfx = env.sfx;
   const part = (name: (typeof HUD_PARTS)[number]) => requirePart(root, name);
   const send = (command: HudCommand) => port.postMessage(command);
@@ -451,6 +454,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
       // 每一局（含引擎重建后局号没变的新会话）发一次调试命令。
       if (debugSentFor !== store.matchId) {
         debugSentFor = store.matchId;
+        if (lightLab !== null) port.postMessage(lightLab);
+        lightLab = null;
         if (options.auto) send({ type: 'br-command', kind: 'autopilot', value: 1 });
         if (options.speed !== null) send({ type: 'br-command', kind: 'timescale', value: options.speed });
         sendAutoDismantle();

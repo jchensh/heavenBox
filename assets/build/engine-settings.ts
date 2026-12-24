@@ -26,4 +26,8 @@ export const RENDER_TRANSFER_LIMIT_BYTES = 640 * 1024 * 1024;
 
 export const ENGINE_CONFIGURATION: EngineConfigurationDefinition = {
   settings: { execution: { renderPublicationTransferBudgetBytes: RENDER_TRANSFER_LIMIT_BYTES } },
+  // 两类画质单独降档，给王座山顶的光影腾出时间（2026-12-24，在 2560×1440 的 RTX 2060 上量的），其余都是最高档：
+  //  - 体积雾：画面分成 16 像素一格来算（默认 4 像素），俯视镜头下看不出区别；
+  //  - 环境遮蔽（墙根、脚下的暗角）：采样少一档。
+  quality: { base: { kind: 'device-default' }, groups: { volumetrics: 'low', ambientOcclusion: 'medium' } },
 };

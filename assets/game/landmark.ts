@@ -176,7 +176,7 @@ function band(kit: MeshKit, field: HeightField, points: readonly (readonly [numb
 }
 
 /** 把折线每段再切成几小段，并横向抖一点：裂纹是毛糙的，不是尺子画的直线。两端不动。 */
-function jagged(points: readonly (readonly [number, number])[], seed: number, pieces: number, wobble: number): [number, number][] {
+export function jagged(points: readonly (readonly [number, number])[], seed: number, pieces: number, wobble: number): [number, number][] {
   const out: [number, number][] = [];
   for (let i = 0; i + 1 < points.length; i += 1) {
     const [x0, z0] = points[i]!, [x1, z1] = points[i + 1]!;
@@ -218,12 +218,10 @@ function runeGroove(kit: MeshKit, field: HeightField, points: readonly (readonly
   band(kit, field, points, (i) => width * (0.1 + 0.05 * Math.sin(i * 1.7)), (i) => shade(RUNE_FAINT, 0.75 + 0.25 * Math.sin(i * 0.9)), GLOW_LIFT + 0.03);
 }
 
-/** 贴地的图案：从王庭中心向外爬的余烬裂纹（焦黑的缝 + 暗红的余烬），和两圈刻出来的符文槽、四个符文徽（深槽 + 淡青光）。 */
-export function buildGroundGlow(field: HeightField): MeshKit {
-  const kit = new MeshKit();
-  // 余烬裂纹：大部分从王庭里出发往外走，越往外越细、越暗；一小部分散在废堡环带靠里的地方。
+/** 王庭里外那 52 道余烬裂纹各从哪裂到哪（world 坐标的折线）、是不是在王庭里、有多热（0～1）。throne-mood.ts 也照它画裂纹边上的光晕、撒火星。 */
+export function courtCracks(): readonly { readonly points: readonly (readonly [number, number])[]; readonly near: boolean; readonly heat: number }[] {
   const outer = RING_INNER * MAP_RADIUS;
-  for (let c = 0; c < 52; c += 1) {
+  return Array.from({ length: 52 }, (_, c) => {
     const near = c < 36;
     let r = near ? 5 + hash2(c, 23) * (ARENA - 8) : ARENA + 3 + hash2(c, 23) * (outer - ARENA) * 0.45;
     let a = hash2(c, 11) * Math.PI * 2;
@@ -234,9 +232,15 @@ export function buildGroundGlow(field: HeightField): MeshKit {
       r = Math.min(outer, r + 1.6 + hash2(c, 50 + s) * 2.2);
       a += ((hash2(c, 90 + s) - 0.5) * 6) / r;
     }
-    const heat = near ? 0.6 + hash2(c, 7) * 0.4 : 0.25 + hash2(c, 7) * 0.2;
-    emberCrack(kit, field, points, c, (near ? 0.2 : 0.15) + hash2(c, 5) * 0.14, heat);
-  }
+    return { points, near, heat: near ? 0.6 + hash2(c, 7) * 0.4 : 0.25 + hash2(c, 7) * 0.2 };
+  });
+}
+
+/** 贴地的图案：从王庭中心向外爬的余烬裂纹（焦黑的缝 + 暗红的余烬），和两圈刻出来的符文槽、四个符文徽（深槽 + 淡青光）。 */
+export function buildGroundGlow(field: HeightField): MeshKit {
+  const kit = new MeshKit();
+  // 余烬裂纹：大部分从王庭里出发往外走，越往外越细、越暗；一小部分散在废堡环带靠里的地方。
+  courtCracks().forEach(({ points, near, heat }, c) => emberCrack(kit, field, points, c, (near ? 0.2 : 0.15) + hash2(c, 5) * 0.14, heat));
   // 符文槽：外圈压在石灰岩镶边上，内圈在青铜嵌线里面一点；每隔几段留一个缺口，像刻出来的。
   for (const [radius, width] of [[ARENA - 1.55, 0.2], [11.2, 0.16]] as const) {
     const points: [number, number][] = [];

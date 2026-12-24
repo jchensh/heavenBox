@@ -40,6 +40,7 @@ import { LIGHT } from './palette.ts';
 import { CAMERA_FOV } from './royale-camera.ts';
 import { buildSkyEquirect } from './sky-env.ts';
 import { RING_ARENA, RING_INNER, RING_MID } from './terrain-mesh.ts';
+import { throneAmount } from './throne-mood.ts';
 
 /** 主光的方向（光线前进的方向）：从镜头身后（-Z）的屏幕左上方（+X）射向前方偏右，仰角约 35°，影子落向画面右上、长度约是物体高度的 1.4 倍。 */
 export const SUN_DIRECTION = [-0.62, -0.57, 0.54] as const;
@@ -90,6 +91,15 @@ export const LOOK = {
   aoRadius: 1.1,
   aoPower: 2.4,
 } as const;
+
+/** 山顶那一片的光（样片，2026-12-24）：太阳变成偏红的残阳、天光压暗、轮廓光变冷变亮——暗下来，发光的东西才显得亮。走近时从上面那一套平滑过渡过来。 */
+export const THRONE_LIGHT = {
+  sunColor: [1.0, 0.51, 0.25],
+  sunIntensity: 3.3,
+  rimColor: [0.4, 0.58, 1.0],
+  rimIntensity: 2.6,
+  skyIntensity: 0.39,
+} as const;
 /** 色调映射：电影感的 ACES。如果截图里队伍色 / 品质色发灰得厉害，换回 TONEMAP_NEUTRAL 并把 LOOK.ringExposure 四档各降两成。 */
 const TONEMAP = TONEMAP_ACES_FILMIC;
 
@@ -113,6 +123,10 @@ export function exposureAt(distance: number): number {
 
 export interface Environment {
   readonly camera: EntityHandle;
+  /** 主光（体积雾要指明是哪盏灯照进去的）。 */
+  readonly sun: EntityHandle;
+  /** 山顶的残阳开不开（比效果用，见 light-lab-message.ts）。默认开。 */
+  setMood(on: boolean): void;
   /** 要不要雾（只有“看风景”的全图俯瞰会关掉）。 */
   setFog(on: boolean): void;
   /** 每帧调用：按镜头正在看的位置把曝光慢慢调到那一环的档位。dt = 这一帧的秒数。 */
@@ -141,7 +155,7 @@ export function createEnvironment(world: World, assets?: AssetRegistry): Environ
     return e;
   };
   // 主光必须第一个建：引擎让第一盏开了阴影的平行光负责级联阴影。
-  keep(world.spawn({
+  const sun = keep(world.spawn({
     component: DirectionalLight,
     data: {
       direction: [...SUN_DIRECTION],
@@ -153,7 +167,7 @@ export function createEnvironment(world: World, assets?: AssetRegistry): Environ
       // 而我们的镜头在天上，跟前那十几米是空气，精度白白浪费，默认距离的画面会整个落进最粗的那一级。
       // 平均分以后，默认距离时影子的细腻程度和拉远之前差不多（还略好一点）。
       splitLambda: 0,
-      // 过滤先保持 pcfSoft：pcssMedium（近实远虚）更写实，但更费，要有截图和帧率对比才换。
+      // 近实远虚的 pcssMedium 试过（2026-12-24，2560×1440，RTX 2060）：每帧多花约 1.9 毫秒，俯视镜头下几乎看不出区别，所以不换。
       shadowDistance: LOOK.shadowDistance,
       shadowFilter: DirectionalShadowFilterValue.pcfSoft,
       shadowIntensity: LOOK.shadowIntensity,
@@ -163,11 +177,11 @@ export function createEnvironment(world: World, assets?: AssetRegistry): Environ
       normalBias: 0,
     },
   }).unwrap());
-  keep(world.spawn({
+  const rim = keep(world.spawn({
     component: DirectionalLight,
     data: { direction: [...RIM_DIRECTION], color: [...LIGHT.rimColor], intensity: LOOK.rimIntensity, castShadow: false },
   }).unwrap());
-  keep(world.spawn({
+  const skylight = keep(world.spawn({
     component: Skylight,
     // 有天空图：颜色和明暗都在图里（上蓝下暖），这里不再染色；没有：纯色的半球环境光。
     data: sky !== undefined
@@ -197,13 +211,31 @@ export function createEnvironment(world: World, assets?: AssetRegistry): Environ
   ).unwrap());
   // 第一帧直接跳到所在环带的曝光（开局不要有“慢慢变亮”的过程）。
   let exposure = -1;
+  /** 山顶的光现在占几成（0～1）；-1 = 还没写过。 */
+  let throne = -1;
+  let moodOn = true;
+  const skyBase = sky !== undefined ? LOOK.skyImageIntensity : LOOK.skyIntensity;
+  const applyMood = (k: number): void => {
+    if (Math.abs(k - throne) < 0.004 && !(k === 0 && throne !== 0) && !(k === 1 && throne !== 1)) return;
+    throne = k;
+    const lerp = (a: number, b: number): number => a + (b - a) * k;
+    const lerp3 = (a: readonly number[], b: readonly number[]): [number, number, number] => [lerp(a[0]!, b[0]!), lerp(a[1]!, b[1]!), lerp(a[2]!, b[2]!)];
+    world.set(sun, DirectionalLight, { color: lerp3(LIGHT.sunColor, THRONE_LIGHT.sunColor), intensity: lerp(LOOK.sunIntensity, THRONE_LIGHT.sunIntensity) }).unwrap();
+    world.set(rim, DirectionalLight, { color: lerp3(LIGHT.rimColor, THRONE_LIGHT.rimColor), intensity: lerp(LOOK.rimIntensity, THRONE_LIGHT.rimIntensity) }).unwrap();
+    world.set(skylight, Skylight, { intensity: skyBase * lerp(1, THRONE_LIGHT.skyIntensity) }).unwrap();
+  };
   return {
     camera,
+    sun,
+    setMood(on) {
+      moodOn = on;
+    },
     setFog(on) {
       world.set(fog, Fog, { maxOpacity: on ? LOOK.fogMaxOpacity : 0 }).unwrap();
     },
     update(focusX, focusZ, dt) {
-      const goal = exposureAt(Math.hypot(focusX, focusZ));
+      const away = Math.hypot(focusX, focusZ), goal = exposureAt(away);
+      applyMood(moodOn ? throneAmount(away) : 0);
       const next = exposure < 0 ? goal : exposure + (goal - exposure) * (1 - Math.exp(-Math.max(0, dt) * LOOK.exposureFollow));
       if (Math.abs(next - exposure) < 0.0005) return;
       exposure = next;

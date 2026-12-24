@@ -6,7 +6,7 @@
  * 这里用内存加载器把 assets/models 下七个正式文件的字节直接读进来（不解贴图、不经过资源包），其余和正式运行走同一条路。
  * 证明不了的：真机上按资产编号从资源包加载、帧率、画面的样子。
  *
- * 这里量的是“环境套件之前”的账（env-rules.ts 的 ENTITIES_WORST_BEFORE_ENV = 772 就是这里钉的）：2026-12-22 起古林、原野、废堡、王座四套正式环境套件已经入库，
+ * 这里量的是“环境套件之前”的账（env-rules.ts 的 ENTITIES_WORST_BEFORE_ENV = 774 就是这里钉的）：2026-12-22 起古林、原野、废堡、王座四套正式环境套件已经入库，
  * 所以这里装机时明确用一份拿掉了正式环境套件的索引（importedWithoutEnvKits），五个环境槽位全是占位——不靠“测试里没给它字节、碰巧加载不出来”。
  * 四套都接着的真实现状（材质开局 41、最坏 48；实体在这里的数上加 28 个实例实体、减去不用再建的占位）在 all-kits-session.test.ts；只接古林的那本账在 forest-session.test.ts。
  *
@@ -153,7 +153,7 @@ const glowingTiers = (tiers: readonly number[]): number[] => tiers.filter((tier)
 const GUARD_FRAMES = Math.round(LOOT_HUMAN_DECISION_GUARD_SECONDS * TICKS_PER_SECOND) + 2;
 
 describe('预算：战士和六种怪用美术模型时（环境套件之前的账：索引里拿掉了正式环境套件）', () => {
-  it('开局：两条预算都不超；比全部占位模型时少 64 个网格实体、少 7 个材质（镜头附近的怪物模型另算）；最坏情况算下来实体 772 / 900、材质 36 / 60', async () => {
+  it('开局：两条预算都不超；比全部占位模型时少 64 个网格实体、少 7 个材质（镜头附近的怪物模型另算）；最坏情况算下来实体 774 / 900、材质 36 / 60', async () => {
     // 先量一遍“全部占位模型”的数（模型加载不出来）。
     const plain = install();
     await plain.frame(5);
