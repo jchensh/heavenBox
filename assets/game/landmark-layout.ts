@@ -38,6 +38,12 @@ export const SINK = 0.6;
  */
 export const southern = (a: number): boolean => Math.cos(a) < -0.1;
 
+/**
+ * 美术模型的断拱左右不对称（一边的拱墩是断的）。只绕圆心转的话，断口全朝同一个方向；
+ * 后一半（画面右边那三座）再转 180 度，左右就对称了（制作人 2026-12-24 定）。占位的断拱两边一样，不受影响。
+ */
+const archFlip = (i: number): number => (i >= ARCH_COUNT / 2 ? Math.PI : 0);
+
 /** 第 i 座断拱的方位角（弧度）。 */
 export const archAngle = (i: number): number => ((i + 0.5) / ARCH_COUNT) * Math.PI * 2;
 /** 第 i 座方尖碑的方位角（弧度）：四个斜角。 */
@@ -70,7 +76,7 @@ export const LANDMARK_PARTS: readonly LandmarkPartId[] = [
   ...Array.from({ length: OBELISK_COUNT }, (_, i): LandmarkPartId => `obelisk${i}`),
 ];
 
-/** 美术模型的一处摆放：顶替占位的哪个构件、摆在哪（相对王庭中心）、转向（弧度；模型按约定脸朝 +Z，这里都转成脸朝圆心）。 */
+/** 美术模型的一处摆放：顶替占位的哪个构件、摆在哪（相对王庭中心）、转向（弧度；模型按约定脸朝 +Z，这里都转成脸朝圆心，只有后三座断拱背朝圆心，见 archFlip）。 */
 export interface LandmarkSpot {
   readonly part: LandmarkPartId;
   readonly x: number;
@@ -85,7 +91,7 @@ export function landmarkSpots(kind: 'throne' | 'hoard' | 'arch' | 'obelisk'): La
   if (kind === 'arch') {
     return Array.from({ length: ARCH_COUNT }, (_, i): LandmarkSpot => {
       const a = archAngle(i);
-      return { part: `arch${i}`, x: Math.sin(a) * ARCH_RADIUS, z: Math.cos(a) * ARCH_RADIUS, yaw: a + Math.PI };
+      return { part: `arch${i}`, x: Math.sin(a) * ARCH_RADIUS, z: Math.cos(a) * ARCH_RADIUS, yaw: a + Math.PI + archFlip(i) };
     });
   }
   return Array.from({ length: OBELISK_COUNT }, (_, i): LandmarkSpot => {

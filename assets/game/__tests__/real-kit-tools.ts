@@ -111,14 +111,14 @@ export function expectNodeSizes(slot: EnvSlotId, kit: KitNodes, measured: NodeSi
   }
 }
 
-/** 一种节点摆进地图以后的统计：几处、最小 / 最大缩放、最矮 / 最高（米），都保留两位小数。直接从实例矩阵里读，不重算规划。 */
+/** 一种节点摆进地图以后的统计：几处、最小 / 最大缩放、最矮 / 最高（米），都保留两位小数。直接从实例矩阵里读，不重算规划；缩放是相对文件里原来的大小（含逐件修正 baseScale）。 */
 export function placementStats(slot: EnvSlotId, kit: KitNodes, batches: readonly PropBatch[]): Record<string, { placed: number; scale: [number, number]; height: [number, number] }> {
   const raw = new Map<string, { n: number; lo: number; hi: number; h: number }>();
   for (const batch of batches) {
     if (batch.slot !== slot) continue;
-    const metrics = nodeMetrics(envNodeDef(slot, batch.node)!, kit.nodes.get(batch.node)!.info);
+    const def = envNodeDef(slot, batch.node)!, metrics = nodeMetrics(def, kit.nodes.get(batch.node)!.info);
     if (!metrics.ok) throw new Error(`${batch.node} 量不出来`);
-    const row = raw.get(batch.node) ?? { n: 0, lo: Infinity, hi: -Infinity, h: metrics.value.height };
+    const row = raw.get(batch.node) ?? { n: 0, lo: Infinity, hi: -Infinity, h: metrics.value.height / (def.baseScale ?? 1) };
     // 列主序；竖直那一列（第 4～6 个数）的长度就是这一处的缩放。
     for (let i = 0; i < batch.transforms.length; i += 16) {
       const k = Math.hypot(batch.transforms[i + 4]!, batch.transforms[i + 5]!, batch.transforms[i + 6]!);

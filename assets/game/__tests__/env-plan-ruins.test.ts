@@ -176,11 +176,11 @@ describe('废墟换成套件部件的规划', () => {
     expect(scaleOf(at(3), 'arch_a')).toBeCloseTo(0.75, 6);
     expect(scaleOf(at(4), 'arch_a')).toBeCloseTo((PROP_MAX_HEIGHT - RUIN_FLOOR) / 5, 6);
     expect(scaleOf(at(5), 'arch_a')).toBeCloseTo((PROP_MAX_HEIGHT - RUIN_FLOOR) / 5, 6);
-    // 碎石堆：占地 = 碰撞半径的 13%，和它自己做多大无关。
+    // 碎石堆：占地 = 碰撞半径的 20%，和它自己做多大无关。
     const rubble = REMNANT.groups.flatMap((g) => g.parts).find((p) => p.node === 'rubble_a')!;
     for (const info of [SPEC_KITS['env.ruins_kit|rubble_a']!, boxNode(0.8, 0.3, 0.8, 0.4)]) {
       const fit = fitRuinPart(at(4), rubble, context({ replace: { 'env.ruins_kit|rubble_a': info } }));
-      expect(fit !== null && fit !== 'missing' && fit.ok && fit.value.footprint).toBeCloseTo(0.13 * 4, 6);
+      expect(fit !== null && fit !== 'missing' && fit.ok && fit.value.footprint).toBeCloseTo(0.2 * 4, 6);
     }
     // 转角：不镜像时转 0°，镜像时 -0° + 90°（两条臂从“朝 -X 和 +Z”变成“朝 +X 和 +Z”）。
     const corner = REMNANT.groups.flatMap((g) => g.parts).find((p) => p.node === 'wall_corner_a')!;

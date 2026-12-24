@@ -8,9 +8,9 @@ import { MODEL_MANIFEST } from '../../models/manifest.ts';
 import { generateMap } from '../../sim/map.ts';
 import { TRUNK_OFFSET_MAX } from '../env-fit.ts';
 import { planObstacles } from '../env-plan-obstacles.ts';
-import { pickRuinRecipe, planRuins } from '../env-plan-ruins.ts';
+import { pickRuinRecipe, planRuins, ruinFrame, ruinPartSpot } from '../env-plan-ruins.ts';
 import { createEnvProps } from '../env-props.ts';
-import { envRuleNodes, PROP_MAX_HEIGHT, RUIN_ALL_SECTIONS, RUIN_FLOOR } from '../env-rules.ts';
+import { envRuleNodes, PROP_MAX_HEIGHT, RUIN_ALL_SECTIONS, RUIN_FLOOR, RUIN_RECIPES } from '../env-rules.ts';
 import { slotReport } from '../model-slots.ts';
 import { groundRing } from '../terrain-mesh.ts';
 import { cleanupKitWorlds, kitField, meshPositions, onKitCleanup, settle, watchWarnings } from './env-kit-world.ts';
@@ -38,8 +38,8 @@ const MEASURED = {
 const PLACED = {
   frostpine_a: { placed: 120, scale: [0.71, 1.11], height: [3.21, 5] },
   frostpine_b: { placed: 130, scale: [0.72, 1.19], height: [3.02, 5] },
-  rubble_a: { placed: 151, scale: [0.34, 2.11], height: [0.22, 1.35] },
-  rubble_b: { placed: 166, scale: [0.2, 1.62], height: [0.16, 1.27] },
+  rubble_a: { placed: 151, scale: [0.52, 2.11], height: [0.33, 1.35] },
+  rubble_b: { placed: 166, scale: [0.41, 1.62], height: [0.32, 1.27] },
   wall_straight_a: { placed: 74, scale: [0.75, 1.24], height: [1.96, 3.23] },
   wall_corner_a: { placed: 74, scale: [0.75, 1.24], height: [1.66, 2.73] },
   arch_a: { placed: 74, scale: [0.75, 1.03], height: [3.46, 4.72] },
@@ -98,6 +98,29 @@ describe('废堡套件第 1 版', () => {
     expect(stats).toEqual(PLACED);
     // 部件立在 0.28 米高的地基上：拱和整柱被压到 4.72 米，正好顶到 5 米。
     for (const name of ['arch_a', 'pillar_whole_a']) expect(stats[name]!.height[1] + RUIN_FLOOR).toBeCloseTo(PROP_MAX_HEIGHT, 2);
+  });
+
+  it('断墙一头高一头矮：高的那一头总是挨着转角，左右镜像的废墟也一样', async () => {
+    const { kit, assets } = await realKit(SLOT);
+    const points = meshPositions(assets, kit.nodes.get('wall_straight_a')!.mesh as number);
+    // 墙长 4 米：离中间一米以外的那一头，最高点有多高。
+    const topAt = (side: 1 | -1): number => {
+      let top = 0;
+      for (let i = 0; i < points.length; i += 3) if (points[i]! * side > 1) top = Math.max(top, points[i + 1]!);
+      return top;
+    };
+    const high = topAt(1) > topAt(-1) ? 1 : -1;
+    expect(topAt(high as 1 | -1) - topAt(-high as 1 | -1), '两头的高差（米）').toBeGreaterThan(0.5);
+    const parts = RUIN_RECIPES.find((recipe) => recipe.id === 'remnant')!.groups.flatMap((group) => group.parts);
+    const wall = parts.find((part) => part.node === 'wall_straight_a')!, corner = parts.find((part) => part.node === 'wall_corner_a')!;
+    const seen = { straight: 0, mirrored: 0 };
+    for (const o of KIT_SEEDS.flatMap((seed) => generateMap(seed).obstacles.filter((item) => item.kind === 'ruin'))) {
+      seen[ruinFrame(o).dir > 0 ? 'straight' : 'mirrored'] += 1;
+      const at = ruinPartSpot(o, wall), near = ruinPartSpot(o, corner);
+      const gap = (side: number): number => Math.hypot(at.x + Math.cos(at.yaw) * side - near.x, at.z - Math.sin(at.yaw) * side - near.z);
+      expect(gap(high)).toBeLessThan(gap(-high));
+    }
+    expect(Math.min(seen.straight, seen.mirrored)).toBeGreaterThan(20);
   });
 
   it('总管：12 个实例实体、3 个材质、没有一条 [env] 警告；占位废墟只剩地基和屋面板（占位块还在）；重开一局还是 12 个', async () => {

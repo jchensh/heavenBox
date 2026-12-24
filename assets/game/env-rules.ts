@@ -139,7 +139,8 @@ export const ENV_NODES: readonly EnvNodeDef[] = [
   { slot: 'env.ruins_kit', node: 'banner_a', footprint: 'bounds', castShadow: true },
   { slot: 'env.ruins_kit', node: 'brazier_a', footprint: 'bounds', castShadow: true },
   // ── 龙眠王座（地标，全场一处）。埋 0.3 米：场地外的地面开始有一点起伏，埋一截才不会悬空（占位构件埋的是 0.6 米）。
-  { slot: 'env.throne_landmark', node: 'throne', footprint: 'bounds', sink: 0.3, maxHeight: LANDMARK_MAX_HEIGHT, castShadow: true },
+  // 王座放大到 1.5 倍（高约 9 米，制作人 2026-12-24 定）：再大底座就要碰到宝藏堆、超过地标 10 米的限高。
+  { slot: 'env.throne_landmark', node: 'throne', footprint: 'bounds', baseScale: 1.5, sink: 0.3, maxHeight: LANDMARK_MAX_HEIGHT, castShadow: true },
   { slot: 'env.throne_landmark', node: 'hoard', footprint: 'bounds', sink: 0.1, castShadow: true },
   { slot: 'env.throne_landmark', node: 'arch_ring_segment', footprint: 'bounds', sink: 0.3, maxHeight: LANDMARK_MAX_HEIGHT, castShadow: true },
   { slot: 'env.throne_landmark', node: 'obelisk', footprint: 'bounds', sink: 0.3, maxHeight: LANDMARK_MAX_HEIGHT, castShadow: true },
@@ -256,11 +257,13 @@ const RUIN_PILLARS: RuinGroup = {
     { node: 'pillar_whole_a', at: [0.3, 0.04], yawDeg: 0 },
   ],
 };
+/** 废墟里的碎石堆多大（占地半径 ÷ 碰撞半径）。制作人 2026-12-24 定；原来是 0.13 和 0.1，从高处看不清。 */
+const RUBBLE_FILL = 0.2;
 const RUIN_RUBBLE: RuinGroup = {
   replaces: ['rubble'],
   parts: [
-    { node: 'rubble_a', at: [0.52, 0.2], yawDeg: 40, fill: 0.13 },
-    { node: 'rubble_b', at: [-0.2, -0.16], yawDeg: -70, fill: 0.1 },
+    { node: 'rubble_a', at: [0.52, 0.2], yawDeg: 40, fill: RUBBLE_FILL },
+    { node: 'rubble_b', at: [-0.2, -0.16], yawDeg: -70, fill: RUBBLE_FILL },
   ],
 };
 /**
@@ -277,8 +280,8 @@ const TOWER_PILLARS: RuinGroup = {
 const TOWER_RUBBLE: RuinGroup = {
   replaces: ['rubble'],
   parts: [
-    { node: 'rubble_a', at: [0.66, 0.16], yawDeg: 40, fill: 0.13 },
-    { node: 'rubble_b', at: [-0.44, 0.1], yawDeg: -70, fill: 0.1 },
+    { node: 'rubble_a', at: [0.66, 0.16], yawDeg: 40, fill: RUBBLE_FILL },
+    { node: 'rubble_b', at: [-0.44, 0.1], yawDeg: -70, fill: RUBBLE_FILL },
   ],
 };
 /**
@@ -294,7 +297,7 @@ const RUIN_BANNER: RuinGroup = { replaces: ['banner'], rMin: 2.4, parts: [{ node
  *  - 塔基式：一座塌掉的塔基顶掉“断墙 + 转角 + 石拱”三段，旁边一只火盆。
  * 部件的位置是按规格尺寸（断墙长 4、拱宽 4、塔基直径 5，都按半径 4 米的废墟建模）排的，保证整个部件在碰撞圆以内。
  * 正式套件第 1 版（2026-12-22）量过，尺寸和规格差不多，位置不用动，只有塔基式的断柱和碎石要挪（见 TOWER_PILLARS）。
- * 塔门朝哪边、断墙朝哪边、碎石堆多大是口味问题，等制作人看过截图（showcase=11）再定，现在照原样。
+ * 断墙高的一头挨着转角（镜像的废墟里也是），所以不镜像时转 180 度、镜像时不转（制作人 2026-12-24 定）。塔门朝哪边还没定，现在照原样。
  * 约定（docs/asset-list.md 3.5 要补的话）：断墙、拱门的“长 / 宽”沿节点自己的 X 轴；转角的两条臂从拐点朝 -X 和 +Z。
  */
 export const RUIN_RECIPES: readonly RuinRecipe[] = [
@@ -302,7 +305,7 @@ export const RUIN_RECIPES: readonly RuinRecipe[] = [
     id: 'remnant',
     weight: 2,
     groups: [
-      { replaces: ['wall'], parts: [{ node: 'wall_straight_a', at: [-0.14, -0.44], yawDeg: 0, required: true }] },
+      { replaces: ['wall'], parts: [{ node: 'wall_straight_a', at: [-0.14, -0.44], yawDeg: 180, mirrorYawDeg: 180, required: true }] },
       { replaces: ['corner'], parts: [{ node: 'wall_corner_a', at: [0.5, -0.22], yawDeg: 0, mirrorYawDeg: 90, required: true }] },
       { replaces: ['arch'], parts: [{ node: 'arch_a', at: [0, 0.4], yawDeg: 0, required: true }] },
       RUIN_PILLARS,

@@ -78,7 +78,7 @@ describe('地标换成套件构件的规划', () => {
     expect(again.batches.map((b) => [...b.transforms])).toEqual(plan.batches.map((b) => [...b.transforms]));
   });
 
-  it('每一座都不伸进净空线、不挡住场地里的地面（和占位地标同一条检查）；位置和占位的一样，脸朝圆心', () => {
+  it('每一座都不伸进净空线、不挡住场地里的地面（和占位地标同一条检查）；位置和占位的一样，脸朝圆心（后三座断拱背朝圆心）', () => {
     const plan = planLandmark(context());
     for (const [node, kind] of [['throne', 'throne'], ['hoard', 'hoard'], ['arch_ring_segment', 'arch'], ['obelisk', 'obelisk']] as const) {
       const info = SPEC_KITS[`${SLOT}|${node}`]!;
@@ -89,9 +89,10 @@ describe('地标换成套件构件的规划', () => {
         // 原点（包围盒水平中心）在占位那个构件的位置上。
         const [x, , z] = applyMatrix(m, [0, 0, 0]);
         expect([x, z]).toEqual([expect.closeTo(spots[i]!.x, 4), expect.closeTo(spots[i]!.z, 4)]);
-        // 模型的 +Z（正面）朝着圆心。
+        // 模型的 +Z（正面）朝着圆心；画面右边那三座断拱多转了 180 度，背朝圆心。
+        const back = node === 'arch_ring_segment' && i >= 3 ? -1 : 1;
         const facing = [m[8]! / scaleOf(m), m[10]! / scaleOf(m)];
-        expect(facing[0]! * x + facing[1]! * z).toBeCloseTo(-Math.hypot(x, z), 3);
+        expect(facing[0]! * x + facing[1]! * z).toBeCloseTo(-back * Math.hypot(x, z), 3);
       });
     }
     // 王座在正北 36.5 米，宝藏堆在台基的西南角外。
@@ -100,6 +101,15 @@ describe('地标换成套件构件的规划', () => {
     expect([hoard[0], hoard[2]]).toEqual([expect.closeTo(HOARD_SPOT[0], 4), expect.closeTo(HOARD_SPOT[1], 4)]);
     // 宝藏堆（直径 5 米）离圆心最近的地方也在净空线外面（占位那两小堆的位置放不下它）。
     expect(Math.hypot(HOARD_SPOT[0], HOARD_SPOT[1]) - 2.5).toBeGreaterThan(THRONE_CLEARANCE);
+  });
+
+  it('六座断拱左右对称：左边第 i 座照镜子就是右边第 5 − i 座，断口（模型自己的 X 方向）也跟着对过去', () => {
+    const arches = matrices(planLandmark(context()), 'arch_ring_segment');
+    for (let i = 0; i < 3; i += 1) {
+      const left = arches[i]!, right = arches[5 - i]!, k = scaleOf(left);
+      expect([right[12], right[14], scaleOf(right)], `断拱 ${i} 的位置和大小`).toEqual([expect.closeTo(-left[12]!, 4), expect.closeTo(left[14]!, 4), expect.closeTo(k, 5)]);
+      expect([right[0]! / k, right[2]! / k], `断拱 ${i} 的断口朝向`).toEqual([expect.closeTo(-left[0]! / k, 5), expect.closeTo(left[2]! / k, 5)]);
+    }
   });
 
   it('南半圈的自动缩小：北边、东西两边的断拱和方尖碑按 1 倍摆；南边的两座断拱、两座方尖碑被压小（不低于 0.55 倍），越矮越不挡场地', () => {
@@ -123,7 +133,8 @@ describe('地标换成套件构件的规划', () => {
     expect(obelisks.filter((k) => k < 0.999)).toHaveLength(2);
     // 9 米高的断拱在南边大约能留到七八成（评审估的是 0.77）。
     for (const k of arches.filter((v) => v < 0.999)) expect(k).toBeGreaterThan(0.65);
-    expect(scaleOf(matrices(plan, 'throne')[0]!)).toBeCloseTo(1, 5);
+    // 王座按 1.5 倍摆（制作人 2026-12-24 定），没有被限高或场地压小。
+    expect(scaleOf(matrices(plan, 'throne')[0]!)).toBeCloseTo(1.5, 5);
     expect(scaleOf(matrices(plan, 'hoard')[0]!)).toBeCloseTo(1, 5);
   });
 
