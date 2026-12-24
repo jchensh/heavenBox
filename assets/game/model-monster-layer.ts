@@ -24,12 +24,14 @@
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import type { World } from '@forgeax/engine/ecs';
+import type { AssetHandle } from '@forgeax/engine/types';
 import { monsterTierSlot, TICKS_PER_SECOND } from '../sim/config.ts';
 import type { Monster } from '../sim/types.ts';
 import { oneShotSeconds, pickAnimState, type AnimChoice, type ClipTable } from './clip-map.ts';
 import { boneWorldPoint } from './bone-world.ts';
+import { createHold, heldAge, heldStep, type Hold } from './impact.ts';
 import type { Rgb, Vec3 } from './mesh-kit.ts';
-import { turnToward, type ModelInstance } from './model-instance.ts';
+import { turnToward, type ModelInstance, type NodeMesh } from './model-instance.ts';
 import { acquireModelRegistry, type MaterialBaseValues, type ModelRegistryLease } from './model-registry.ts';
 import { MONSTER_TIER_SLOTS, type ModelSlotId } from './model-slots.ts';
 import type { HeightField } from './terrain-mesh.ts';
@@ -39,6 +41,13 @@ import { popIn } from './toon-motion.ts';
 export const MONSTER_DEATH_LINGER = 0.6;
 /** 池子满了时，新来的怪要比占着模型的那只近这么多米才换（不留余量的话，两只离得差不多的怪会每帧来回抢）。 */
 export const MODEL_SWAP_MARGIN = 5;
+/**
+ * 闪白预热：每种怪拿一个备用的模型，缩到很小、换上提亮的网格，在镜头正下方的地底下画这么多帧。
+ * 着色器是后台编译的，没编好之前引擎不画这个东西——不预热的话，第一次挨打时怪会消失几帧。
+ */
+export const FLASH_WARM_FRAMES = 60;
+const FLASH_WARM_SCALE = 0.02;
+const FLASH_WARM_DEPTH = 4;
 
 /**
  * 首领这一代的外观（monster-view.ts 按 Monster.generation 算好传进来；普通怪不传）。
@@ -113,6 +122,9 @@ export interface MonsterPuppetLike {
   prevZ: number;
   yaw: number;
   hitAt: number;
+  /** 闪白到什么时候；正在“顿”的那一下（impact.ts）。不给 = 没有。 */
+  readonly flashUntil?: number;
+  readonly hold?: Hold;
   wasAlive: boolean;
   /** 最近一次“死了又活过来”的画面时间（秒）：首领的出场动画从这一刻算起。 */
   bornAt: number;
@@ -138,6 +150,8 @@ interface Entry {
   cue: string;
 }
 
+const NO_HOLD = createHold();
+
 interface Pool {
   readonly slotId: ModelSlotId;
   readonly free: Entry[];
@@ -158,6 +172,8 @@ export class MonsterModelLayer {
   /** 首领这一帧有没有在喷火（dragon-fire.ts 读）；和这一帧发生的几件事（royale.pack.ts 每帧取走）。 */
   breath: BossBreath | null = null;
   private cues: BossCue[] = [];
+  /** 闪白预热用着的模型（每种怪一个，还要画几帧）；画完还给池子，记录留着免得重来。 */
+  private readonly warming = new Map<ModelSlotId, { readonly entry: Entry; left: number }>();
 
   constructor(
     private readonly world: World,
@@ -205,6 +221,65 @@ export class MonsterModelLayer {
     pool.free.push(entry);
   }
 
+  private poolOf(slotId: ModelSlotId): Pool {
+    let pool = this.pools.get(slotId);
+    if (pool === undefined) {
+      pool = { slotId, free: [], used: new Map(), total: 0 };
+      this.pools.set(slotId, pool);
+    }
+    return pool;
+  }
+
+  /** 池子没满就新建一个模型（算进池子的总数）；满了 / 建不出来返回 undefined。 */
+  private grow(pool: Pool, max: number): Entry | undefined {
+    if (pool.total >= max) return undefined;
+    const instance = this.lease.registry.create(pool.slotId);
+    if (instance === null) return undefined;
+    pool.total += 1;
+    return { instance, fresh: true, attackTick: -1, attackCount: 0, away: 0, heat: 0, roarAt: -99, hadTarget: false, flew: false, cue: '' };
+  }
+
+  /** 闪白时这个节点换上的网格。 */
+  private flashMesh(slotId: ModelSlotId, node: string, source: NodeMesh): AssetHandle<'mesh'> | null {
+    const { variant, tints } = this.lease.registry.flashPlan(slotId, source.slots);
+    return this.lease.registry.tintedMesh(slotId, node, source, variant, tints);
+  }
+
+  /** 每帧调一次，(x, y, z) = 镜头正在看的地面。见 FLASH_WARM_FRAMES；六种怪都画完以后什么也不做。 */
+  warmFlash(x: number, y: number, z: number): void {
+    const registry = this.lease.registry;
+    for (const slotId of MONSTER_TIER_SLOTS) {
+      if (!registry.ready(slotId)) continue;
+      let warm = this.warming.get(slotId);
+      if (warm === undefined) {
+        // 借的是池子里的名额，所以同屏最多几个模型、占多少实体都不变。
+        const pool = this.poolOf(slotId);
+        const entry = pool.free.pop() ?? this.grow(pool, registry.resolved(slotId)!.maxInstances);
+        if (entry === undefined) continue;
+        registry.prebuildFlash(slotId, entry.instance);
+        warm = { entry, left: FLASH_WARM_FRAMES };
+        this.warming.set(slotId, warm);
+      }
+      if (warm.left <= 0) continue;
+      const { instance } = warm.entry;
+      // 网格还在排队预建：等建好再画。
+      if (!instance.isShown && registry.tintPrebuildPending > 0) continue;
+      warm.left -= 1;
+      if (warm.left <= 0) {
+        this.park(this.poolOf(slotId), warm.entry);
+        continue;
+      }
+      if (!instance.isShown) {
+        // 摆成站着的姿势就行，不用一直算动作。
+        instance.driver?.step({ state: 'idle', age: -1, base: 'idle' }, 0);
+        instance.applyAnimation();
+      }
+      instance.setFlash((node, source) => this.flashMesh(slotId, node, source));
+      instance.setShown(true);
+      instance.place(x, y - FLASH_WARM_DEPTH, z, 0, 0, FLASH_WARM_SCALE);
+    }
+  }
+
   /** 池子满了：把离镜头最远的那只怪的模型让出来（它改用占位模型，编号记在 evicted）。没有比 away 远出 MODEL_SWAP_MARGIN 米的就不让，返回 undefined。 */
   private takeFarthest(pool: Pool, away: number): Entry | undefined {
     let id = -1, farthest = away + MODEL_SWAP_MARGIN;
@@ -221,6 +296,10 @@ export class MonsterModelLayer {
     const pool = this.pools.get(slotId);
     if (pool === undefined) return;
     this.pools.delete(slotId);
+    // 正在预热的那个不在池子里，单独拆。
+    const warm = this.warming.get(slotId);
+    this.warming.delete(slotId);
+    if (warm !== undefined && warm.left > 0) warm.entry.instance.dispose();
     for (const entry of [...pool.used.values(), ...pool.free]) {
       this.undressHeat(slotId, entry, false);
       entry.instance.dispose();
@@ -243,11 +322,7 @@ export class MonsterModelLayer {
     }
     const slot = registry.resolved(slotId)!;
     const table = registry.clipTable(slotId)!;
-    let pool = this.pools.get(slotId);
-    if (pool === undefined) {
-      pool = { slotId, free: [], used: new Map(), total: 0 };
-      this.pools.set(slotId, pool);
-    }
+    const pool = this.poolOf(slotId);
     let entry = pool.used.get(m.id);
     const deadFor = m.alive ? -1 : m.deathTick < 0 ? Infinity : simTime - m.deathTick / TICKS_PER_SECOND;
     // 下一代首领快到了：规则层里它还死着，画面上先从天上飞下来，正好在它出现的那一步落稳。上一代还没倒完的（两件事挨得太近）就不飞了。
@@ -267,14 +342,7 @@ export class MonsterModelLayer {
     if (entry === undefined) {
       // 已经死了的不再新配模型（倒地动作只给本来就在用模型的怪播）。
       if (!m.alive && !arriving) return false;
-      entry = pool.free.pop();
-      if (entry === undefined && pool.total < slot.maxInstances) {
-        const instance = registry.create(slotId);
-        if (instance !== null) {
-          pool.total += 1;
-          entry = { instance, fresh: true, attackTick: -1, attackCount: 0, away, heat: 0, roarAt: -99, hadTarget: false, flew: false, cue: '' };
-        }
-      }
+      entry = pool.free.pop() ?? this.grow(pool, slot.maxInstances);
       entry ??= this.takeFarthest(pool, away);
       if (entry === undefined) return false;
       entry.fresh = true;
@@ -296,7 +364,9 @@ export class MonsterModelLayer {
     p.x = arriving ? boss.arriveX : jumped ? m.x : p.prevX + (m.x - p.prevX) * alpha;
     p.z = arriving ? boss.arriveZ : jumped ? m.z : p.prevZ + (m.z - p.prevZ) * alpha;
     p.y = this.field.sample(p.x, p.z);
-    p.yaw = jumped ? m.yaw : turnToward(p.yaw, m.yaw, dt);
+    // 动作这一帧该走多少秒：“顿”住时是 0，动作和朝向都停着，位置照走。
+    const hold = p.hold ?? NO_HOLD, step = heldStep(hold, now, dt), shownDeadFor = heldAge(hold, now, deadFor);
+    p.yaw = jumped ? m.yaw : turnToward(p.yaw, m.yaw, step);
     entry.fresh = false;
 
     if (m.lastAttackTick !== entry.attackTick) {
@@ -314,14 +384,14 @@ export class MonsterModelLayer {
     const moveSpeed = frozen ? 0 : m.moveSpeed;
     const choice = pickAnimState(
       {
-        deadFor,
+        deadFor: shownDeadFor,
         stunned: m.alive && !frozen && m.stunTicks > 0,
         looting: false,
         whirlAge: 9,
-        attackAge: m.lastAttackTick < 0 ? 9 : simTime - m.lastAttackTick / TICKS_PER_SECOND,
-        hitAge: now - p.hitAt,
+        attackAge: heldAge(hold, now, m.lastAttackTick < 0 ? 9 : simTime - m.lastAttackTick / TICKS_PER_SECOND),
+        hitAge: heldAge(hold, now, now - p.hitAt),
         dashing: false,
-        roarAge: m.alive ? now - entry.roarAt : -1,
+        roarAge: m.alive ? heldAge(hold, now, now - entry.roarAt) : -1,
         arriveAge: arriving ? flight - boss.arriveIn : -1,
         moveSpeed,
       },
@@ -330,11 +400,11 @@ export class MonsterModelLayer {
     const instance = entry.instance;
     let tilt = 0;
     if (instance.driver !== null) {
-      const result = instance.driver.step(choice, dt, Math.min(1.8, Math.max(0.5, moveSpeed / slot.runSpeed)), entry.attackCount, instance.overlayStates);
+      const result = instance.driver.step(choice, step, Math.min(1.8, Math.max(0.5, moveSpeed / slot.runSpeed)), entry.attackCount, instance.overlayStates);
       instance.applyAnimation();
-      if (result.codeTilt) tilt = -smooth(deadFor / 0.3) * 1.5;
+      if (result.codeTilt) tilt = -smooth(shownDeadFor / 0.3) * 1.5;
     } else if (choice.state === 'death') {
-      tilt = -smooth(deadFor / 0.3) * 1.5;
+      tilt = -smooth(shownDeadFor / 0.3) * 1.5;
     }
     let size = 1;
     if (boss !== undefined) {
@@ -344,6 +414,7 @@ export class MonsterModelLayer {
       if (m.alive && bornAge >= 0 && bornAge < boss.spawnSeconds && !entry.flew) size *= Math.max(0.02, popIn(bornAge / boss.spawnSeconds));
       if (entry.heat !== boss.level) this.dressHeat(slotId, entry, boss);
     }
+    instance.setFlash(now < (p.flashUntil ?? 0) ? (node, source) => this.flashMesh(slotId, node, source) : null);
     instance.setShown(true);
     instance.place(p.x, p.y, p.z, p.yaw, tilt, size);
     if (boss !== undefined) this.bossActs(entry, table, choice, p, size);

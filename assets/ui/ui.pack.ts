@@ -17,6 +17,7 @@ import type { Plugin } from '@forgeax/engine/plugin';
 import { ok } from '@forgeax/engine/types';
 import { mountUi, uiAssetContribution } from '@forgeax/engine/ui';
 import type { StorageLike } from './auto-dismantle-setting.ts';
+import { followScreenPixels } from './canvas-sharpness.ts';
 import { installHud } from './hud-view.ts';
 import { createSfx } from './sfx.ts';
 
@@ -72,6 +73,7 @@ export const ui: Plugin.Object<{ readonly hud: string }> = {
       if (!shadow) throw new Error('tiangong-royale/ui：挂上的 UI 没有可访问的 ShadowRoot');
 
       const win = globalThis as unknown as WindowLike;
+      yield followScreenPixels((root as { ownerDocument?: Document | null }).ownerDocument?.querySelector?.('canvas'), win as never);
       const keyTarget = typeof win.addEventListener === 'function' && typeof win.removeEventListener === 'function'
         ? { addEventListener: win.addEventListener.bind(win), removeEventListener: win.removeEventListener.bind(win) }
         : undefined;

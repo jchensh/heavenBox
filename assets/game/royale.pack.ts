@@ -22,6 +22,7 @@ import { definePack, definePackageId } from '@forgeax/engine/pack/source';
 import type { Plugin } from '@forgeax/engine/plugin';
 import { PropagateTransforms, setTransformLookAt } from '@forgeax/engine/scene';
 import { ok } from '@forgeax/engine/types';
+import type { ImpactMessage } from '../shared/impact-message.ts';
 import { isMinimapTerrainRequest } from '../shared/minimap-terrain-message.ts';
 import { isHudCommand, type HudCommand } from '../shared/royale-protocol.ts';
 import { isLightLabMessage, type LightLabMessage } from '../shared/light-lab-message.ts';
@@ -45,6 +46,7 @@ import { GlowLights } from './glow-lights.ts';
 import { HitCounter } from './hit-counter.ts';
 import { bossChangeEvent, bossKillEvent, buildHudState, buildLabels, selfLootEvent, toHudEvent } from './hud-bridge.ts';
 import { buildLootLabels } from './hud-loot.ts';
+import { BreathStart, CameraPunch, IMPACT, Impacts, nearness, ScreenPulse } from './impact.ts';
 import { createLandmark } from './landmark.ts';
 import { buildLedgeKit } from './ledge-kit.ts';
 import { LootHighlight, type ReachMark } from './loot-highlight.ts';
@@ -56,7 +58,7 @@ import { minimapTerrainMessage } from './minimap-terrain.ts';
 import { MonsterView } from './monster-view.ts';
 import { clearMoveGoal, createLatch, createMoveGoal, latchKeys, setMoveGoal, takeFighterInput, type KeyReader } from './player-input.ts';
 import { PowerAuraView } from './power-aura.ts';
-import { CAMERA_FOV, CAMERA_YAW_SIM, type CameraShake, chooseCameraTarget, createCameraRig, resetCamera, shakeOffset, startShake, stepCamera, visibleGroundRadius } from './royale-camera.ts';
+import { CAMERA_FOV, CAMERA_YAW_SIM, type CameraShake, chooseCameraTarget, createCameraRig, framedView, resetCamera, shakeOffset, startShake, stepCamera, visibleGroundRadius } from './royale-camera.ts';
 import { COVER_LOOK_NAMES, COVER_STAGE, DRAGON_STAGE, MOTION_STAGE, Showcase, showcaseDistance, type CoverLook } from './showcase.ts';
 import { createProjector, screenToGround, type CameraPose, type Projector } from './screen-projection.ts';
 import { StatusView } from './status-view.ts';
@@ -185,8 +187,18 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       fx.setAnchors(actors.fighters);
 
       const rig = createCameraRig();
-      /** 古龙砸地 / 落地 / 怒吼时的镜头抖动。 */
+      /** 打击感（见 impact.ts）：镜头抖动、推近、曝光瞬亮，和谁的动作“顿”一下。 */
       const shake: CameraShake = { at: -9, seconds: 1, size: 0 };
+      const punch = new CameraPunch();
+      const pulse = new ScreenPulse();
+      const breathStart = new BreathStart();
+      const elapsedNow = () => world.getResource(Time).elapsed;
+      const impacts = new Impacts({
+        hold: (kind, id, seconds, delay) => (kind === 'fighter' ? actors : monsters).hold(id, elapsedNow(), seconds, delay),
+        shake: (size, seconds) => startShake(shake, elapsedNow(), size, seconds, 0),
+        punch: () => punch.trigger(elapsedNow()),
+        pulse: (size, seconds) => pulse.trigger(elapsedNow(), size, seconds),
+      });
       /** 展台调试模式（?showcase=N，默认关）：见 showcase.ts。 */
       const showcase = new Showcase();
       /** 还没摆出来的那一次（第几档、第几个站位）；null = 没有。 */
@@ -248,6 +260,10 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         lootReady = false;
         fx.reset();
         glowLights.reset();
+        impacts.reset();
+        punch.reset();
+        pulse.reset();
+        shake.at = -9;
         hits.reset();
         clearMoveGoal(goal);
         holdBlocked = false;
@@ -338,6 +354,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         monsters.onEvent(event, now);
         fx.onEvent(event, now, driver.state);
         glowLights.onEvent(event, now);
+        // 时间加速（调试 / 代打）时事件太密，画面会一直抖、动作一直停，不放。
+        if (driver.timescale === 1) impacts.onEvent(event, now, driver.state);
         hits.record(event);
         // 首领死了 / 新一代出现了：HudState.boss 变了，也马上补发一包。
         if (selfLootEvent(event) || bossChangeEvent(event)) hudDirty = true;
@@ -468,12 +486,22 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           // 用滚轮想要的距离和当前距离里较大的那个：拉远的过程中不会有怪在画面边上晚一拍才出现。
           viewRange = visibleGroundRadius(Math.max(rig.distance, rig.distanceGoal), aspect);
           actors.update(state, alpha, time.delta, time.elapsed, afterEnd);
+          monsters.warmFlash(focus.x, field.ground.sample(focus.x, focus.z), focus.z);
           monsters.update(state, alpha, time.delta, time.elapsed, focus.x, focus.z, afterEnd, viewRange);
           for (const cue of monsters.takeBossCues()) {
             fx.bossCue(cue, time.elapsed);
             if (throneMood.has('fire')) glowLights.bossCue(cue, time.elapsed);
-            const [size, seconds] = cue.kind === 'land' ? [0.42, 0.55] : cue.kind === 'slam' ? [0.26, 0.35] : [0.13, 1.1];
-            startShake(shake, time.elapsed, size, seconds, Math.hypot(cue.x - focus.x, cue.z - focus.z));
+            const [size, seconds] = IMPACT.shake[cue.kind], away = Math.hypot(cue.x - focus.x, cue.z - focus.z), near = nearness(away);
+            startShake(shake, time.elapsed, size, seconds, away);
+            if (cue.kind === 'slam') impacts.slam(time.elapsed);
+            if (near === null) continue;
+            if (cue.kind === 'land') pulse.trigger(time.elapsed, IMPACT.pulse.land[0] * near, IMPACT.pulse.land[1]);
+            post({ type: 'br-impact', kind: cue.kind, near } satisfies ImpactMessage);
+          }
+          const breath = monsters.breath;
+          if (breathStart.step(breath?.age ?? null) && breath !== null) {
+            const near = nearness(Math.hypot(breath.at[0] - focus.x, breath.at[2] - focus.z));
+            if (near !== null) post({ type: 'br-impact', kind: 'breath', near } satisfies ImpactMessage);
           }
           fire.update(monsters.breath);
           auras.update(state, actors.fighters, time.elapsed);
@@ -499,6 +527,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           landmark.update(time.elapsed, focus.x, focus.z);
           clouds.update(time.elapsed);
           const target = actors.fighters[rig.targetId] ?? actors.fighters[0]!;
+          environment.setPulse(pulse.at(time.elapsed));
           environment.update(target.x, target.z, time.delta);
           cloudShadow.update(time.elapsed);
           glowLights.update(state.loot, state.bags, target.x, target.y, target.z, time.elapsed, throneMood.has('fire') ? monsters.breath : null);
@@ -507,8 +536,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           const jumped = rig.snap;
           stepCamera(rig, target.x, target.y, target.z, time.delta, wheel);
           wheel = 0;
-          const [shakeX, shakeY] = shakeOffset(shake, time.elapsed);
-          pose = { eye: [rig.eye[0] + shakeX, rig.eye[1] + shakeY, rig.eye[2]], look: [rig.look[0] + shakeX, rig.look[1] + shakeY, rig.look[2]], fovY: CAMERA_FOV, aspect };
+          pose = { ...framedView(rig, shakeOffset(shake, time.elapsed), punch.at(time.elapsed)), fovY: CAMERA_FOV, aspect };
           setTransformLookAt(world, environment.camera, pose.eye, pose.look).unwrap();
           project = createProjector(pose);
           // 树挡住人就变半透明：要用这一帧镜头的真实位置，所以放在镜头之后。展台第 10 档会轮流关掉它做对比，平时一直开着。

@@ -7,7 +7,7 @@
  *     光源是一个固定大小的池子，每帧分给离镜头焦点最近（高品质优先）的那几件，画面外的不占名额；
  *  3. 主角补光：跟着镜头正在看的人，从镜头这一侧的斜上方打一盏很弱的暖光，让画面中心比四周亮一点、人脸和盔甲正面不发闷；
  *     身后上方再打一盏冷光，头盔和肩膀上出一圈亮边（2026-12-24，配合 self-look.ts 的放大和提亮）；
- *  4. 战斗闪光：暴击、钢刃回旋、升阶位、古龙砸地 / 落地 / 怒吼的一瞬间闪一下，很快熄掉；
+ *  4. 战斗闪光：暴击、钢刃回旋、升阶位、古龙砸地 / 落地 / 怒吼的一瞬间闪一下，很快熄掉。一共 6 盏：主角自己的、离镜头近的优先，画面外的不占；
  *  5. 古龙喷火时跟着火焰走的一盏橙光：把地面、王座和身边的人都照红。
  *
  * 亮度的参照：太阳照在地面上约 3.5（见 environment.ts 的 LOOK），点光源在 d 米外是 强度 / d²。
@@ -19,9 +19,11 @@ import { Transform } from '@forgeax/engine/scene';
 import { BOSS_ARENA_RADIUS } from '../sim/index.ts';
 import type { Loot, LootBag, SimEvent } from '../sim/types.ts';
 import { RARITY_LINEAR } from './materials.ts';
+import { IMPACT } from './impact.ts';
 import { hex, type Rgb } from './mesh-kit.ts';
 import { FX, GROUND, PROPS } from './palette.ts';
 import { BREATH_FADE, BREATH_FROM, BREATH_TO, type BossBreath, type BossCue } from './model-monster-layer.ts';
+import { SELF_ID } from './self-look.ts';
 import type { HeightField } from './terrain-mesh.ts';
 
 export const GLOW_LOOK = {
@@ -88,6 +90,8 @@ interface Flash {
   range: number;
   start: number;
   seconds: number;
+  /** 抢灯的名次，越小越优先：主角相关的是 0，其余的是离镜头焦点多少米。 */
+  rank: number;
 }
 
 interface LootPick {
@@ -142,6 +146,8 @@ export class GlowLights {
   private readonly breath: EntityHandle;
   private breathing = false;
   private readonly flashes: Flash[] = [];
+  /** 上一帧镜头正在看的地方；还没画过第一帧时为 null（不按远近筛）。 */
+  private focus: { readonly x: number; readonly z: number } | null = null;
 
   constructor(private readonly world: World, private readonly field: HeightField) {
     const y0 = field.sample(0, 0);
@@ -189,28 +195,38 @@ export class GlowLights {
 
   /** 模拟事件：暴击、钢刃回旋、升阶位各闪一下。now = 画面时间（秒）。 */
   onEvent(event: SimEvent, now: number): void {
-    let flash: Flash | null = null;
+    let flash: Omit<Flash, 'rank'> | null = null, own = false;
     if (event.type === 'attack' && event.crit && !event.dodged) {
+      own = (event.attackerKind === 'fighter' && event.attackerId === SELF_ID) || (event.targetKind === 'fighter' && event.targetId === SELF_ID);
       flash = { x: event.x, y: 1.2, z: event.z, color: hex(FX.crit), peak: GLOW_LOOK.critFlash, range: 6, start: now, seconds: GLOW_LOOK.flashSeconds };
     } else if (event.type === 'whirlwind') {
+      own = event.fighterId === SELF_ID;
       flash = { x: event.x, y: 1.4, z: event.z, color: hex(FX.hitHot), peak: GLOW_LOOK.whirlFlash, range: 7, start: now, seconds: GLOW_LOOK.flashSeconds * 1.5 };
     } else if (event.type === 'realm-up') {
+      own = event.fighterId === SELF_ID;
       flash = { x: event.x, y: 1.8, z: event.z, color: hex(FX.levelUp), peak: GLOW_LOOK.realmFlash * (event.major ? 1.5 : 1), range: 10, start: now, seconds: GLOW_LOOK.realmSeconds };
     }
-    if (flash === null) return;
-    this.push(flash);
+    if (flash !== null) this.push(flash, own);
   }
 
   /** 古龙做了一件有分量的事：砸地在它身前闪，落地和怒吼在它身上闪。 */
   bossCue(cue: BossCue, now: number): void {
     const [peak, range, seconds] = GLOW_LOOK.boss[cue.kind], ahead = cue.kind === 'slam' ? 1.8 * cue.scale : 0;
-    this.push({ x: cue.x + Math.sin(cue.yaw) * ahead, y: cue.kind === 'roar' ? 3 : 1.6, z: cue.z + Math.cos(cue.yaw) * ahead, color: FIRE, peak: peak * cue.scale, range: range * cue.scale, start: now, seconds });
+    this.push({ x: cue.x + Math.sin(cue.yaw) * ahead, y: cue.kind === 'roar' ? 3 : 1.6, z: cue.z + Math.cos(cue.yaw) * ahead, color: FIRE, peak: peak * cue.scale, range: range * cue.scale, start: now, seconds }, true);
   }
 
-  private push(flash: Flash): void {
-    flash.y += this.field.sample(flash.x, flash.z);
-    // 池子满了就顶掉最老的那一个。
-    if (this.flashes.length >= FLASH_LIGHTS) this.flashes.shift();
+  /** own = 主角相关的，或者古龙的大动静：只要在画面里就优先。 */
+  private push(spec: Omit<Flash, 'rank'>, own: boolean): void {
+    const away = this.focus === null ? 0 : Math.hypot(spec.x - this.focus.x, spec.z - this.focus.z);
+    if (away > IMPACT.lightReach) return;
+    const flash: Flash = { ...spec, y: spec.y + this.field.sample(spec.x, spec.z), rank: own ? 0 : away };
+    if (this.flashes.length >= FLASH_LIGHTS) {
+      // 灯都占着：顶掉名次最靠后的（一样靠后就顶最老的）；新来的比它们都靠后就不亮。
+      let worst = 0;
+      for (let i = 1; i < this.flashes.length; i += 1) if (this.flashes[i]!.rank > this.flashes[worst]!.rank) worst = i;
+      if (this.flashes[worst]!.rank < flash.rank) return;
+      this.flashes.splice(worst, 1);
+    }
     this.flashes.push(flash);
   }
 
@@ -223,6 +239,7 @@ export class GlowLights {
   /** 每帧调用。focus = 镜头正在看的人在画面上的位置（已插值）；breath = 古龙这一帧喷不喷火。 */
   update(loot: readonly Loot[], bags: readonly LootBag[], focusX: number, focusY: number, focusZ: number, elapsed: number, breath: BossBreath | null = null): void {
     const world = this.world;
+    this.focus = { x: focusX, z: focusZ };
     if (breath !== null) {
       const reach = GLOW_LOOK.breathAhead * breath.scale, k = GlowLights.breathCurve(breath.age, elapsed);
       // 光抬高一点：贴着地面的话只照亮一小块，照不到人。
@@ -258,6 +275,7 @@ export class GlowLights {
 
   /** 新的一局：熄掉还没放完的闪光（掉落物的光每帧都会重新分配，不用管）。 */
   reset(): void {
+    this.focus = null;
     this.flashes.length = 0;
   }
 

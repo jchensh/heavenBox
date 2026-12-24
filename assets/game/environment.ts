@@ -37,7 +37,8 @@ import { Transform } from '@forgeax/engine/scene';
 import { ensureModelComponents } from './model-registry.ts';
 import { MAP_RADIUS } from '../sim/config.ts';
 import { LIGHT } from './palette.ts';
-import { CAMERA_FOV } from './royale-camera.ts';
+import { CAMERA_FOV, CAMERA_PITCH } from './royale-camera.ts';
+import { buildGradeLut } from './grade-lut.ts';
 import { buildSkyEquirect } from './sky-env.ts';
 import { RING_ARENA, RING_INNER, RING_MID } from './terrain-mesh.ts';
 import { throneAmount } from './throne-mood.ts';
@@ -79,7 +80,7 @@ export const LOOK = {
    * 原因：四环地面的底色深浅差三四倍（古林是深绿，原野是浅金），一个固定曝光要么古林发闷、要么原野发白。
    * 古林 / 王座的地面暗，曝光高；原野 / 废堡的地面亮，曝光低。引擎的自动曝光试过：会把四环拉成一样亮，王座的压抑气氛没了，所以不用。
    */
-  ringExposure: [1.45, 1.08, 1.2, 1.8],
+  ringExposure: [1.55, 1.14, 1.28, 1.95],
   /** 两个环带交界处，曝光在这么多米里过渡完；镜头换人看（一下跳很远）时每秒最多追上差距的六成。 */
   exposureBlendMeters: 24,
   exposureFollow: 0.9,
@@ -100,6 +101,14 @@ export const THRONE_LIGHT = {
   rimIntensity: 2.6,
   skyIntensity: 0.8,
 } as const;
+/**
+ * 远处的薄雾（制作人 2026-12-24 定，治“画面平”）：主角和他身边一点没有，越往画面上沿越淡，前后分得开。
+ * 数都是“镜头距离的几倍”，滚轮拉近拉远时画面里的雾一个样。山顶用偏暗的暖灰，不然暗的地面上浮一层白。
+ */
+export const HAZE = { near: 1.06, span: 1.8, color: [0.5, 0.6, 0.72], throneColor: [0.23, 0.17, 0.2] } as const;
+/** 离镜头 line 米的地方有几成被雾盖住（纯函数，和引擎的线性雾同一个算法）。 */
+export const hazeAt = (line: number, cameraDistance: number): number => Math.min(LOOK.fogMaxOpacity, Math.max(0, (line / cameraDistance - HAZE.near) / HAZE.span));
+
 /** 色调映射：电影感的 ACES。如果截图里队伍色 / 品质色发灰得厉害，换回 TONEMAP_NEUTRAL 并把 LOOK.ringExposure 四档各降两成。 */
 const TONEMAP = TONEMAP_ACES_FILMIC;
 
@@ -129,6 +138,8 @@ export interface Environment {
   setMood(on: boolean): void;
   /** 要不要雾（只有“看风景”的全图俯瞰会关掉）。 */
   setFog(on: boolean): void;
+  /** 曝光再乘多少（大时刻微微一亮，见 impact.ts）；1 = 平时。 */
+  setPulse(multiplier: number): void;
   /** 每帧调用：按镜头正在看的位置把曝光慢慢调到那一环的档位。dt = 这一帧的秒数。 */
   update(focusX: number, focusZ: number, dt: number): void;
   dispose(): void;
@@ -148,6 +159,7 @@ export function createEnvironment(world: World, assets?: AssetRegistry): Environ
       upwardLuminance: 0.2126 * skyRadiance[0] + 0.7152 * skyRadiance[1] + 0.0722 * skyRadiance[2],
     }),
   ).unwrap();
+  const lut = assets?.createOwned(buildGradeLut()).unwrap();
   // 让这个 World 认识“蒙皮”组件：美术交来的带骨骼模型要用（引擎默认不装）。环境是最先建、最后拆的模块，放这里最稳。
   const releaseModelComponents = ensureModelComponents(world);
   const keep = (e: EntityHandle): EntityHandle => {
@@ -190,6 +202,7 @@ export function createEnvironment(world: World, assets?: AssetRegistry): Environ
   }).unwrap());
   const fog = keep(world.spawn({
     component: Fog,
+    // near / far / 颜色由 update 每帧按镜头距离写（见 HAZE）。
     data: { mode: FogModeValue.linear, near: LOOK.fogNear, far: LOOK.fogFar, color: [...LIGHT.fogColor], maxOpacity: LOOK.fogMaxOpacity },
   }).unwrap());
   const camera = keep(world.spawn(
@@ -201,6 +214,7 @@ export function createEnvironment(world: World, assets?: AssetRegistry): Environ
         tonemap: TONEMAP,
         exposure: exposureAt(0),
         antialias: ANTIALIAS_FXAA,
+        ...(lut === undefined ? {} : { colorLut: lut }),
         clearColor: [LIGHT.clearColor[0], LIGHT.clearColor[1], LIGHT.clearColor[2], 1],
         bloom: BLOOM_ENABLED,
         bloomThreshold: LOOK.bloomThreshold,
@@ -211,6 +225,11 @@ export function createEnvironment(world: World, assets?: AssetRegistry): Environ
   ).unwrap());
   // 第一帧直接跳到所在环带的曝光（开局不要有“慢慢变亮”的过程）。
   let exposure = -1;
+  let pulse = 1;
+  /** 镜头里现在写着的曝光（含一亮）和雾按多远的镜头算的。 */
+  let written = -1;
+  let hazeDistance = -1;
+  let hazeThrone = -1;
   /** 山顶的光现在占几成（0～1）；-1 = 还没写过。 */
   let throne = -1;
   let moodOn = true;
@@ -230,6 +249,9 @@ export function createEnvironment(world: World, assets?: AssetRegistry): Environ
     setMood(on) {
       moodOn = on;
     },
+    setPulse(multiplier) {
+      pulse = multiplier;
+    },
     setFog(on) {
       world.set(fog, Fog, { maxOpacity: on ? LOOK.fogMaxOpacity : 0 }).unwrap();
     },
@@ -237,12 +259,23 @@ export function createEnvironment(world: World, assets?: AssetRegistry): Environ
       const away = Math.hypot(focusX, focusZ), goal = exposureAt(away);
       applyMood(moodOn ? throneAmount(away) : 0);
       const next = exposure < 0 ? goal : exposure + (goal - exposure) * (1 - Math.exp(-Math.max(0, dt) * LOOK.exposureFollow));
-      if (Math.abs(next - exposure) < 0.0005) return;
-      exposure = next;
-      world.set(camera, Camera, { exposure }).unwrap();
+      // 雾跟着镜头距离走（用上一帧的镜头，差一帧看不出来）。
+      const eye = world.get(camera, Transform).unwrap().pos, k = moodOn ? throneAmount(away) : 0;
+      const distance = Math.max(10, Math.abs(eye[2]! - focusZ) / Math.cos(CAMERA_PITCH));
+      if (Math.abs(distance - hazeDistance) > 0.05 || Math.abs(k - hazeThrone) > 0.004) {
+        hazeDistance = distance;
+        hazeThrone = k;
+        const tone = HAZE.color.map((v, i) => v + (HAZE.throneColor[i]! - v) * k) as [number, number, number];
+        world.set(fog, Fog, { near: HAZE.near * distance, far: (HAZE.near + HAZE.span) * distance, color: tone }).unwrap();
+      }
+      if (Math.abs(next - exposure) >= 0.0005) exposure = next;
+      if (Math.abs(exposure * pulse - written) < 0.0005) return;
+      written = exposure * pulse;
+      world.set(camera, Camera, { exposure: written }).unwrap();
     },
     dispose() {
       for (const e of entities.splice(0).reverse()) world.despawn(e).unwrap();
+      if (lut !== undefined) assets!.release(lut).unwrap();
       if (sky !== undefined) assets!.release(sky).unwrap();
       releaseModelComponents();
     },

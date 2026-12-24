@@ -1,5 +1,5 @@
 /**
- * 交给引擎的启动设置：构建时由 build-cache.pack.ts 递给引擎，写进生成的启动代码。现在只有一项。
+ * 交给引擎的启动设置：构建时由 build-cache.pack.ts 递给引擎，写进生成的启动代码。
  *
  * renderPublicationTransferBudgetBytes：一次最多能把多少数据“搬”给画图的那个线程，引擎默认 256 MiB。
  *
@@ -24,8 +24,11 @@ import type { EngineConfigurationDefinition } from '@forgeax/engine/app/configur
 /** 一次搬运的上限（字节）。 */
 export const RENDER_TRANSFER_LIMIT_BYTES = 640 * 1024 * 1024;
 
+/** 画布倍数的上限：真正画多少由 assets/ui/canvas-sharpness.ts 按屏幕的真实像素封顶。1.5 够 125% 和 150% 缩放画满；更密的屏只画到 1.5 倍，免得太慢。 */
+export const CANVAS_PIXEL_RATIO = 1.5;
+
 export const ENGINE_CONFIGURATION: EngineConfigurationDefinition = {
-  settings: { execution: { renderPublicationTransferBudgetBytes: RENDER_TRANSFER_LIMIT_BYTES } },
+  settings: { presentation: { canvasPixelRatio: CANVAS_PIXEL_RATIO }, execution: { renderPublicationTransferBudgetBytes: RENDER_TRANSFER_LIMIT_BYTES } },
   // 两类画质单独降档，给王座山顶的光影腾出时间（2026-12-24，在 2560×1440 的 RTX 2060 上量的），其余都是最高档：
   //  - 体积雾：画面分成 16 像素一格来算（默认 4 像素），俯视镜头下看不出区别；
   //  - 环境遮蔽（墙根、脚下的暗角）：采样少一档。

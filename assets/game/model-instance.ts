@@ -45,6 +45,8 @@ interface MeshNode {
   readonly overrides: (MaterialHandle | null)[];
   /** 现在换上的网格副本（带顶点色的那一份；null = 用模型自带的网格）。 */
   meshOverride: AssetHandle<'mesh'> | null;
+  /** 正在闪白时盖在最上面的那份提亮的网格（null = 没在闪）。和上面那一份分开记：闪的时候照样能换装，闪完露出来的就是现在该穿的。 */
+  flash: AssetHandle<'mesh'> | null;
 }
 
 /** 一个节点上的网格和它的材质位（给“只借用网格”的用法：地上的散件、环境套件）。 */
@@ -96,6 +98,7 @@ export class ModelInstance {
   /** 现在写给引擎的遮罩：每个片段一个（0 = 不遮）；空 = 全部不遮。 */
   private masks: readonly number[] = [];
   private shown = false;
+  private flashing = false;
   private disposed = false;
 
   constructor(
@@ -136,7 +139,7 @@ export class ModelInstance {
         const mesh = (world.get(entity, MeshFilter).unwrap() as { assetHandle: AssetHandle<'mesh'> }).assetHandle;
         const read = assets.read(mesh, ['materialSlots'] as never) as { ok: boolean; value?: { materialSlots?: readonly { slotName?: string }[] } };
         const slots = read.ok ? (read.value?.materialSlots ?? []).map((s) => s.slotName ?? '') : [];
-        this.meshNodes.push({ entity, name: label, mesh, slots, overrides: slots.map(() => null), meshOverride: null });
+        this.meshNodes.push({ entity, name: label, mesh, slots, overrides: slots.map(() => null), meshOverride: null, flash: null });
         if (!world.hasComponent(entity, ShadowParticipation)) {
           world.addComponent(entity, { component: ShadowParticipation, data: { cast: slot.castShadow, receive: true } }).unwrap();
         }
@@ -249,6 +252,8 @@ export class ModelInstance {
     this.shown = shown;
     this.world.set(this.root, Visibility, { state: shown ? VisibilityStateValue.inherited : VisibilityStateValue.hidden }).unwrap();
     if (shown) return;
+    // 藏起来就不闪了：怪的模型马上会给别的怪用，不能带着上一只的白。
+    this.setFlash(null);
     this.world.set(this.root, Transform, { pos: [0, HIDDEN_Y, 0] }).unwrap();
     // 藏着的模型不用再算动作：权重不清零的话，引擎每帧照样把它全身骨骼算一遍。怪物的模型用完是留在池子里备用的，
     // 六种怪的池子都摆满（105 个）又都藏着时，白算的这一份每帧要 3 毫秒左右（2026-12-22 在测试里量的），清零以后是 0.2 毫秒。
@@ -301,7 +306,7 @@ export class ModelInstance {
    * 返回 false = 写不了（多材质位的节点有的位置找不到自带材质）。what 只用在报错的文字里。
    */
   private writeMaterials(m: MeshNode, what: string): boolean {
-    if (m.meshOverride === null && m.overrides.every((o) => o === null)) {
+    if (m.meshOverride === null && m.flash === null && m.overrides.every((o) => o === null)) {
       this.world.set(m.entity, MeshRenderer, { materials: [] }).unwrap();
       return true;
     }
@@ -338,10 +343,30 @@ export class ModelInstance {
       found = true;
       if (m.meshOverride === mesh) continue;
       m.meshOverride = mesh;
-      this.world.set(m.entity, MeshFilter, { assetHandle: mesh ?? m.mesh }).unwrap();
+      this.world.set(m.entity, MeshFilter, { assetHandle: m.flash ?? mesh ?? m.mesh }).unwrap();
       this.writeMaterials(m, '网格');
     }
     return found;
+  }
+
+  /**
+   * 闪白：pick 给出每个显示着的节点该换上哪份提亮的网格（返回 null = 这个节点不闪）；传 null = 闪完，换回现在该穿的那一份。
+   * 只在开始和结束时各写一次；材质不动，所以借来的染色材质不用还、也不会还错。
+   */
+  setFlash(pick: ((node: string, source: NodeMesh) => AssetHandle<'mesh'> | null) | null): void {
+    if (this.disposed || (pick !== null) === this.flashing) return;
+    this.flashing = pick !== null;
+    for (const m of this.meshNodes) {
+      const mesh = pick === null || this.nodeShown.get(m.name) === false ? null : pick(m.name, m);
+      if (m.flash === mesh) continue;
+      m.flash = mesh;
+      this.world.set(m.entity, MeshFilter, { assetHandle: mesh ?? m.meshOverride ?? m.mesh }).unwrap();
+      this.writeMaterials(m, '闪白');
+    }
+  }
+
+  get isFlashing(): boolean {
+    return this.flashing;
   }
 
   /** 用到名叫 material 的材质的网格节点（按名字；染队伍色时用它找“哪些节点上有队伍布”）。 */

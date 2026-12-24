@@ -13,7 +13,7 @@
  */
 import { FIGHTER_BASE } from '../sim/config.ts';
 import type { HudEvent } from '../shared/royale-protocol.ts';
-import { setStyle, setText } from './dom-util.ts';
+import { replayAnimation, setStyle, setText } from './dom-util.ts';
 
 export const FLOATER_COUNT = 24;
 /** 1 倍大小的字号（1600 × 900 窗口里的像素）。 */
@@ -119,6 +119,82 @@ export function createDamageView(layer: HTMLElement): DamageView {
     },
     clear() {
       for (const node of nodes) if (node) node.className = 'floater';
+    },
+  };
+}
+
+/**
+ * 受击红边：主角挨打时屏幕四边闪一下红（画法和时长在 hud.ui.css 的 .hurt-edge，正中六成画面是全透明的）。
+ * 混战里一秒能挨十几下，所以：两次闪之间有最短间隔，间隔内明显更重的一下只把正在闪的这次提亮；
+ * 连着挨打时后面的闪得更淡，并且从上一次剩下的亮度接着亮起来，不从头闪。每次都是“换一个亮度”，不会越叠越红。
+ */
+export const HURT_FLASH_MS = 250;
+export const HURT_MIN_GAP_MS = 200;
+/** 系统设了“减少动态效果”：一次慢慢的淡入淡出（和 CSS 里那条例外的时长一致），闪完之前不再闪。 */
+export const HURT_FLASH_REDUCED_MS = 600;
+export const HURT_PEAK_MIN = 0.45;
+export const HURT_PEAK_MAX = 0.8;
+/** 动画走到这个比例时最亮（和 CSS 关键帧一致）。 */
+export const HURT_RISE = 0.2;
+/** 离上一次闪不到这么久算“连着挨打”，不是明显更重的话就乘 HURT_REPEAT_SCALE。 */
+const HURT_REPEAT_MS = 600;
+export const HURT_REPEAT_SCALE = 0.55;
+/** 掉血超过这段连续挨打里最重一下的这么多倍才算“明显更重”：同一只怪每下有 ±10% 浮动，最多差 1.1 / 0.9 ≈ 1.22 倍，不能算。 */
+const HURT_HEAVIER = 1.25;
+
+/** 一下掉了最大生命的多少（0～1）。 */
+export function damageFraction(amount: number, maxHp: number = FIGHTER_BASE.maxHp): number {
+  return Math.min(1, Math.max(0, amount) / Math.max(1, maxHp > 0 ? maxHp : FIGHTER_BASE.maxHp));
+}
+
+/** 这一下红边最亮多少：蹭一下 0.45，一口掉 14% 血到顶 0.8。 */
+export function hurtPeak(fraction: number): number {
+  return Math.min(HURT_PEAK_MAX, HURT_PEAK_MIN + 2.5 * fraction);
+}
+
+export interface HurtEdge {
+  hit(fraction: number, nowMs: number): void;
+  clear(): void;
+}
+
+export function createHurtEdge(el: HTMLElement, reducedMotion: () => boolean = () => false): HurtEdge {
+  let startMs = -Infinity;
+  let duration = HURT_FLASH_MS;
+  /** 正在闪的这次画出来的最亮值。 */
+  let shown = 0;
+  /** 这段连续挨打里最重的一下掉了多少（比例）。 */
+  let worst = 0;
+  const write = (prop: string, value: number) => setStyle(el, prop, String(Math.round(value * 100) / 100));
+  return {
+    hit(fraction, nowMs) {
+      if (!(fraction > 0)) return;
+      const peak = hurtPeak(fraction);
+      const since = nowMs - startMs;
+      const reduced = reducedMotion();
+      const heavier = fraction > worst * HURT_HEAVIER;
+      if (since < (reduced ? HURT_FLASH_REDUCED_MS : HURT_MIN_GAP_MS)) {
+        worst = Math.max(worst, fraction);
+        if (heavier) {
+          shown = peak;
+          write('--fx-hurt', shown);
+        }
+        return;
+      }
+      const left = shown * Math.max(0, 1 - Math.max(0, since / duration - HURT_RISE) / (1 - HURT_RISE));
+      const repeat = since < HURT_REPEAT_MS;
+      shown = repeat && !heavier ? peak * HURT_REPEAT_SCALE : peak;
+      worst = repeat ? Math.max(worst, fraction) : fraction;
+      startMs = nowMs;
+      duration = reduced ? HURT_FLASH_REDUCED_MS : HURT_FLASH_MS;
+      write('--fx-hurt-from', left);
+      write('--fx-hurt', shown);
+      replayAnimation(el, 'ha', 'hb');
+    },
+    clear() {
+      startMs = -Infinity;
+      shown = 0;
+      worst = 0;
+      el.classList.remove('ha', 'hb');
     },
   };
 }

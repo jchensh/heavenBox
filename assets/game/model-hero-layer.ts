@@ -14,6 +14,7 @@
  *    会发光的镶边（第 1 档以上）还得靠材质：这种染色材质是向登记处“借”的（按使用计数）——穿上 / 轮到这一档时借，换下 / 轮走 / 人消失 / 模型拆掉时还；
  *    全场没人穿的那一档当场归还，再有人穿时重新建一份（颜色一样）。
  *    顶点色的网格建不出来时（登记处会在控制台报一次）整件退回材质染色：队伍色用常驻的 tint()，金属和镶边各借一份；
+ *  - 挨打闪白：换上提亮的网格副本，闪完换回（材质不动）；“顿”住时动作停在原处（时长都在 impact.ts）；
  *  - “变强了”鼓一下：换上更强的装备 / 升阶位时，actor-view 算好的放大倍数（powerPopScale）也乘到模型上。
  * 只读规则状态，绝不改它。
  */
@@ -21,12 +22,14 @@ import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import type { EntityHandle, World } from '@forgeax/engine/ecs';
 import { Visibility, VisibilityStateValue } from '@forgeax/engine/render';
 import { TICKS_PER_SECOND } from '../sim/config.ts';
+import type { AssetHandle } from '@forgeax/engine/types';
 import type { Fighter } from '../sim/types.ts';
 import { oneShotSeconds, pickAnimState } from './clip-map.ts';
 import { FIGHTER_COUNT, RAINBOW_RARITY } from '../sim/config.ts';
-import type { ModelInstance } from './model-instance.ts';
+import type { ModelInstance, NodeMesh } from './model-instance.ts';
 import { acquireModelRegistry, type ModelRegistryLease } from './model-registry.ts';
 import { GEAR_SLOT_KEYS, gearNodeFor, gearNodeNames, type ModelSlotId, type TintSource } from './model-slots.ts';
+import { createHold, heldAge, type Hold } from './impact.ts';
 import { gearRarity, wornRarity } from './rarity-look.ts';
 import { bodyScale, brighten, SELF_ID, standsOut } from './self-look.ts';
 
@@ -67,7 +70,12 @@ export interface HeroPuppetLike {
   readonly z: number;
   readonly yaw: number;
   readonly hitAt: number;
+  /** 闪白到什么时候（画面时间，秒）；正在“顿”的那一下（impact.ts）。不给 = 没有。 */
+  readonly flashUntil?: number;
+  readonly hold?: Hold;
 }
+
+const NO_HOLD = createHold();
 
 interface Hero {
   readonly instance: ModelInstance;
@@ -122,7 +130,7 @@ export class HeroModelLayer {
 
   /**
    * 每帧每个战士调一次。返回 true = 这个战士由美术模型画（占位木偶已藏起来）；false = 没有模型，照旧画占位木偶。
-   * dt = 这一帧的秒数，now = 画面时间，simTime = 规则时间（秒），frozen = 比赛已结束，
+   * dt = 这一帧动作该走多少秒（“顿”住时是 0，actor-view 算好的），now = 画面时间，simTime = 规则时间（秒），frozen = 比赛已结束，
    * pop = “变强了”鼓一下的放大倍数（actor-view 的 powerPopScale，平时是 1；只在活着时用，倒地的人不鼓）。
    */
   drive(f: Fighter, p: HeroPuppetLike, dt: number, now: number, simTime: number, frozen: boolean, pop = 1): boolean {
@@ -160,6 +168,7 @@ export class HeroModelLayer {
         // 自己那一份提亮的也排进去，换装备时不用在战斗里现建。
         also: (plan, team) => (standsOut(SELF_ID) && team === SELF_ID ? brighten(plan) : null),
       });
+      if (this.heroes.size === 1) registry.prebuildFlash(SLOT, instance, standsOut(SELF_ID) ? brighten : undefined);
       if (slot.gear !== null) for (const name of gearNodeNames(slot.gear)) instance.setNodeVisible(name, false);
       // 队伍色：凡是带队伍布材质的节点都染上（建好就染，之后不变）。
       const teamNodes = new Set<string>();
@@ -205,8 +214,14 @@ export class HeroModelLayer {
       }
     }
 
-    const attackAge = f.lastAttackTick < 0 ? 9 : simTime - f.lastAttackTick / TICKS_PER_SECOND;
-    const whirlAge = f.lastWhirlwindTick < 0 ? 9 : simTime - f.lastWhirlwindTick / TICKS_PER_SECOND;
+    // 挨打闪白：开始和结束各换一次网格。放在换装后面，刚穿上的那一件也一起闪。
+    instance.setFlash(now < (p.flashUntil ?? 0) ? (node, source) => this.flashMesh(node, source, hero!.self) : null);
+
+    // “顿”住的时间从动作的进度里扣掉（人消失的时间在上面，按原来的算）。
+    const hold = p.hold ?? NO_HOLD;
+    const shownDeadFor = heldAge(hold, now, deadFor);
+    const attackAge = heldAge(hold, now, f.lastAttackTick < 0 ? 9 : simTime - f.lastAttackTick / TICKS_PER_SECOND);
+    const whirlAge = heldAge(hold, now, f.lastWhirlwindTick < 0 ? 9 : simTime - f.lastWhirlwindTick / TICKS_PER_SECOND);
     if (f.lastAttackTick !== hero.attackTick) {
       hero.attackTick = f.lastAttackTick;
       hero.attackCount += 1;
@@ -214,7 +229,7 @@ export class HeroModelLayer {
     const live = deadFor < 0 && !frozen;
     const moveSpeed = frozen ? 0 : f.moveSpeed;
     const choice = pickAnimState(
-      { deadFor, stunned: live && f.stunTicks > 0, looting: live && f.looting !== null, whirlAge, attackAge, hitAge: now - p.hitAt, dashing: live && f.dashTicks > 0, moveSpeed },
+      { deadFor: shownDeadFor, stunned: live && f.stunTicks > 0, looting: live && f.looting !== null, whirlAge, attackAge, hitAge: heldAge(hold, now, now - p.hitAt), dashing: live && f.dashTicks > 0, moveSpeed },
       table,
     );
     // 放大的人步子也大：腿按放大后的步幅算快慢，脚才不打滑。
@@ -226,10 +241,10 @@ export class HeroModelLayer {
       instance.applyAnimation();
       // 文件里没有对应片段时的退路：回旋斩由代码转两圈，倒地由代码向后放倒。
       if (result.codeSpin) spin = smooth(whirlAge / 0.5) * Math.PI * 4;
-      if (result.codeTilt) tilt = -smooth(deadFor / 0.4) * 1.5;
+      if (result.codeTilt) tilt = -smooth(shownDeadFor / 0.4) * 1.5;
     } else {
       if (choice.state === 'whirlwind') spin = smooth(whirlAge / 0.5) * Math.PI * 4;
-      if (choice.state === 'death') tilt = -smooth(deadFor / 0.4) * 1.5;
+      if (choice.state === 'death') tilt = -smooth(shownDeadFor / 0.4) * 1.5;
     }
     instance.setShown(true);
     instance.place(p.x, p.y, p.z, p.yaw + spin, tilt, (deadFor < 0 ? pop : 1) * size);
@@ -270,6 +285,14 @@ export class HeroModelLayer {
       }
     });
     return borrowed;
+  }
+
+  /** 闪白时这个节点换上的网格：主角平时就更亮，闪的那一份也按同样的倍数更亮。 */
+  private flashMesh(node: string, source: NodeMesh, self: boolean): AssetHandle<'mesh'> | null {
+    const registry = this.lease.registry;
+    const plan = registry.flashPlan(SLOT, source.slots);
+    const { variant, tints } = self ? brighten(plan) : plan;
+    return registry.tintedMesh(SLOT, node, source, variant, tints);
   }
 
   /** 把一批借着的染色材质还掉。 */

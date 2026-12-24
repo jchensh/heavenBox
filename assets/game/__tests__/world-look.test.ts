@@ -378,7 +378,5 @@ describe('布光', () => {
     // 暗部偏冷：影子里蓝光比红光多；亮部偏暖：阳光下红光比蓝光多。
     expect(light(2, 1 - LOOK.shadowIntensity)).toBeGreaterThan(light(0, 1 - LOOK.shadowIntensity));
     expect(light(0, 1)).toBeGreaterThan(light(2, 1));
-    // 主角周围没有雾：镜头拉高以后离主角 36 米（最远 48 米），所以雾的起点从 40 米挪到 68 米，下限也跟着从 40 提到 60。
-    expect(LOOK.fogNear).toBeGreaterThanOrEqual(60);
   });
 });

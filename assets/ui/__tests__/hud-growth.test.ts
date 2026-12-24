@@ -296,7 +296,7 @@ describe('HUD：割草的表现', () => {
     for (let i = 0; i < 5; i++) port.deliver(kill());
     expect(parts.streak!.classList.contains('lv-2')).toBe(true);
     expect(parts.streak!.classList.contains('lv-1')).toBe(false);
-    expect(played).toEqual(['streak', 'streak']);
+    expect(played.filter((n) => n !== 'slay')).toEqual(['streak', 'streak']);
   });
   it('一刀秒掉：在怪物位置冒“一击必杀!”；两刀以上不冒；节点轮流复用', () => {
     const { port, parts } = setup();

@@ -20,6 +20,7 @@
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import type { AssetHandle } from '@forgeax/engine/types';
+import { IMPACT } from './impact.ts';
 import { WEAPON_GLOW } from './materials.ts';
 import type { Rgb } from './mesh-kit.ts';
 import { tintMeshBySlot, type SlotTint } from './mesh-tint.ts';
@@ -38,6 +39,24 @@ export interface NodeTintPlan {
   readonly colored: boolean;
   /** 这个节点有没有任何要染色的材质位。 */
   readonly tinted: boolean;
+}
+
+/** 闪白网格的变体名：都从它开头（主角那一份后面还有 .self）。 */
+const FLASH_VARIANT = 'flash';
+
+/**
+ * 挨打闪白的那一份网格怎么写顶点色：整个乘上偏暖的亮色，贴图细节还在。
+ * 不分队伍和品质（每个节点只多一份网格）：队伍布和装备的贴图是浅色的、平时靠染色压暗，所以这里另外乘 pale。
+ */
+export function flashPlan(id: ModelSlotId, rules: readonly TintRule[], slots: readonly string[]): NodeTintPlan {
+  const { pale, soft } = IMPACT.flash, k = soft[id] ?? 1, gain = IMPACT.flash.gain.map((v) => v * k) as unknown as Rgb;
+  return {
+    variant: FLASH_VARIANT,
+    tints: slots.map((name): Rgb => (rules.some((r) => r.material === name) ? [gain[0] * pale, gain[1] * pale, gain[2] * pale] : gain)),
+    viaMaterial: slots.map(() => null),
+    colored: true,
+    tinted: true,
+  };
 }
 
 /** 排队预建的一份染色网格。 */
@@ -234,11 +253,17 @@ export class VertexTintBook {
     return this.meshes.get(VertexTintBook.key(id, node, variant)) ?? null;
   }
 
-  /** 账本上建成了多少份染色网格。 */
-  get count(): number {
+  private tally(flash: boolean): number {
     let n = 0;
-    for (const handle of this.meshes.values()) if (handle !== null) n += 1;
+    for (const [key, handle] of this.meshes) if (handle !== null && key.includes(`|${FLASH_VARIANT}`) === flash) n += 1;
     return n;
+  }
+  /** 账本上建成了多少份染色网格（不含闪白的）/ 多少份闪白用的提亮网格。 */
+  get count(): number {
+    return this.tally(false);
+  }
+  get flashCount(): number {
+    return this.tally(true);
   }
 
   /** 有多少处没建成、退回了材质染色。 */
@@ -254,11 +279,12 @@ export class VertexTintBook {
   /**
    * 把一批会用到的染色网格排进预建的队（已经建过 / 排过的照样可以再排，到时候发现账本上有就跳过）。
    * 一份都没有也照样记“该报一次汇总”：一个要染色的槽位排出来是空的，正说明它的材质全都走不了顶点色，这种时候最需要那一行。
+   * report = false：闪白用的，不算染色，不用报。
    */
-  enqueue(jobs: readonly TintedMeshJob[]): void {
+  enqueue(jobs: readonly TintedMeshJob[], report = true): void {
     if (this.disposed) return;
     this.queue.push(...jobs);
-    this.reportDue = true;
+    this.reportDue ||= report;
   }
 
   /**

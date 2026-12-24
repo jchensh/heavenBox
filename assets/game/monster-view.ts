@@ -34,6 +34,7 @@ import { bossMonster, bossRespawnTicks } from '../sim/index.ts';
 import type { MatchState, Monster, SimEvent } from '../sim/types.ts';
 import { angleDelta, eulerQuat } from './actor-view.ts';
 import { BLOB_SHADOW_LIFT, blobShadowKit, groundTilt } from './blob-shadow.ts';
+import { createHold, flashEnd, heldAge, heldStep, type Hold, requestHold } from './impact.ts';
 import type { MaterialHandle, RoyaleMaterials } from './materials.ts';
 import { MonsterModelLayer, type BossBreath, type BossCue, type BossModelLook } from './model-monster-layer.ts';
 import { buildBoss } from './monster-boss.ts';
@@ -50,8 +51,7 @@ import { popIn, smoothstep as smooth } from './toon-motion.ts';
 export const MONSTER_VIEW_RANGE = 40;
 /** 死亡“爆开”动作的时长（秒）。 */
 export const MONSTER_POP_SECONDS = 0.24;
-/** 挨打后闪白 / 鼓一下的时长（秒）。 */
-const HIT_FLASH_SECONDS = 0.09;
+/** 挨打后鼓一下的时长（秒）；闪白的时长在 impact.ts。 */
 const HIT_PUNCH_SECONDS = 0.16;
 /** 挤压拉伸保留多少（1 = 第 4 轮的卡通弹性）。 */
 const STRETCH_KEEP = 0.3;
@@ -138,6 +138,9 @@ export interface MonsterPuppet {
   stride: number;
   /** 最近一次挨打的画面时间（秒）。 */
   hitAt: number;
+  /** 闪白到什么时候（画面时间，秒）；正在“顿”的那一下（impact.ts）。 */
+  flashUntil: number;
+  readonly hold: Hold;
   /** 上一帧是不是活着；最近一次重生的画面时间（秒），用来播“弹出来”。 */
   wasAlive: boolean;
   bornAt: number;
@@ -369,7 +372,7 @@ export class MonsterView {
     this.monsters.length = 0;
     for (const m of state.monsters) {
       this.monsters.push({
-        model: this.pools[this.poolIndex(m.tier)]!.source.model, pool: this.poolIndex(m.tier), drawn: false, body: null, prevX: m.x, prevZ: m.z, yaw: m.yaw, stride: 0, hitAt: -9,
+        model: this.pools[this.poolIndex(m.tier)]!.source.model, pool: this.poolIndex(m.tier), drawn: false, body: null, prevX: m.x, prevZ: m.z, yaw: m.yaw, stride: 0, hitAt: -9, flashUntil: -9, hold: createHold(),
         wasAlive: true, bornAt: -9, x: m.x, y: this.field.sample(m.x, m.z), z: m.z, resting: false, stale: false, fresh: true,
       });
     }
@@ -394,9 +397,22 @@ export class MonsterView {
 
   /** 模拟事件：哪只怪挨打了就闪白 + 鼓一下。 */
   onEvent(event: SimEvent, now: number): void {
-    if (event.type !== 'attack' || event.targetKind !== 'monster') return;
+    if (event.type !== 'attack' || event.targetKind !== 'monster' || event.dodged) return;
     const p = this.monsters[event.targetId];
-    if (p !== undefined) p.hitAt = now;
+    if (p === undefined) return;
+    p.hitAt = now;
+    p.flashUntil = flashEnd(now, event.crit);
+  }
+
+  /** 这只怪的动作和朝向“顿”一下（见 impact.ts 的 requestHold）。 */
+  hold(id: number, now: number, seconds: number, delay: number): void {
+    const p = this.monsters[id];
+    if (p !== undefined) requestHold(p.hold, now, seconds, delay);
+  }
+
+  /** 每帧在 update 之前调：把闪白用到的着色器和网格在 (x, y, z) 的地底下先画一遍（见 model-monster-layer.ts）。 */
+  warmFlash(x: number, y: number, z: number): void {
+    this.tierModels.warmFlash(x, y, z);
   }
 
   /**
@@ -585,14 +601,15 @@ export class MonsterView {
   }
 
   /** 给一只“这一帧要画、已经拿到身体”的怪摆姿势。 */
-  private updateOne(m: Monster, p: MonsterPuppet, body: MonsterBody, alpha: number, dt: number, now: number, simTime: number, frozen: boolean): void {
+  private updateOne(m: Monster, p: MonsterPuppet, body: MonsterBody, alpha: number, frame: number, now: number, simTime: number, frozen: boolean): void {
+    const dt = heldStep(p.hold, now, frame);
     const deadFor = m.alive ? -1 : simTime - m.deathTick / TICKS_PER_SECOND;
     const bornAge = now - p.bornAt;
     // 首领：先让身体跟上这一代的样子（网格、大小、标签高度）；出场也比小怪慢。
     const isBoss = body.glow !== null;
     const size = isBoss ? this.dressBoss(m, p, body) : 1;
     const spawnPop = isBoss ? BOSS_SPAWN_POP_SECONDS : MONSTER_SPAWN_POP_SECONDS;
-    const attackAge = m.lastAttackTick < 0 ? 9 : simTime - m.lastAttackTick / TICKS_PER_SECOND;
+    const attackAge = heldAge(p.hold, now, m.lastAttackTick < 0 ? 9 : simTime - m.lastAttackTick / TICKS_PER_SECOND);
     const hitAge = now - p.hitAt;
     const moveSpeed = frozen ? 0 : m.moveSpeed;
     const rig = p.model.rig;
@@ -610,7 +627,7 @@ export class MonsterView {
     p.fresh = false;
     p.stale = false;
     this.show(body, true);
-    this.flash(body, deadFor >= 0 || hitAge < HIT_FLASH_SECONDS);
+    this.flash(body, deadFor >= 0 || now < p.flashUntil);
 
     const run = Math.min(1, moveSpeed / Math.max(1, m.speed));
     // stretch = 保持体积的竖向拉伸（< 1 压扁变宽，> 1 拉长变瘦）；sx / sy / sz 是在它之上额外乘的。

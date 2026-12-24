@@ -1,0 +1,145 @@
+/** 合成音效：没点过页面不出声、限幅、同时发声上限、回旋合并成一声、按远近变轻。用假的 AudioContext，只记参数。 */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createSfx, SFX_MAX_ACTIVE, SFX_MAX_ACTIVE_HITS, SFX_NOISES, SFX_TONES, whirlStrength, WHIRL_MERGE_SECONDS, type SfxName } from '../sfx.ts';
+import { FakeWindow } from './fake-dom.ts';
+
+class Param {
+  value = 1;
+  readonly points: [number, number][] = [];
+  setValueAtTime(v: number, t: number) { this.points.push([v, t]); }
+  exponentialRampToValueAtTime(v: number, t: number) { this.points.push([v, t]); }
+}
+class Node {
+  kind: string;
+  to: Node | null = null;
+  startAt = Number.NaN;
+  stopAt = Number.NaN;
+  gain = new Param(); frequency = new Param(); threshold = new Param(); knee = new Param(); ratio = new Param(); attack = new Param(); release = new Param();
+  constructor(kind: string) { this.kind = kind; }
+  connect(n: Node) { this.to = n; return n; }
+  start(t: number) { this.startAt = t; }
+  stop(t: number) { this.stopAt = t; }
+}
+let last: FakeAudio;
+class FakeAudio {
+  state = 'running';
+  currentTime = 0;
+  sampleRate = 100;
+  destination = new Node('out');
+  nodes: Node[] = [];
+  constructor() { last = this; }
+  private make(kind: string) { const n = new Node(kind); this.nodes.push(n); return n; }
+  createGain() { return this.make('gain'); }
+  createOscillator() { return this.make('osc'); }
+  createBufferSource() { return this.make('noise'); }
+  createBiquadFilter() { return this.make('filter'); }
+  createDynamicsCompressor() { return this.make('limiter'); }
+  createBuffer(_c: number, n: number) { const d = new Float32Array(n); return { getChannelData: () => d }; }
+  resume() { return Promise.resolve(); }
+  close() { return Promise.resolve(); }
+  get sources() { return this.nodes.filter((n) => n.kind === 'osc' || n.kind === 'noise'); }
+}
+
+const names = Object.keys(SFX_TONES) as SfxName[];
+const layers = (name: SfxName) => [...SFX_TONES[name], ...(SFX_NOISES[name] ?? [])];
+const seconds = (name: SfxName) => Math.max(...layers(name).map((l) => (l.at ?? 0) + l.dur));
+
+function setup(unlock = true) {
+  const win = new FakeWindow();
+  const clock = { t: 0 };
+  const sfx = createSfx(win as never, () => clock.t);
+  if (unlock) win.dispatch('pointerdown');
+  const wait = (ms: number) => { clock.t += ms; last.currentTime += ms / 1000; };
+  return { win, sfx, wait };
+}
+/** 一个声源往外走，经过的第一个“整组音量”节点（音量包络的下一站）。 */
+const groupOf = (n: Node) => { let x = n.to!; while (x.kind !== 'gain') x = x.to!; return x.to!; };
+
+beforeEach(() => vi.stubGlobal('AudioContext', FakeAudio));
+afterEach(() => vi.unstubAllGlobals());
+
+describe('音效表', () => {
+  it('单独一声的各层加起来不超过满幅；每层的渐强 + 保持都短于总时长', () => {
+    for (const name of names) {
+      expect(layers(name).filter((l) => !l.at).reduce((sum, l) => sum + l.gain, 0), name).toBeLessThanOrEqual(0.9);
+      for (const l of layers(name)) expect((l.attack ?? 0) + (l.hold ?? 0), name).toBeLessThan(l.dur);
+    }
+  });
+  it('轻重分得开：普通命中最轻；暴击有低频也有高频尾；重击只有低频；击杀带低音', () => {
+    const total = (name: SfxName) => layers(name).reduce((sum, l) => sum + l.gain, 0);
+    expect(total('hit')).toBeLessThan(total('crit') / 3);
+    expect(Math.min(...SFX_TONES.crit.map((l) => l.to))).toBeLessThan(60);
+    expect(SFX_NOISES.crit![0]!.from).toBeGreaterThan(2000);
+    expect(Math.max(...layers('hurt-heavy').map((l) => l.from))).toBeLessThan(500);
+    expect(Math.min(...SFX_TONES.kill.map((l) => l.to))).toBeLessThan(60);
+  });
+  it('古龙：怒吼约 0.9 秒，喷火约 1 秒', () => {
+    expect(seconds('dragon-roar')).toBeCloseTo(0.9);
+    expect(seconds('dragon-breath')).toBeCloseTo(1);
+  });
+});
+
+describe('播放', () => {
+  it('没点过页面不出声；点过以后每种都放得出来，而且都经过限幅器', () => {
+    const { win, sfx, wait } = setup(false);
+    sfx.play('hit');
+    win.dispatch('keydown');
+    expect(last.nodes).toHaveLength(0);
+    for (const name of names) {
+      const before = last.sources.length;
+      sfx.play(name);
+      expect(last.sources.length - before, name).toBe(layers(name).length);
+      wait(3000);
+    }
+    for (const n of last.sources) expect(groupOf(n).to!.to!.kind).toBe('limiter');
+    expect(last.nodes.filter((n) => n.kind === 'limiter')).toHaveLength(1);
+    sfx.dispose();
+    expect(win.listenerCount).toBe(0);
+  });
+  it('古龙的声音按远近变轻，太远就不放', () => {
+    const { sfx, wait } = setup();
+    sfx.play('dragon-slam', 0);
+    expect(last.sources).toHaveLength(0);
+    sfx.play('dragon-slam', 0.4);
+    expect(groupOf(last.sources[0]!).gain.value).toBeCloseTo(0.4);
+    wait(1000);
+    sfx.play('dragon-slam', Number.NaN);
+    expect(last.sources).toHaveLength(layers('dragon-slam').length);
+  });
+  it('回旋：几十毫秒内打中的并成一声，越多越重但封顶；下一圈重新算', () => {
+    const { sfx, wait } = setup();
+    for (let i = 0; i < 4; i++) { sfx.play('whirl-hit'); wait(5); }
+    const one = layers('whirl-hit').length;
+    expect(last.sources).toHaveLength(one);
+    expect(last.sources[0]!.startAt).toBeCloseTo(WHIRL_MERGE_SECONDS);
+    expect(groupOf(last.sources[0]!).gain.value).toBeCloseTo(whirlStrength(4));
+    expect(whirlStrength(1)).toBeLessThan(whirlStrength(4));
+    expect(whirlStrength(30)).toBe(1.3);
+    wait(1000);
+    sfx.play('whirl-hit');
+    expect(last.sources).toHaveLength(one * 2);
+    expect(groupOf(last.sources[one]!).gain.value).toBeCloseTo(whirlStrength(1));
+  });
+  it('同时在响的有上限，普通打击先停，暴击和挨重击还放得出来；响完以后恢复', () => {
+    const { sfx, wait } = setup();
+    // 同一时刻各放一声，凑满打击类的上限（都是比较长的声音）
+    const long: SfxName[] = ['dragon-roar', 'dragon-breath', 'boss', 'win', 'circle', 'tierup', 'kill'];
+    expect(long).toHaveLength(SFX_MAX_ACTIVE_HITS);
+    for (const name of long) sfx.play(name);
+    let n = last.sources.length;
+    for (const name of ['hit', 'whirl-hit', 'slay', 'hurt'] as const) sfx.play(name);
+    expect(last.sources).toHaveLength(n);
+    for (const name of ['crit', 'hurt-heavy'] as const) {
+      sfx.play(name);
+      expect(last.sources, name).toHaveLength(n += layers(name).length);
+    }
+    // 重要的声音还放得出来，直到总上限
+    for (let i = 0; i < 40; i++) sfx.play(names[i % names.length]!);
+    expect(new Set(last.sources.map(groupOf)).size).toBeLessThanOrEqual(SFX_MAX_ACTIVE);
+    expect(last.sources.length).toBeGreaterThan(n);
+    wait(3000);
+    n = last.sources.length;
+    sfx.play('hit');
+    expect(last.sources).toHaveLength(n + 1);
+  });
+});

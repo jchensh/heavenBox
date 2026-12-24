@@ -29,7 +29,8 @@ import { createAttrsView, ATTR_PARTS } from './attrs-view.ts';
 import { clampAutoDismantle, loadAutoDismantle, saveAutoDismantle, type StorageLike } from './auto-dismantle-setting.ts';
 import { isMinimapTerrainImage, type MinimapTerrainRequest } from '../shared/minimap-terrain-message.ts';
 import { isHudMessage, type HudCommand, type HudEvent, type HudState } from '../shared/royale-protocol.ts';
-import { createDamageView } from './damage-view.ts';
+import { isImpactMessage, type ImpactKind } from '../shared/impact-message.ts';
+import { createDamageView, createHurtEdge, damageFraction } from './damage-view.ts';
 import { createFootView, FOOT_PARTS } from './foot-view.ts';
 import { replayAnimation, requirePart, setStyle, setText } from './dom-util.ts';
 import { createGearSlotsView, SLOT_PARTS } from './gear-slots-view.ts';
@@ -51,7 +52,7 @@ import { createPowerView, POWER_PARTS } from './power-view.ts';
 import { createRealmView, REALM_PARTS } from './realm-view.ts';
 import { createResultView, RESULT_PARTS } from './result-view.ts';
 import { createSettingsView, SETTINGS_PARTS } from './settings-view.ts';
-import type { Sfx } from './sfx.ts';
+import type { Sfx, SfxName } from './sfx.ts';
 import { showdownBannerText, showdownLine, showdownSuffix } from './showdown-format.ts';
 import { createStormView, STORM_PARTS } from './storm-view.ts';
 import { createStreakView, STREAK_PARTS } from './streak-view.ts';
@@ -64,7 +65,7 @@ import { parseTerrainTour, type TerrainTourMessage } from '../shared/terrain-tou
 
 /** HUD 需要的全部 data-ui-part（hud.ui.html 里每个都要有且只出现一次；有测试检查）。 */
 export const HUD_PARTS = [
-  'vignette', 'loot-labels', ...FOOT_PARTS, 'labels', 'floaters',
+  'vignette', 'hurt-edge', 'loot-labels', ...FOOT_PARTS, 'labels', 'floaters',
   ...STORM_PARTS, 'alive', 'timer', 'circle-dmg', 'circle-line', 'warn', 'banner',
   'minimap', 'feed', 'toasts', 'hint',
   ...UPGRADE_PARTS, ...STREAK_PARTS, ...POWER_PARTS, ...REALM_PARTS, ...ATTR_PARTS,
@@ -77,6 +78,12 @@ export const HUD_PARTS = [
 
 /** 一下掉了这么多血（占最大生命的比例）以上，血槽闪一下。 */
 export const BIG_HIT_FRACTION = 0.2;
+/** 挨了暴击，或单独一下就掉这么多血（占最大生命的比例）以上，换成更闷的受伤声（和 game/impact.ts 里镜头抖的门槛一致）。 */
+export const HEAVY_HIT_FRACTION = 0.15;
+/** 古龙的四种动静各放哪个声音。 */
+const IMPACT_SFX: Readonly<Record<ImpactKind, SfxName>> = {
+  slam: 'dragon-slam', land: 'dragon-land', roar: 'dragon-roar', breath: 'dragon-breath',
+};
 /** 开局操作说明显示多久（按比赛时间算，秒）。 */
 export const HINT_SECONDS = 8;
 /** 连点按钮时，两次重开命令之间至少隔这么久（毫秒）。 */
@@ -107,6 +114,12 @@ export interface HudEnv {
   requestFrame?: (callback: () => void) => unknown;
   /** 浏览器的 localStorage（记住自动分解门槛）；不给或读写失败就只在这次打开页面期间有效。 */
   storage?: StorageLike | null;
+  /** 系统有没有设“减少动态效果”；不给就问浏览器。 */
+  reducedMotion?: () => boolean;
+}
+
+function prefersReducedMotion(): boolean {
+  return (globalThis as { matchMedia?: (query: string) => { matches: boolean } }).matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 }
 
 export interface HudHandle {
@@ -147,6 +160,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
   const foot = createFootView(part);
   const storm = createStormView(part);
   const damage = createDamageView(part('floaters'));
+  const hurtEdge = createHurtEdge(part('hurt-edge'), env.reducedMotion ?? prefersReducedMotion);
   const killfeed = createKillfeedView(part('feed'), part('toasts'));
   const power = createPowerView(part);
   const upgrade = createUpgradeBannerView(part);
@@ -329,7 +343,15 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
       case 'damage':
         damage.show(event, store.hud?.self.maxHp);
         // 被闪掉的那一下没有打中：只飘“闪避”，不响命中 / 受伤的声音。
-        if (!event.dodged) sfx?.play(event.dealtBySelf ? 'hit' : 'hurt');
+        if (event.dodged) break;
+        if (event.dealtBySelf) {
+          // 回旋一圈打中好几个：只用 'whirl-hit' 这一声，由 sfx.ts 按数量加重。
+          sfx?.play(event.skill ? 'whirl-hit' : event.crit ? 'crit' : 'hit');
+        } else {
+          const fraction = damageFraction(event.amount, store.hud?.self.maxHp);
+          hurtEdge.hit(fraction, now());
+          sfx?.play(event.crit || fraction >= HEAVY_HIT_FRACTION ? 'hurt-heavy' : 'hurt');
+        }
         break;
       case 'kill':
         killfeed.render(store, now());
@@ -382,7 +404,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
           killfeed.render(store, now());
           showBanner(bossKillBannerText(store.hud?.boss?.generation ?? 1), 'boss', BOSS_KILL_BANNER_HOLD_MS);
           sfx?.play('kill');
-        }
+        } else sfx?.play('slay');
         scheduleFrame();
         break;
       }
@@ -420,6 +442,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
   const onMessage = (e: MessageEvent) => {
     const data: unknown = e.data;
     if (isMinimapTerrainImage(data)) minimap?.setTerrain(data);
+    if (isImpactMessage(data)) sfx?.play(IMPACT_SFX[data.kind], data.near);
     if (!isHudMessage(data)) return;
     const r = applyMessage(store, data, now());
     if (r.kind === 'stale') return;
@@ -433,6 +456,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
       realm.reset();
       gear.reset();
       damage.clear();
+      hurtEdge.clear();
       killPops.clear();
       upgrade.clear();
       streak.clear();

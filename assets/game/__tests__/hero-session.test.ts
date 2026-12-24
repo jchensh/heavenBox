@@ -141,6 +141,8 @@ function mountedRarityTiers(h: Harness, registry: ModelRegistry): number[] {
   const context = { world: h.world, assets: h.assets, registry };
   const tiers = new Set<number>();
   for (const instance of registry.instancesOf('character.hero')) {
+    // 正在挨打闪白的先收掉（下一帧还在闪的话游戏会重新盖上）：要核的是闪完露出来的那一份，顺便守着“闪完原样还回”。
+    instance.setFlash(null);
     for (const name of GEAR_NODES) {
       const node = instance.nodes.get(name)!;
       if (hidden(h, node)) continue;

@@ -5,7 +5,7 @@ import { terrainHeight } from '../../sim/map.ts';
 import { BOSS_TIER, CIRCLE_PHASES, MAP_RADIUS, MONSTER_TIERS, SHRINK_DURATION_SECONDS, TICKS_PER_SECOND } from '../../sim/config.ts';
 import { angleDelta, eulerQuat } from '../actor-view.ts';
 import { circlePresentation, EDGE_RANGE } from '../circle-view.ts';
-import { LOOK } from '../environment.ts';
+import { hazeAt, LOOK } from '../environment.ts';
 import { bossChangeEvent, bossKillEvent, buildHudState, buildLabels, LABEL_LIMIT, toHudEvent } from '../hud-bridge.ts';
 import { clampTimescale, MatchDriver, NO_INPUT } from '../match-driver.ts';
 import { attackEvent } from './loot-fixtures.ts';
@@ -157,7 +157,7 @@ describe('镜头', () => {
       return { line: Math.hypot(dx, dy, dz), depth: (dx * fx + dy * fy + dz * fz) / Math.hypot(fx, fy, fz), fromFocus: Math.hypot(hit.x, hit.z) };
     };
     const normal = cornerDistance(16 / 9);
-    expect(normal.line).toBeLessThan(LOOK.fogNear);
+    expect(hazeAt(normal.line, MAX_DISTANCE)).toBeLessThan(0.2);
     expect(normal.depth + 8).toBeLessThan(LOOK.shadowDistance);
     expect(cornerDistance(32 / 9).fromFocus).toBeLessThan(EDGE_RANGE);
   });

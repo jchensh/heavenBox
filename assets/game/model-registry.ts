@@ -26,7 +26,7 @@ import { hex, mix, type Rgb } from './mesh-kit.ts';
 import type { SlotTint } from './mesh-tint.ts';
 import { ModelInstance, type LoadedModel, type NodeMesh } from './model-instance.ts';
 import { MODEL_SLOT_IDS, resolveSlot, type ImportedIndex, type ModelManifest, type ModelSlotId, type ResolvedSlot, type TintRule, type TintSource } from './model-slots.ts';
-import { VertexTintBook, type NodeTintPlan, type TintBlock, type TintedMeshJob } from './model-vertex-tint.ts';
+import { flashPlan, VertexTintBook, type NodeTintPlan, type TintBlock, type TintedMeshJob } from './model-vertex-tint.ts';
 
 type MaterialHandle = AssetHandle<'material'>;
 
@@ -539,6 +539,28 @@ export class ModelRegistry {
     }
     this.vertexTints.enqueue(jobs);
     return jobs.length;
+  }
+
+  /** 挨打闪白：一个节点（slots = 它的材质位）提亮成什么样（交给 tintedMesh，规矩和染色网格一样）。 */
+  flashPlan(id: ModelSlotId, slots: readonly string[]): NodeTintPlan {
+    return flashPlan(id, this.slots.get(id)?.resolved?.tints ?? [], slots);
+  }
+
+  /** 把闪白用的网格排进预建的队，免得第一次挨打时现建。also = 再备一份别的样子（主角更亮的那一份）。 */
+  prebuildFlash(id: ModelSlotId, instance: ModelInstance, also?: (plan: NodeTintPlan) => NodeTintPlan): void {
+    const jobs: TintedMeshJob[] = [];
+    for (const node of instance.meshNodeNames()) {
+      const source = instance.nodeMesh(node);
+      if (source === null) continue;
+      const plan = flashPlan(id, this.slots.get(id)?.resolved?.tints ?? [], source.slots);
+      for (const p of also === undefined ? [plan] : [plan, also(plan)]) jobs.push({ id, node, source, variant: p.variant, tints: p.tints });
+    }
+    this.vertexTints.enqueue(jobs, false);
+  }
+
+  /** 建好了多少份闪白用的网格（不算在 tintedMeshCount 里）。 */
+  get flashMeshCount(): number {
+    return this.vertexTints.flashCount;
   }
 
   /** 预建最多 max 份排着队的染色网格。根插件每帧调一次；队排空时在控制台留一行“[models] 顶点色染色：网格 N 份，退回 M 处”。 */

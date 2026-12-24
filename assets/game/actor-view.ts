@@ -28,6 +28,7 @@ import { SKILL_DASH, TICKS_PER_SECOND } from '../sim/config.ts';
 import type { Fighter, MatchState, SimEvent } from '../sim/types.ts';
 import { buildHumanoid, type ActorModel, type PartDef } from './actor-models.ts';
 import { BLOB_SHADOW_LIFT, blobShadowKit, groundTilt } from './blob-shadow.ts';
+import { clearHold, createHold, flashEnd, heldAge, heldStep, type Hold, requestHold } from './impact.ts';
 import { FIGHTER_COLORS, type MaterialHandle, type RoyaleMaterials } from './materials.ts';
 import { hex, MeshKit } from './mesh-kit.ts';
 import { HeroModelLayer } from './model-hero-layer.ts';
@@ -90,6 +91,8 @@ interface Puppet {
   bumpAt: number[];
   /** 最近一次挨打的画面时间（秒）：之后的 0.12 秒里身体压扁再拉长。 */
   hitAt: number;
+  /** 正在“顿”的那一下（impact.ts）：动作和朝向停住，位置照走。 */
+  readonly hold: Hold;
   /** 这一帧画面上的位置（给镜头和头顶标签用）。 */
   x: number;
   y: number;
@@ -198,6 +201,7 @@ export class ActorView {
       p.stride = 0;
       p.flashUntil = 0;
       p.hitAt = -9;
+      clearHold(p.hold);
       // 装备外观从头摆一遍（开局那一下不算“换装”，不鼓）。
       p.gear.fill(0);
       p.tint.fill(-9);
@@ -231,7 +235,7 @@ export class ActorView {
       if (event.targetKind !== 'fighter' || event.dodged) return;
       const p = this.fighters[event.targetId];
       if (p === undefined) return;
-      p.flashUntil = now + (event.crit ? 0.16 : 0.1);
+      p.flashUntil = flashEnd(now, event.crit);
       p.hitAt = now;
     } else if (event.type === 'loot-replace') {
       if (!(event.powerAfter > event.powerBefore)) return;
@@ -245,6 +249,12 @@ export class ActorView {
       p.popAt = now;
       p.popPower = event.major ? MAJOR_REALM_POP : 1;
     }
+  }
+
+  /** 这个人的动作和朝向“顿”一下（见 impact.ts 的 requestHold）。 */
+  hold(id: number, now: number, seconds: number, delay: number): void {
+    const p = this.fighters[id];
+    if (p !== undefined) requestHold(p.hold, now, seconds, delay);
   }
 
   /**
@@ -303,7 +313,7 @@ export class ActorView {
     const puppet: Puppet = {
       model: source.model, meshes: source.meshes, root, parts, retired: false, index, shadow, shown: false, prevX: 0, prevZ: 0, yaw: 0, stride: 0,
       flashUntil: 0, flashing: false, gear: source.model.parts.map(() => 0), tint: source.model.parts.map(() => -9), partScale: source.model.parts.map(() => 1), bumpAt: source.model.parts.map(() => -9),
-      hitAt: -9, x: 0, y: 0, z: 0, popAt: -9, popPower: 1, crouch: 0, daze: 0, fresh: true,
+      hitAt: -9, hold: createHold(), x: 0, y: 0, z: 0, popAt: -9, popPower: 1, crouch: 0, daze: 0, fresh: true,
     };
     this.spawnParts(puppet, fighterId);
     return puppet;
@@ -425,7 +435,9 @@ export class ActorView {
     return deadFor;
   }
 
-  private updateFighter(f: Fighter, p: Puppet, alpha: number, dt: number, now: number, simTime: number): void {
+  private updateFighter(f: Fighter, p: Puppet, alpha: number, frame: number, now: number, simTime: number): void {
+    // 动作这一帧该走多少秒：“顿”住时是 0（位置不受影响，照样按规则插值）。
+    const dt = heldStep(p.hold, now, frame);
     const deadFor = this.place(p, f, alpha, dt, simTime);
     // 有美术模型时由它来画这个战士：占位木偶退役（部件实体删掉，只留根和软阴影）；没有时这几行什么也不做。
     // “变强了”鼓一下的倍数也交给它（占位木偶是在下面写根实体的缩放；模型有自己的根实体）。
@@ -477,8 +489,8 @@ export class ActorView {
     const run = this.frozen ? 0 : Math.min(1, f.moveSpeed / 6);
     const step = Math.sin(p.stride);
     const swing = step * run * 0.75;
-    const attackAge = f.lastAttackTick < 0 ? 9 : simTime - f.lastAttackTick / TICKS_PER_SECOND;
-    const whirlAge = f.lastWhirlwindTick < 0 ? 9 : simTime - f.lastWhirlwindTick / TICKS_PER_SECOND;
+    const attackAge = heldAge(p.hold, now, f.lastAttackTick < 0 ? 9 : simTime - f.lastAttackTick / TICKS_PER_SECOND);
+    const whirlAge = heldAge(p.hold, now, f.lastWhirlwindTick < 0 ? 9 : simTime - f.lastWhirlwindTick / TICKS_PER_SECOND);
     const dashing = f.dashTicks > 0 && !this.frozen ? 1 : 0;
     const whirl = whirlAge >= 0 && whirlAge < 0.5 ? 1 : 0;
     const striking = attackAge >= 0 && attackAge < STRIKE_SECONDS;
