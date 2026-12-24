@@ -43,6 +43,7 @@ import { expectGearLook, gearTierOf } from './gear-look.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
 import { placeLoot, quiet, wear } from './loot-fixtures.ts';
 import { disposeHarnesses, hudEvents, install, type Harness } from './royale-harness.ts';
+import { SELF_LOOK, standsOut } from '../self-look.ts';
 
 const HERO = 'characters/hero_warrior.glb';
 /** 六种怪的文件（2026-12-22 起全部到货）。 */
@@ -59,8 +60,8 @@ const HERO_MATERIALS = 4;
  * 其中只有会发光的镶边（第 1～6 档）要另建材质，每档 1 个；金属色和第 0 档的镶边色在网格的顶点色里，不占材质。
  */
 const RARITY_TINTS_MAX = 6;
-/** 染色网格一共多少份：8 份队伍布 + 4 件装备 × 7 档（第 0～6 档）。根插件在战士槽位就绪后分帧预建。 */
-const TINTED_MESHES = 8 + 4 * 7;
+/** 染色网格一共多少份：8 份队伍布 + 4 件装备 × 7 档（第 0～6 档），再加主角提亮的那一套（身体、他的队伍布、4 件 × 7 档，见 self-look.ts）。根插件在战士槽位就绪后分帧预建。 */
+const TINTED_MESHES = 8 + 4 * 7 + (1 + 1 + 4 * 7);
 /** 首领的热度材质同一刻最多留多少个：只有一只首领、模型只有 1 个材质，只留正在用的那一级。 */
 const BOSS_HEAT_MAX = 1;
 const DRAGON_MATERIAL = Object.keys(resolveSlot('monster.ember_dragon', MODEL_MANIFEST, IMPORTED_MODELS)!.materials)[0]!;
@@ -118,7 +119,7 @@ function registryOf(h: Harness): ModelRegistry {
 
 /** 某个战士的模型实例：按“队伍布上染的是谁的队伍色”认人——队伍色在网格里，所以看队伍布节点挂的是不是这一队的那份染色网格。 */
 function heroInstance(h: Harness, registry: ModelRegistry, fighterId: number): ModelInstance {
-  const cloth = registry.peekTintedMesh('character.hero', 'team', `t${fighterId}`);
+  const cloth = registry.peekTintedMesh('character.hero', 'team', `t${fighterId}${standsOut(fighterId) ? '.self' : ''}`);
   if (cloth === null) throw new Error(`${fighterId} 号队伍色的染色网格还没建`);
   const found = registry.instancesOf('character.hero').filter((instance) => (h.world.get(instance.nodes.get('team')!, MeshFilter).unwrap() as { assetHandle: number }).assetHandle === cloth);
   if (found.length !== 1) throw new Error(`${fighterId} 号战士的模型找到了 ${found.length} 个`);
@@ -127,6 +128,8 @@ function heroInstance(h: Harness, registry: ModelRegistry, fighterId: number): M
 
 const hidden = (h: Harness, entity: EntityHandle) => h.world.get(entity, Visibility).unwrap().state === VisibilityStateValue.hidden;
 const materialsOf = (h: Harness, entity: EntityHandle) => [...h.world.get(entity, MeshRenderer).unwrap().materials] as number[];
+/** 主角比平时又鼓了多少（他平时就放大着，见 self-look.ts；模型写的是单精度，所以取 6 位）。 */
+const bodyScaleOf = (h: Harness, entity: EntityHandle) => Number((scaleOf(h, entity) / SELF_LOOK.scale).toFixed(6));
 const scaleOf = (h: Harness, entity: EntityHandle) => [...h.world.get(entity, Transform).unwrap().scale][0]!;
 /**
  * 此刻战士模型上“真挂着”的是哪几档品质色（第 0～6 档）：只看显示着的装备节点，按节点网格里金属位的顶点色认档，
@@ -274,7 +277,7 @@ describe('预算：战士和六种怪用美术模型时（环境套件之前的�
     expect(peakRarityTints).toBeGreaterThanOrEqual(1);
     expect(peakRarityTints).toBeLessThanOrEqual(RARITY_TINTS_MAX);
     expect(peakMaterials).toBeLessThanOrEqual(start.materials + RARITY_TINTS_MAX + BOSS_HEAT_MAX);
-    // 染色网格：根插件分帧预建的 36 份（8 队 + 4 件 × 7 档）早就建完了，整局一份没多、一处没退回。
+    // 染色网格：根插件分帧预建的 66 份（8 队 + 4 件 × 7 档，再加主角提亮的身体、队伍布和 4 件 × 7 档）早就建完了，整局一份没多、一处没退回。
     expect([registry.tintedMeshCount, registry.vertexTintFallbacks, registry.tintPrebuildPending]).toEqual([TINTED_MESHES, 0, 0]);
     // 不回收（建了就留着）的话终局时会是多少：开局 + 整局出现过的每一档镶边 + 出现过的每一级热度。现在的峰值不会比它高。
     const oldEnd = start.materials + everTiers.size + everHeat.size;
@@ -416,7 +419,7 @@ describe('预算：战士和六种怪用美术模型时（环境套件之前的�
     expect(registry.baseMaterialCount).toBe(HERO_MATERIALS + MONSTER_MATERIALS);
     expect(peakMaterials).toBe(start.materials + RARITY_TINTS_MAX + BOSS_HEAT_MAX);
     expect(peakMaterials).toBe(36);
-    // 顶点色染色全程没有退回；染色网格就是预建的那 36 份。
+    // 顶点色染色全程没有退回；染色网格就是预建的那 66 份。
     expect([registry.tintedMeshCount, registry.vertexTintFallbacks]).toEqual([TINTED_MESHES, 0]);
     expect(registry.vertexTintBlocked).toEqual([]);
     expect(peakMaterials).toBeLessThanOrEqual(MATERIAL_BUDGET);
@@ -461,7 +464,7 @@ describe('整机：战士模型的换装、染色和“鼓一下”', () => {
     expect(hidden(h, node('body'))).toBe(false);
     expect(hidden(h, node('team'))).toBe(false);
     for (const name of GEAR_NODES) expect(hidden(h, node(name))).toBe(true);
-    expect(scaleOf(h, model.root)).toBe(1);
+    expect(bodyScaleOf(h, model.root)).toBe(1);
     const materialsAtStart = h.read().materials;
 
     /** 在手边放一件，按 F 开窗，等防误触时间过去，按 1 替换。返回替换后那一帧模型根实体的放大倍数。 */
@@ -479,7 +482,7 @@ describe('整机：战士模型的换装、染色和“鼓一下”', () => {
       expect(h.read().self.gear[['weapon', 'helmet', 'armor', 'boots'].indexOf(slot)]).toBe(rarity);
       // 再走几帧（“鼓一下”正在半途）。
       await h.frame(6);
-      const scale = scaleOf(h, model.root);
+      const scale = bodyScaleOf(h, model.root);
       // 等窗口关掉、鼓完。
       await h.frame(Math.ceil(POWER_POP_SECONDS * 60) + 10);
       return scale;
@@ -496,7 +499,7 @@ describe('整机：战士模型的换装、染色和“鼓一下”', () => {
         // 会发光的那几档（第 1 档以上）镶边染色在账本上；第 0 档不建。
         if (k <= i) expect(tints(plan[k]![1])).toEqual([null, plan[k]![1] > 0 ? expect.any(Number) : null]);
       });
-      expect(scaleOf(h, model.root)).toBe(1);
+      expect(bodyScaleOf(h, model.root)).toBe(1);
     }
     expect(h.read().self.gear).toEqual([1, 3, 0, 6]);
     // 每次都变强了：模型整个人放大过（峰值 1.12 倍，这里量的是半途）。

@@ -28,6 +28,7 @@ import type { ModelInstance } from './model-instance.ts';
 import { acquireModelRegistry, type ModelRegistryLease } from './model-registry.ts';
 import { GEAR_SLOT_KEYS, gearNodeFor, gearNodeNames, type ModelSlotId, type TintSource } from './model-slots.ts';
 import { gearRarity, wornRarity } from './rarity-look.ts';
+import { bodyScale, brighten, SELF_ID, standsOut } from './self-look.ts';
 
 const SLOT: ModelSlotId = 'character.hero';
 /** 倒地动作播完后再躺多久才消失（秒）。 */
@@ -75,6 +76,10 @@ interface Hero {
   placeholderShown: boolean | null;
   /** 这个人染第几队的颜色（平时 = 战士 id；对照开关打开时一对人共用双号那个人的）。 */
   readonly team: number;
+  /** 是不是玩家自己：身上整个提亮（self-look.ts）。 */
+  readonly self: boolean;
+  /** 装备节点的名字（没穿时藏着）。 */
+  readonly gearNodes: ReadonlySet<string>;
   /** 这个人是不是整个走材质染色（只有对照开关打开时的单号战士是 true）。 */
   readonly materialOnly: boolean;
   /**
@@ -145,16 +150,22 @@ export class HeroModelLayer {
       if (instance === null) return false;
       hero = {
         instance, root: null, placeholderShown: null,
-        team: tintCompare ? f.id - (f.id % 2) : f.id, materialOnly: tintCompare && f.id % 2 === 1,
+        team: tintCompare ? f.id - (f.id % 2) : f.id, materialOnly: tintCompare && f.id % 2 === 1, self: standsOut(f.id) && !tintCompare, gearNodes: new Set(slot.gear === null ? [] : gearNodeNames(slot.gear)),
         node: GEAR_SLOT_KEYS.map(() => null), tint: GEAR_SLOT_KEYS.map(() => -9), borrowed: GEAR_SLOT_KEYS.map(() => []), attackTick: -1, attackCount: 0,
       };
       this.heroes.set(f.id, hero);
       // 第一个战士模型建出来时，把这个槽位会用到的染色网格排进预建的队（8 种队伍色 + 四件装备各 0～6 档；烬冠是在 1～6 档之间轮换，没有第 7 档）。
-      registry.prebuildTintedMeshes(SLOT, instance, { teams: FIGHTER_COUNT, rarities: Array.from({ length: RAINBOW_RARITY }, (_, r) => r) });
+      registry.prebuildTintedMeshes(SLOT, instance, {
+        teams: FIGHTER_COUNT, rarities: Array.from({ length: RAINBOW_RARITY }, (_, r) => r),
+        // 自己那一份提亮的也排进去，换装备时不用在战斗里现建。
+        also: (plan, team) => (standsOut(SELF_ID) && team === SELF_ID ? brighten(plan) : null),
+      });
       if (slot.gear !== null) for (const name of gearNodeNames(slot.gear)) instance.setNodeVisible(name, false);
       // 队伍色：凡是带队伍布材质的节点都染上（建好就染，之后不变）。
       const teamNodes = new Set<string>();
       for (const rule of slot.tints) if (rule.by === 'team') for (const name of instance.nodesWithMaterial(rule.material)) teamNodes.add(name);
+      // 自己全身都要提亮，身体也写一遍（装备等穿上时再写）。
+      if (hero.self) for (const name of instance.meshNodeNames()) if (!hero.gearNodes.has(name)) teamNodes.add(name);
       for (const name of teamNodes) this.paint(hero, name, -1);
     }
     const instance = hero.instance;
@@ -206,10 +217,12 @@ export class HeroModelLayer {
       { deadFor, stunned: live && f.stunTicks > 0, looting: live && f.looting !== null, whirlAge, attackAge, hitAge: now - p.hitAt, dashing: live && f.dashTicks > 0, moveSpeed },
       table,
     );
+    // 放大的人步子也大：腿按放大后的步幅算快慢，脚才不打滑。
+    const size = bodyScale(f.id);
     let spin = 0;
     let tilt = 0;
     if (instance.driver !== null) {
-      const result = instance.driver.step(choice, dt, Math.min(1.8, Math.max(0.5, moveSpeed / slot.runSpeed)), hero.attackCount, instance.overlayStates);
+      const result = instance.driver.step(choice, dt, Math.min(1.8, Math.max(0.5, moveSpeed / (slot.runSpeed * size))), hero.attackCount, instance.overlayStates);
       instance.applyAnimation();
       // 文件里没有对应片段时的退路：回旋斩由代码转两圈，倒地由代码向后放倒。
       if (result.codeSpin) spin = smooth(whirlAge / 0.5) * Math.PI * 4;
@@ -219,7 +232,7 @@ export class HeroModelLayer {
       if (choice.state === 'death') tilt = -smooth(deadFor / 0.4) * 1.5;
     }
     instance.setShown(true);
-    instance.place(p.x, p.y, p.z, p.yaw + spin, tilt, deadFor < 0 ? pop : 1);
+    instance.place(p.x, p.y, p.z, p.yaw + spin, tilt, (deadFor < 0 ? pop : 1) * size);
     return true;
   }
 
@@ -236,6 +249,8 @@ export class HeroModelLayer {
     const source = instance.nodeMesh(node);
     if (source === null) return [];
     let plan = registry.tintPlan(SLOT, source.slots, hero.team, rarity, hero.materialOnly);
+    // 没穿的装备节点是藏着的，不用提亮。
+    if (hero.self && (rarity >= 0 || !hero.gearNodes.has(node))) plan = brighten(plan);
     let mesh = plan.colored ? registry.tintedMesh(SLOT, node, source, plan.variant, plan.tints) : null;
     if (plan.colored && mesh === null) {
       plan = registry.tintPlan(SLOT, source.slots, hero.team, rarity, true);

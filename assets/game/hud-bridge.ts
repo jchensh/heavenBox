@@ -15,6 +15,7 @@ import { buildLooting, buildLootPrompt, hudAttrs, statDelta } from './hud-loot.t
 import { buildHudShowdown, showdownHudEvent } from './hud-showdown.ts';
 import { bestRarity } from './rarity-look.ts';
 import { viewGroundCorners, type Projector } from './screen-projection.ts';
+import { bodyScale } from './self-look.ts';
 
 /**
  * 头顶标签：画面里看得见的才发，最多这么多个。
@@ -349,7 +350,7 @@ export function toHudEvent(
       const dealtBySelf = event.attackerKind === 'fighter' && event.attackerId === 0;
       const takenBySelf = event.targetKind === 'fighter' && event.targetId === 0;
       if (!dealtBySelf && !takenBySelf) return null;
-      const p = project(event.x, groundAt(event.x, event.z) + 1.8, event.z);
+      const p = project(event.x, groundAt(event.x, event.z) + 1.8 * (takenBySelf ? bodyScale(0) : 1), event.z);
       if (!p.front) return null;
       return {
         type: 'br-event', matchId, kind: 'damage', amount: Math.round(event.damage), dealtBySelf, sx: round3(p.sx), sy: round3(p.sy), skill: event.skill,

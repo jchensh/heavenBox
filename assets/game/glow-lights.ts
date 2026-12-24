@@ -6,6 +6,7 @@
  *  2. 掉落物：每件散件按品质色在脚下打一小圈色光，品质越高越亮、照得越远；遗物是暖金色。
  *     光源是一个固定大小的池子，每帧分给离镜头焦点最近（高品质优先）的那几件，画面外的不占名额；
  *  3. 主角补光：跟着镜头正在看的人，从镜头这一侧的斜上方打一盏很弱的暖光，让画面中心比四周亮一点、人脸和盔甲正面不发闷；
+ *     身后上方再打一盏冷光，头盔和肩膀上出一圈亮边（2026-12-24，配合 self-look.ts 的放大和提亮）；
  *  4. 战斗闪光：暴击、钢刃回旋、升阶位、古龙砸地 / 落地 / 怒吼的一瞬间闪一下，很快熄掉；
  *  5. 古龙喷火时跟着火焰走的一盏橙光：把地面、王座和身边的人都照红。
  *
@@ -41,10 +42,15 @@ export const GLOW_LOOK = {
   rune: 12,
   runeRange: 9,
   /** 主角补光：强度、照多远、离地多高、往镜头这一侧（-Z）偏多少米。 */
-  heroIntensity: 9,
-  heroRange: 14,
-  heroHeight: 4.2,
-  heroBack: 3.2,
+  heroIntensity: 11,
+  heroRange: 9,
+  heroHeight: 3.6,
+  heroBack: 2.6,
+  /** 主角的轮廓光：从他身后上方打一盏冷光，头盔、肩膀和剑上出一圈亮边。强度、照多远（只够到人：再远会把脚下的地面染青）、离地多高、往画面里侧（+Z）偏多少米。 */
+  heroRim: 22,
+  heroRimRange: 3.6,
+  heroRimHeight: 3.1,
+  heroRimBehind: 1.5,
   /** 战斗闪光：暴击 / 钢刃回旋 / 升阶位的峰值强度，以及各自持续多少秒。 */
   critFlash: 26,
   whirlFlash: 20,
@@ -68,6 +74,7 @@ const EMBER: Rgb = hex(GROUND[3].accent);
 const RUNE: Rgb = hex(PROPS.crystal[1]);
 const BAG_GOLD: Rgb = hex(PROPS.gold[2]);
 const HERO_WARM: Rgb = [1, 0.9, 0.74];
+const HERO_RIM: Rgb = [0.62, 0.86, 1];
 /** 龙火的颜色（线性）。 */
 const FIRE: Rgb = [1, 0.36, 0.07];
 const OFF: [number, number, number] = [0, -500, 0];
@@ -131,6 +138,7 @@ export class GlowLights {
   private readonly lootSlots: EntityHandle[] = [];
   private readonly flashSlots: EntityHandle[] = [];
   private readonly hero: EntityHandle;
+  private readonly heroRim: EntityHandle;
   private readonly breath: EntityHandle;
   private breathing = false;
   private readonly flashes: Flash[] = [];
@@ -154,6 +162,7 @@ export class GlowLights {
     for (let i = 0; i < LOOT_LIGHTS; i += 1) this.lootSlots.push(this.spawn(OFF, [1, 1, 1], 0, 1));
     for (let i = 0; i < FLASH_LIGHTS; i += 1) this.flashSlots.push(this.spawn(OFF, [1, 1, 1], 0, 1));
     this.hero = this.spawn(OFF, HERO_WARM, 0, GLOW_LOOK.heroRange);
+    this.heroRim = this.spawn(OFF, HERO_RIM, 0, GLOW_LOOK.heroRimRange);
     this.breath = this.spawn(OFF, FIRE, 0, GLOW_LOOK.breathRange);
   }
 
@@ -236,6 +245,7 @@ export class GlowLights {
       else this.place(slot, pick.x, this.field.sample(pick.x, pick.z) + GLOW_LOOK.lootHeight, pick.z, pick.color, pick.intensity, pick.range);
     }
     this.place(this.hero, focusX, focusY + GLOW_LOOK.heroHeight, focusZ - GLOW_LOOK.heroBack, HERO_WARM, GLOW_LOOK.heroIntensity, GLOW_LOOK.heroRange);
+    this.place(this.heroRim, focusX, focusY + GLOW_LOOK.heroRimHeight, focusZ + GLOW_LOOK.heroRimBehind, HERO_RIM, GLOW_LOOK.heroRim, GLOW_LOOK.heroRimRange);
     // 熄掉的闪光先清出去，剩下的按顺序占光源。
     for (let i = this.flashes.length - 1; i >= 0; i -= 1) if (elapsed - this.flashes[i]!.start >= this.flashes[i]!.seconds) this.flashes.splice(i, 1);
     for (let i = 0; i < this.flashSlots.length; i += 1) {

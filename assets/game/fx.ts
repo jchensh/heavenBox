@@ -38,6 +38,7 @@ import type { MeshKit } from './mesh-kit.ts';
 import { MONSTERS } from './palette.ts';
 import { colorRarity, gearRarity, lookLevel } from './rarity-look.ts';
 import { CAMERA_PITCH } from './royale-camera.ts';
+import { bodyScale } from './self-look.ts';
 import type { BossCue } from './model-monster-layer.ts';
 import type { HeightField } from './terrain-mesh.ts';
 
@@ -311,7 +312,7 @@ export class FxView {
           }
           if (event.lifesteal > 0) {
             const x = from?.x ?? attacker?.x ?? event.x, z = from?.z ?? attacker?.z ?? event.z;
-            this.emit('heal', x, z, 1.3, now, from === undefined ? {} : { follow: from });
+            this.emit('heal', x, z, 1.3 * bodyScale(event.attackerId), now, from === undefined ? {} : { follow: from });
           }
         }
         if (event.dodged) {

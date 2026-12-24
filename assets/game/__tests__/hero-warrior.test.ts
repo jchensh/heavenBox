@@ -22,7 +22,7 @@ import { MeshFilter, MeshRenderer, renderComponentsPlugin, Visibility, Visibilit
 import { scenePlugin, Transform } from '@forgeax/engine/scene';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { IMPORTED_MODELS } from '../../models/imported.generated.ts';
 import { MODEL_MANIFEST } from '../../models/manifest.ts';
 import { createMatch } from '../../sim/match.ts';
@@ -37,6 +37,7 @@ import type { ModelInstance } from '../model-instance.ts';
 import { acquireModelRegistry, tintColor } from '../model-registry.ts';
 import { resolveSlot, slotReport } from '../model-slots.ts';
 import { wornRarity } from '../rarity-look.ts';
+import { SELF_LOOK, setSelfLook } from '../self-look.ts';
 import { createHeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
@@ -62,7 +63,10 @@ const DT = 1 / 60;
 const heroBytes = (): Uint8Array => new Uint8Array(readFileSync(HERO_PATH));
 
 const cleanups: (() => void)[] = [];
+// 这个文件量的是模型原本的尺寸和颜色：先关掉“主角放大、提亮”（最后一组单独测它）。
+beforeEach(() => setSelfLook(false));
 afterEach(() => {
+  setSelfLook(true);
   for (const fn of cleanups.splice(0).reverse()) fn();
 });
 
@@ -1366,5 +1370,35 @@ describe('动作落不落地（实测）', () => {
         `倒地 ${cm(Math.min(...death.low))}～${cm(Math.max(...death.low))}（${cm(Math.min(...death.sole))}），最后一帧最低 ${cm(death.low.at(-1)!)}、最高 ${cm(death.high.at(-1)!)}、` +
         `胯骨 ${cm(boneHeight('hips'))}、左右脚踝 ${cm(boneHeight('leftfoot'))} / ${cm(boneHeight('rightfoot'))}、靴底 ${cm(death.sole.at(-1)!)}、穿全套时最低（铠甲前片）${cm(death.worn.at(-1)!)}、剑 ${cm(sword)}`,
     );
+  });
+});
+
+describe('主角更显眼（self-look.ts）', () => {
+  it('只有 0 号放大、全身提亮；别人原样；不多占材质，没有一处退回；换装备时提亮的那一份早就备好了', async () => {
+    setSelfLook(true);
+    const { actors, registry, frame, wear, scaleOf, world, assets } = await heroWorld();
+    for (const id of [0, 1]) wear(id, 'weapon', 0);
+    let now = 1;
+    for (let i = 0; i < 5; i += 1) frame((now += DT));
+    const own = actors.heroModels.instanceOf(0)!, other = actors.heroModels.instanceOf(1)!;
+    expect(scaleOf(own.root)).toEqual(Array(3).fill(Math.fround(SELF_LOOK.scale)));
+    expect(scaleOf(other.root)).toEqual([1, 1, 1]);
+    // 身体没有染色：提亮的就是 gain 本身，别人的没有顶点色。
+    const colors = (model: ModelInstance, node: string) => nodeSlotColors(world, assets, model.nodes.get(node)!);
+    for (const { color } of colors(own, 'body')) expect(color).toEqual(asVertexColor(SELF_LOOK.gain));
+    for (const { color } of colors(other, 'body')) expect(color === null || color.every((v) => v === 1)).toBe(true);
+    // 武器：同一档品质，自己的每个材质位都是别人的 gain 倍。
+    const plain = colors(other, 'weapon_a');
+    colors(own, 'weapon_a').forEach(({ slot, color }, i) => {
+      expect(slot).toBe(plain[i]!.slot);
+      for (let k = 0; k < 3; k += 1) expect(color![k]! / (plain[i]!.color?.[k] ?? 1)).toBeCloseTo(SELF_LOOK.gain[k]!, 4);
+    });
+    expect([registry.baseMaterialCount, registry.tintMaterialCount, registry.vertexTintFallbacks]).toEqual([4, 0, 0]);
+    for (let i = 0; i < 80 && registry.tintPrebuildPending > 0; i += 1) registry.pumpTintPrebuild();
+    for (const name of GEAR_NODES) for (let k = 0; k < 7; k += 1) expect(registry.peekTintedMesh('character.hero', name, `r${k}.self`)).not.toBeNull();
+    const built = registry.tintedMeshCount;
+    for (const slot of GEAR_SLOTS) wear(0, slot, 4);
+    frame((now += DT));
+    expect(registry.tintedMeshCount).toBe(built);
   });
 });

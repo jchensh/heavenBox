@@ -25,6 +25,10 @@ import { assetWorld } from './asset-world.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
 import { patchGlbMaterial } from './glb-patch.ts';
 import { newItem } from './loot-fixtures.ts';
+import { setSelfLook } from '../self-look.ts';
+
+// 这个文件核对的是染色规则本身：关掉主角的放大和提亮，0 号和别人一样（那一层在 hero-warrior.test.ts 里测）。
+setSelfLook(false);
 
 const HERO = 'characters/hero_warrior.glb';
 const SLOT = 'character.hero';

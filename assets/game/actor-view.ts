@@ -32,6 +32,7 @@ import { FIGHTER_COLORS, type MaterialHandle, type RoyaleMaterials } from './mat
 import { hex, MeshKit } from './mesh-kit.ts';
 import { HeroModelLayer } from './model-hero-layer.ts';
 import { gearRarity, lookLevel, WORN_RAINBOW_OFFSET, wornRarity } from './rarity-look.ts';
+import { bodyScale } from './self-look.ts';
 import type { HeightField } from './terrain-mesh.ts';
 import {
   ARM_REST, flinchStretch, GEAR_BUMP_SECONDS, gearBump, smoothstep as smooth, squash, strikeAngle, strikeLean, strikeStretch, STRIKE_SECONDS,
@@ -434,7 +435,7 @@ export class ActorView {
     if (deadFor === -2) return;
     if (p.retired) {
       // 身体归美术模型那一层管，这里只剩软阴影要摆。
-      this.placeShadow(p, deadFor >= 0 ? deathScale(deadFor) : powerPopScale(now - p.popAt, p.popPower));
+      this.placeShadow(p, (deadFor >= 0 ? deathScale(deadFor) : powerPopScale(now - p.popAt, p.popPower)) * bodyScale(f.id));
       return;
     }
     const world = this.world;
@@ -499,7 +500,7 @@ export class ActorView {
     const crouch = deadFor >= 0 ? 0 : p.crouch;
     const daze = deadFor >= 0 ? 0 : p.daze;
     const sway = Math.sin(now * 9 + f.id) * 0.22 * daze;
-    const pop = deadFor >= 0 ? deathScale(deadFor) : powerPopScale(now - p.popAt, p.popPower);
+    const pop = (deadFor >= 0 ? deathScale(deadFor) : powerPopScale(now - p.popAt, p.popPower)) * bodyScale(f.id);
     world
       .set(p.root, Transform, { pos: [p.x, p.y - sink - crouch * 0.27, p.z], quat: eulerQuat(tilt + daze * 0.08, yaw, sway), scale: [pop, pop, pop] })
       .unwrap();

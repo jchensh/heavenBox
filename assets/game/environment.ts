@@ -8,7 +8,7 @@
  *  - 雾：带一点蓝的灰色线性雾，40 米开外才开始——主角周围通透，远处的崖和雾海被压淡；
  *  - 贴地阴影 + 加强过的屏幕空间环境遮蔽，把人和摆设“踩”在地上；
  *  - 镜头：电影感的 ACES 色调映射、克制的泛光（只有符文、龙焰、品质光、风暴墙起晕）、FXAA；
- *  - 曝光按镜头所在的环带分四档（见 LOOK.ringExposure 和 exposureAt）。
+ *  - 曝光按镜头所在的环带分四档（见 LOOK.ringExposure 和 exposureAt）；2026-12-24 制作人嫌写实版太暗，四档都调高了，山顶的天光也加了一倍。
  * 这里只管“全场一样”的光。会动的部分在另外两个文件：飘过地面的云影（cloud-shadow.ts）、
  * 发光体打出来的小光源和主角补光（glow-lights.ts）。
  *
@@ -79,7 +79,7 @@ export const LOOK = {
    * 原因：四环地面的底色深浅差三四倍（古林是深绿，原野是浅金），一个固定曝光要么古林发闷、要么原野发白。
    * 古林 / 王座的地面暗，曝光高；原野 / 废堡的地面亮，曝光低。引擎的自动曝光试过：会把四环拉成一样亮，王座的压抑气氛没了，所以不用。
    */
-  ringExposure: [1.25, 0.95, 1.05, 1.4],
+  ringExposure: [1.45, 1.08, 1.2, 1.8],
   /** 两个环带交界处，曝光在这么多米里过渡完；镜头换人看（一下跳很远）时每秒最多追上差距的六成。 */
   exposureBlendMeters: 24,
   exposureFollow: 0.9,
@@ -95,10 +95,10 @@ export const LOOK = {
 /** 山顶那一片的光（样片，2026-12-24）：太阳变成偏红的残阳、天光压暗、轮廓光变冷变亮——暗下来，发光的东西才显得亮。走近时从上面那一套平滑过渡过来。 */
 export const THRONE_LIGHT = {
   sunColor: [1.0, 0.51, 0.25],
-  sunIntensity: 3.3,
+  sunIntensity: 3.8,
   rimColor: [0.4, 0.58, 1.0],
   rimIntensity: 2.6,
-  skyIntensity: 0.39,
+  skyIntensity: 0.8,
 } as const;
 /** 色调映射：电影感的 ACES。如果截图里队伍色 / 品质色发灰得厉害，换回 TONEMAP_NEUTRAL 并把 LOOK.ringExposure 四档各降两成。 */
 const TONEMAP = TONEMAP_ACES_FILMIC;

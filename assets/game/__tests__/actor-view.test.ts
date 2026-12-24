@@ -18,6 +18,7 @@ import { createMaterials, FIGHTER_COLORS } from '../materials.ts';
 import { hex } from '../mesh-kit.ts';
 import { RAINBOW_CYCLE, wornRarity } from '../rarity-look.ts';
 import { createHeightField } from '../terrain-mesh.ts';
+import { bodyScale, SELF_LOOK } from '../self-look.ts';
 import { assetWorld } from './asset-world.ts';
 import { newItem } from './loot-fixtures.ts';
 
@@ -207,7 +208,9 @@ describe('换装从外观上看得出来', () => {
     state.tick = 60;
     actors.beginMatch(state);
     const p = actors.fighters[0]!;
-    const rootScale = () => world.get(p.root, Transform).unwrap().scale[0]!;
+    // 0 号是主角，平时就比别人大（self-look.ts）；这里量的是“比平时又鼓了多少”。
+    expect([SELF_LOOK.scale >= 1.2 && SELF_LOOK.scale <= 1.45, bodyScale(0), bodyScale(1)]).toEqual([true, SELF_LOOK.scale, 1]);
+    const rootScale = () => world.get(p.root, Transform).unwrap().scale[0]! / SELF_LOOK.scale;
     const stats = state.fighters[0]!.stats;
     const replace = {
       type: 'loot-replace', fighterId: 0, sourceKind: 'loot', sourceId: 0, item: newItem(state, 'weapon', 2), replaced: null, expGained: 0, statsBefore: stats, statsAfter: stats,

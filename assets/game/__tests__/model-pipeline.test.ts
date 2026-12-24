@@ -46,6 +46,10 @@ import { expectGearLook, gearTierOf } from './gear-look.ts';
 import { newItem, placeLoot } from './loot-fixtures.ts';
 import { MeshKit } from '../mesh-kit.ts';
 import { asVertexColor, nodeSlotColors } from './node-colors.ts';
+import { setSelfLook } from '../self-look.ts';
+
+// 这个文件核对的是染色规则本身：关掉主角的放大和提亮，0 号和别人一样（那一层在 hero-warrior.test.ts 里测）。
+setSelfLook(false);
 
 const PROBE = PIPELINE_PROBE;
 const PROBE_PATH = `assets/models/${PROBE}`;

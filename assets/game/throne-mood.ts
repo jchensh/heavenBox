@@ -41,7 +41,7 @@ export const THRONE_LOOK = {
   mistAnisotropy: -0.35,
   /** 光束：从哪照过来（相对王座，米）、强度（坎德拉）、颜色、内外锥角（半角，度）、里面浮尘的浓度。 */
   beamFrom: [15, 40, 15],
-  beamIntensity: 14000,
+  beamIntensity: 10500,
   beamColor: [1, 0.84, 0.56],
   beamInner: 5,
   beamOuter: 8,

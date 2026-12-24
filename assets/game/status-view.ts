@@ -17,6 +17,7 @@ import { lootingUnderAttack } from './hud-loot.ts';
 import type { RoyaleMaterials } from './materials.ts';
 import { hex, MeshKit, shade, type Rgb, type Vec3 } from './mesh-kit.ts';
 import { FX } from './palette.ts';
+import { bodyScale } from './self-look.ts';
 import { flatStar } from './star-shape.ts';
 
 /**
@@ -164,7 +165,7 @@ export class StatusView {
       if (isStunned) {
         stunned += 1;
         const spin = now * 7 + i;
-        world.set(stun.entity, Transform, { pos: [anchor.x, anchor.y + anchor.model.height + 0.3, anchor.z], quat: [0, Math.sin(spin / 2), 0, Math.cos(spin / 2)] }).unwrap();
+        world.set(stun.entity, Transform, { pos: [anchor.x, anchor.y + anchor.model.height * bodyScale(i) + 0.3, anchor.z], quat: [0, Math.sin(spin / 2), 0, Math.cos(spin / 2)] }).unwrap();
       }
       const loot = this.fighterLoot[i]!;
       const isLooting = live && f.looting !== null;
@@ -179,9 +180,10 @@ export class StatusView {
           world.set(loot.entity, MeshRenderer, { materials: [alert ? this.materials.beam : this.materials.glowSoft] }).unwrap();
         }
         const spin = now * (alert ? 5 : 1.8) + i;
-        const pulse = 1 + Math.sin(now * (alert ? 14 : 4) + i) * 0.06;
+        // 布袋和脚下的光圈跟着人一起放大，不然布袋会扣在主角头上。
+        const size = bodyScale(i), pulse = (1 + Math.sin(now * (alert ? 14 : 4) + i) * 0.06) * size;
         world
-          .set(loot.entity, Transform, { pos: [anchor.x, anchor.y, anchor.z], quat: [0, Math.sin(spin / 2), 0, Math.cos(spin / 2)], scale: [pulse, 1 + Math.sin(now * 5 + i) * 0.04, pulse] })
+          .set(loot.entity, Transform, { pos: [anchor.x, anchor.y, anchor.z], quat: [0, Math.sin(spin / 2), 0, Math.cos(spin / 2)], scale: [pulse, (1 + Math.sin(now * 5 + i) * 0.04) * size, pulse] })
           .unwrap();
       }
     }

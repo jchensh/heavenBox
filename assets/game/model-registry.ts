@@ -510,9 +510,10 @@ export class ModelRegistry {
   /**
    * 把这个槽位会用到的染色网格排进预建的队（每个槽位只排一次；instance 只用来按节点取网格）。
    * teams = 队伍色要几种（战士 8）；rarities = 品质色要哪几档（战士身上是 0～6：烬冠在 1～6 之间轮换；地上的散件是 0～7）。
+   * also = 同一种染法还要再备一份别的样子（主角提亮的那一份，见 self-look.ts）；返回 null = 不用。
    * 排进去的由 pumpTintPrebuild 每帧建一两份；排队期间有人先要用，tintedMesh 会当场建，不用等。返回排了几份。
    */
-  prebuildTintedMeshes(id: ModelSlotId, instance: ModelInstance, options: { readonly teams?: number; readonly rarities?: readonly number[] }): number {
+  prebuildTintedMeshes(id: ModelSlotId, instance: ModelInstance, options: { readonly teams?: number; readonly rarities?: readonly number[]; readonly also?: (plan: NodeTintPlan, team: number) => NodeTintPlan | null }): number {
     const rules = this.slots.get(id)?.resolved?.tints ?? [];
     if (this.disposed || rules.length === 0 || this.prebuilt.has(id)) return 0;
     this.prebuilt.add(id);
@@ -529,7 +530,10 @@ export class ModelRegistry {
       for (const team of teams) {
         for (const rarity of rarities) {
           const plan = this.vertexTints.plan(id, rules, source.slots, team, rarity);
-          if (plan.colored) jobs.push({ id, node, source, variant: plan.variant, tints: plan.tints });
+          if (!plan.colored) continue;
+          jobs.push({ id, node, source, variant: plan.variant, tints: plan.tints });
+          const more = options.also?.(plan, team) ?? null;
+          if (more !== null) jobs.push({ id, node, source, variant: more.variant, tints: more.tints });
         }
       }
     }

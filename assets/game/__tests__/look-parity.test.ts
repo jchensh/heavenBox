@@ -14,6 +14,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { heroTintCompare, setHeroTintCompare } from '../model-hero-layer.ts';
 import { VertexTintBook } from '../model-vertex-tint.ts';
 import { recordEffectLooks, recordHeroLooks, type LookRecords } from './look-scenes.ts';
+import { setSelfLook } from '../self-look.ts';
+
+// 这个文件核对的是染色规则本身：关掉主角的放大和提亮，0 号和别人一样（那一层在 hero-warrior.test.ts 里测）。
+setSelfLook(false);
 
 const baseline = JSON.parse(readFileSync('assets/game/__tests__/look-parity.baseline.json', 'utf8')) as { effects: LookRecords; hero: LookRecords };
 
