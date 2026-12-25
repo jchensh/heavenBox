@@ -311,6 +311,15 @@ export interface BotBrain {
   routeX: number;
   routeZ: number;
   routeTick: number;
+  /** 以下只有有职业的 AI 用。躲预警：正在盯着哪一次前摇（开始的步数 × 人数 + 谁放的，-1 = 没有）；第几步开始躲（-1 = 没反应过来）。 */
+  dodgeKey: number;
+  dodgeTick: number;
+  /** 大招最近一次“还没满，或者身边有要打的人”是第几步：从它起算，太久没碰上人就拿来清怪。 */
+  ultIdleTick: number;
+  /** 大招最近一次“还没满，或者对手不在眼前”是第几步：从它起算，等好时机等太久就直接放。 */
+  ultHoldTick: number;
+  /** 逐风绕着目标往哪边跑：1 / -1。 */
+  orbit: number;
 }
 
 /** 怪物档位：1～5 是普通怪（越大越强、越靠中心），6（config.ts 的 BOSS_TIER）是首领。 */
