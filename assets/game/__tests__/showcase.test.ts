@@ -17,8 +17,9 @@ import { CAMERA_FOV, cameraOffset, DEFAULT_DISTANCE, MAX_DISTANCE } from '../roy
 import { createProjector } from '../screen-projection.ts';
 import {
   BOSS_LOOK_GENERATIONS, BOSS_LOOK_SECONDS, COVER_LOOK_SECONDS, COVER_LOOKS, COVER_STAGE, COVER_STAND_OFF, coverSpots, GROVE_RADIUS, GROVE_STAND_OFF, groveStandZ,
-  DRAGON_STAGE, MONSTER_SPOT, MOTION_STAGE, pickGroveTree, PLAINS_VIEW_STAGE, RUIN_VIEW_STAGE, Showcase, showcaseBossGeneration, showcaseCoverLook, showcaseDistance, THRONE_VIEW_STAGE,
+  CLASS_STAGE, DRAGON_STAGE, MONSTER_SPOT, MOTION_STAGE, pickGroveTree, PLAINS_VIEW_STAGE, RUIN_VIEW_STAGE, Showcase, showcaseBossGeneration, showcaseCoverLook, showcaseDistance, THRONE_VIEW_STAGE,
 } from '../showcase.ts';
+import { CLASS_DRILL_SPOT } from '../showcase-class.ts';
 import { MOTION_LANES, MOTION_SECONDS, motionBeat, motionStageName } from '../showcase-motion.ts';
 import {
   archCoverSpots, COVER_ARCH_SPOT, COVER_RINGS, pickPlainsView, pickRuinView, plainsInView, RUIN_VIEW_GAP, RUIN_VIEW_RECIPES, RUIN_VIEW_SOUTH, ruinViewStation, THRONE_VIEW_STATIONS,
@@ -42,8 +43,9 @@ describe('展台：网址参数和消息', () => {
     const message = { type: 'br-debug', kind: 'showcase', stage: 12 };
     expect(isShowcaseMessage({ ...message, spot: SHOWCASE_SPOTS - 1 })).toBe(true);
     for (const spot of [-1, 0.5, SHOWCASE_SPOTS, Number.NaN, '1', null]) expect(isShowcaseMessage({ ...message, spot })).toBe(false);
-    // 站位最多的一档（树后面：三种树 + 断拱；怪物动作：四个环带的地面）正好用满。
-    expect(COVER_ARCH_SPOT).toBe(SHOWCASE_SPOTS - 1);
+    // 站位最多的一档（职业：四个职业 + 背饰 + 敌人的预警）正好用满；树后面那一档是三种树 + 断拱。
+    expect(CLASS_DRILL_SPOT).toBe(SHOWCASE_SPOTS - 1);
+    expect(COVER_ARCH_SPOT).toBe(3);
   });
 
   it('展台消息不是玩法命令（玩法协议不认它）', () => {
@@ -319,7 +321,7 @@ describe('展台：树后面（showcase=10）和各档的镜头距离', () => {
     expect([RUIN_VIEW_STAGE, THRONE_VIEW_STAGE, PLAINS_VIEW_STAGE].map(showcaseDistance)).toEqual([32, 48, 36]);
     for (let stage = 1; stage <= SHOWCASE_STAGES; stage += 1) expect(showcaseDistance(stage)).toBeLessThanOrEqual(MAX_DISTANCE);
     // 档号从 1 连着排到最后一档，没有空档。
-    expect([COVER_STAGE, RUIN_VIEW_STAGE, THRONE_VIEW_STAGE, PLAINS_VIEW_STAGE, MOTION_STAGE, DRAGON_STAGE]).toEqual([10, 11, 12, 13, 14, SHOWCASE_STAGES]);
+    expect([COVER_STAGE, RUIN_VIEW_STAGE, THRONE_VIEW_STAGE, PLAINS_VIEW_STAGE, MOTION_STAGE, DRAGON_STAGE, CLASS_STAGE]).toEqual([10, 11, 12, 13, 14, 15, SHOWCASE_STAGES]);
   });
 
   it('每隔几秒换一种画法：自带材质 → 不开洞 → 开洞 → 再从头；别的档位和没开展台时一直是“开洞”（平时的样子）', () => {

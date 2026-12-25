@@ -1,12 +1,15 @@
 /**
  * 打击感的三个档位（制作人 2026-12-24）：普通命中只闪一下；暴击、钢刃回旋短促一顿加轻震；击杀、升大阶、古龙砸地最重。
+ * 职业技能归进这三档（制作人 2026-12-25）：四个 Q 和三种机制的加强一击是第二档，四个大招放出来的那一下是最重一档，
+ * 赤潮之后的每一跳和普攻一样最轻（4 秒跳 8 下，每下都顿就没法看了），空格不顿。
  * 全部时长和幅度都在 IMPACT 里。只影响画面：不改伤害、出手节奏和位置，也不动引擎的全局时间。这里不引入引擎，可以单测。
  *
  * “顿”只停出手者和挨打者的动作和朝向（Hold）。规则那边的时间照走，所以停完以后动作会落后一点，
  * 用稍快一点的速度在下一次“顿”之前追平：任何一刻都不跳，也不会越落越远。
  */
+import { skillConfig } from '../sim/classes.ts';
 import { BOSS_TIER } from '../sim/config.ts';
-import type { MatchState, SimEvent } from '../sim/types.ts';
+import type { Fighter, MatchState, SimEvent } from '../sim/types.ts';
 import type { Rgb } from './mesh-kit.ts';
 
 export const IMPACT = {
@@ -19,10 +22,11 @@ export const IMPACT = {
   /**
    * 顿：各停多少秒。gap = 同一个人两次之间至少隔多久。
    * contact = 出手后先让动作走到打中的那一帧再停（不然停住的是上一个动作）：画面比规则晚一步，换动作还要淡 0.1 秒，
-   * 取 0.05 时剑尖离该在的地方还有 0.2 米（回旋 1.5 米）；古龙要等前爪拍到地上，长一点。
+   * 取 0.05 时剑尖离该在的地方还有 0.2 米（回旋 1.5 米）；古龙要等前爪拍到地上，长一点；
+   * 有前摇的职业技能（castContact）放出来那一刻动作已经在命中帧上，只等画面晚的那一步。
    * catchUp = 停完以后动作快多少来追平；必须满足 最长的一顿 / catchUp ≤ gap，否则没追平就又停，会跳。
    */
-  hold: { crit: 0.05, whirl: 0.06, kill: 0.08, slam: 0.08, gap: 0.25, contact: 0.09, bossContact: 0.11, catchUp: 0.35 },
+  hold: { crit: 0.05, whirl: 0.06, kill: 0.08, slam: 0.08, gap: 0.25, contact: 0.09, bossContact: 0.11, castContact: 0.03, catchUp: 0.35 },
   /** 镜头抖动：[最多偏多少米, 多少秒]。hurt = 主角挨重击：暴击，或一下掉了 hurtShare 以上的血。land / slam / roar 是古龙的。 */
   shake: { crit: [0.1, 0.16], whirl: [0.13, 0.2], kill: [0.14, 0.2], hurt: [0.12, 0.18], land: [0.42, 0.55], slam: [0.26, 0.35], roar: [0.13, 1.1] },
   hurtShare: 0.15,
@@ -137,6 +141,20 @@ export interface ImpactSinks {
 }
 
 const SELF = 0;
+
+type AttackEvent = Extract<SimEvent, { type: 'attack' }>;
+/**
+ * 技能打中的这一下有多重：light = 赤潮后面的跳（当普通命中），skill = 钢刃回旋和各职业的 Q，ult = 大招放出来的那一下。
+ * 事件上只写着“是技能”，所以看出手的人：判定都发生在放出来的那一步，别的步里还冒出来的技能伤害只能是赤潮在跳。
+ */
+export function skillWeight(event: AttackEvent, state: MatchState): 'light' | 'skill' | 'ult' {
+  const f = event.attackerKind === 'fighter' ? state.fighters[event.attackerId] : undefined;
+  if (f === undefined || f.classId === null) return 'skill';
+  const { lastSkill, lastSkillTick } = f.cls;
+  if (lastSkill === '' || lastSkillTick !== state.tick) return 'light';
+  return skillConfig(lastSkill).ult ? 'ult' : 'skill';
+}
+
 /** 古龙这一下打中主角之后，多久以内的砸地算“波及主角”（秒）。 */
 const SLAM_WINDOW = 0.4;
 
@@ -159,14 +177,17 @@ export class Impacts {
         this.bossId = event.attackerId;
         this.bossHitAt = now;
       }
-      // 钢刃回旋的每一下都带 skill 标记，暴击了也按更重的回旋算。
-      const seconds = event.skill ? hold.whirl : event.crit ? hold.crit : 0;
+      const weight = event.skill ? skillWeight(event, state) : null;
+      if (weight === 'light') return;
+      // 钢刃回旋的每一下都带 skill 标记，暴击了也按更重的回旋算。一次打中好几个人是同一步里的好几条事件，出手的人只会顿一次（requestHold）。
+      const seconds = weight === 'ult' ? hold.kill : weight === 'skill' ? hold.whirl : event.crit ? hold.crit : 0;
       if (seconds > 0) {
-        const delay = boss ? hold.bossContact : hold.contact;
+        const delay = boss ? hold.bossContact : event.skill ? this.contactOf(event.attackerKind === 'fighter' ? state.fighters[event.attackerId] : undefined) : hold.contact;
         this.out.hold(event.attackerKind, event.attackerId, seconds, delay);
         this.out.hold(event.targetKind, event.targetId, seconds, delay);
       }
-      if (dealt && event.skill) this.out.shake(...shake.whirl);
+      if (dealt && weight === 'ult') this.out.shake(...shake.kill);
+      else if (dealt && event.skill) this.out.shake(...shake.whirl);
       else if (dealt && event.crit) this.out.shake(...shake.crit);
       const maxHp = state.fighters[SELF]?.stats.maxHp ?? Infinity;
       if (taken && (event.crit || event.damage >= maxHp * IMPACT.hurtShare)) this.out.shake(...shake.hurt);
@@ -177,7 +198,31 @@ export class Impacts {
     } else if (event.type === 'realm-up' && event.fighterId === SELF && event.major) {
       this.out.punch();
       this.out.pulse(...IMPACT.pulse.realm);
+    } else if (event.type === 'cast-release' && event.ult && event.fighterId === SELF) {
+      // 自己开大：不管打没打中人，出手这一下就是最重的一档。
+      this.out.hold('fighter', SELF, hold.kill, hold.castContact);
+      this.out.shake(...shake.kill);
+      this.out.punch();
+    } else if (event.type === 'class-proc' && event.proc !== 'evade') {
+      this.proc(event.fighterId, state);
     }
+  }
+
+  /** 机制加强的那一下（必暴 / 满层风势 / 反隙）和暴击一样重。必暴那一下的 attack 事件自己也带暴击，同一步里再要一次不会多顿（requestHold、startShake 都只留更重的）。 */
+  private proc(fighterId: number, state: MatchState): void {
+    const f = state.fighters[fighterId], { hold, shake } = IMPACT;
+    if (f === undefined || f.targetKind === 'none') return;
+    const taken = f.targetKind === 'fighter' && f.targetId === SELF;
+    if (fighterId !== SELF && !taken) return;
+    this.out.hold('fighter', fighterId, hold.crit, hold.contact);
+    this.out.hold(f.targetKind, f.targetId, hold.crit, hold.contact);
+    if (taken) this.out.shake(...shake.hurt);
+    else this.out.shake(...shake.crit);
+  }
+
+  /** 出手后多久停住：钢刃回旋的动作从放出来才开始播，要等它转到位；别的职业技能已经蓄到命中帧了。 */
+  private contactOf(f: Fighter | undefined): number {
+    return f === undefined || f.classId === null || f.cls.lastSkill === 'whirl' ? IMPACT.hold.contact : IMPACT.hold.castContact;
   }
 
   private kill(kind: 'fighter' | 'monster', id: number): void {

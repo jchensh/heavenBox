@@ -1,33 +1,183 @@
 /**
- * 职业的画面：地面预警（前摇）、Q / 大招 / 机制触发的特效、持续状态（赤潮 / 长风 / 千雾）的地面圈、每个职业的背饰。
- * 只读模拟状态和事件，不写规则。根插件 royale.pack.ts 只和 ClassView 打交道。
+ * 职业的画面里“跟着人走”的那一半：前摇的地面预警、赤潮 / 长风 / 千雾的脚下圈、每个职业的背饰。
+ * 另一半（放出来那一下的剑痕、风痕、刃光和机制触发的提示）是一闪就没的，归 fx.ts 管，见 class-strike.ts。
+ *
+ * 这一半全部照着规则状态画，不靠事件记账：预警 = 这个人 cls.cast 里有东西，圈 = 对应的 …Ticks 还没走完。
+ * 所以被晕、死亡、换局、时间加速都不用单独处理，也不会有哪一次忘了收。
+ * 每人固定三块：一块预警、一块圈、一件背饰，8 个人 24 个实体；一个有职业的人都没有时一个也不建。材质全是公共的，没有新建。
+ * 只读模拟状态，不写规则。根插件 royale.pack.ts 只和 ClassView 打交道。
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
-import type { World } from '@forgeax/engine/ecs';
-import type { MatchState, SimEvent } from '../sim/types.ts';
+import type { EntityHandle, World } from '@forgeax/engine/ecs';
+import { MeshFilter, MeshRenderer, ShadowParticipation, Visibility, VisibilityStateValue } from '@forgeax/engine/render';
+import { ChildOf, Transform } from '@forgeax/engine/scene';
+import { CLASSES, TICKS_PER_SECOND } from '../sim/config.ts';
+import { skillConfig } from '../sim/classes.ts';
+import type { ClassId, Fighter, MatchState, SimEvent } from '../sim/types.ts';
+import { type BackMount, mulQuat } from './class-mount.ts';
+import { backKit, backSway } from './class-back.ts';
+import { type Aura, auraEdge, auraFront, auraPaint, auraShape, CAST_LOOK, castEdge, castPaint } from './class-looks.ts';
+import { GroundPatch, type PatchField, type PatchShape, shapeLayout, shapeReach } from './class-patch.ts';
 import type { FxAnchor } from './fx.ts';
 import type { RoyaleMaterials } from './materials.ts';
-import type { HeightField } from './terrain-mesh.ts';
+import { bodyScale, SELF_ID, SELF_LOOK, standsOut } from './self-look.ts';
+
+/** 每个角色这一帧画在哪（下标 = 玩家 id，y 是脚底）。back = 背饰挂在哪（actor-view.ts 每帧给）。 */
+export type ClassAnchor = FxAnchor & { readonly yaw: number; readonly shown: boolean; readonly back?: BackMount };
+
+interface Back {
+  readonly entity: EntityHandle;
+  readonly parent: EntityHandle;
+  readonly id: ClassId;
+}
+
+interface Slot {
+  readonly cast: GroundPatch;
+  readonly aura: GroundPatch;
+  back: Back | null;
+}
+
+/** 这个人现在开着哪种持续大招、还剩多少步；没有为 null。 */
+function auraOf(f: Fighter): { readonly aura: Aura; readonly ticks: number; readonly total: number } | null {
+  const { tideTicks, galeTicks, mistTicks } = f.cls;
+  if (tideTicks > 0) return { aura: 'tide', ticks: tideTicks, total: CLASSES.bloodpact.ult.durationSeconds };
+  if (galeTicks > 0) return { aura: 'gale', ticks: galeTicks, total: CLASSES.gale.ult.durationSeconds };
+  if (mistTicks > 0) return { aura: 'mist', ticks: mistTicks, total: CLASSES.mist.ult.durationSeconds };
+  return null;
+}
 
 export class ClassView {
-  /** 一共占几个带网格的实体（算进 royale.pack.ts 的预算）。 */
-  readonly meshEntityCount: number = 0;
+  private readonly slots: Slot[] = [];
 
   constructor(
-    protected readonly world: World,
-    protected readonly assets: AssetRegistry,
-    protected readonly materials: RoyaleMaterials,
-    protected readonly field: HeightField,
+    private readonly world: World,
+    private readonly assets: AssetRegistry,
+    private readonly materials: RoyaleMaterials,
+    private readonly field: PatchField,
   ) {}
 
-  /** 新的一局：收起所有预警和特效，按这局的职业摆好背饰。 */
-  beginMatch(_state: MatchState): void {}
+  /** 一共占几个带网格的实体（算进 royale.pack.ts 的预算）。 */
+  get meshEntityCount(): number {
+    return this.slots.reduce((sum, s) => sum + 2 + (s.back === null ? 0 : 1), 0);
+  }
 
-  /** 模拟事件（cast-start / cast-release / cast-cancel / class-proc / dash / ult-ready / style-tier / fighter-death）。now = 画面时间（秒）。 */
+  /** 这一帧显示着几块预警、几个圈、几件背饰（测试和调试用）。 */
+  get shown(): { readonly casts: number; readonly auras: number; readonly backs: number } {
+    const count = (is: (s: Slot) => boolean): number => this.slots.filter(is).length;
+    return { casts: count((s) => s.cast.shown), auras: count((s) => s.aura.shown), backs: count((s) => s.back !== null) };
+  }
+
+  /** 某个人的预警 / 圈（测试量形状用）。 */
+  patchesOf(id: number): { readonly cast: GroundPatch; readonly aura: GroundPatch } | null {
+    return this.slots[id] ?? null;
+  }
+  backOf(id: number): EntityHandle | null {
+    return this.slots[id]?.back?.entity ?? null;
+  }
+
+  /** 新的一局：收起所有预警和圈；这一局没人有职业就把实体全还掉。背饰在下一次 update 里按新的职业换。 */
+  beginMatch(state: MatchState): void {
+    if (state.fighters.every((f) => f.classId === null)) this.dispose();
+    else this.ensure(state);
+    for (const s of this.slots) {
+      s.cast.hide();
+      s.aura.hide();
+    }
+  }
+
+  /** 预警、圈和背饰都照状态画，放出来的那一下归 fx.ts，所以这里没有事要做；根插件照常把事件送来。 */
   onEvent(_event: SimEvent, _now: number, _state: MatchState): void {}
 
-  /** 每帧。anchors = 每个角色这一帧画在哪（下标 = 玩家 id，y 是脚底）；simTime = 规则时间（秒，带插值）。 */
-  update(_state: MatchState, _anchors: readonly (FxAnchor & { readonly yaw: number; readonly shown: boolean })[], _now: number, _simTime: number): void {}
+  /** 每帧。anchors = 每个角色这一帧画在哪（下标 = 玩家 id）；simTime = 规则时间（秒，带插值）。 */
+  update(state: MatchState, anchors: readonly ClassAnchor[], now: number, simTime: number): void {
+    this.ensure(state);
+    // 画面比规则晚不到一步：离“这一步走完”还差多少步（0～1）。比赛结束后 simTime 会一直往前走，按 0 算。
+    const lag = Math.min(1, Math.max(0, state.tick - simTime * TICKS_PER_SECOND));
+    this.slots.forEach((slot, i) => {
+      const f = state.fighters[i], at = anchors[i];
+      const live = f !== undefined && at !== undefined && f.alive && at.shown && state.phase === 'running';
+      if (live) {
+        this.drawCast(slot, f, at, lag);
+        this.drawAura(slot, f, at, lag);
+      } else {
+        slot.cast.hide();
+        slot.aura.hide();
+      }
+      this.dressBack(slot, i, f?.classId ?? null, at?.back ?? null);
+      if (slot.back !== null) this.swayBack(slot.back, at!.back!, state.phase === 'running' ? f!.moveSpeed : 0, now);
+    });
+  }
 
-  dispose(): void {}
+  private drawCast(slot: Slot, f: Fighter, at: ClassAnchor, lag: number): void {
+    const { cast } = f.cls;
+    if (cast === null) return slot.cast.hide();
+    const { shape } = skillConfig(cast.skill), threat = f.id !== SELF_ID;
+    const progress = Math.min(1, Math.max(0, 1 - (cast.ticks + lag) / Math.max(1, cast.totalTicks)));
+    // 不打人的大招没有判定范围：只在脚边收一个淡淡的小圈，谁放都一样，免得被当成要躲的东西。
+    const real: PatchShape = shape.kind === 'self' ? { kind: 'circle', radius: CAST_LOOK.selfRadius * bodyScale(f.id) } : shape;
+    const scary = threat && shape.kind !== 'self', front = progress * shapeReach(real);
+    slot.cast.draw(at.x, at.z, cast.dirX, cast.dirZ, shapeLayout(real, castEdge(scary, cast.ult), front), castPaint(scary, cast.ult, front));
+  }
+
+  private drawAura(slot: Slot, f: Fighter, at: ClassAnchor, lag: number): void {
+    const on = auraOf(f);
+    if (on === null) return slot.aura.hide();
+    const left = (on.ticks + lag) / TICKS_PER_SECOND, age = Math.max(0, on.total - left), shape = auraShape(on.aura, bodyScale(f.id));
+    const paint = auraPaint(on.aura, age, left, shapeReach(shape), f.id !== SELF_ID);
+    slot.aura.draw(at.x, at.z, 0, 1, shapeLayout(shape, auraEdge(on.aura), auraFront(on.aura, age)), paint);
+  }
+
+  /** 背饰直接挂在身体上（有骨骼挂点就挂骨骼），跟着动作、放大、倒地和隐藏走，不用每帧算位置。换职业、换身体（占位木偶 ↔ 美术模型）时重新挂。 */
+  private dressBack(slot: Slot, fighterId: number, id: ClassId | null, mount: BackMount | null): void {
+    if (slot.back !== null && slot.back.id === id && slot.back.parent === mount?.parent) return;
+    this.undressBack(slot);
+    if (id === null || mount === null) return;
+    const kit = backKit(id);
+    // 主角全身提亮，背饰也一样，不然背上一块是黑的。
+    if (standsOut(fighterId)) kit.tint(SELF_LOOK.gain);
+    const mesh = this.assets.createOwned(kit.toMeshAsset()).unwrap();
+    const entity = this.world
+      .spawn(
+        { component: Transform, data: { pos: [...mount.pos], quat: [...mount.quat], scale: [mount.scale, mount.scale, mount.scale] } },
+        { component: ChildOf, data: { parent: mount.parent } },
+        { component: MeshFilter, data: { assetHandle: mesh } },
+        // 不蒙皮的公共材质：不能借战士文件里那几个（蒙皮和不蒙皮不能共用一个材质，见 docs/feedback.md 2026-12-16）。
+        { component: MeshRenderer, data: { materials: [this.materials.actor] } },
+        { component: Visibility, data: { state: VisibilityStateValue.inherited } },
+        { component: ShadowParticipation, data: { cast: true, receive: true } },
+      )
+      .unwrap();
+    this.assets.release(mesh).unwrap();
+    slot.back = { entity, parent: mount.parent, id };
+  }
+
+  private undressBack(slot: Slot): void {
+    // 身体拆掉时挂在上面的背饰已经跟着没了，这时不用再删。
+    if (slot.back !== null && this.world.get(slot.back.entity, Transform).ok) this.world.despawn(slot.back.entity).unwrap();
+    slot.back = null;
+  }
+
+  private swayBack(back: Back, mount: BackMount, moveSpeed: number, now: number): void {
+    const lean = backSway(back.id, moveSpeed, now);
+    if (lean === 0) return;
+    this.world.set(back.entity, Transform, { quat: mulQuat(mount.quat, [Math.sin(lean / 2), 0, 0, Math.cos(lean / 2)]) }).unwrap();
+  }
+
+  /** 有人有职业时才建预警和圈的实体，按这局的人数补齐。展台会在开局以后才给人职业，所以每帧都看一眼。 */
+  private ensure(state: MatchState): void {
+    if (this.slots.length === state.fighters.length || state.fighters.every((f) => f.classId === null)) return;
+    const patch = (): GroundPatch => new GroundPatch(this.world, this.assets, this.materials.glowSoft, this.field);
+    while (this.slots.length < state.fighters.length) this.slots.push({ cast: patch(), aura: patch(), back: null });
+    for (const slot of this.slots.splice(state.fighters.length)) this.drop(slot);
+  }
+
+  private drop(slot: Slot): void {
+    this.undressBack(slot);
+    slot.cast.dispose();
+    slot.aura.dispose();
+  }
+
+  dispose(): void {
+    for (const slot of this.slots.splice(0)) this.drop(slot);
+  }
 }

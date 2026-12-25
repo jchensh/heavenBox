@@ -7,7 +7,7 @@
  *     光源是一个固定大小的池子，每帧分给离镜头焦点最近（高品质优先）的那几件，画面外的不占名额；
  *  3. 主角补光：跟着镜头正在看的人，从镜头这一侧的斜上方打一盏很弱的暖光，让画面中心比四周亮一点、人脸和盔甲正面不发闷；
  *     身后上方再打一盏冷光，头盔和肩膀上出一圈亮边（2026-12-24，配合 self-look.ts 的放大和提亮）；
- *  4. 战斗闪光：暴击、钢刃回旋、升阶位、古龙砸地 / 落地 / 怒吼的一瞬间闪一下，很快熄掉。一共 6 盏：主角自己的、离镜头近的优先，画面外的不占；
+ *  4. 战斗闪光：暴击、钢刃回旋和各职业的 Q / 大招、升阶位、古龙砸地 / 落地 / 怒吼的一瞬间闪一下，很快熄掉。一共 6 盏：主角自己的、离镜头近的优先，画面外的不占；
  *  5. 古龙喷火时跟着火焰走的一盏橙光：把地面、王座和身边的人都照红。
  *
  * 亮度的参照：太阳照在地面上约 3.5（见 environment.ts 的 LOOK），点光源在 d 米外是 强度 / d²。
@@ -56,6 +56,8 @@ export const GLOW_LOOK = {
   /** 战斗闪光：暴击 / 钢刃回旋 / 升阶位的峰值强度，以及各自持续多少秒。 */
   critFlash: 26,
   whirlFlash: 20,
+  /** 大招放出来那一下（其他职业的 Q 和钢刃回旋一样亮）。 */
+  ultFlash: 38,
   realmFlash: 44,
   flashSeconds: 0.22,
   realmSeconds: 0.7,
@@ -202,6 +204,10 @@ export class GlowLights {
     } else if (event.type === 'whirlwind') {
       own = event.fighterId === SELF_ID;
       flash = { x: event.x, y: 1.4, z: event.z, color: hex(FX.hitHot), peak: GLOW_LOOK.whirlFlash, range: 7, start: now, seconds: GLOW_LOOK.flashSeconds * 1.5 };
+    } else if (event.type === 'cast-release' && event.skill !== 'whirl') {
+      // 钢刃回旋自己有 whirlwind 事件，上面已经闪过了。
+      own = event.fighterId === SELF_ID;
+      flash = { x: event.x, y: 1.4, z: event.z, color: hex(FX.hitHot), peak: event.ult ? GLOW_LOOK.ultFlash : GLOW_LOOK.whirlFlash, range: event.ult ? 9 : 7, start: now, seconds: GLOW_LOOK.flashSeconds * (event.ult ? 2 : 1.5) };
     } else if (event.type === 'realm-up') {
       own = event.fighterId === SELF_ID;
       flash = { x: event.x, y: 1.8, z: event.z, color: hex(FX.levelUp), peak: GLOW_LOOK.realmFlash * (event.major ? 1.5 : 1), range: 10, start: now, seconds: GLOW_LOOK.realmSeconds };
