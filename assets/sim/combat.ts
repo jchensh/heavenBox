@@ -55,7 +55,7 @@ function isHostileTarget(f: Fighter, o: Fighter, tick: number, showdown: boolean
  *  1. 攻击范围内有“该优先打”的玩家（刚打过我的 / AI 决定要打的）→ 打他（优先保持原目标，否则打最近的）
  *  2. 否则范围内有怪 → 打怪（同样优先保持原目标）；这时旁边站着的其他玩家不会被自动攻击
  *  3. 范围内没有怪、只有别的玩家 → 真人站定时会打最近的那个（走到别人身边停下 = 想打他）；跑动中不会，AI 也不会；
- *     技能刚放出来的那一步也不会：前摇把人定住了，不等于他自己想站定
+ *     前摇中和刚放出来的那一步也不会：是技能把人定住了，不等于他自己想站定
  *  4. 都没有 → 无目标
  * 王冠决战里 AI 不去招惹没盯上自己的怪（怪物都在让路，见 SHOWDOWN.monstersStandDown，砍它一刀它就会还手）。
  */
@@ -128,7 +128,7 @@ export function selectTarget(state: MatchState, f: Fighter): void {
   if (best >= 0) {
     f.targetKind = 'monster';
     f.targetId = best;
-  } else if (bystander >= 0 && !f.isBot && f.moveSpeed === 0 && f.cls.lastSkillTick !== tick) {
+  } else if (bystander >= 0 && !f.isBot && f.moveSpeed === 0 && f.cls.cast === null && f.cls.lastSkillTick !== tick) {
     f.targetKind = 'fighter';
     f.targetId = bystander;
   } else {

@@ -400,6 +400,19 @@ describe('掠风斩', () => {
     expect(isSkimming(f, s.tick + 1)).toBe(false);
   });
 
+  it('掠过去的路上不会被别的玩家挤歪（不管谁的编号大）', () => {
+    for (const me of [0, 1]) {
+      const s = classArena(['gale', 'gale']);
+      const [f, o] = [s.fighters[me]!, s.fighters[1 - me]!];
+      Object.assign(f, { x: 20, z: 0, yaw: 0 });
+      Object.assign(o, { x: 20.3, z: 5 });
+      hold(f, o);
+      cast(s, me, ticks(CLASSES.gale.q.windupSeconds) + ticks(CLASS_MECHANICS.gust.skimSeconds));
+      expect(f.x).toBeCloseTo(20, 9);
+      expect(f.z).toBeCloseTo(8, 6);
+    }
+  });
+
   it('途中不免疫：照样挨普攻；被晕就停下', () => {
     const s = classArena(['gale']);
     const [f, o] = [s.fighters[0]!, near(s, 1, 1, 1)];
