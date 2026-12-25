@@ -4,13 +4,16 @@ import { CLASS_IDS, CLASSES, TICKS_PER_SECOND } from '../../sim/config.ts';
 import { skillConfig, skillReaches } from '../../sim/classes.ts';
 import { createMatch, NO_INPUT, stepMatch } from '../../sim/match.ts';
 import type { MatchState, SimEvent } from '../../sim/types.ts';
-import { CLASS_DRILL_SPOT, CLASS_LINEUP_SPOT, CLASS_SECONDS, classAhead, classSkillTimes, classStageName, SLOW_CAST } from '../showcase-class.ts';
+import { CLASS_BRAWL_SPOT, CLASS_DRILL_SPOT, CLASS_LINEUP_SPOT, CLASS_SECONDS, CLASS_SPOTS, classAhead, classSpot, classSkillTimes, classStageName, SLOW_CAST } from '../showcase-class.ts';
 import { CLASS_STAGE, Showcase, showcaseDistance } from '../showcase.ts';
+import { setUltSheetSource } from '../class-ult-sheet.ts';
 import { disposeHarnesses, install } from './royale-harness.ts';
+import { memorySheetSource } from './ult-fixtures.ts';
 
 vi.setConfig({ testTimeout: 60_000 });
 afterEach(() => {
   disposeHarnesses();
+  setUltSheetSource(null);
   vi.restoreAllMocks();
 });
 
@@ -101,21 +104,39 @@ it('敌人挨个放四种 Q：每一种都朝着主角、都罩得住主角', ()
   expect([...seen]).toEqual(CLASS_IDS.map((id) => CLASSES[id].q.id));
 });
 
-it('整机：六个站位都跑得起来、不报错；实体只多出职业这一份（24 + 8 以内），换回平常的一局收干净', async () => {
+it('八个人围成一圈：同一步放大招、同一步放 Q，逐风开着大招时在跑', () => {
+  const releases = new Map<string, Set<number>>(), speeds = new Set<number>();
+  play(CLASS_BRAWL_SPOT, 8.5, (s, events, t) => {
+    for (const e of events) if (e.type === 'cast-release') releases.set(e.skill, (releases.get(e.skill) ?? new Set()).add(e.fighterId));
+    if (t > 2 && t < 5) speeds.add(Math.round(s.fighters[2]!.moveSpeed));
+  });
+  expect([...releases.keys()].sort()).toEqual(CLASS_IDS.flatMap((id) => [CLASSES[id].q.id, CLASSES[id].ult.id]).sort());
+  for (const who of releases.values()) expect(who.size).toBe(2);
+  expect([...speeds].every((v) => v > 4)).toBe(true);
+});
+
+it('7 号起把四个职业搬到另外三种地面上：每种地面四个，演的还是同一套', () => {
+  const seen = Array.from({ length: CLASS_SPOTS }, (_, spot) => classSpot(spot));
+  expect(seen.slice(0, 7).every((s, i) => s.act === i && s.ring === 1)).toBe(true);
+  expect(seen.slice(7).map((s) => `${s.ring}-${s.act}`)).toEqual([0, 2, 3].flatMap((ring) => [0, 1, 2, 3].map((act) => `${ring}-${act}`)));
+});
+
+it('整机：每个站位都跑得起来、不报错；实体只多出职业这一份（24 + 8 以内）、材质只多 1 个，换回平常的一局收干净', async () => {
   vi.spyOn(console, 'info').mockImplementation(() => {});
+  setUltSheetSource(memorySheetSource);
   const h = install();
   await h.frame(3);
   const plain = h.read().meshEntities, material = h.read().materials;
-  for (let spot = 0; spot <= CLASS_DRILL_SPOT; spot += 1) {
+  for (const spot of [0, 1, 2, 3, CLASS_LINEUP_SPOT, CLASS_DRILL_SPOT, CLASS_BRAWL_SPOT, 7, 11, 15]) {
     h.send({ type: 'br-debug', kind: 'showcase', stage: CLASS_STAGE, spot } as never);
     await h.frame(60 * 9);
     expect(h.read().meshEntities, `spot=${spot}`).toBeGreaterThan(plain);
     expect(h.read().meshEntities - plain, `spot=${spot}`).toBeLessThanOrEqual(24 + 8);
-    expect(h.read().materials).toBe(material);
+    expect(h.read().materials).toBe(material + 1);
   }
   expect(h.read().fxEmitted['puff']).toBeGreaterThan(0);
   h.send({ type: 'br-command', kind: 'restart' });
   await h.frame(3);
-  // 职业的那 24 个还掉；放技能的 8 块留着备用（藏着）。
-  expect(h.read().meshEntities - plain).toBeLessThanOrEqual(8);
+  // 职业的那 32 个全还掉（总图和它的材质留着下一局用）。
+  expect(h.read().meshEntities - plain).toBeLessThanOrEqual(0);
 });

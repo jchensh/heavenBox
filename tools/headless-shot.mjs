@@ -27,6 +27,8 @@ const USAGE = `用法：node tools/headless-shot.mjs <输出目录> --url <previ
   --height <像素>       画面高，默认 900
   --ready-timeout <秒>  最多等多久算加载完成，默认 90；超时后照样按 --times 截图
   --hide-ui             截图前把界面藏起来（只看场景时用）
+  --on <正则>           秒数改成从“控制台出现这句话”算起（例如展台换阶段的那一行），用来拍一闪就没的特效；
+                        这句话每出现一次就接着拍还没拍的时刻，一次拍不完等下一轮；最多等 --on-timeout 秒（默认 240）
   --help                显示这段说明
 
 输出：<label>-t<秒>.png、<label>-console.txt（控制台和页面报错）、<label>-run.txt（时间线）
@@ -38,7 +40,7 @@ if (argv.includes('--help') || argv.includes('-h')) {
   console.log(USAGE);
   process.exit(0);
 }
-const VALUE_FLAGS = ['--url', '--query', '--label', '--times', '--width', '--height', '--ready-timeout'];
+const VALUE_FLAGS = ['--url', '--query', '--label', '--times', '--width', '--height', '--ready-timeout', '--on', '--on-timeout'];
 const options = {};
 const positional = [];
 for (let i = 0; i < argv.length; i++) {
@@ -78,6 +80,8 @@ const readyTimeoutMs = positiveNumber('--ready-timeout', 90) * 1000;
 const times = (options['--times'] ?? '15,45,90').split(',').map((s) => s.trim()).filter(Boolean).map(Number);
 if (times.length === 0 || times.some((n) => !Number.isFinite(n) || n < 0)) fail('--times 要写成用逗号分开的秒数，例如 15,45,90');
 times.sort((a, b) => a - b);
+const onPattern = options['--on'] === undefined ? null : new RegExp(options['--on']);
+const onTimeoutMs = positiveNumber('--on-timeout', 240) * 1000;
 const query = (options['--query'] ?? '').replace(/^[?&]+/, '');
 const targetUrl = query ? previewUrl + (previewUrl.includes('?') ? '&' : '?') + query : previewUrl;
 
@@ -156,7 +160,12 @@ try {
   });
   try {
     const page = await browser.newPage({ viewport: { width, height } });
-    page.on('console', (m) => logs.push(`${stamp()} [${m.type()}] ${m.text()}`));
+    /** 上一次出现 --on 那句话的时刻（毫秒）；0 = 还没出现过。 */
+    let cueAt = 0;
+    page.on('console', (m) => {
+      logs.push(`${stamp()} [${m.type()}] ${m.text()}`);
+      if (onPattern?.test(m.text())) cueAt = Date.now();
+    });
     page.on('pageerror', (e) => logs.push(`${stamp()} [pageerror] ${e.message}`));
     page.on('crash', () => logs.push(`${stamp()} [pageerror] 页面崩溃`));
     page.on('requestfailed', (r) => logs.push(`${stamp()} [requestfailed] ${r.url()} ${r.failure()?.errorText ?? ''}`));
@@ -182,7 +191,30 @@ try {
     }
 
     const readyAt = Date.now();
-    for (const t of times) {
+    if (onPattern !== null) {
+      const left = [...times], giveUp = Date.now() + onTimeoutMs;
+      if (options['--hide-ui']) await page.addStyleTag({ content: '#game-ui { visibility: hidden !important; }' });
+      cueAt = 0;
+      let seen = 0;
+      while (left.length > 0 && Date.now() < giveUp) {
+        // 这一轮里还赶得上的最早一张。
+        const next = cueAt === 0 ? -1 : left.findIndex((t) => cueAt + t * 1000 >= Date.now());
+        if (next < 0) {
+          await page.waitForTimeout(8);
+          continue;
+        }
+        const [t] = left.splice(next, 1), cue = cueAt;
+        if (cue !== seen) note(`第 ${t} 秒起的这一轮：控制台出现了 ${options['--on']}`);
+        seen = cue;
+        await page.waitForTimeout(Math.max(0, cue + t * 1000 - Date.now()));
+        const from = Date.now() - cue;
+        await page.screenshot({ path: join(outDir, `${label}-t${t}.png`) });
+        shots++;
+        note(`截图 ${label}-t${t}.png（那句话之后 ${(from / 1000).toFixed(2)}～${((Date.now() - cue) / 1000).toFixed(2)} 秒之间的某一帧）`);
+      }
+      if (left.length > 0) note(`警告：等了 ${onTimeoutMs / 1000} 秒，这几个时刻没拍到：${left.join(', ')}`);
+    }
+    for (const t of onPattern === null ? times : []) {
       const waitMs = readyAt + t * 1000 - Date.now();
       if (waitMs > 0) await page.waitForTimeout(waitMs);
       const file = `${label}-t${t}.png`;

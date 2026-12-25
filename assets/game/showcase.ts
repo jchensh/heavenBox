@@ -14,7 +14,7 @@ import { worldTerrain } from '../sim/world-terrain.ts';
 import { worldRing } from '../sim/world-zones.ts';
 import type { Fighter, Gear, Item, MatchState, Monster, Obstacle, Rarity, SimEvent } from '../sim/types.ts';
 import { DEFAULT_DISTANCE } from './royale-camera.ts';
-import { CLASS_DISTANCE, ClassStage } from './showcase-class.ts';
+import { CLASS_DISTANCE, classSpot, ClassStage } from './showcase-class.ts';
 import { DRAGON_DISTANCE, DRAGON_SECONDS, dragonBeat, dragonStageName, MOTION_DISTANCE, MOTION_LANES, MOTION_SECONDS, motionBeat, motionStageName } from './showcase-motion.ts';
 import {
   archCoverSpots, clearStation, COVER_ARCH_SPOT, COVER_RINGS, pickOpenField, pickPlainsView, pickRuinView, PLAINS_VIEW_DISTANCE, RUIN_VIEW_DISTANCE, RUIN_VIEW_RECIPES, ruinViewStation,
@@ -342,8 +342,9 @@ export class Showcase {
 
   /** 职业：在原野上找块空地，人和怪由 ClassStage 摆；空地上原来住着的怪撤掉。 */
   private arrangeClasses(state: MatchState, spot: number): void {
-    const at = pickOpenField(state.map.obstacles, MOTION_RINGS[1]!, (p) => ringOf(state)(p.x, p.z) === 1 && openGround(state, p, 15));
-    const stage = new ClassStage(at, spot, state, (f, rarity) => this.dress(state, f, rarity));
+    const { act, ring } = classSpot(spot);
+    const at = pickOpenField(state.map.obstacles, MOTION_RINGS[ring]!, (p) => ringOf(state)(p.x, p.z) === ring && openGround(state, p, 15));
+    const stage = new ClassStage(at, act, state, (f, rarity) => this.dress(state, f, rarity));
     this.classes = stage;
     for (const m of state.monsters) if (!stage.props.includes(m) && Math.hypot(m.homeX - at.x, m.homeZ - at.z) < MOTION_CLEAR) m.alive = false;
     this.pinMonstersAtHome(state);

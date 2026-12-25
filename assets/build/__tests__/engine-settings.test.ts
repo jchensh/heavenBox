@@ -24,6 +24,8 @@ const NOT_TEXTURES = 180 * MIB;
 const CLASS_TEXTURES = 'gear_metal_cleaver' in IMPORTED_MODELS['characters/hero_warrior.glb']!.materials ? 0 : 4 * 3 * 1024 * 1024 * 4;
 /** 8 个人各一套职业的网格：标志件 2200 + 武器 900 + 头盔 900 + 铠甲 2500 个三角面（规格上限），带顶点色的蒙皮网格每个三角面约 0.9 个顶点 × 88 字节 + 索引，按 100 字节算。 */
 const CLASS_MESHES = 8 * (2200 + 900 + 900 + 2500) * 100;
+/** 职业技能的特效总图：不在模型文件里，单独算。宽和高写在 PNG 文件头第 16、20 字节。 */
+const CLASS_FX_SHEET = ((png) => png.readUInt32BE(16) * png.readUInt32BE(20) * 4)(readFileSync('assets/fx/class-fx.png'));
 
 interface GlbJson {
   images?: { bufferView: number; mimeType: string }[];
@@ -54,8 +56,9 @@ describe('引擎启动设置：一次最多搬多少数据', () => {
     expect(textures).toBeGreaterThan(ENGINE_DEFAULT);
     // 这一条红了 = 又加了模型或者把贴图做大了：先想想能不能把贴图做小（2048 降到 1024 就只剩四分之一），实在不行再上调上限。
     expect(textures + NOT_TEXTURES).toBeLessThanOrEqual(RENDER_TRANSFER_LIMIT_BYTES);
-    // 四个职业的装束到货以后也放得下。
-    expect(textures + CLASS_TEXTURES + CLASS_MESHES + NOT_TEXTURES).toBeLessThanOrEqual(RENDER_TRANSFER_LIMIT_BYTES);
+    // 四个职业的装束和技能特效的总图也放得下。
+    expect(CLASS_FX_SHEET).toBe(12 * MIB);
+    expect(textures + CLASS_TEXTURES + CLASS_MESHES + CLASS_FX_SHEET + NOT_TEXTURES).toBeLessThanOrEqual(RENDER_TRANSFER_LIMIT_BYTES);
   });
 
   it('构建插件把它递给了引擎；引擎认这份设置，除了这一项和“体积雾、环境遮蔽各降一档”，别的都是默认值', () => {
@@ -65,7 +68,7 @@ describe('引擎启动设置：一次最多搬多少数据', () => {
     const facts = { platform: 'windows', runtime: 'browser' } as const;
     const plan = resolveEngineStartup(ENGINE_CONFIGURATION, facts), plain = resolveEngineStartup({}, facts);
     if (!plan.ok || !plain.ok) throw new Error('引擎不认这份设置');
-    expect(plan.value.settings.execution).toEqual({ renderPublicationTransferBudgetBytes: 640 * MIB });
+    expect(plan.value.settings.execution).toEqual({ renderPublicationTransferBudgetBytes: 768 * MIB });
     // 体积雾降到省电档（画面分成 16 像素一格算）、环境遮蔽降到中档；影子、贴图、分辨率、反射这些照旧是最高档。云的两项跟着体积雾一起降，但我们没有用引擎的体积云。
     expect(plan.value.effectiveGroups).toEqual({ ...plain.value.effectiveGroups, volumetrics: 'low', ambientOcclusion: 'medium' });
     expect(plan.value.rendering.profile.volumetricFog).toEqual({ quality: 'low', depth: 48, tileSize: 16 });

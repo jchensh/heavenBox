@@ -1,5 +1,5 @@
 /**
- * 职业的地面预警和持续圈（class-view.ts / class-patch.ts / class-looks.ts）：
+ * 职业的地面预警和赤潮的伤害范围（class-view.ts / class-patch.ts / class-looks.ts；技能特效在 class-ult.test.ts）：
  * 画出来的范围就是规则打得到的范围、贴着地形、跟着人走而方向不变、该收的时候都收、没有职业时什么都没有。画面上好不好看要真人看。
  */
 import { Transform } from '@forgeax/engine/scene';
@@ -224,7 +224,7 @@ describe('什么时候亮、什么时候收', () => {
     expect(view.shown.casts).toBe(0);
   });
 
-  it('8 个人一直放技能、开大：实体数从头到尾不变，不超过 24 个；加上放出来的特效（8 块）也在 45 个以内', () => {
+  it('8 个人一直放技能、开大：实体数从头到尾不变，不超过 24 个；加上特效画布（8 张）也在 45 个以内', () => {
     const { view, state, draw } = setup();
     state.fighters.forEach((f, i) => giveClass(f, CLASS_IDS[i % 4]!));
     const counts = new Set<number>();
@@ -267,23 +267,12 @@ describe('持续的圈', () => {
     expect(view.shown.auras).toBe(0);
   });
 
-  it('千雾和长风：只在脚边一圈，中间空着，都平躺在地上（不往人身上盖）；快结束时淡出', () => {
+  it('长风和千雾不打人：没有圈，免得被当成要躲的范围（它们的样子归特效画）', () => {
     for (const [id, key] of [['mist', 'mistTicks'], ['gale', 'galeTicks']] as const) {
       const { view, state, draw } = setup();
-      const strongest = (left: number): number => {
-        on(state, id, key, left);
-        draw();
-        return Math.max(...tones(view.patchesOf(1)!.aura).map((t) => t.alpha));
-      };
-      const mid = strongest(1), { aura } = view.patchesOf(1)!;
-      expect(mid).toBeLessThan(0.7);
-      tones(aura).forEach((t, i) => {
-        const [x, y, z] = aura.positions.slice(i * 3, i * 3 + 3) as unknown as [number, number, number];
-        expect(Math.hypot(x, z)).toBeLessThanOrEqual(CAST_LOOK.feetRadius + 1e-6);
-        expect(y).toBeLessThan(0.5);
-        if (Math.hypot(x, z) < 0.45) expect(t.alpha).toBeLessThan(0.05);
-      });
-      expect(strongest(0.1)).toBeLessThan(mid * 0.5);
+      on(state, id, key, 1);
+      draw();
+      expect(view.shown.auras).toBe(0);
     }
   });
 });

@@ -84,13 +84,13 @@ const HUD_INTERVAL = 1 / 15;
  * 怪物不按总数占实体：每档一个身体池（monster-view.ts 的 MONSTER_BODY_POOL，五档普通怪），所以怪物数量翻倍也不影响这里。
  * 首领换代也不多占：还是那 3 个实体换网格，出场特效借用 fx.ts 现成的池子。
  *
- * 材质 2026-12-25 从 60 提到 92（制作人 2026-12-24 放宽过：美术资产上限可以突破，底线是最挤的混战不低于 50 帧）。多出来的 32 个全是四个职业的装束：
+ * 材质 2026-12-25 从 60 提到 93（制作人 2026-12-24 放宽过：美术资产上限可以突破，底线是最挤的混战不低于 50 帧）。多出来的 33 个，32 个是四个职业的装束、1 个是职业技能的特效总图：
  * 每个职业自带金属、镶边 2 个，共 8 个；会发光的镶边原来全场共用一种材质，最多 6 个，现在每个职业各有一种，8 个人每个职业 2 个时最多 30 个，多 24 个。
- * 那一刻实测 81 个（class-dress-session.test.ts），剩下 11 个还是留给散件和遗物。人还是那 8 个、每人画的块数差不多，所以预计不怎么影响帧率，但没有上真机量过。
+ * 那一刻实测 82 个（class-dress-session.test.ts），剩下 11 个还是留给散件和遗物。人还是那 8 个、每人画的块数差不多，所以预计不怎么影响帧率，但没有上真机量过。
  * 带网格的实体没动：每人只带自己职业的那几件，最坏 832。
  */
 export const MESH_ENTITY_BUDGET = 900;
-export const MATERIAL_BUDGET = 92;
+export const MATERIAL_BUDGET = 93;
 
 export interface RoyaleConfig {
   /** true = 开职业系统：先停在选职业界面，选完才开打（正式运行由本文件末尾的 definePack 传 true）；不给 = 没有职业，加载完就开打（多数测试）。 */
@@ -188,8 +188,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       // 模型登记处（和各画面模块共用同一个）：只为了把美术模型占的实体和材质算进预算。
       const models = acquireModelRegistry(world, assets);
       yield () => models.release();
-      /** 全部材质：公共的 + 美术模型的（自带的和染色的）+ 树木淡化的（每个带树的套件 1 个）。 */
-      const materialCount = () => materials.count + models.registry.materialCount + props.materialCount + water.materialCount;
+      /** 全部材质：公共的 + 美术模型的（自带的和染色的）+ 树木淡化的（每个带树的套件 1 个）+ 水面和职业特效的（各 1 个）。 */
+      const materialCount = () => materials.count + models.registry.materialCount + props.materialCount + water.materialCount + classView.materialCount;
       const budget = () => ({
         meshEntities:
           terrain.entities.length + crossings.entities.length + embers.entities.length + water.entities.length + props.meshEntityCount + landmark.entities.length + clouds.entities.length + actors.meshEntityCount +
@@ -462,6 +462,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             const now = world.getResource(Time).elapsed;
             for (const event of showcase.fxEvents(driver.state)) {
               fx.onEvent(event, now, driver.state);
+              classView.onEvent(event, now, driver.state);
               // 怪物动作那一档：挨打的假事件也要让怪自己知道，它才会播挨打。别的档的假事件只给特效看（对象是随手写的 0 号怪）。
               if (showcase.stage === MOTION_STAGE || showcase.stage === DRAGON_STAGE) monsters.onEvent(event, now);
             }
@@ -558,7 +559,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           status.update(state, actors.fighters, monsters.monsters, time.elapsed, focus.x, focus.z, viewRange);
           circle.update(state.circle, time.elapsed, focus.x, focus.z);
           fx.update(time.elapsed);
-          classView.update(state, actors.fighters, time.elapsed, (state.tick - 1 + alpha) / TICKS_PER_SECOND + afterEnd);
+          classView.update(state, actors.fighters, time.elapsed, (state.tick - 1 + alpha) / TICKS_PER_SECOND + afterEnd, focus);
           landmark.update(time.elapsed, focus.x, focus.z);
           clouds.update(time.elapsed);
           const target = actors.fighters[rig.targetId] ?? actors.fighters[0]!;

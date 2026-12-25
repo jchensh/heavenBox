@@ -1,38 +1,46 @@
 /**
  * 整机（真的根插件，没有渲染器）+ 六种怪 + 四套正式环境件 + 正式的战士文件（第 4 版，带四个职业的装束）：
- * 8 个人每个职业 2 个时，两条硬预算的账。别的几本账（all-kits / hero / forest-session）里的人都没有职业。
+ * 8 个人每个职业 2 个、技能特效的总图也在时，两条硬预算的账。别的几本账（all-kits / hero / forest-session）里的人都没有职业。
  *
- * 实体：每人 7 个（身体、裙片、靴子、标志件、武器、头盔、铠甲），和没有职业的人（身体、裙片、盾、甲套 4 件）一样多；预警和脚下圈每人 2 个，技能特效的池子 8 个。
+ * 实体：每人 7 个（身体、裙片、靴子、标志件、武器、头盔、铠甲），和没有职业的人（身体、裙片、盾、甲套 4 件）一样多；预警和脚下圈每人 2 个，技能特效的画布每人 1 张。
  *   别的职业的 12 个节点、甲套的 3 个、盾都收起来了，不算；要是只藏着不收，每人会多 16 个，8 个人 128 个，就超 900 了。
- * 材质：每个职业自带 2 个；会发光的镶边原来全场共用一种材质，最多 6 档 6 个，现在是“公共那份（靴子）+ 四个职业各一份”，最坏每份 6 档都有人穿 = 30 个。
+ * 材质：技能特效的总图 1 个；每个职业自带 2 个；会发光的镶边原来全场共用一种材质，最多 6 档 6 个，现在是“公共那份（靴子）+ 四个职业各一份”，最坏每份 6 档都有人穿 = 30 个。
  */
 import { afterEach, expect, it, vi } from 'vitest';
 import { CLASS_IDS, TICKS_PER_SECOND } from '../../sim/config.ts';
 import { ENTITIES_WORST_BEFORE_ENV, type EnvSlotId } from '../env-rules.ts';
 import { MATERIAL_BUDGET, MESH_ENTITY_BUDGET } from '../royale.pack.ts';
 import { BOSS_LOOK_SECONDS } from '../showcase.ts';
+import { setUltSheetSource } from '../class-ult-sheet.ts';
 import { giveClass } from './class-fixtures.ts';
 import { quiet, wear } from './loot-fixtures.ts';
 import { BOSS_HEAT_MAX, entitiesWorstAt, installReal, MATERIALS_BEFORE_ENV, RARITY_TINTS_MAX, registryOf, releaseRegistries } from './real-session-tools.ts';
 import { disposeHarnesses, type Harness } from './royale-harness.ts';
+import { memorySheetSource } from './ult-fixtures.ts';
 
 const KITS: readonly EnvSlotId[] = ['env.forest_kit', 'env.plains_kit', 'env.ruins_kit', 'env.throne_landmark'];
 /** 四套环境件 + 淡化的材质；实例实体 28 减去让出来的占位（地标 2、这张地图上空掉的 5 块），见 all-kits-session.test.ts。 */
 const ENV_MATERIALS = 9 + 4, ENV_ENTITIES = 28 - 2, FREED_BLOCKS = 5;
 /** 会发光的镶边：公共的（靴子）+ 每个职业一份，各最多 6 档。 */
 const TRIMS_MAX = (1 + CLASS_IDS.length) * RARITY_TINTS_MAX;
-const MATERIALS_START = MATERIALS_BEFORE_ENV + ENV_MATERIALS, MATERIALS_WORST = MATERIALS_START + TRIMS_MAX + BOSS_HEAT_MAX;
-/** 每人预警和脚下圈 2 个；技能特效的池子 8 个（第一次有人放技能时才建）。 */
-const CLASS_ENTITIES = 8 * 2, STRIKE_POOL = 8;
-const ENTITIES_ANY_MAP = ENTITIES_WORST_BEFORE_ENV + ENV_ENTITIES + CLASS_ENTITIES + STRIKE_POOL;
+/** 每人预警和脚下圈 2 个、技能特效的画布 1 张；特效总图 1 个材质（没有职业的对局不加载）。 */
+const CLASS_ENTITIES = 8 * 3, CLASS_FX_MATERIALS = 1;
+const MATERIALS_START = MATERIALS_BEFORE_ENV + ENV_MATERIALS + CLASS_FX_MATERIALS, MATERIALS_WORST = MATERIALS_START + TRIMS_MAX + BOSS_HEAT_MAX;
+const ENTITIES_ANY_MAP = ENTITIES_WORST_BEFORE_ENV + ENV_ENTITIES + CLASS_ENTITIES;
 
 vi.setConfig({ testTimeout: 240_000 });
 afterEach(() => {
   releaseRegistries();
+  setUltSheetSource(null);
   disposeHarnesses();
   vi.restoreAllMocks();
 });
 
+/** 特效总图正式运行时从资源包加载，这里没有资源包，用一张小图顶替——不顶替就少 1 个材质、8 张画布，不是真实现状。 */
+function installMatch(): Promise<Harness> {
+  setUltSheetSource(memorySheetSource);
+  return installReal(KITS);
+}
 const deal = (h: Harness): void => h.driver.state.fighters.forEach((f, i) => void (f.classId === null && giveClass(f, CLASS_IDS[i % CLASS_IDS.length]!)));
 /** 同职业的两个人把第 1～6 档穿齐，靴子也凑齐 6 档：镶边染色最多的穿法。 */
 function wearWorst(h: Harness): void {
@@ -41,15 +49,16 @@ function wearWorst(h: Harness): void {
   state.fighters.forEach((f, i) => wear(state, f, 'boots', 1 + (i % 6)));
 }
 
-it('最坏情况（实测）：每个职业 2 个人、五种镶边的 6 档都有人穿、首领烧着热度——材质 81；重开一局全还掉', async () => {
+it('最坏情况（实测）：每个职业 2 个人、五种镶边的 6 档都有人穿、首领烧着热度——材质 82；重开一局全还掉', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  const h = await installReal(KITS), registry = registryOf(h);
+  const h = await installMatch(), registry = registryOf(h);
   quiet(h.driver.state);
   deal(h);
-  await h.frame(3);
+  // 特效总图加载好以后，下一帧才把画布建出来。
+  await h.frame(6);
   expect(h.read().materials).toBe(MATERIALS_START);
   expect(registry.instancesOf('character.hero').map((model) => model.meshEntityCount)).toEqual(Array.from({ length: 8 }, () => 7));
-  expect(entitiesWorstAt(h.read())).toBe(ENTITIES_ANY_MAP - FREED_BLOCKS - STRIKE_POOL);
+  expect(entitiesWorstAt(h.read())).toBe(ENTITIES_ANY_MAP - FREED_BLOCKS);
 
   h.front!.postMessage({ type: 'br-debug', kind: 'showcase', stage: 4 });
   let peakMaterials = 0;
@@ -62,7 +71,7 @@ it('最坏情况（实测）：每个职业 2 个人、五种镶边的 6 档都�
     expect(registry.tintMaterialCount - registry.variantMaterialCount).toBe(TRIMS_MAX);
     peakMaterials = Math.max(peakMaterials, h.read().materials);
   }
-  expect([peakMaterials, MATERIALS_WORST]).toEqual([81, 81]);
+  expect([peakMaterials, MATERIALS_WORST]).toEqual([82, 82]);
   // 上限里还给没到货的散件（自带 2 + 会发光的镶边 7）和遗物（2）留着名额，正好用满。
   expect(MATERIALS_WORST + 9 + 2).toBe(MATERIAL_BUDGET);
   expect([registry.vertexTintFallbacks, registry.vertexTintBlocked, registry.tintPrebuildPending]).toEqual([0, [], 0]);
@@ -74,7 +83,7 @@ it('最坏情况（实测）：每个职业 2 个人、五种镶边的 6 档都�
 });
 
 it('AI 接管 + 16 倍速打完一整局：不报错；实体这张地图最坏 827、任何地图不超过 832，没有一刻多出代码拼的背饰', async () => {
-  const h = await installReal(KITS), registry = registryOf(h);
+  const h = await installMatch(), registry = registryOf(h);
   deal(h);
   h.send({ type: 'br-command', kind: 'autopilot', value: 1 });
   h.send({ type: 'br-command', kind: 'timescale', value: 16 });

@@ -220,7 +220,7 @@
 - Expected: 一次搬不完就分几帧搬，或者只跳过这一帧并给警告
 - Actual: 攒着的贴图在下一次能画的时候一次搬完，这次合计 268 MiB，超过默认上限 256 MiB，引擎停机，控制台报 `render-publication-invalid … above renderPublicationTransferBudgetBytes`，画面不再更新。让套件一帧接一个也躲不开（不画的那几帧照样攒在一起）
 - Evidence: 接入时的控制台记录；`assets/build/engine-settings.ts` 的说明；`assets/build/__tests__/engine-settings.test.ts` 拿真实文件算这笔账
-- Status: workaround — 通过构建设置把上限调到 512 MiB，六种怪到齐后调到 640 MiB（全部模型的贴图加起来 399 MiB，其余的东西约 180 MiB）。建议引擎：超限时自动分帧搬，而不是停机；或者在构建时就按贴图总量给出警告
+- Status: workaround — 通过构建设置把上限调到 512 MiB，六种怪到齐后调到 640 MiB，四个职业的装束和技能特效到货后调到 768 MiB（全部贴图加起来 459 MiB，其余的东西约 185 MiB）。建议引擎：超限时自动分帧搬，而不是停机；或者在构建时就按贴图总量给出警告
 
 ### 2026-12-22 — 写骨骼的系统没写明排在 `AnimationPlayback` 之前，每次换动作会闪一帧初始姿势，引擎不提醒
 

@@ -19,7 +19,7 @@ import {
   BOSS_LOOK_GENERATIONS, BOSS_LOOK_SECONDS, COVER_LOOK_SECONDS, COVER_LOOKS, COVER_STAGE, COVER_STAND_OFF, coverSpots, GROVE_RADIUS, GROVE_STAND_OFF, groveStandZ,
   CLASS_STAGE, DRAGON_STAGE, MONSTER_SPOT, MOTION_STAGE, pickGroveTree, PLAINS_VIEW_STAGE, RUIN_VIEW_STAGE, Showcase, showcaseBossGeneration, showcaseCoverLook, showcaseDistance, THRONE_VIEW_STAGE,
 } from '../showcase.ts';
-import { CLASS_DRILL_SPOT } from '../showcase-class.ts';
+import { CLASS_SPOTS } from '../showcase-class.ts';
 import { MOTION_LANES, MOTION_SECONDS, motionBeat, motionStageName } from '../showcase-motion.ts';
 import {
   archCoverSpots, COVER_ARCH_SPOT, COVER_RINGS, pickPlainsView, pickRuinView, plainsInView, RUIN_VIEW_GAP, RUIN_VIEW_RECIPES, RUIN_VIEW_SOUTH, ruinViewStation, THRONE_VIEW_STATIONS,
@@ -43,8 +43,8 @@ describe('展台：网址参数和消息', () => {
     const message = { type: 'br-debug', kind: 'showcase', stage: 12 };
     expect(isShowcaseMessage({ ...message, spot: SHOWCASE_SPOTS - 1 })).toBe(true);
     for (const spot of [-1, 0.5, SHOWCASE_SPOTS, Number.NaN, '1', null]) expect(isShowcaseMessage({ ...message, spot })).toBe(false);
-    // 站位最多的一档（职业：四个职业 + 背饰 + 敌人的预警）正好用满；树后面那一档是三种树 + 断拱。
-    expect(CLASS_DRILL_SPOT).toBe(SHOWCASE_SPOTS - 1);
+    // 站位最多的一档（职业：四个职业 + 背饰 + 敌人的预警 + 八人同时开大 + 四个职业 × 另外三种地面）正好用满；树后面那一档是三种树 + 断拱。
+    expect(CLASS_SPOTS).toBe(SHOWCASE_SPOTS);
     expect(COVER_ARCH_SPOT).toBe(3);
   });
 

@@ -1,11 +1,11 @@
 /**
- * 职业的画面里“跟着人走”的那一半：前摇的地面预警、赤潮 / 长风 / 千雾的脚下圈、每个职业的背饰。
- * 另一半（放出来那一下的剑痕、风痕、刃光和机制触发的提示）是一闪就没的，归 fx.ts 管，见 class-strike.ts。
+ * 职业的画面：前摇的地面预警、赤潮的伤害范围、技能特效（交给 class-ult.ts）、每个职业的背饰。机制触发的小记号归 fx.ts 管。
+ * 预警和伤害范围不靠贴图：特效的总图加载不出来时，“哪里不能站”照样看得见。
  *
- * 这一半全部照着规则状态画，不靠事件记账：预警 = 这个人 cls.cast 里有东西，圈 = 对应的 …Ticks 还没走完。
+ * 预警和圈全部照着规则状态画，不靠事件记账：预警 = 这个人 cls.cast 里有东西，圈 = tideTicks 还没走完。
  * 所以被晕、死亡、换局、时间加速都不用单独处理，也不会有哪一次忘了收。
- * 每人固定三块：一块预警、一块圈、一件背饰，8 个人 24 个实体；一个有职业的人都没有时一个也不建。材质全是公共的，没有新建。
- * 背饰只是替身：战士模型里有这个职业的标志件（sign_…）时就不画，两样不会同时出现。
+ * 每人固定四块：一块预警、一块圈、一件背饰、一张特效画布，8 个人 32 个实体；一个有职业的人都没有时一个也不建。材质只多 1 个（特效总图的）。
+ * 背饰只是替身：战士模型里有这个职业的标志件（sign_…）时就不画，两样不会同时出现，所以现在实际是 24 个。
  * 只读模拟状态，不写规则。根插件 royale.pack.ts 只和 ClassView 打交道。
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
@@ -17,8 +17,9 @@ import { skillConfig } from '../sim/classes.ts';
 import type { ClassId, Fighter, MatchState, SimEvent } from '../sim/types.ts';
 import { type BackMount, mulQuat } from './class-mount.ts';
 import { backKit, backSway } from './class-back.ts';
-import { type Aura, auraEdge, auraFront, auraPaint, auraShape, CAST_LOOK, castEdge, castPaint } from './class-looks.ts';
+import { CAST_LOOK, castEdge, castPaint, TIDE_RIM, tideFront, tidePaint } from './class-looks.ts';
 import { GroundPatch, type PatchField, type PatchShape, shapeLayout, shapeReach } from './class-patch.ts';
+import { ClassUlts } from './class-ult.ts';
 import type { FxAnchor } from './fx.ts';
 import type { RoyaleMaterials } from './materials.ts';
 import { bodyScale, SELF_ID, SELF_LOOK, standsOut } from './self-look.ts';
@@ -38,28 +39,29 @@ interface Slot {
   back: Back | null;
 }
 
-/** 这个人现在开着哪种持续大招、还剩多少步；没有为 null。 */
-function auraOf(f: Fighter): { readonly aura: Aura; readonly ticks: number; readonly total: number } | null {
-  const { tideTicks, galeTicks, mistTicks } = f.cls;
-  if (tideTicks > 0) return { aura: 'tide', ticks: tideTicks, total: CLASSES.bloodpact.ult.durationSeconds };
-  if (galeTicks > 0) return { aura: 'gale', ticks: galeTicks, total: CLASSES.gale.ult.durationSeconds };
-  if (mistTicks > 0) return { aura: 'mist', ticks: mistTicks, total: CLASSES.mist.ult.durationSeconds };
-  return null;
-}
+const TIDE = CLASSES.bloodpact.ult;
 
 export class ClassView {
   private readonly slots: Slot[] = [];
+  /** 技能特效（赤潮、剑影、风带、分身……），见 class-ult.ts。 */
+  readonly ults: ClassUlts;
 
   constructor(
     private readonly world: World,
     private readonly assets: AssetRegistry,
     private readonly materials: RoyaleMaterials,
     private readonly field: PatchField,
-  ) {}
+  ) {
+    this.ults = new ClassUlts(world, assets, field);
+  }
 
   /** 一共占几个带网格的实体（算进 royale.pack.ts 的预算）。 */
   get meshEntityCount(): number {
-    return this.slots.reduce((sum, s) => sum + 2 + (s.back === null ? 0 : 1), 0);
+    return this.slots.reduce((sum, s) => sum + 2 + (s.back === null ? 0 : 1), 0) + this.ults.meshEntityCount;
+  }
+  /** 自己建了几个材质：特效总图加载好了 = 1，其余借公共的。 */
+  get materialCount(): number {
+    return this.ults.materialCount;
   }
 
   /** 这一帧显示着几块预警、几个圈、几件背饰（测试和调试用）。 */
@@ -78,19 +80,24 @@ export class ClassView {
 
   /** 新的一局：收起所有预警和圈；这一局没人有职业就把实体全还掉。背饰在下一次 update 里按新的职业换。 */
   beginMatch(state: MatchState): void {
-    if (state.fighters.every((f) => f.classId === null)) this.dispose();
-    else this.ensure(state);
+    this.ults.reset();
+    if (state.fighters.every((f) => f.classId === null)) {
+      this.dropAll();
+      this.ults.clear();
+    } else this.ensure(state);
     for (const s of this.slots) {
       s.cast.hide();
       s.aura.hide();
     }
   }
 
-  /** 预警、圈和背饰都照状态画，放出来的那一下归 fx.ts，所以这里没有事要做；根插件照常把事件送来。 */
-  onEvent(_event: SimEvent, _now: number, _state: MatchState): void {}
+  /** 放出来、打中、打空、冲刺：交给特效。预警、圈和背饰都照状态画，不看事件。 */
+  onEvent(event: SimEvent, now: number, state: MatchState): void {
+    this.ults.onEvent(event, now, state);
+  }
 
-  /** 每帧。anchors = 每个角色这一帧画在哪（下标 = 玩家 id）；simTime = 规则时间（秒，带插值）。 */
-  update(state: MatchState, anchors: readonly ClassAnchor[], now: number, simTime: number): void {
+  /** 每帧。anchors = 每个角色这一帧画在哪（下标 = 玩家 id）；simTime = 规则时间（秒，带插值）；focus = 镜头对着谁（特效先画近的，不给就是 0 号玩家）。 */
+  update(state: MatchState, anchors: readonly ClassAnchor[], now: number, simTime: number, focus?: { readonly x: number; readonly z: number }): void {
     this.ensure(state);
     // 画面比规则晚不到一步：离“这一步走完”还差多少步（0～1）。比赛结束后 simTime 会一直往前走，按 0 算。
     const lag = Math.min(1, Math.max(0, state.tick - simTime * TICKS_PER_SECOND));
@@ -99,7 +106,7 @@ export class ClassView {
       const live = f !== undefined && at !== undefined && f.alive && at.shown && state.phase === 'running';
       if (live) {
         this.drawCast(slot, f, at, lag);
-        this.drawAura(slot, f, at, lag);
+        this.drawTide(slot, f, at, lag);
       } else {
         slot.cast.hide();
         slot.aura.hide();
@@ -107,6 +114,7 @@ export class ClassView {
       this.dressBack(slot, i, f?.classId ?? null, at?.back ?? null);
       if (slot.back !== null) this.swayBack(slot.back, at!.back!, state.phase === 'running' ? f!.moveSpeed : 0, now);
     });
+    this.ults.update(state, anchors, now, lag, focus?.x, focus?.z);
   }
 
   private drawCast(slot: Slot, f: Fighter, at: ClassAnchor, lag: number): void {
@@ -120,12 +128,11 @@ export class ClassView {
     slot.cast.draw(at.x, at.z, cast.dirX, cast.dirZ, shapeLayout(real, castEdge(scary, cast.ult), front), castPaint(scary, cast.ult, front));
   }
 
-  private drawAura(slot: Slot, f: Fighter, at: ClassAnchor, lag: number): void {
-    const on = auraOf(f);
-    if (on === null) return slot.aura.hide();
-    const left = (on.ticks + lag) / TICKS_PER_SECOND, age = Math.max(0, on.total - left), shape = auraShape(on.aura, bodyScale(f.id));
-    const paint = auraPaint(on.aura, age, left, shapeReach(shape), f.id !== SELF_ID);
-    slot.aura.draw(at.x, at.z, 0, 1, shapeLayout(shape, auraEdge(on.aura), auraFront(on.aura, age)), paint);
+  /** 赤潮的伤害范围：一条边线和很淡的底，跟着人走。旋臂、浪和血珠是特效，盖在它上面。 */
+  private drawTide(slot: Slot, f: Fighter, at: ClassAnchor, lag: number): void {
+    if (f.cls.tideTicks <= 0) return slot.aura.hide();
+    const left = (f.cls.tideTicks + lag) / TICKS_PER_SECOND, age = Math.max(0, TIDE.durationSeconds - left), shape = TIDE.shape as PatchShape;
+    slot.aura.draw(at.x, at.z, 0, 1, shapeLayout(shape, TIDE_RIM, tideFront(age)), tidePaint(age, left, f.id !== SELF_ID));
   }
 
   /** 背饰直接挂在身体上（有骨骼挂点就挂骨骼），跟着动作、放大、倒地和隐藏走，不用每帧算位置。换职业、换身体（占位木偶 ↔ 美术模型）时重新挂。 */
@@ -166,7 +173,9 @@ export class ClassView {
 
   /** 有人有职业时才建预警和圈的实体，按这局的人数补齐。展台会在开局以后才给人职业，所以每帧都看一眼。 */
   private ensure(state: MatchState): void {
-    if (this.slots.length === state.fighters.length || state.fighters.every((f) => f.classId === null)) return;
+    if (state.fighters.every((f) => f.classId === null)) return;
+    this.ults.prepare(state.fighters.length);
+    if (this.slots.length === state.fighters.length) return;
     const patch = (): GroundPatch => new GroundPatch(this.world, this.assets, this.materials.glowSoft, this.field);
     while (this.slots.length < state.fighters.length) this.slots.push({ cast: patch(), aura: patch(), back: null });
     for (const slot of this.slots.splice(state.fighters.length)) this.drop(slot);
@@ -178,7 +187,12 @@ export class ClassView {
     slot.aura.dispose();
   }
 
-  dispose(): void {
+  private dropAll(): void {
     for (const slot of this.slots.splice(0)) this.drop(slot);
+  }
+
+  dispose(): void {
+    this.dropAll();
+    this.ults.dispose();
   }
 }

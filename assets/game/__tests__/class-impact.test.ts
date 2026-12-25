@@ -1,4 +1,4 @@
-/** 职业技能归进三档打击反馈（impact.ts）、放出来那一下的特效（fx.ts / class-strike.ts）和闪光灯（glow-lights.ts）：该重的重、不重复、不漏放。 */
+/** 职业技能归进三档打击反馈（impact.ts）、通用特效里和职业有关的部分（fx.ts）和闪光灯（glow-lights.ts）：该重的重、不重复、不漏放。技能自己的特效在 class-ult.test.ts。 */
 import { PointLight } from '@forgeax/engine/render';
 import type { World } from '@forgeax/engine/ecs';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -7,13 +7,12 @@ import { skillConfig } from '../../sim/classes.ts';
 import { createMatch } from '../../sim/match.ts';
 import type { ClassId, ClassSkillId, MatchState, SimEvent } from '../../sim/types.ts';
 import { CameraPunch, createHold, IMPACT, Impacts, requestHold, skillWeight } from '../impact.ts';
-import { STRIKES } from '../class-strike.ts';
 import { FxView } from '../fx.ts';
 import { GlowLights } from '../glow-lights.ts';
 import { createMaterials } from '../materials.ts';
 import { createHeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
-import { covers, giveClass, release, startCast, tones } from './class-fixtures.ts';
+import { giveClass, release, startCast } from './class-fixtures.ts';
 import { attackEvent } from './loot-fixtures.ts';
 
 const cleanups: (() => void)[] = [];
@@ -140,43 +139,20 @@ describe('放出来那一下的特效', () => {
     expect(fx.meshEntityCount).toBe(count);
   });
 
-  it('钢刃回旋同时发 whirlwind 和 cast-release：只放一遍现有的刃光', () => {
-    const state = createMatch({ seed: 7 }), { fx } = effects(state), f = giveClass(state.fighters[0]!, 'bloodpact');
+  it('职业技能的特效不归这里：血契的钢刃回旋不再放通用的那圈刃光（没有职业的人照放），放技能、开始前摇都不多建实体', () => {
+    const state = createMatch({ seed: 7 }), { fx } = effects(state), count = fx.meshEntityCount, spin: SimEvent = { type: 'whirlwind', fighterId: 0, x: 0, z: 0 };
+    fx.onEvent(spin, 1, state);
+    expect(fx.emitted.ring).toBe(1);
+    const f = giveClass(state.fighters[0]!, 'bloodpact');
     fx.onEvent(release(state, f, 'whirl'), 1, state);
-    fx.onEvent({ type: 'whirlwind', fighterId: 0, x: 0, z: 0 }, 1, state);
-    expect([fx.emitted.ring, fx.classStrikes.emitted]).toEqual([1, 0]);
-  });
-
-  it('其余七个技能各放一块，播完自己收；剑痕、薄刃、赤潮不超出判定范围；一起放也不超过池子', () => {
-    const state = createMatch({ seed: 7 }), { fx } = effects(state);
-    const skills = CLASS_IDS.flatMap((id) => [CLASSES[id].q.id, CLASSES[id].ult.id]).filter((id) => id !== 'whirl');
-    for (const skill of skills) {
-      const f = giveClass(state.fighters[2]!, 'cleaver'), before = fx.classStrikes.emitted, { shape } = skillConfig(skill);
-      f.x = f.z = 0;
-      fx.onEvent(release(state, f, skill, 0, 1), 5, state);
-      const { strikes } = fx.classStrikes as unknown as { strikes: { patch: Parameters<typeof covers>[0]; spec: unknown }[] };
-      let seen = 0;
-      for (let t = 0.02; t < 1.2; t += 0.02) {
-        fx.update(5 + t);
-        for (const { patch } of strikes) {
-          if (!patch.shown) continue;
-          tones(patch).forEach((tone, i) => {
-            if (tone.alpha < 0.05 || shape.kind === 'self') return;
-            const [x, z] = [patch.positions[i * 3]!, patch.positions[i * 3 + 2]!];
-            const far = shape.kind === 'line' || shape.kind === 'rush' ? Math.max(z - shape.length, Math.abs(x) - shape.width / 2, -z) : Math.hypot(x, z) - shape.radius;
-            expect(far, skill).toBeLessThan(0.02);
-          });
-          seen += Math.max(...tones(patch).map((tone) => tone.alpha)) > 0.3 ? 1 : 0;
-        }
-      }
-      expect([fx.classStrikes.emitted - before, fx.classStrikes.shown, seen > 5]).toEqual([1, 0, true]);
+    fx.onEvent(spin, 1, state);
+    expect(fx.emitted.ring).toBe(1);
+    for (const skill of CLASS_IDS.flatMap((id) => [CLASSES[id].q.id, CLASSES[id].ult.id])) {
+      fx.onEvent(startCast(f, skill, 0, 1), 1, state);
+      fx.onEvent(release(state, f, skill), 1, state);
     }
-    const count = fx.meshEntityCount;
-    for (let i = 0; i < 30; i += 1) fx.onEvent(release(state, state.fighters[2]!, skills[i % skills.length]!), 20, state);
-    fx.update(20.05);
-    expect([fx.classStrikes.shown, fx.meshEntityCount]).toEqual([STRIKES, count]);
-    fx.reset();
-    expect(fx.classStrikes.shown).toBe(0);
+    fx.update(1.05);
+    expect(fx.meshEntityCount).toBe(count);
   });
 
   it('机制触发：四种记号是四张不同的网格，借用暴击星芒的池子，不多占实体；都不大', () => {
@@ -204,17 +180,16 @@ describe('放出来那一下的特效', () => {
     expect([size(hit({})), open > plain]).toEqual([plain, true]);
   });
 
-  it('血影冲沿冲刺方向留一道痕，雾步在起点留一团雾；逐风和裁锋不占那几块', () => {
+  it('赤潮的每一跳有血珠飞回来，绿色的光丝减半：两个目标只放一根；普攻吸血照旧', () => {
     const state = createMatch({ seed: 7 }), { fx } = effects(state);
-    const dash = (id: ClassId): number => {
-      const f = giveClass(state.fighters[4]!, id), before = fx.classStrikes.emitted;
-      Object.assign(f, { dashDx: 30, dashDz: 0 });
-      fx.onEvent({ type: 'dash', fighterId: 4, x: 1, z: 2 }, 3, state);
-      return fx.classStrikes.emitted - before;
+    giveClass(state.fighters[0]!, 'bloodpact');
+    const heals = (event: SimEvent): number => {
+      const before = fx.emitted.heal;
+      fx.onEvent(event, 1, state);
+      return fx.emitted.heal - before;
     };
-    expect(CLASS_IDS.map(dash)).toEqual([0, 1, 0, 1]);
-    const { strikes } = fx.classStrikes as unknown as { strikes: { x: number; z: number; dirX: number }[] };
-    expect([strikes[0]!.x, strikes[0]!.z, strikes[0]!.dirX]).toEqual([1, 2, 1]);
+    expect([5, 6].map((targetId) => heals(hit({ targetId, lifesteal: 3 })))).toEqual([0, 1]);
+    expect([5, 6].map((targetId) => heals(hit({ targetId, lifesteal: 3, skill: false })))).toEqual([1, 1]);
   });
 });
 
