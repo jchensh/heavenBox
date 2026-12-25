@@ -3,7 +3,10 @@
  *   &spot=0～3  裁锋 / 血契 / 逐风 / 雾影：主角是这个职业，正前方（屏幕右边）站一个敌人、旁边三只怪，按固定节拍循环：
  *               空格 → Q 的前摇、放出 → 大招的前摇、放出、持续 → 机制触发（血契没有触发类的机制，换成一下吸血的暴击；雾影先落空、再反隙）；
  *   &spot=4     四个职业并排背对镜头站着，跑一会儿、转一圈：看背饰；
- *   &spot=5     一个敌人朝主角把四种 Q 的预警挨个放一遍。
+ *   &spot=5     一个敌人朝主角把四种 Q 的预警挨个放一遍；
+ *   &spot=6     八个人围成一圈同时放大招（前摇是原速），收完再一起放 Q：看混在一起分不分得清、够不够省；
+ *   &spot=7～18 把 0～3 搬到古林、废堡、王座的地面上演（每种地面四个）：看深浅不同的地面上清不清楚。
+ * 逐风开大时绕着小圈跑（看风带往后倒和残影），雾影开大时敌人一直砍他（看分身替他挡）。
  *
  * 全是照着时间表直接改这一局的状态（cls.cast、…Ticks、lastSkill），再造几条假事件给特效看，不走职业的规则：规则改了数值，形状和时长从 config.ts 里跟着变。
  * 唯一不真实的是前摇的快慢：真的只有 0.2～0.6 秒，截图抓不到，这里放慢（SLOW_CAST / DRILL_CAST）；放出来以后都是原速。
@@ -17,6 +20,14 @@ export const CLASS_DISTANCE = 26;
 /** 几号站位看什么。 */
 export const CLASS_LINEUP_SPOT = 4;
 export const CLASS_DRILL_SPOT = 5;
+export const CLASS_BRAWL_SPOT = 6;
+/** 7 号起每四个换一种地面：环带 0 古林、2 废堡、3 王座（0～6 号都在 1 原野）。 */
+const GROUNDS = [0, 2, 3] as const;
+const GROUND_FROM = CLASS_BRAWL_SPOT + 1;
+export const CLASS_SPOTS = GROUND_FROM + GROUNDS.length * CLASS_IDS.length;
+/** 这个站位演的是 0～6 里的哪一种、在哪个环带的地面上。 */
+export const classSpot = (spot: number): { readonly act: number; readonly ring: number } =>
+  spot < GROUND_FROM || spot >= CLASS_SPOTS ? { act: spot, ring: 1 } : { act: (spot - GROUND_FROM) % CLASS_IDS.length, ring: GROUNDS[Math.floor((spot - GROUND_FROM) / CLASS_IDS.length)]! };
 /** 前摇放慢几倍；挨个放预警那一站，不管哪个技能都固定这么多秒。 */
 export const SLOW_CAST = 3;
 export const DRILL_CAST = 1.8;
@@ -25,6 +36,13 @@ const AT = { dash: 1, q: 3, ult: 6, proc: 12, riposte: 12.7 } as const;
 export const CLASS_SECONDS = 14;
 const DRILL_SECONDS = 3.2;
 const LINEUP_SECONDS = 12;
+const BRAWL_SECONDS = 9;
+/** 八个人站的圈多大（米）；第几秒开始大招、开始 Q。 */
+const BRAWL = { radius: 7.5, ult: 1, q: 6.8 } as const;
+/** 逐风开大时绕的小圈多大（米）、跑多快；4 秒正好跑整圈数，回到原位。 */
+const LAP = { radius: 2.2, laps: 2 } as const;
+/** 雾影开大时敌人隔多少秒砍一刀。 */
+const SWING_SECONDS = 0.45;
 /** 敌人离主角多远；三只怪站在哪（往前、往旁边，米）；四个人并排的左右位置（屏幕坐标，0 是主角，镜头跟着他）。 */
 const ENEMY_AHEAD = 3;
 const MONSTERS_AT: readonly (readonly [number, number])[] = [[1.6, 2.2], [4.6, 1.7], [2.8, -2.4]];
@@ -76,16 +94,16 @@ export class ClassStage {
   private readonly cast: readonly Fighter[];
 
   constructor(private readonly at: Station, private readonly spot: number, state: MatchState, dress: (f: Fighter, rarity: number) => void) {
-    const lineup = spot === CLASS_LINEUP_SPOT, drill = spot === CLASS_DRILL_SPOT;
-    this.cast = state.fighters.slice(0, lineup ? CLASS_IDS.length : 2);
+    const lineup = spot === CLASS_LINEUP_SPOT, drill = spot === CLASS_DRILL_SPOT, brawl = spot === CLASS_BRAWL_SPOT;
+    this.cast = state.fighters.slice(0, lineup ? CLASS_IDS.length : brawl ? state.fighters.length : 2);
     this.cast.forEach((f, i) => {
       // 敌人的职业错开一个；并排那一站按顺序各一个。
-      f.classId = lineup ? CLASS_IDS[i]! : CLASS_IDS[(drill ? 1 - i : spot + i) % CLASS_IDS.length]!;
+      f.classId = lineup || brawl ? CLASS_IDS[i % CLASS_IDS.length]! : CLASS_IDS[(drill ? 1 - i : spot + i) % CLASS_IDS.length]!;
       f.cls = emptyClassState(f.classId);
       dress(f, i === 0 ? 5 : 3);
     });
     const taken = new Set<Monster>();
-    this.monsters = lineup || drill ? [] : MONSTER_TIER.flatMap((tier) => {
+    this.monsters = lineup || drill || brawl ? [] : MONSTER_TIER.flatMap((tier) => {
       const m = state.monsters.find((each) => each.alive && each.tier === tier && !taken.has(each));
       if (m === undefined) return [];
       taken.add(m);
@@ -101,7 +119,7 @@ export class ClassStage {
 
   /** 每个固定步（模拟走完之后）调一次：把台上的人摆成这一刻的样子，返回这一步该放的事件。 */
   step(state: MatchState): SimEvent[] {
-    const long = this.spot === CLASS_LINEUP_SPOT ? LINEUP_SECONDS : this.spot === CLASS_DRILL_SPOT ? DRILL_SECONDS * CLASS_IDS.length : CLASS_SECONDS;
+    const long = this.spot === CLASS_LINEUP_SPOT ? LINEUP_SECONDS : this.spot === CLASS_DRILL_SPOT ? DRILL_SECONDS * CLASS_IDS.length : this.spot === CLASS_BRAWL_SPOT ? BRAWL_SECONDS : CLASS_SECONDS;
     if (this.round < 0 || state.tick - this.round >= long * TICKS_PER_SECOND) this.round = state.tick;
     const t = (state.tick - this.round) / TICKS_PER_SECOND;
     for (const f of this.cast) {
@@ -109,6 +127,7 @@ export class ClassStage {
       Object.assign(f.cls, { cast: null, tideTicks: 0, galeTicks: 0, mistTicks: 0 });
     }
     if (this.spot === CLASS_LINEUP_SPOT) return this.lineup(t);
+    if (this.spot === CLASS_BRAWL_SPOT) return this.brawl(state.tick, t);
     return this.spot === CLASS_DRILL_SPOT ? this.drill(state.tick, t) : this.solo(state.tick, t);
   }
 
@@ -140,6 +159,35 @@ export class ClassStage {
     return this.play(tick, t, enemy, 0, -1, times(CLASSES[id].q, turn * DRILL_SECONDS + 0.4, DRILL_CAST), [hero]);
   }
 
+  /** 八个人围成一圈、面朝圈心，同一刻开始大招，收完再同一刻放 Q。 */
+  private brawl(tick: number, t: number): SimEvent[] {
+    const events: SimEvent[] = [], n = this.cast.length;
+    this.name = t < BRAWL.ult ? '八个人站着' : t < BRAWL.ult + 0.6 ? '八个人同时放大招，前摇' : t < BRAWL.q ? '八个人同时放大招' : '八个人同时放 Q';
+    this.cast.forEach((f, i) => {
+      const a = (i / n) * Math.PI * 2;
+      Object.assign(f, { x: this.at.x + Math.sin(a) * BRAWL.radius, z: this.at.z + Math.cos(a) * BRAWL.radius, yaw: a + Math.PI });
+    });
+    this.cast.forEach((f, i) => {
+      const a = (i / n) * Math.PI * 2, dirX = -Math.sin(a), dirZ = -Math.cos(a), c = CLASSES[f.classId!], next = this.cast[(i + 1) % n]!, others = this.cast.filter((o) => o !== f);
+      const ult = times(c.ult, BRAWL.ult, c.ult.windupSeconds);
+      this.lap(f, t - ult.release);
+      for (const skill of [ult, times(c.q, BRAWL.q, c.q.windupSeconds)]) events.push(...this.play(tick, t, f, dirX, dirZ, skill, others));
+      if (f.cls.mistTicks > 0 && f.cls.mistTicks % Math.round(SWING_SECONDS * TICKS_PER_SECOND) === 0) events.push(this.hit(next, f, { damage: 0, dodged: true }));
+    });
+    return events;
+  }
+
+  /** 逐风开大以后第 since 秒：绕着他站的地方跑小圈。 */
+  private lap(f: Fighter, since: number): void {
+    const long = CLASSES.gale.ult.durationSeconds;
+    if (f.classId !== 'gale' || since < 0 || since > long) return;
+    const a = (since / long) * LAP.laps * Math.PI * 2;
+    f.x += Math.sin(a) * LAP.radius;
+    f.z += (1 - Math.cos(a)) * LAP.radius;
+    f.yaw = Math.PI / 2 - a;
+    f.moveSpeed = (LAP.laps * Math.PI * 2 * LAP.radius) / long;
+  }
+
   private solo(tick: number, t: number): SimEvent[] {
     const id = CLASS_IDS[this.spot] ?? CLASS_IDS[0]!, [hero, enemy] = this.cast as [Fighter, Fighter], c = CLASSES[id];
     const dirX = -1, dirZ = 0, ahead = classAhead(id, t), events: SimEvent[] = [];
@@ -159,6 +207,14 @@ export class ClassStage {
       if (this.now(tick, AT.dash)) events.push({ type: 'dash', fighterId: hero.id, x: hero.x, z: hero.z });
     }
     for (const skill of classSkillTimes(id)) events.push(...this.play(tick, t, hero, dirX, dirZ, skill, [enemy, ...this.monsters]));
+    const since = t - classSkillTimes(id)[1]!.release, beat = Math.round(since * TICKS_PER_SECOND) % Math.round(SWING_SECONDS * TICKS_PER_SECOND) === 0;
+    this.lap(hero, since);
+    // 开着大招的几秒里：逐风路过时每刀必定连击；雾影被敌人一直砍，刀刀落空。
+    if (beat && hero.cls.galeTicks > 0) events.push(this.hit(hero, enemy, { combo: true }));
+    if (beat && hero.cls.mistTicks > 0) {
+      enemy.lastAttackTick = tick;
+      events.push(this.hit(enemy, hero, { damage: 0, dodged: true }));
+    }
     const proc = (kind: ClassProc, at: Station): SimEvent => ({ type: 'class-proc', fighterId: hero.id, proc: kind, x: at.x, z: at.z });
     const swing = (flags: object): SimEvent => {
       hero.lastAttackTick = tick;

@@ -183,8 +183,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       // 模型登记处（和各画面模块共用同一个）：只为了把美术模型占的实体和材质算进预算。
       const models = acquireModelRegistry(world, assets);
       yield () => models.release();
-      /** 全部材质：公共的 + 美术模型的（自带的和染色的）+ 树木淡化的（每个带树的套件 1 个）。 */
-      const materialCount = () => materials.count + models.registry.materialCount + props.materialCount + water.materialCount;
+      /** 全部材质：公共的 + 美术模型的（自带的和染色的）+ 树木淡化的（每个带树的套件 1 个）+ 水面和职业特效的（各 1 个）。 */
+      const materialCount = () => materials.count + models.registry.materialCount + props.materialCount + water.materialCount + classView.materialCount;
       const budget = () => ({
         meshEntities:
           terrain.entities.length + crossings.entities.length + embers.entities.length + water.entities.length + props.meshEntityCount + landmark.entities.length + clouds.entities.length + actors.meshEntityCount +
@@ -454,6 +454,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             const now = world.getResource(Time).elapsed;
             for (const event of showcase.fxEvents(driver.state)) {
               fx.onEvent(event, now, driver.state);
+              classView.onEvent(event, now, driver.state);
               // 怪物动作那一档：挨打的假事件也要让怪自己知道，它才会播挨打。别的档的假事件只给特效看（对象是随手写的 0 号怪）。
               if (showcase.stage === MOTION_STAGE || showcase.stage === DRAGON_STAGE) monsters.onEvent(event, now);
             }
@@ -550,7 +551,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           status.update(state, actors.fighters, monsters.monsters, time.elapsed, focus.x, focus.z, viewRange);
           circle.update(state.circle, time.elapsed, focus.x, focus.z);
           fx.update(time.elapsed);
-          classView.update(state, actors.fighters, time.elapsed, (state.tick - 1 + alpha) / TICKS_PER_SECOND + afterEnd);
+          classView.update(state, actors.fighters, time.elapsed, (state.tick - 1 + alpha) / TICKS_PER_SECOND + afterEnd, focus);
           landmark.update(time.elapsed, focus.x, focus.z);
           clouds.update(time.elapsed);
           const target = actors.fighters[rig.targetId] ?? actors.fighters[0]!;

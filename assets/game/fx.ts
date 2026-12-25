@@ -18,7 +18,7 @@
  *   proc    职业机制触发（必暴 / 满层风势 / 反隙 / 落空）：头顶上方一个小小的骨白记号，四种形状；借用 crit 的池子，只多四张网格
  * 连击多打的那一下：刀光斜着再来一道，和第一道交叉；反击的那一下：刀光是红色的、更大；打晕：头顶再炸一颗大星。
  *
- * 职业技能放出来的剑痕、风痕、开大的一圈是贴着地形的色块，在 class-strike.ts；第一次有人放才建，没有职业的对局里没有。
+ * 职业技能的特效（剑影、血涡、风带、分身……）不在这里，在 class-ult.ts；有职业的人放钢刃回旋时，这里的那圈刃光也让给它。
  *
  * 首领换代（不新建池子，借用上面的 pillar / halo / nova，所以不多占实体）：
  *   预兆  首领死着、离下一代出现还剩 BOSS_OMEN_SECONDS 秒以内：出现的位置每秒一圈往里收的红色地面光环，越近越大越密；
@@ -34,7 +34,6 @@ import { monsterTierSlot, REALMS, SKILL_WHIRLWIND, TICKS_PER_SECOND } from '../s
 import { bossMonster, bossRespawnTicks } from '../sim/index.ts';
 import type { ClassProc, MatchState, SimEvent } from '../sim/types.ts';
 import { beamTint, beamTintKits } from './beam-tint.ts';
-import { ClassStrikes } from './class-strike.ts';
 import { burstKit, critKit, evadeKit, gustKit, haloKit, healKit, openingKit, pillarKit, puffKit, riposteKit, slashKit, sparkKit, whiffKit, whirlKit } from './fx-meshes.ts';
 import { popIn, popOut } from './fx-shapes.ts';
 import { skillWeight } from './impact.ts';
@@ -185,8 +184,6 @@ export interface EmitOptions {
 export class FxView {
   private readonly pools: Record<FxKind, { slots: FxSlot[]; next: number; material: MaterialHandle; meshes: AssetHandle<'mesh'>[] }>;
   private readonly poolEntityCount: number;
-  /** 职业技能的地面特效；没人放过为 null。 */
-  private strikes: ClassStrikes | null = null;
   /** 玩家角色的画面位置（由 royale.pack.ts 接上）：刀光的方向和跟随特效要用。 */
   private anchors: readonly FxAnchor[] = [];
   /** 每种特效累计放了多少次（给测试看）。 */
@@ -237,13 +234,7 @@ export class FxView {
   }
 
   get meshEntityCount(): number {
-    return this.poolEntityCount + (this.strikes?.meshEntityCount ?? 0);
-  }
-
-  /** 职业技能的地面特效（第一次用到时才建）。 */
-  get classStrikes(): ClassStrikes {
-    this.strikes ??= new ClassStrikes(this.world, this.assets, this.materials, this.field);
-    return this.strikes;
+    return this.poolEntityCount;
   }
 
   /** 接上玩家角色的画面位置（数组下标 = 玩家 id）。 */
@@ -337,7 +328,8 @@ export class FxView {
               ...(tint >= 0 ? { material: this.materials.beam, variant: 1 + beamTint(tint) } : {}),
             });
           }
-          if (event.lifesteal > 0) {
+          // 赤潮的每一跳有血珠飞回来，绿色的光丝减半，别抢。
+          if (event.lifesteal > 0 && !(attacker?.classId === 'bloodpact' && event.skill && event.targetId % 2 === 1)) {
             const x = from?.x ?? attacker?.x ?? event.x, z = from?.z ?? attacker?.z ?? event.z;
             this.emit('heal', x, z, 1.3 * bodyScale(event.attackerId), now, from === undefined ? {} : { follow: from });
           }
@@ -354,6 +346,8 @@ export class FxView {
         break;
       }
       case 'whirlwind':
+        // 血契的钢刃回旋有自己的一套（class-ult-bloodpact.ts），不放两遍。
+        if ((state?.fighters[event.fighterId]?.classId ?? null) !== null) break;
         this.emit('ring', event.x, event.z, 0, now, { yaw: event.fighterId * 0.9 });
         break;
       case 'dash': {
@@ -362,24 +356,10 @@ export class FxView {
         const runner = this.anchors[event.fighterId];
         if (runner === undefined) break;
         for (const [delay, size] of DASH_TRAIL) this.emit('puff', event.x, event.z, 0.4, now, { size, delay, trail: runner });
-        const f = state?.fighters[event.fighterId];
-        if (f?.classId === 'bloodpact' || f?.classId === 'mist') {
-          const long = Math.hypot(f.dashDx, f.dashDz) || 1;
-          this.classStrikes.emit(f.classId === 'mist' ? 'mist-dash' : 'blood-dash', event.x, event.z, f.dashDx / long, f.dashDz / long, now);
-        } else if (f?.classId === 'cleaver') {
-          // 压步：剑刃亮一下，跟着人走。
-          this.emit('spark', event.x, event.z, 1.2 * bodyScale(f.id), now, { size: 0.8, delay: 0.08, follow: runner });
-        }
+        // 压步：剑刃亮一下，跟着人走。血影冲和雾步留在路上的痕迹在 class-ult.ts。
+        if (state?.fighters[event.fighterId]?.classId === 'cleaver') this.emit('spark', event.x, event.z, 1.2 * bodyScale(event.fighterId), now, { size: 0.8, delay: 0.08, follow: runner });
         break;
       }
-      case 'cast-start':
-        // 有人开始放职业技能了：先把那几块地面特效建好，别等到放出来那一帧才建。
-        void this.classStrikes;
-        break;
-      case 'cast-release':
-        // 钢刃回旋照旧发 whirlwind，走上面那圈刃光。
-        if (event.skill !== 'whirl') this.classStrikes.emit(event.skill, event.x, event.z, event.dirX, event.dirZ, now);
-        break;
       case 'class-proc':
         this.emit('crit', event.x, event.z, 2.45 * this.procScale(event, state), now, { variant: PROC_VARIANT[event.proc] });
         break;
@@ -465,7 +445,6 @@ export class FxView {
   }
 
   update(now: number): void {
-    this.strikes?.update(now);
     for (const kind of KINDS) {
       const spec = SPECS[kind];
       const facing = FACING[kind];
@@ -578,7 +557,6 @@ export class FxView {
   /** 新的一局：清掉还在播的特效。 */
   reset(): void {
     this.omenSecond = -1;
-    this.strikes?.reset();
     for (const kind of KINDS) {
       for (const slot of this.pools[kind].slots) {
         slot.follow = null;
@@ -590,8 +568,6 @@ export class FxView {
   }
 
   dispose(): void {
-    this.strikes?.dispose();
-    this.strikes = null;
     for (const kind of KINDS) {
       const pool = this.pools[kind];
       for (const slot of pool.slots.splice(0)) this.world.despawn(slot.entity).unwrap();

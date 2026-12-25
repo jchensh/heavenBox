@@ -5,9 +5,9 @@
  *   别人的：粗的亮边 + 压暗的底 + 从施法者往外推的亮面，推到头就是打下来的那一刻。在哪种地面上都比地面亮、也比地面暗，一眼看得出“这块地方不能站”；
  *   自己的：一道细的淡边，填充很淡，只告诉你打得到哪；
  *   大招：边粗将近一倍、亮一半。
- * 赤潮是干涸的暗红（比龙血品质色暗得多、不发光），长风和千雾是脚边的灰白，都躺在地上，不往人身上盖。
+ * 赤潮的范围是干涸的暗红（比龙血品质色暗得多、不发光），躺在地上，不往人身上盖。长风和千雾不打人，没有圈，它们长什么样见 class-ult-gale.ts / class-ult-mist.ts。
  */
-import { CLASS_MECHANICS, CLASSES } from '../sim/config.ts';
+import { CLASSES } from '../sim/config.ts';
 import { FRONT_SOFT, type PatchPaint, type PatchShape, shapeReach } from './class-patch.ts';
 import { hex, shade, type Rgb } from './mesh-kit.ts';
 import { CREAM, INK } from './palette.ts';
@@ -18,9 +18,7 @@ export const CAST_LOOK = {
   own: { edge: [0.07, 0.12], gain: [0.95, 1.1], solid: [0.5, 0.62], ground: [0, 0], fill: [0.15, 0.22] },
   /** 不打人的大招（长风、千雾）前摇时，脚边一个小圈收满就放出来。 */
   selfRadius: 1.2,
-  /** 长风、千雾的脚下圈多大（米；放大的主角再乘 bodyScale）。 */
-  feetRadius: 1.7,
-  /** 持续圈淡入、淡出各多少秒。 */
+  /** 赤潮的范围淡入、淡出各多少秒。 */
   fadeIn: 0.15,
   fadeOut: 0.45,
 } as const;
@@ -29,8 +27,6 @@ const BONE: Rgb = hex(CREAM);
 const DARK: Rgb = hex(INK);
 const TIDE_EDGE: Rgb = [0.4, 0.016, 0.02];
 const TIDE_POOL: Rgb = [0.2, 0.008, 0.012];
-const WIND: Rgb = shade(BONE, 0.95);
-export const FOG: Rgb = [0.56, 0.62, 0.68];
 
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 export const smooth01 = (v: number): number => {
@@ -57,46 +53,21 @@ export function castPaint(threat: boolean, ult: boolean, front: number): PatchPa
   };
 }
 
-export type Aura = 'tide' | 'gale' | 'mist';
 const TIDE = CLASSES.bloodpact.ult;
 /** 赤潮的圈边线多粗（米）。 */
-const TIDE_RIM = 0.2;
+export const TIDE_RIM = 0.2;
+/** 赤潮每跳一次，一圈暗浪从脚下推到圈边（米）。age = 放出来多少秒。 */
+export const tideFront = (age: number): number => shapeReach(TIDE.shape as PatchShape) * ((age / TIDE.tickSeconds) % 1);
 
-/** 持续圈的形状：赤潮是真实的伤害范围，长风和千雾只是脚边一圈。 */
-export function auraShape(aura: Aura, scale: number): PatchShape {
-  return aura === 'tide' ? (TIDE.shape as PatchShape) : { kind: 'circle', radius: CAST_LOOK.feetRadius * scale };
-}
-/** 赤潮每跳一次，一圈暗浪从脚下推到圈边（米）；另外两种没有浪。age = 放出来多少秒。 */
-export function auraFront(aura: Aura, age: number): number {
-  return aura === 'tide' ? shapeReach(TIDE.shape as PatchShape) * ((age / TIDE.tickSeconds) % 1) : 0;
-}
-export const auraEdge = (aura: Aura): number => (aura === 'tide' ? TIDE_RIM : 0.01);
-
-/** 持续圈。age = 放出来多少秒，left = 还剩多少秒；threat = 别人的（赤潮的边更亮）。 */
-export function auraPaint(aura: Aura, age: number, left: number, reach: number, threat: boolean): PatchPaint {
-  const show = smooth01(age / CAST_LOOK.fadeIn) * smooth01(left / CAST_LOOK.fadeOut);
-  if (aura === 'tide') {
-    const front = auraFront(aura, age), rim = threat ? 0.95 : 0.6;
-    return (p, out) => {
-      const edge = p.inset < TIDE_RIM, color = edge ? TIDE_EDGE : TIDE_POOL;
-      // 圈里是几股慢慢转的暗流，加上每一跳推出去的浪；都很淡，地上的东西看得清。
-      const flow = Math.max(0, Math.sin(p.turn * 5 + p.along * 1.1 - age * 2.6));
-      for (let i = 0; i < 3; i += 1) out[i] = color[i]!;
-      out[3] = show * (edge ? rim : 0.22 + 0.16 * flow + 0.26 * frontGlow(p.along, front));
-    };
-  }
-  if (aura === 'gale') {
-    const spin = age * 9 * CLASS_MECHANICS.gust.galeSpeedFactor;
-    return (p, out) => {
-      // 三道绕着脚转的风痕，中间空着。
-      const t = p.along / reach, arm = Math.max(0, Math.sin(p.turn * 3 + t * 5 - spin));
-      for (let i = 0; i < 3; i += 1) out[i] = WIND[i]!;
-      out[3] = show * 0.62 * arm * arm * smooth01((t - 0.38) / 0.25) * smooth01((1 - t) / 0.18);
-    };
-  }
+/**
+ * 赤潮的伤害范围。age = 放出来多少秒，left = 还剩多少秒；threat = 别人的（边更亮）。
+ * 这里只负责“哪里会挨打”：一条边线、很淡的底和每一跳推出去的一层暗；旋臂、浪头和往里滴的血边是贴图特效（class-ult-bloodpact.ts），盖在上面。
+ */
+export function tidePaint(age: number, left: number, threat: boolean): PatchPaint {
+  const show = smooth01(age / CAST_LOOK.fadeIn) * smooth01(left / CAST_LOOK.fadeOut), front = tideFront(age), rim = threat ? 0.95 : 0.6;
   return (p, out) => {
-    const t = p.along / reach, wisp = 0.7 + 0.3 * Math.sin(p.turn * 4 + age * 1.3) * Math.sin(p.turn * 2 - age * 0.9);
-    for (let i = 0; i < 3; i += 1) out[i] = FOG[i]!;
-    out[3] = show * 0.42 * wisp * smooth01((t - 0.3) / 0.3) * smooth01((1 - t) / 0.35);
+    const edge = p.inset < TIDE_RIM, color = edge ? TIDE_EDGE : TIDE_POOL;
+    for (let i = 0; i < 3; i += 1) out[i] = color[i]!;
+    out[3] = show * (edge ? rim : 0.12 + 0.16 * frontGlow(p.along, front));
   };
 }

@@ -11,7 +11,8 @@
  *         16 = 职业（主角按固定节拍循环放空格、Q、大招、机制触发，14 秒一轮，前摇放慢好截图，见 showcase-class.ts）；
  *   spot：同一档里的第几个站位（网址带 &spot=K，不写 = 0）。有几个站位的只有五档，别的档写了也不起作用：
  *         第 10 档 0 橡树 / 1 桦树 / 2 霜松 / 3 王座的断拱；第 11 档 0 残垣式 / 1 塔基式；第 12 档 0 正中 / 1、2 往两边挪 9 米；第 14 档 0 古林 / 1 原野 / 2 废堡 / 3 王座的地面；
- *         第 16 档 0 裁锋 / 1 血契 / 2 逐风 / 3 雾影 / 4 四个职业并排看背饰 / 5 一个敌人朝主角挨个放四种 Q 的预警。
+ *         第 16 档 0 裁锋 / 1 血契 / 2 逐风 / 3 雾影（原野的草地上）/ 4 四个职业并排看背饰 / 5 一个敌人朝主角挨个放四种 Q 的预警 / 6 八个人围成一圈同时放大招，
+ *                  7～10、11～14、15～18 = 把 0～3 搬到古林 / 废堡 / 王座的地面上演。
  */
 export interface ShowcaseMessage {
   type: 'br-debug';
@@ -21,8 +22,8 @@ export interface ShowcaseMessage {
 }
 
 export const SHOWCASE_STAGES = 16;
-/** 一档里最多有几个站位（现在最多的是第 16 档，6 个）。 */
-export const SHOWCASE_SPOTS = 6;
+/** 一档里最多有几个站位（现在最多的是第 16 档，19 个）。 */
+export const SHOWCASE_SPOTS = 19;
 
 const inRange = (value: unknown, from: number, to: number): value is number => typeof value === 'number' && Number.isInteger(value) && value >= from && value <= to;
 
