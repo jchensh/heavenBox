@@ -570,6 +570,34 @@
       "name": "skill_whirl",
       "sourceIndex": 5,
       "sourceKey": "animation-clip:skill_whirl"
+    },
+    {
+      "guid": "01a2ace0-a8c2-76c4-b0f5-7b39b638a5cb",
+      "kind": "animation-clip",
+      "name": "skill_dash",
+      "sourceIndex": 6,
+      "sourceKey": "animation-clip:skill_dash"
+    },
+    {
+      "guid": "01a2ace0-a8c3-73a5-b56e-140787be5f86",
+      "kind": "animation-clip",
+      "name": "skill_cleave",
+      "sourceIndex": 7,
+      "sourceKey": "animation-clip:skill_cleave"
+    },
+    {
+      "guid": "01a2ace0-a8c3-73a5-b56e-1408e625d6d2",
+      "kind": "animation-clip",
+      "name": "skill_sweep",
+      "sourceIndex": 8,
+      "sourceKey": "animation-clip:skill_sweep"
+    },
+    {
+      "guid": "01a2ace0-a8c3-73a5-b56e-1409f95ad2b0",
+      "kind": "animation-clip",
+      "name": "skill_cast",
+      "sourceIndex": 9,
+      "sourceKey": "animation-clip:skill_cast"
     }
   ]
 }
