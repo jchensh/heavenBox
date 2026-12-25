@@ -1,16 +1,18 @@
 /**
- * 人类战士第 2 版（assets/models/characters/hero_warrior.glb，2026-12-16 接入）的专门测试。
- * 这个文件是在 Blender 里做的：合规的身体 + 队伍布（裙片和盾）+ 甲套装备 4 件（短剑 / 头盔 / 铠甲 / 靴子），
- * 就是 assets/models/_test/hero_warrior_v2.glb 原样拷过来的（美术侧的报告见同目录的 hero_warrior_v2.report.md）。
+ * 人类战士（assets/models/characters/hero_warrior.glb）的专门测试。
+ * 第 2 版（2026-12-16 接入）是在 Blender 里做的：合规的身体 + 队伍布（裙片和盾）+ 甲套装备 4 件（短剑 / 头盔 / 铠甲 / 靴子）；
+ * 第 3 版（2026-12-25）只在第 2 版后面接了 4 段职业动作（突进 / 直劈 / 横扫 / 施法），别的一个字节没动。
+ * 现在的文件就是 assets/models/_test/hero_warrior_v3.glb 原样拷过来的（报告见同目录的 hero_warrior_v2.report.md 和 hero_warrior_v3.report.md）。
  * 这里把“现在到底是什么样”钉住：换成下一版文件时这里会有测试失败，正好逐条重新核对。
  *
- * 四层：
+ * 五层：
  *  1. 文件本身：节点 / 材质 / 贴图 / 骨骼的名字和数量、三角面数、谁挂在哪根骨骼上——全部对照 docs/asset-list.md 的约定；
- *  2. 清单 / 索引（纯数据）：槽位用上了这个文件，缺的只剩乙套、丙套的 8 个装备节点；6 段动作的名字和时长；
+ *  2. 清单 / 索引（纯数据）：槽位用上了这个文件，缺的只剩乙套、丙套的 8 个装备节点；10 段动作的名字和时长；
  *  3. 运行时（真的引擎 World，没有渲染器）：用引擎自己的蒙皮算法（骨骼世界矩阵 × 逆绑定矩阵，再按权重混合——
  *     和显卡上做的是同一个算式）把顶点算出来，核对身高 1.8 米、脚踩在地上、脸朝移动方向；8 个人的队伍布各染各的颜色；
  *     装备穿上 / 脱下时节点显示 / 隐藏、按品质染色；“变强了”整个人鼓一下；模型用不了时占位木偶回来；剑跟着右手的挂点走；
- *  4. 动作的实测值：跑步的步幅（决定脚滑不滑）、出手的方向、落不落地（回旋斩、倒地）。
+ *  4. 动作的实测值：跑步的步幅（决定脚滑不滑）、出手的方向、落不落地（回旋斩、倒地）；
+ *  5. 4 段职业动作：命中那一刻剑在哪、根骨骼动没动、踩住的脚滑没滑、首尾接不接得上（直接从文件里的动作数据算）。
  *
  * 这里证明不了的：画面上实际的样子（贴图、染色后的明暗、法线、衬甲从铠甲里露出来多少）、帧率、动作好不好看。要靠构建后截图 / 真人看。
  * 加载用的是 glb-memory-source.ts 的内存加载器（不解贴图、不经过资源包）。
@@ -111,12 +113,27 @@ async function parseHero(): Promise<HeroDoc> {
 
 const jointName = (doc: HeroDoc, j: number): string => doc.skeletons[0]!.jointPaths[j]!.split('/').pop()!;
 
-describe('文件本身（Blender 导出的第 2 版）', () => {
-  it('就是 _test/hero_warrior_v2.glb 原样拷过来的（原件还在的话逐字节相同）', () => {
-    const source = 'assets/models/_test/hero_warrior_v2.glb';
+describe('文件本身', () => {
+  it('就是 _test/hero_warrior_v3.glb 原样拷过来的（原件还在的话逐字节相同）', () => {
+    const source = 'assets/models/_test/hero_warrior_v3.glb';
     if (!existsSync(source)) return;
     const sha = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
     expect(sha(HERO_PATH)).toBe(sha(source));
+  });
+
+  it('和第 2 版比只多了 4 段动作：旧的二进制数据原样在前、逐字节相同；网格 / 材质 / 贴图 / 骨骼 / 节点和原有 6 段动作一项没变（第 2 版还在的话）', () => {
+    const source = 'assets/models/_test/hero_warrior_v2.glb';
+    if (!existsSync(source)) return;
+    const old = new Uint8Array(readFileSync(source)), now = heroBytes();
+    // 二进制块 = 文件头 12 + JSON 块头 8 + JSON + 二进制块头 8 之后。
+    const bin = (bytes: Uint8Array) => bytes.subarray(28 + new DataView(bytes.buffer, bytes.byteOffset).getUint32(12, true));
+    expect(bin(now).length).toBeGreaterThan(bin(old).length);
+    expect(Buffer.compare(bin(now).subarray(0, bin(old).length), bin(old))).toBe(0);
+    const a = glbJson(old) as unknown as Record<string, unknown[]>, b = glbJson(now) as unknown as Record<string, unknown[]>;
+    expect(Object.keys(b).sort()).toEqual(Object.keys(a).sort());
+    const grown = ['animations', 'accessors', 'bufferViews'];
+    for (const key of Object.keys(a).filter((k) => k !== 'buffers')) expect(grown.includes(key) ? b[key]!.slice(0, a[key]!.length) : b[key], key).toEqual(a[key]);
+    expect((b.animations as { name: string }[]).slice(a.animations!.length).map((c) => c.name)).toEqual(['skill_dash', 'skill_cleave', 'skill_sweep', 'skill_cast']);
   });
 
   it('结构：一个有名字的顶层节点，下面是 6 个蒙皮网格节点和骨架；节点、贴图、采样器都有名字且不重名（否则引擎拒绝导入）；没有用扩展', () => {
@@ -289,25 +306,25 @@ describe('清单和索引', () => {
     expect(slot.gear).toEqual({ sets: ['a', 'b', 'c'], setFromRarity: [0, 3, 6], nodes: { weapon: 'weapon_{set}', helmet: 'helmet_{set}', armor: 'armor_{set}', boots: 'boots_{set}' } });
   });
 
-  it('6 段动作的名字全部对得上默认名，时长等于规格；突进 / 搜刮 / 眩晕没有片段，走退路', async () => {
+  it('10 段动作的名字和时长等于规格；突进播自己的 skill_dash；搜刮 / 眩晕没有片段，走退路', async () => {
     const slot = resolveSlot('character.hero', MODEL_MANIFEST, IMPORTED_MODELS)!;
-    expect(Object.keys(slot.clips).sort()).toEqual(['attack_1', 'death', 'hit', 'idle', 'run', 'skill_whirl']);
+    expect(Object.keys(slot.clips).sort()).toEqual(['attack_1', 'death', 'hit', 'idle', 'run', 'skill_cast', 'skill_cleave', 'skill_dash', 'skill_sweep', 'skill_whirl']);
     expect(slot.clipOverrides).toEqual({});
     const doc = await parseHero();
     const durations = Object.fromEntries(doc.animationClips.map((c) => [c.name, Math.round(c.duration * 1000) / 1000]));
-    expect(durations).toEqual({ idle: 2, run: 0.6, attack_1: 0.5, skill_whirl: 0.6, hit: 0.3, death: 1.2 });
+    expect(durations).toEqual({ idle: 2, run: 0.6, attack_1: 0.5, skill_whirl: 0.6, hit: 0.3, death: 1.2, skill_dash: 0.25, skill_cleave: 0.9, skill_sweep: 0.7, skill_cast: 0.8 });
     // 索引里的片段名、节点名和文件里的一致。
     expect(Object.keys(slot.clips).sort()).toEqual(doc.animationClips.map((c) => c.name).sort());
     expect([...slot.nodes].sort()).toEqual(doc.nodes.map((n) => n.name).sort());
     const table = buildClipTable(doc.animationClips.map((c) => ({ name: c.name, duration: c.duration })), slot.clipOverrides);
     const names = (state: keyof typeof table.byState) => table.byState[state].map((i) => table.clips[i]!.name);
-    expect([names('idle'), names('run'), names('attack'), names('hit'), names('death'), names('whirlwind')]).toEqual([['idle'], ['run'], ['attack_1'], ['hit'], ['death'], ['skill_whirl']]);
-    expect(missingStates(table)).toEqual(['dash', 'loot', 'stun', 'roar', 'arrive']);
+    expect([names('idle'), names('run'), names('attack'), names('hit'), names('death'), names('whirlwind'), names('dash')]).toEqual([['idle'], ['run'], ['attack_1'], ['hit'], ['death'], ['skill_whirl'], ['skill_dash']]);
+    expect(missingStates(table)).toEqual(['loot', 'stun', 'roar', 'arrive']);
     expect(oneShotSeconds(table, 'death')).toBeCloseTo(1.2, 3);
-    // 退路：突进播 run，搜刮 / 眩晕播 idle；回旋斩和倒地都有自己的片段，不用代码转圈 / 放倒。
+    // 突进播自己的片段；退路：搜刮 / 眩晕播 idle；回旋斩和倒地都有自己的片段，不用代码转圈 / 放倒。
     const driver = new ClipDriver(table);
     const nameOf = (i: number) => (i < 0 ? null : table.clips[i]!.name);
-    expect(nameOf(driver.step({ state: 'dash', age: 0.1, base: 'run' }, DT).clip)).toBe('run');
+    expect(nameOf(driver.step({ state: 'dash', age: 0.1, base: 'run' }, DT).clip)).toBe('skill_dash');
     expect(nameOf(driver.step({ state: 'loot', age: -1, base: 'idle' }, DT).clip)).toBe('idle');
     expect(nameOf(driver.step({ state: 'stun', age: -1, base: 'idle' }, DT).clip)).toBe('idle');
     const whirl = driver.step({ state: 'whirlwind', age: 0.1, base: 'idle' }, DT);
@@ -1041,12 +1058,13 @@ const TORSO_PAIRS: readonly (readonly [string, string])[] = [
   ['hips', 'spine'], ['spine', 'spine1'], ['spine1', 'spine2'], ['spine2', 'neck'], ['neck', 'head'], ['spine2', 'leftshoulder'], ['spine2', 'rightshoulder'],
 ];
 
-/**
- * 一个 glb 里每段动作的“躯干拧了多少”：
- *  twist[片段] = 全部关键帧、全部相邻躯干骨里，两根骨头相对绑定姿势转过的角度之差的最大值（度；0 = 两根骨头一起动，像一整块）；
- *  shoulders[片段] = 两个肩关节（上臂的根）之间的最小距离 ÷ 绑定姿势里的距离（1 = 肩宽没变；胸被翻面时两肩会缩到一半）。
- */
-async function torsoTwist(path: string): Promise<{ twist: Record<string, number>; worstPair: Record<string, string>; shoulders: Record<string, number> }> {
+interface BonePose {
+  readonly rot: Quat[];
+  readonly pos: [number, number, number][];
+}
+
+/** 直接从 glb 的动作数据摆骨头：每段动作的关键帧时刻，和第 k 个关键帧里每根骨头在世界里的旋转 / 位置（缩放都是 1）。 */
+async function clipRig(path: string) {
   const bytes = new Uint8Array(readFileSync(path));
   const parsed = await parseGlb(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, path);
   if (!parsed.ok) throw new Error(`解析失败：${path}`);
@@ -1062,8 +1080,7 @@ async function torsoTwist(path: string): Promise<{ twist: Record<string, number>
     if (!parent.has(i)) visit(i);
   });
   const index = new Map(doc.nodes.map((n, i) => [n.name.toLowerCase(), i] as const));
-  /** 给定每个节点自己的旋转 / 位移，算出世界里的旋转和位置（缩放都是 1）。 */
-  const pose = (rotation: (i: number) => Quat, translation: (i: number) => readonly number[]) => {
+  const pose = (rotation: (i: number) => Quat, translation: (i: number) => readonly number[]): BonePose => {
     const rot: Quat[] = [], pos: [number, number, number][] = [];
     for (const i of order) {
       const up = parent.get(i);
@@ -1079,52 +1096,185 @@ async function torsoTwist(path: string): Promise<{ twist: Record<string, number>
     return { rot, pos };
   };
   const rest = pose((i) => doc.nodes[i]!.transform.rotation as Quat, (i) => doc.nodes[i]!.transform.translation);
-  const width = (p: [number, number, number][]) => Math.hypot(...[0, 1, 2].map((k) => p[index.get('leftarm')!]![k]! - p[index.get('rightarm')!]![k]!));
-  const twist: Record<string, number> = {}, worstPair: Record<string, string> = {}, shoulders: Record<string, number> = {};
-  for (const clip of doc.animationClips) {
+  const clips = new Map(doc.animationClips.map((clip) => {
     const rotations = new Map<number, Float32Array>(), translations = new Map<number, Float32Array>();
-    let keys = 0;
+    let times = new Float32Array(0);
     for (const ch of clip.channels) {
       if (ch.property === 'rotation') rotations.set(ch.targetNodeIndex, ch.sampler.output);
       if (ch.property === 'translation') translations.set(ch.targetNodeIndex, ch.sampler.output);
-      keys = Math.max(keys, ch.sampler.input.length);
+      if (ch.sampler.input.length > times.length) times = ch.sampler.input as Float32Array<ArrayBuffer>;
     }
-    twist[clip.name] = 0;
-    shoulders[clip.name] = Infinity;
-    for (let k = 0; k < keys; k += 1) {
-      const at = (out: Float32Array, size: number) => [...out.subarray(Math.min(k, out.length / size - 1) * size, Math.min(k, out.length / size - 1) * size + size)];
-      const now = pose(
-        (i) => (rotations.has(i) ? (at(rotations.get(i)!, 4) as Quat) : (doc.nodes[i]!.transform.rotation as Quat)),
-        (i) => (translations.has(i) ? at(translations.get(i)!, 3) : doc.nodes[i]!.transform.translation),
+    const at = (k: number): BonePose => {
+      const key = (out: Float32Array, size: number) => [...out.subarray(Math.min(k, out.length / size - 1) * size, Math.min(k, out.length / size - 1) * size + size)];
+      return pose(
+        (i) => (rotations.has(i) ? (key(rotations.get(i)!, 4) as Quat) : (doc.nodes[i]!.transform.rotation as Quat)),
+        (i) => (translations.has(i) ? key(translations.get(i)!, 3) : doc.nodes[i]!.transform.translation),
       );
+    };
+    return [clip.name, { times, at }] as const;
+  }));
+  return { index, rest, clips };
+}
+
+/**
+ * 一个 glb 里每段动作的“躯干拧了多少”：
+ *  twist[片段] = 全部关键帧、全部相邻躯干骨里，两根骨头相对绑定姿势转过的角度之差的最大值（度；0 = 两根骨头一起动，像一整块）；
+ *  shoulders[片段] = 两个肩关节（上臂的根）之间的最小距离 ÷ 绑定姿势里的距离（1 = 肩宽没变；胸被翻面时两肩会缩到一半）。
+ */
+async function torsoTwist(path: string): Promise<{ twist: Record<string, number>; worstPair: Record<string, string>; shoulders: Record<string, number> }> {
+  const { index, rest, clips } = await clipRig(path);
+  const width = (p: [number, number, number][]) => Math.hypot(...[0, 1, 2].map((k) => p[index.get('leftarm')!]![k]! - p[index.get('rightarm')!]![k]!));
+  const twist: Record<string, number> = {}, worstPair: Record<string, string> = {}, shoulders: Record<string, number> = {};
+  for (const [name, clip] of clips) {
+    twist[name] = 0;
+    shoulders[name] = Infinity;
+    for (let k = 0; k < clip.times.length; k += 1) {
+      const now = clip.at(k);
       // 一根骨头相对绑定姿势转了多少（世界空间）。
-      const delta = (name: string): Quat => qmul(now.rot[index.get(name)!]!, qconj(rest.rot[index.get(name)!]!));
+      const delta = (bone: string): Quat => qmul(now.rot[index.get(bone)!]!, qconj(rest.rot[index.get(bone)!]!));
       for (const [a, b] of TORSO_PAIRS) {
         const angle = qangle(qmul(qconj(delta(a)), delta(b)));
-        if (angle > twist[clip.name]!) {
-          twist[clip.name] = angle;
-          worstPair[clip.name] = `${a}>${b} 第 ${k} 帧`;
+        if (angle > twist[name]!) {
+          twist[name] = angle;
+          worstPair[name] = `${a}>${b} 第 ${k} 帧`;
         }
       }
-      shoulders[clip.name] = Math.min(shoulders[clip.name]!, width(now.pos) / width(rest.pos));
+      shoulders[name] = Math.min(shoulders[name]!, width(now.pos) / width(rest.pos));
     }
   }
   return { twist, worstPair, shoulders };
 }
 
 describe('躯干不拧成麻花（逐帧，直接从动作数据算）', () => {
-  it('6 段动作的每一个关键帧：相邻两根躯干骨（胯→腰→胸→脖子→头、胸→两肩）相对转角不超过 35 度，两肩的间距不缩（复核前的那一版里胸那根骨头是被翻了面的：110～180 度）', async () => {
+  it('10 段动作的每一个关键帧：相邻两根躯干骨（胯→腰→胸→脖子→头、胸→两肩）相对转角不超过 35 度，两肩的间距不缩（复核前的那一版里胸那根骨头是被翻了面的：110～180 度）', async () => {
     const now = await torsoTwist(HERO_PATH);
     const fmt = (r: Record<string, number>, digits: number) => Object.entries(r).map(([k, v]) => `${k} ${v.toFixed(digits)}`).join('、');
     console.log(`[战士第 2 版] 相邻躯干骨最大相对转角（度）：${fmt(now.twist, 0)}；最糟的是 ${JSON.stringify(now.worstPair)}`);
     console.log(`[战士第 2 版] 两肩间距最小缩到绑定姿势的：${fmt(now.shoulders, 2)}`);
-    expect(Object.keys(now.twist).sort()).toEqual(['attack_1', 'death', 'hit', 'idle', 'run', 'skill_whirl']);
-    // 实测：idle 21、run 8、attack_1 29、skill_whirl 25、hit 34、death 29（最大的是“脖子→头”：挨打时头甩到一边）。
+    expect(Object.keys(now.twist).sort()).toEqual(['attack_1', 'death', 'hit', 'idle', 'run', 'skill_cast', 'skill_cleave', 'skill_dash', 'skill_sweep', 'skill_whirl']);
+    // 实测：idle 21、run 8、attack_1 29、skill_whirl 25、hit 34、death 29、skill_dash 13、skill_cleave 31、skill_sweep 29、skill_cast 22（最大的是“脖子→头”：挨打时头甩到一边）。
     // 复核前的那一版（同一把尺子量）：run 180、skill_whirl 179、death 177、hit 167、attack_1 160——胸被翻面，腰拧成一个点，铠甲跟着塌。
     for (const clip of Object.keys(now.twist)) expect(now.twist[clip]!, clip).toBeLessThan(35);
     expect(now.twist['run']!).toBeLessThan(12);
     // 两肩：胸被翻面时两个肩关节会缩到绑定间距的一半左右（复核前 skill_whirl 0.36、attack_1 0.47、death 0.53、hit 0.57、run 0.96）；现在全程 1.01。
     for (const clip of Object.keys(now.shoulders)) expect(now.shoulders[clip]!, clip).toBeGreaterThan(0.97);
+  });
+});
+
+describe('4 段职业动作（直接从动作数据算；战士朝 +Z，左边是 +X）', () => {
+  const NEW = ['skill_dash', 'skill_cleave', 'skill_sweep', 'skill_cast'] as const;
+  /** 剑尖在剑的挂点坐标系里：沿 +Y 0.748 米（weapon_a 的顶点量出来的）。 */
+  const TIP = 0.748;
+
+  async function study() {
+    const rig = await clipRig(HERO_PATH);
+    const bone = (pose: BonePose, name: string) => pose.pos[rig.index.get(name)!]!;
+    const tip = (pose: BonePose): [number, number, number] => {
+      const hand = bone(pose, 'socket_weapon_r'), along = qrot(pose.rot[rig.index.get('socket_weapon_r')!]!, [0, TIP, 0]);
+      return [hand[0] + along[0], hand[1] + along[1], hand[2] + along[2]];
+    };
+    const frames = (name: string) => {
+      const clip = rig.clips.get(name)!;
+      return [...clip.times].map((t, k) => ({ t, pose: clip.at(k) }));
+    };
+    /** 正好落在这一刻的关键帧（命中时刻都卡在关键帧上，不靠插值）。 */
+    const at = (name: string, t: number) => {
+      const hit = frames(name).find((f) => Math.abs(f.t - t) < 1e-4);
+      if (!hit) throw new Error(`${name} 在 ${t} 秒没有关键帧`);
+      return hit.pose;
+    };
+    /** 两个姿势差多少：全部骨头里最大的转角（度）和最大的位置差（米）。 */
+    const gap = (a: BonePose, b: BonePose) => ({
+      turn: Math.max(...a.rot.map((q, i) => qangle(qmul(qconj(q), b.rot[i]!)))),
+      move: Math.max(...a.pos.map((p, i) => Math.hypot(p[0] - b.pos[i]![0], p[1] - b.pos[i]![1], p[2] - b.pos[i]![2]))),
+    });
+    return { rig, bone, tip, frames, at, gap };
+  }
+
+  it('根骨骼从头到尾一动不动（位移都归规则层）；直劈 / 横扫 / 施法的首尾就是 idle 的站姿，突进的首尾就是 run 里的一帧', async () => {
+    const { bone, frames, at, gap, rig } = await study();
+    const idle = at('idle', 0), run = frames('run');
+    for (const name of NEW) {
+      const list = frames(name), root = rig.index.get('root')!;
+      for (const { pose } of list) {
+        expect(gap({ rot: [pose.rot[root]!], pos: [bone(pose, 'root')] }, { rot: [list[0]!.pose.rot[root]!], pos: [bone(list[0]!.pose, 'root')] }).move, name).toBeLessThan(1e-6);
+        expect(qangle(qmul(qconj(pose.rot[root]!), list[0]!.pose.rot[root]!)), name).toBeLessThan(0.01);
+      }
+      for (const end of [list[0]!.pose, list.at(-1)!.pose]) {
+        const nearest = (name === 'skill_dash' ? run.map((f) => f.pose) : [idle]).map((p) => gap({ rot: end.rot.filter((_, i) => i !== root), pos: end.pos.filter((_, i) => i !== root) }, { rot: p.rot.filter((_, i) => i !== root), pos: p.pos.filter((_, i) => i !== root) }));
+        expect(Math.min(...nearest.map((g) => g.turn)), name).toBeLessThan(0.1);
+        expect(Math.min(...nearest.map((g) => g.move)), name).toBeLessThan(0.001);
+      }
+    }
+  });
+
+  it('踩住的脚不滑：脚尖贴着地的时候，一帧（1/60 秒）挪不到 2 毫米（突进是腾空掠过去的，不算）', async () => {
+    const { bone, frames, at } = await study();
+    const idle = at('idle', 0);
+    for (const name of NEW.slice(1)) {
+      const list = frames(name);
+      for (const side of ['lefttoebase', 'righttoebase']) {
+        const ground = bone(idle, side)[1];
+        let planted = 0;
+        for (let k = 1; k < list.length; k += 1) {
+          const a = bone(list[k - 1]!.pose, side), b = bone(list[k]!.pose, side);
+          if (Math.max(a[1], b[1]) - ground > 0.003) continue;
+          planted += 1;
+          expect(Math.hypot(a[0] - b[0], a[2] - b[2]), `${name} ${side} 第 ${k} 帧`).toBeLessThan(0.002);
+        }
+        // 每只脚将近一半以上的时间踩着地（跨步时才抬起来）。
+        expect(planted / list.length, `${name} ${side}`).toBeGreaterThan(0.45);
+      }
+    }
+  });
+
+  it('skill_cleave：剑先举过头翻到身后，第 0.35 秒正好劈到最低点——在身前 1.3 米以外、离地 40 厘米以下，左右不偏', async () => {
+    const { tip, frames, at } = await study();
+    const path = frames('skill_cleave').map((f) => ({ t: f.t, tip: tip(f.pose) }));
+    const windup = path.filter((f) => f.t < 0.35);
+    expect(Math.max(...windup.map((f) => f.tip[1]))).toBeGreaterThan(2.2);
+    expect(Math.min(...windup.map((f) => f.tip[2]))).toBeLessThan(-1);
+    const hit = tip(at('skill_cleave', 0.35));
+    expect(hit[1]).toBeCloseTo(Math.min(...path.map((f) => f.tip[1])), 6);
+    expect(hit[1]).toBeGreaterThan(0.1);
+    expect(hit[1]).toBeLessThan(0.4);
+    expect(hit[2]).toBeGreaterThan(1.3);
+    expect(Math.abs(hit[0])).toBeLessThan(0.25);
+  });
+
+  it('skill_sweep：剑先收到右后方，第 0.25 秒扫过正前方（偏离不到 10 度、腰到胸的高度），再带到左边', async () => {
+    const { bone, tip, frames, at } = await study();
+    const bearing = (pose: BonePose) => {
+      const p = tip(pose), hips = bone(pose, 'hips');
+      return (Math.atan2(p[0] - hips[0], p[2] - hips[2]) * 180) / Math.PI;
+    };
+    const windup = tip(at('skill_sweep', 0.15));
+    expect(windup[0]).toBeLessThan(-0.6);
+    expect(windup[2]).toBeLessThan(-0.8);
+    const pose = at('skill_sweep', 0.25), hit = tip(pose);
+    expect(Math.abs(bearing(pose))).toBeLessThan(10);
+    expect(hit[2]).toBeGreaterThan(1.3);
+    expect(hit[1]).toBeGreaterThan(0.9);
+    expect(hit[1]).toBeLessThan(1.3);
+    expect(tip(at('skill_sweep', 0.35))[0]).toBeGreaterThan(1);
+    // 命中前后剑一直在往左扫，没有停顿也没有往回走。
+    const swing = frames('skill_sweep').filter((f) => f.t > 0.18 && f.t < 0.34).map((f) => bearing(f.pose));
+    for (let k = 1; k < swing.length; k += 1) expect(swing[k]!).toBeGreaterThan(swing[k - 1]!);
+  });
+
+  it('skill_cast：先蹲下收拢，第 0.3 秒两臂张到最开、胸挺起来；skill_dash：0.05 秒起整个人压低 20 厘米以上往前探', async () => {
+    const { bone, at, frames } = await study();
+    const span = (pose: BonePose) => Math.hypot(...[0, 1, 2].map((k) => bone(pose, 'lefthand')[k]! - bone(pose, 'righthand')[k]!));
+    const gather = at('skill_cast', 0.2), burst = at('skill_cast', 0.3);
+    expect(span(gather)).toBeLessThan(0.55);
+    expect(span(burst)).toBeGreaterThan(1.15);
+    expect(span(burst)).toBeGreaterThan(Math.max(...frames('skill_cast').map((f) => span(f.pose))) - 0.03);
+    expect(bone(burst, 'head')[1] - bone(gather, 'head')[1]).toBeGreaterThan(0.12);
+    const run = frames('run').map((f) => bone(f.pose, 'head'));
+    for (const { pose } of frames('skill_dash').filter((f) => f.t > 0.049 && f.t < 0.17)) {
+      expect(bone(pose, 'head')[1]).toBeLessThan(Math.min(...run.map((p) => p[1])) - 0.2);
+      expect(bone(pose, 'head')[2]).toBeGreaterThan(Math.max(...run.map((p) => p[2])) + 0.2);
+    }
   });
 });
 
