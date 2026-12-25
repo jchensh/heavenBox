@@ -54,8 +54,9 @@ it('最坏情况（实测）：每个职业 2 个人、五种镶边的 6 档都�
   const h = await installMatch(), registry = registryOf(h);
   quiet(h.driver.state);
   deal(h);
-  // 特效总图加载好以后，下一帧才把画布建出来。
-  await h.frame(6);
+  // 特效总图在这几帧之后才加载好（一次 frame 中间不让出），再走一帧才把画布建出来。
+  await h.frame(3);
+  await h.frame(1);
   expect(h.read().materials).toBe(MATERIALS_START);
   expect(registry.instancesOf('character.hero').map((model) => model.meshEntityCount)).toEqual(Array.from({ length: 8 }, () => 7));
   expect(entitiesWorstAt(h.read())).toBe(ENTITIES_ANY_MAP - FREED_BLOCKS);
