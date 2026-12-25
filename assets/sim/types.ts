@@ -204,6 +204,8 @@ export interface ClassState {
   woundTicks: number;
   slowTicks: number;
   slowFraction: number;
+  /** 血契·赤潮：最近一次跳是第几步（-1 = 没有）。和 lastWhirlwindTick 一起用来认出“技能顺带扫到的人”，自动选目标不追他。 */
+  tideHitTick: number;
 }
 
 export interface Fighter {

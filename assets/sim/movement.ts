@@ -6,7 +6,9 @@
  *  - 不能走出地图圆
  * 障碍物用一张均匀网格加速查询：每个单位只看自己所在格子里登记的障碍物。
  */
-import { DT, FIGHTER_RADIUS, MAP_RADIUS, SKILL_DASH, TICKS_PER_SECOND } from './config.ts';
+import { gainGust, isCastBusy, isSkimming, startDash, stepBloodDash } from './class-rules.ts';
+import { effectiveSpeed } from './classes.ts';
+import { DT, FIGHTER_RADIUS, MAP_RADIUS, TICKS_PER_SECOND } from './config.ts';
 import { isMonsterGridFresh, monsterGridMaxRadius, monsterQuery, queryMonstersNear } from './monster-grid.ts';
 import type { Fighter, FighterInput, GameMap, MatchState, Monster, Obstacle } from './types.ts';
 import { pushOutOfWater } from './world-water.ts';
@@ -131,11 +133,7 @@ export function clampToMap(unit: Positioned, radius: number): void {
   }
 }
 
-const DASH_TICKS = Math.round(SKILL_DASH.durationSeconds * TICKS_PER_SECOND);
-const DASH_COOLDOWN_TICKS = Math.round(SKILL_DASH.cooldownSeconds * TICKS_PER_SECOND);
-const DASH_STEP = SKILL_DASH.distance / DASH_TICKS;
-
-/** 所有活着的玩家按输入走一步（含发动冲刺）。inputs[i] 缺省 = 不动。 */
+/** 所有活着的玩家按输入走一步（含发动冲刺、掠风斩的位移）。inputs[i] 缺省 = 不动。 */
 export function moveFighters(state: MatchState, inputs: readonly (FighterInput | undefined)[]): void {
   const fighters = state.fighters;
   for (let i = 0; i < fighters.length; i++) {
@@ -163,8 +161,8 @@ export function moveFighters(state: MatchState, inputs: readonly (FighterInput |
     const ox = f.x;
     const oz = f.z;
 
-    // 发动冲刺：朝移动方向，没在动就朝面向。
-    if (input !== undefined && input.dash && f.skillCdTicks[0] === 0 && f.dashTicks === 0) {
+    // 发动冲刺：朝移动方向，没在动就朝面向。前摇和掠风斩位移中按了没用。
+    if (input !== undefined && input.dash && f.skillCdTicks[0] === 0 && f.dashTicks === 0 && !isCastBusy(f, state.tick)) {
       let dx = mx;
       let dz = mz;
       const len = Math.sqrt(dx * dx + dz * dz);
@@ -175,24 +173,24 @@ export function moveFighters(state: MatchState, inputs: readonly (FighterInput |
         dx = Math.sin(f.yaw);
         dz = Math.cos(f.yaw);
       }
-      f.dashDx = dx * DASH_STEP;
-      f.dashDz = dz * DASH_STEP;
-      f.dashTicks = DASH_TICKS;
-      f.skillCdTicks[0] = DASH_COOLDOWN_TICKS;
+      startDash(f, dx, dz);
       f.yaw = Math.atan2(dx, dz);
       state.events.push({ type: 'dash', fighterId: f.id, x: f.x, z: f.z });
     }
 
-    if (f.dashTicks > 0) {
+    let walking = false;
+    if (f.dashTicks > 0 || isSkimming(f, state.tick)) {
       // dashTicks 不在这里减，而是下一步开头（match.ts 的 tickCooldowns）才减：
       // 这样最后一步冲刺位移所在的那一步，出手/怪物结算时仍算“冲刺中”，免疫正好覆盖全部冲刺步数。
       f.x += f.dashDx;
       f.z += f.dashDz;
     } else if (mx !== 0 || mz !== 0) {
-      const step = f.stats.speed * DT;
+      const step = effectiveSpeed(f) * DT;
       f.x += mx * step;
       f.z += mz * step;
-      f.yaw = Math.atan2(mx, mz);
+      // 前摇中方向已经锁死，走动不转身。
+      if (f.cls.cast === null) f.yaw = Math.atan2(mx, mz);
+      walking = true;
     }
 
     if (f.x !== ox || f.z !== oz) {
@@ -200,10 +198,13 @@ export function moveFighters(state: MatchState, inputs: readonly (FighterInput |
       clampToMap(f, FIGHTER_RADIUS);
       const ddx = f.x - ox;
       const ddz = f.z - oz;
-      f.moveSpeed = Math.sqrt(ddx * ddx + ddz * ddz) * TICKS_PER_SECOND;
+      const moved = Math.sqrt(ddx * ddx + ddz * ddz);
+      f.moveSpeed = moved * TICKS_PER_SECOND;
+      if (walking) gainGust(f, moved);
     } else {
       f.moveSpeed = 0;
     }
+    if (f.dashTicks > 0 && f.classId === 'bloodpact') stepBloodDash(state, f, ox, oz);
   }
 }
 
@@ -267,18 +268,18 @@ function pushOutOfMonsters(state: MatchState, a: Fighter): boolean {
  * 单位之间互相挤开：
  *  - 玩家和玩家：各让一半
  *  - 玩家和怪物：玩家让（怪物块头大，推不动）
- * 冲刺中的玩家可以从别人身上穿过去。挤完后再做一次障碍物/地图边界修正。
+ * 冲刺中（和掠风斩位移中）的玩家可以从别人身上穿过去。挤完后再做一次障碍物/地图边界修正。
  */
 export function resolveUnitCollisions(state: MatchState): void {
   const fighters = state.fighters;
   const monsters = state.monsters;
   for (let i = 0; i < fighters.length; i++) {
     const a = fighters[i]!;
-    if (!a.alive || a.dashTicks > 0) continue;
+    if (!a.alive || a.dashTicks > 0 || isSkimming(a, state.tick)) continue;
     let moved = false;
     for (let j = i + 1; j < fighters.length; j++) {
       const b = fighters[j]!;
-      if (!b.alive || b.dashTicks > 0) continue;
+      if (!b.alive || b.dashTicks > 0 || isSkimming(b, state.tick)) continue;
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const min = FIGHTER_RADIUS * 2;

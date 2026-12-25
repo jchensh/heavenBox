@@ -39,7 +39,7 @@ export function emptyClassState(classId: ClassId | null): ClassState {
     lastSkill: '', lastSkillTick: -1,
     openingKind: 'none', openingId: -1, openingHits: 0, openingTick: -1, sureCritTicks: 0,
     shield: 0, tideTicks: 0, gust: 0, galeTicks: 0, riposteTicks: 0, evadeTicks: 0, mistTicks: 0,
-    woundTicks: 0, slowTicks: 0, slowFraction: 0,
+    woundTicks: 0, slowTicks: 0, slowFraction: 0, tideHitTick: -1,
   };
 }
 

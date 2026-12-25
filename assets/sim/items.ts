@@ -9,6 +9,7 @@ import {
   AFFIX_KINDS,
   AFFIX_RARITY_SCALE,
   AFFIXES,
+  CLASS_SYSTEM,
   GEAR_TABLE,
   ITEM_MAIN_VARIANCE,
   POWER_WEIGHTS,
@@ -64,6 +65,12 @@ export function baseItem(slot: Slot, rarity: Rarity, uid = 0): Item {
   return { uid, slot, rarity, main, affixes, score: itemScore(main, affixes) };
 }
 
+/** 抽词条种类时的权重。 */
+function pickWeight(kind: AffixKind, favour: AffixKind | null): number {
+  const w = AFFIXES[kind].pickWeight;
+  return kind === favour ? w * CLASS_SYSTEM.favourWeight : w;
+}
+
 /** 抽词条时的临时草稿：哪些种类已经抽过了。 */
 const taken: boolean[] = [];
 
@@ -72,8 +79,9 @@ const taken: boolean[] = [];
  * 词条 = RARITY_AFFIX_COUNT[品质] 条，种类按 pickWeight 不放回地抽，
  * 数值 = [rollMin, rollMax) 均匀随机 × AFFIX_RARITY_SCALE[品质]，四舍五入到 0.001，至少 0.001。
  * uid 取自 state.nextItemUid 并把它加 1。
+ * favour = 定向掉落偏向哪种词条（打死怪的人的主词条）：它的权重乘 CLASS_SYSTEM.favourWeight，掷几次随机数不变。
  */
-export function rollItem(state: MatchState, slot: Slot, rarity: Rarity): Item {
+export function rollItem(state: MatchState, slot: Slot, rarity: Rarity, favour: AffixKind | null = null): Item {
   const main: MainStats = { maxHp: 0, atk: 0, def: 0, speed: 0 };
   for (let i = 0; i < MAIN_KEYS.length; i++) {
     const key = MAIN_KEYS[i]!;
@@ -90,14 +98,14 @@ export function rollItem(state: MatchState, slot: Slot, rarity: Rarity): Item {
   for (let k = 0; k < AFFIX_KINDS.length; k++) taken[k] = false;
   for (let n = 0; n < count; n++) {
     let total = 0;
-    for (let k = 0; k < AFFIX_KINDS.length; k++) if (!taken[k]) total += AFFIXES[AFFIX_KINDS[k]!].pickWeight;
+    for (let k = 0; k < AFFIX_KINDS.length; k++) if (!taken[k]) total += pickWeight(AFFIX_KINDS[k]!, favour);
     if (total <= 0) break;
     let roll = nextFloat(state) * total;
     let pick = -1;
     for (let k = 0; k < AFFIX_KINDS.length; k++) {
       if (taken[k]) continue;
       pick = k;
-      const w = AFFIXES[AFFIX_KINDS[k]!].pickWeight;
+      const w = pickWeight(AFFIX_KINDS[k]!, favour);
       if (roll < w) break;
       roll -= w;
     }
