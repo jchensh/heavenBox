@@ -1,9 +1,10 @@
 /**
- * 玩家的战斗：自动普攻（选目标 + 出手；打怪时带顺劈；可能触发连击）和钢刃回旋。
+ * 玩家的战斗：自动普攻（选目标 + 出手；打怪时带顺劈；可能触发连击）和钢刃回旋（没有职业的人的 Q；有职业的 Q / 大招在 class-rules.ts）。
  * 每一下具体怎么结算（暴击 / 闪避 / 吸血 / 眩晕 / 反击）在 strike.ts。
  * 冲刺的位移在 movement.ts；冲刺期间（dashTicks > 0）免疫普攻/技能/怪物伤害，但不免凋零风暴。
  * 搜刮中（looting !== null）和眩晕中（stunTicks > 0）的人不选目标、不普攻、不放钢刃回旋。
  */
+import { beginCast, inLongGale, isCastBusy, stepCast, stepTide } from './class-rules.ts';
 import {
   ATTACK_INTERVAL_SECONDS,
   ATTACK_RANGE,
@@ -33,7 +34,7 @@ const FIGHTER_REACH = FIGHTER_RADIUS * 2 + ATTACK_RANGE;
 /**
  * 这个在普攻距离内的玩家 o，是不是 f “该优先打”的人（排在怪物前面）：
  *  - 真人：正在和 o 交手（o 刚打过我，或者我刚用普攻打过 o）。
- *    钢刃回旋顺带扫到的人不算“我打过他”：清怪时技能蹭到路人，不会因此丢下怪去追着他砍。
+ *    技能（钢刃回旋、职业的 Q 和大招）顺带扫到的人不算“我打过他”：清怪时技能蹭到路人，不会因此丢下怪去追着他砍。
  *  - AI：o 是我决定要打的人；或者 o 连着打了我好几下（认定他是真要打我）。
  *  - 王冠决战的预告过后，真人身边的对手一律优先：场上只剩这一个人，不能让普攻被旁边的怪吸走。
  */
@@ -41,8 +42,8 @@ function isHostileTarget(f: Fighter, o: Fighter, tick: number, showdown: boolean
   if (!f.isBot) {
     if (showdown) return true;
     if (wasHitBy(f, o, tick)) return true;
-    // o 最近挨的那一下是我打的，而且不是我那次钢刃回旋扫到的。
-    return wasHitBy(o, f, tick) && o.lastAttackerTick !== f.lastWhirlwindTick;
+    // o 最近挨的那一下是我打的，而且不是我那次技能扫到的。
+    return wasHitBy(o, f, tick) && o.lastAttackerTick !== f.lastWhirlwindTick && o.lastAttackerTick !== f.cls.tideHitTick;
   }
   if (f.goal === 'fight' && f.brain.goalId === o.id) return true;
   return f.lastAttackerHits >= BOT_PROVOKE_HITS && wasHitBy(f, o, tick);
@@ -169,6 +170,11 @@ function castWhirlwind(state: MatchState, f: Fighter): void {
   }
 }
 
+/** 这次普攻之后要不要再打一下：长风期间必定，否则按连击率掷（为 0 不掷）。 */
+function rollCombo(state: MatchState, f: Fighter): boolean {
+  return inLongGale(f) || (f.stats.combo > 0 && nextFloat(state) < f.stats.combo);
+}
+
 /**
  * 普攻一次当前目标（目标正在冲刺免疫时先不出手，留着这一刀）。
  * 打人：本体 →（对方可能反击）→ 双方都还活着就掷连击，连击那一下不再触发反击和连击。
@@ -182,7 +188,7 @@ function autoAttack(state: MatchState, f: Fighter): void {
     f.attackCdTicks = ATTACK_COOLDOWN_TICKS;
     fighterHitsFighter(state, f, o, HIT_BASIC);
     if (state.phase !== 'running' || !f.alive || !o.alive) return;
-    if (f.stats.combo > 0 && nextFloat(state) < f.stats.combo) fighterHitsFighter(state, f, o, HIT_COMBO);
+    if (rollCombo(state, f)) fighterHitsFighter(state, f, o, HIT_COMBO);
   } else if (f.targetKind === 'monster') {
     const m = state.monsters[f.targetId]!;
     if (f.moveSpeed === 0) f.yaw = Math.atan2(m.x - f.x, m.z - f.z);
@@ -194,7 +200,7 @@ function autoAttack(state: MatchState, f: Fighter): void {
       const o = state.monsters[cleaveIds[k]!]!;
       if (o.alive) fighterHitsMonster(state, f, o, HIT_CLEAVE);
     }
-    if (m.alive && f.stats.combo > 0 && nextFloat(state) < f.stats.combo) fighterHitsMonster(state, f, m, HIT_COMBO);
+    if (m.alive && rollCombo(state, f)) fighterHitsMonster(state, f, m, HIT_COMBO);
   }
 }
 
@@ -246,6 +252,7 @@ function selectCleaveTargets(state: MatchState, f: Fighter, primary: Monster): n
 
 /**
  * 所有玩家的战斗步：选目标 → 钢刃回旋（按了且冷却好）→ 普攻（冷却好且有目标）。
+ * 有职业的人：赤潮的跳 → 选目标 → 前摇倒数到 0 就放 → 按了 Q 就开始前摇 → 普攻（前摇和掠风斩位移中不打）。
  * 每步轮换从谁开始结算，避免同一步互杀时总是 id 小的占便宜。
  */
 export function stepFighterCombat(state: MatchState, inputs: readonly (FighterInput | undefined)[]): void {
@@ -256,6 +263,10 @@ export function stepFighterCombat(state: MatchState, inputs: readonly (FighterIn
     const i = (k + offset) % n;
     const f = fighters[i]!;
     if (!f.alive) continue;
+    if (f.cls.tideTicks > 0) {
+      stepTide(state, f);
+      if (state.phase !== 'running') return;
+    }
     if (f.looting !== null || f.stunTicks > 0) {
       f.targetKind = 'none';
       f.targetId = -1;
@@ -264,7 +275,15 @@ export function stepFighterCombat(state: MatchState, inputs: readonly (FighterIn
     selectTarget(state, f);
     if (f.dashTicks > 0) continue;
     const input = inputs[i];
-    if (input !== undefined && input.whirlwind && f.skillCdTicks[1] === 0) {
+    if (f.classId !== null) {
+      if (stepCast(state, f)) {
+        if (state.phase !== 'running') return;
+        // 目标可能被这一下打死了，重新选一次。
+        selectTarget(state, f);
+      }
+      if (input !== undefined && input.whirlwind) beginCast(state, f);
+      if (isCastBusy(f, state.tick)) continue;
+    } else if (input !== undefined && input.whirlwind && f.skillCdTicks[1] === 0) {
       castWhirlwind(state, f);
       if (state.phase !== 'running') return;
       // 钢刃回旋可能把目标打死了，重新选一次。

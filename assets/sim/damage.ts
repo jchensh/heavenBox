@@ -1,7 +1,10 @@
 /**
  * 伤害结算与死亡处理（玩家、怪物共用）。
  */
+import { absorbWithShield, clearClassOnDeath, gainFury, healFighter } from './class-rules.ts';
 import {
+  BOSS_TIER,
+  CLASS_SYSTEM,
   DAMAGE_VARIANCE,
   DEF_CONSTANT,
   FIGHTER_HOSTILE_SECONDS,
@@ -69,7 +72,7 @@ export function finishMatch(state: MatchState, winnerId: number): void {
 
 /**
  * 玩家死亡。名次 = 死的时候还活着几个人（含自己）。
- * 顺序：（正在搜刮）关窗 → fighter-death（带 bagId）→ 装备装进遗物掉在脚下（bag-drop）→（只剩一人）match-end。
+ * 顺序：（正在前摇）cast-cancel →（正在搜刮）关窗 → fighter-death（带 bagId）→ 装备装进遗物掉在脚下（bag-drop）→（只剩一人）match-end。
  * gear 清空；stats / power / exp / realmLevel 保留死前的数值，方便结算界面展示。
  */
 export function killFighter(
@@ -85,10 +88,7 @@ export function killFighter(
     const k = state.fighters[killerId]!;
     killerName = k.name;
     k.kills++;
-    if (k.alive) {
-      k.hp += (k.stats.maxHp * KILL_HEAL_PERCENT) / 100;
-      if (k.hp > k.stats.maxHp) k.hp = k.stats.maxHp;
-    }
+    if (k.alive) healFighter(k, (k.stats.maxHp * KILL_HEAL_PERCENT) / 100);
   } else if (killerKind === 'monster') {
     killerName = MONSTER_TIERS[state.monsters[killerId]!.tier - 1]!.name;
   }
@@ -103,6 +103,7 @@ export function killFighter(
   f.stunTicks = 0;
   f.stunImmuneTicks = 0;
   f.moveSpeed = 0;
+  clearClassOnDeath(state, f);
   closeLooting(state, f, 'dead');
   const death: SimEvent & { type: 'fighter-death' } = {
     type: 'fighter-death',
@@ -131,7 +132,7 @@ export function killFighter(
   }
 }
 
-/** 玩家受到伤害（调用方负责判断冲刺免疫）。 */
+/** 玩家受到伤害（调用方负责判断冲刺免疫）：护盾先扣，再扣生命。凋零风暴不走这里，它无视护盾。 */
 export function hurtFighter(
   state: MatchState,
   target: Fighter,
@@ -140,8 +141,15 @@ export function hurtFighter(
   killerId: number,
 ): void {
   const tick = state.tick;
-  target.hp -= amount;
+  // 打人和挨打都攒战意：按实际打掉的算（含护盾，不含溢出）。
+  const left = target.hp + target.cls.shield;
+  const percent = ((amount < left ? amount : left) / target.stats.maxHp) * 100;
+  target.hp -= absorbWithShield(target, amount);
   target.lastCombatTick = tick;
+  if (killerKind === 'fighter') {
+    gainFury(state, state.fighters[killerId]!, percent * CLASS_SYSTEM.furyPerDealtPercent);
+    if (target.hp > 0) gainFury(state, target, percent * CLASS_SYSTEM.furyPerTakenPercent);
+  }
   // 搜刮时挨打不关窗，只记一下（HUD 让窗口闪红）；凋零风暴不算。
   if (target.looting !== null && killerKind !== 'circle') target.looting.lastHitTick = tick;
   if (killerKind === 'fighter') noteAttacker(target, killerId, tick);
@@ -150,6 +158,7 @@ export function hurtFighter(
 
 /** 怪物受到玩家的伤害；闲着的怪被打会立刻盯上打它的人。 */
 export function hurtMonster(state: MatchState, m: Monster, amount: number, attacker: Fighter): void {
+  if (m.tier === BOSS_TIER) gainFury(state, attacker, ((amount < m.hp ? amount : m.hp) / m.maxHp) * 100 * CLASS_SYSTEM.furyPerBossPercent);
   m.hp -= amount;
   if (m.hp <= 0) {
     m.alive = false;
@@ -159,10 +168,8 @@ export function hurtMonster(state: MatchState, m: Monster, amount: number, attac
     m.returning = false;
     m.moveSpeed = 0;
     attacker.monsterKills++;
-    if (attacker.alive && MONSTER_KILL_HEAL_PERCENT > 0) {
-      attacker.hp += (attacker.stats.maxHp * MONSTER_KILL_HEAL_PERCENT) / 100;
-      if (attacker.hp > attacker.stats.maxHp) attacker.hp = attacker.stats.maxHp;
-    }
+    if (attacker.alive) healFighter(attacker, (attacker.stats.maxHp * MONSTER_KILL_HEAL_PERCENT) / 100);
+    gainFury(state, attacker, CLASS_SYSTEM.furyPerKill[m.tier - 1]!);
     state.events.push({
       type: 'monster-death',
       monsterId: m.id,

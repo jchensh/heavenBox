@@ -56,6 +56,7 @@ export { ringBlend, scorchedAt, screeAt, shoreAt, wetlandAt, worldRing } from '.
 export { rollItem, baseItem, itemScore } from './items.ts';
 export { computeStats, computePower, previewReplace, isUpgrade, slotIndex, refreshFighterStats, powerAfterReplace, copyStats } from './gear.ts';
 export { assignClasses, classOf, effectiveSpeed, emptyClassState, hasMainAffix, nextCast, skillConfig, skillReaches, styleTier, ultReady, ultUnlocked } from './classes.ts';
+export { healFighter, isCastBusy, isSkimming, lifestealOf, readyBoost, shieldCap, skillHitCount } from './class-rules.ts';
 export { realmLevelForExp, realmProgress, grantExp } from './realm.ts';
 export { previewChoice, settleChoice } from './settle.ts';
 export { dropItem, dropMonsterLoot, dropFighterBag } from './loot.ts';

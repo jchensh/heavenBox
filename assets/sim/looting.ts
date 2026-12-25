@@ -2,9 +2,11 @@
  * 搜刮：站在掉落物 / 遗物旁边按 F 打开对比窗口，只有“替换 / 分解”两个选择。全部规则见 CONTRACT-R3.md 第 3 节。
  *  - 游戏不暂停；窗口开着时不能移动 / 普攻 / 放技能，一有“新的”移动输入就关窗；挨打不关窗。
  *  - 两个人看同一件：谁先选谁拿到，另一个人收到 loot-taken-by-other 并自动跳到下一件。
- *  - 品质低于自动分解门槛的装备按 F 时当场分解，不开窗口。
+ *  - 品质低于自动分解门槛的装备按 F 时当场分解，不开窗口；带本职业主词条的留下来看（Fighter.autoKeepMain）。
  * 这些全部由 FighterInput 驱动、状态存在 Fighter.looting 里，所以是确定的、可存档的。
  */
+import { isCastBusy } from './class-rules.ts';
+import { hasMainAffix } from './classes.ts';
 import {
   AUTO_DISMANTLE_MAX,
   BOT_LOOT_DECISION_SECONDS,
@@ -186,7 +188,7 @@ function advance(state: MatchState, f: Fighter, first: boolean, moving: boolean,
       return;
     }
 
-    if (item.rarity < f.autoDismantleBelow) {
+    if (item.rarity < f.autoDismantleBelow && !(f.autoKeepMain && hasMainAffix(item, f.classId))) {
       // 低于自动分解门槛：当场分解，不等、不开窗口。
       removeItem(state, kind, id, item.uid);
       if (f.looting !== null) f.looting.handled++;
@@ -268,7 +270,7 @@ export function stepLooting(state: MatchState, inputs: readonly (FighterInput | 
       continue;
     }
 
-    // 1. 设置：自动分解门槛。
+    // 1. 设置：自动分解门槛、主词条保护。
     const below = input.autoDismantleBelow;
     if (below !== undefined) {
       let v = Math.floor(below);
@@ -276,6 +278,7 @@ export function stepLooting(state: MatchState, inputs: readonly (FighterInput | 
       if (v > AUTO_DISMANTLE_MAX) v = AUTO_DISMANTLE_MAX;
       f.autoDismantleBelow = v;
     }
+    if (input.autoKeepMain !== undefined) f.autoKeepMain = input.autoKeepMain === true;
 
     // 坏数据（NaN）当成没有移动输入，和 movement.ts 的处理一致。
     const mx = input.moveX;
@@ -285,8 +288,8 @@ export function stepLooting(state: MatchState, inputs: readonly (FighterInput | 
     if (f.looting !== null) {
       const choice = input.lootChoice;
       stepOpenWindow(state, f, moving, choice === 'replace' || choice === 'dismantle' ? choice : 'none');
-    } else if (input.interact === true && f.stunTicks === 0 && f.dashTicks === 0) {
-      // 3. 窗口没开：按 F → 找够得着的最近一件。
+    } else if (input.interact === true && f.stunTicks === 0 && f.dashTicks === 0 && !isCastBusy(f, state.tick)) {
+      // 3. 窗口没开：按 F → 找够得着的最近一件（前摇和掠风斩位移中按了没用）。
       advance(state, f, true, moving, -1);
     }
   }

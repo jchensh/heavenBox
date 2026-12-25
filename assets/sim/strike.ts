@@ -4,13 +4,14 @@
  *
  * 一次普攻最多变成 3 下：本体、连击（combat.ts 负责掷）、对方的反击（这里掷）。
  * 没有“反击的反击”，也没有“连击的连击”。
+ * 职业机制（必暴、风势、反隙、雾步……）的判断都在 class-rules.ts，这里只决定它们插在哪一步；没有职业的人每一处都等于没插。
  */
 import {
   BOSS_STUN_IMMUNE,
   BOSS_TIER,
+  type ClassSkillConfig,
   COMBO_DAMAGE_MULTIPLIER,
   COUNTER_DAMAGE_MULTIPLIER,
-  CRIT_DAMAGE_MULTIPLIER,
   PVP_HIT_MAX_HP_FRACTION,
   SKILL_WHIRLWIND,
   STUN_IMMUNITY_SECONDS,
@@ -18,6 +19,21 @@ import {
   TICKS_PER_SECOND,
   WHIRLWIND_CAN_CRIT,
 } from './config.ts';
+import {
+  applySkillDebuffs,
+  boostMultiplier,
+  cancelCast,
+  countOpening,
+  evadeByClass,
+  fireProc,
+  healFighter,
+  inLongGale,
+  landCrit,
+  lifestealOf,
+  onDodged,
+  readyBoost,
+  skillHitCount,
+} from './class-rules.ts';
 import { hurtFighter, hurtMonster, noteAttacker, rollDamage } from './damage.ts';
 import { nextFloat } from './rng.ts';
 import type { AttackFlags, Fighter, MatchState, Monster, SimEvent } from './types.ts';
@@ -32,7 +48,7 @@ export const HIT_CLEAVE: HitKind = 1;
 export const HIT_COMBO: HitKind = 2;
 /** 反击打的那一下。 */
 export const HIT_COUNTER: HitKind = 3;
-/** 钢刃回旋。 */
+/** 钢刃回旋，和职业的 Q / 大招。 */
 export const HIT_SKILL: HitKind = 4;
 
 export const STUN_TICKS = Math.round(STUN_SECONDS * TICKS_PER_SECOND);
@@ -60,31 +76,28 @@ function pushAttack(
   return e;
 }
 
-/** 伤害倍数（乘在攻击力上）。 */
-function hitMultiplier(kind: HitKind): number {
-  if (kind === HIT_SKILL) return SKILL_WHIRLWIND.damageMultiplier;
+/** 伤害倍数（乘在攻击力上）。skill = 哪个职业技能，null = 旧的钢刃回旋。 */
+function hitMultiplier(kind: HitKind, skill: ClassSkillConfig | null): number {
+  if (kind === HIT_SKILL) return skill === null ? SKILL_WHIRLWIND.damageMultiplier : skill.damageMultiplier;
   if (kind === HIT_COMBO) return COMBO_DAMAGE_MULTIPLIER;
   if (kind === HIT_COUNTER) return COUNTER_DAMAGE_MULTIPLIER;
   return 1;
 }
 
-/** 掷暴击：返回这一下的暴击倍数（1 = 没暴击）。 */
-function rollCrit(state: MatchState, a: Fighter, kind: HitKind): number {
-  if (kind === HIT_SKILL && !WHIRLWIND_CAN_CRIT) return 1;
-  const crit = a.stats.crit;
-  return crit > 0 && nextFloat(state) < crit ? CRIT_DAMAGE_MULTIPLIER : 1;
+/** 掷暴击：返回这一下的暴击倍数（1 = 没暴击）。sure = 必暴，不掷。 */
+function rollCrit(state: MatchState, a: Fighter, kind: HitKind, sure: boolean): number {
+  if (!sure) {
+    if (kind === HIT_SKILL && !WHIRLWIND_CAN_CRIT) return 1;
+    const crit = a.stats.crit;
+    if (crit <= 0 || nextFloat(state) >= crit) return 1;
+  }
+  return landCrit(a);
 }
 
-/** 吸血：回 lifesteal × 实际打掉的血，不超过自己缺的血；返回四舍五入后的整数（事件用）。 */
-function applyLifesteal(a: Fighter, dealt: number): number {
-  const ls = a.stats.lifesteal;
-  if (ls <= 0 || !a.alive) return 0;
-  let heal = ls * dealt;
-  const missing = a.stats.maxHp - a.hp;
-  if (heal > missing) heal = missing;
-  if (heal <= 0) return 0;
-  a.hp += heal;
-  return Math.round(heal);
+/** 吸血：回 lifesteal × 实际打掉的血（含打在护盾上的），不超过自己缺的血；返回实际回的生命，四舍五入成整数（事件用）。 */
+function applyLifesteal(a: Fighter, dealt: number, skill: ClassSkillConfig | null): number {
+  if (!a.alive || a.stats.lifesteal <= 0) return 0;
+  return Math.round(healFighter(a, lifestealOf(a) * (skill === null ? 1 : skill.lifestealFactor) * dealt, true));
 }
 
 /**
@@ -92,37 +105,51 @@ function applyLifesteal(a: Fighter, dealt: number): number {
  *  - 普攻本体 / 连击：能被闪避、能打晕；普攻本体还能触发 t 的反击；
  *  - 反击 / 钢刃回旋：不能被闪避、不晕人、不触发反击；
  *  - 四种都能暴击、能吸血（钢刃回旋的暴击看 WHIRLWIND_CAN_CRIT）。
- * 不动 a 的普攻冷却和目标（由调用方管）。
+ * 不动 a 的普攻冷却和目标（由调用方管）。skill = 职业的 Q / 大招（kind 是 HIT_SKILL）；null = 别的。
  */
-export function fighterHitsFighter(state: MatchState, a: Fighter, t: Fighter, kind: HitKind): boolean {
+export function fighterHitsFighter(state: MatchState, a: Fighter, t: Fighter, kind: HitKind, skill: ClassSkillConfig | null = null): boolean {
   const tick = state.tick;
-  a.lastAttackTick = tick;
+  // 职业技能的出手动作从放出来那一步算起（class-rules.ts 已经记过），赤潮后面的每一跳不重新挥一次。
+  if (skill === null) a.lastAttackTick = tick;
   a.lastCombatTick = tick;
   const basicLike = kind === HIT_BASIC || kind === HIT_COMBO;
+  const boost = readyBoost(a, kind);
 
   // 1. 闪避：整下落空，但“他打了我”照样记。
-  if (basicLike && t.stats.dodge > 0 && nextFloat(state) < t.stats.dodge) {
-    const e = pushAttack(state, 'fighter', a.id, 'fighter', t.id, 0, t.x, t.z, kind);
-    e.dodged = true;
-    e.combo = false;
-    t.lastCombatTick = tick;
-    noteAttacker(t, a.id, tick);
-    return false;
+  if (kind !== HIT_SKILL) {
+    const sureHit = boost !== null || (basicLike && inLongGale(a));
+    const evaded = evadeByClass(t, kind, sureHit);
+    if (evaded || (basicLike && !sureHit && t.stats.dodge > 0 && nextFloat(state) < t.stats.dodge)) {
+      const e = pushAttack(state, 'fighter', a.id, 'fighter', t.id, 0, t.x, t.z, kind);
+      e.dodged = true;
+      e.combo = false;
+      e.counter = false;
+      if (evaded) fireProc(state, t, 'evade', t.x, t.z);
+      t.lastCombatTick = tick;
+      noteAttacker(t, a.id, tick);
+      onDodged(t);
+      return false;
+    }
   }
 
   // 2. 伤害（含暴击）。
-  const critMult = rollCrit(state, a, kind);
-  let dmg = rollDamage(state, a.stats.atk * hitMultiplier(kind), t.stats.def, critMult);
-  // 单次伤害封顶（按目标的最大生命）：装备差距再大也不会一下秒人。
-  const cap = Math.round(t.stats.maxHp * PVP_HIT_MAX_HP_FRACTION);
+  const opening = countOpening(a, kind, 'fighter', t.id, tick);
+  const critMult = rollCrit(state, a, kind, opening);
+  let dmg = rollDamage(state, a.stats.atk * hitMultiplier(kind, skill) * boostMultiplier(a, boost), t.stats.def, critMult);
+  // 单次伤害封顶（按目标的最大生命）：装备差距再大也不会一下秒人。持续型大招的每一跳平分这个顶，加起来也不超过它。
+  let cap = Math.round(t.stats.maxHp * PVP_HIT_MAX_HP_FRACTION);
+  if (skill !== null) cap = Math.floor(cap / skillHitCount(skill));
   if (dmg > cap) dmg = cap < 1 ? 1 : cap;
   const e = pushAttack(state, 'fighter', a.id, 'fighter', t.id, dmg, t.x, t.z, kind);
   e.crit = critMult !== 1;
+  if (boost !== null || opening) fireProc(state, a, boost ?? 'opening', t.x, t.z);
 
   // 3. 吸血按“实际打掉的血”算，然后扣血（attack 事件已经排在可能的死亡事件前面）。
-  e.lifesteal = applyLifesteal(a, dmg < t.hp ? dmg : t.hp);
+  const left = t.hp + t.cls.shield;
+  e.lifesteal = applyLifesteal(a, dmg < left ? dmg : left, skill);
   hurtFighter(state, t, dmg, 'fighter', a.id);
   if (state.phase !== 'running' || !t.alive) return true;
+  if (skill !== null) applySkillDebuffs(t, skill);
 
   // 4. 眩晕（有免疫窗口，不能连控），然后是 t 的反击。
   if (basicLike && a.stats.stun > 0 && t.stunImmuneTicks === 0 && nextFloat(state) < a.stats.stun) {
@@ -131,6 +158,7 @@ export function fighterHitsFighter(state: MatchState, a: Fighter, t: Fighter, ki
     t.targetKind = 'none';
     t.targetId = -1;
     e.stun = true;
+    cancelCast(state, t);
   }
   if (kind === HIT_BASIC) tryCounterFighter(state, t, a);
   return true;
@@ -148,15 +176,18 @@ function tryCounterFighter(state: MatchState, t: Fighter, a: Fighter): void {
  * 玩家 a 打怪物 m 一下。怪物没有闪避 / 反击；能暴击、能吸血；
  * 普攻本体 / 顺劈 / 连击能把怪打晕（首领免疫），反击和钢刃回旋不晕。
  */
-export function fighterHitsMonster(state: MatchState, a: Fighter, m: Monster, kind: HitKind): void {
+export function fighterHitsMonster(state: MatchState, a: Fighter, m: Monster, kind: HitKind, skill: ClassSkillConfig | null = null): void {
   const tick = state.tick;
-  a.lastAttackTick = tick;
+  if (skill === null) a.lastAttackTick = tick;
   a.lastCombatTick = tick;
-  const critMult = rollCrit(state, a, kind);
-  const dmg = rollDamage(state, a.stats.atk * hitMultiplier(kind), 0, critMult);
+  const boost = readyBoost(a, kind);
+  const opening = countOpening(a, kind, 'monster', m.id, tick);
+  const critMult = rollCrit(state, a, kind, opening);
+  const dmg = rollDamage(state, a.stats.atk * hitMultiplier(kind, skill) * boostMultiplier(a, boost), 0, critMult);
   const e = pushAttack(state, 'fighter', a.id, 'monster', m.id, dmg, m.x, m.z, kind);
   e.crit = critMult !== 1;
-  e.lifesteal = applyLifesteal(a, dmg < m.hp ? dmg : m.hp);
+  if (boost !== null || opening) fireProc(state, a, boost ?? 'opening', m.x, m.z);
+  e.lifesteal = applyLifesteal(a, dmg < m.hp ? dmg : m.hp, skill);
   hurtMonster(state, m, dmg, a);
   if (!m.alive) return;
   if (
@@ -178,10 +209,13 @@ export function fighterHitsMonster(state: MatchState, a: Fighter, m: Monster, ki
  */
 export function monsterHitsFighter(state: MatchState, m: Monster, t: Fighter): void {
   const tick = state.tick;
-  if (t.stats.dodge > 0 && nextFloat(state) < t.stats.dodge) {
+  const evaded = evadeByClass(t, HIT_BASIC, false);
+  if (evaded || (t.stats.dodge > 0 && nextFloat(state) < t.stats.dodge)) {
     const e = pushAttack(state, 'monster', m.id, 'fighter', t.id, 0, t.x, t.z, HIT_BASIC);
     e.dodged = true;
+    if (evaded) fireProc(state, t, 'evade', t.x, t.z);
     t.lastCombatTick = tick;
+    onDodged(t);
     return;
   }
   const dmg = rollDamage(state, m.atk, t.stats.def);
