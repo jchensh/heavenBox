@@ -24,8 +24,8 @@ const HERO_TINTS: readonly TintRule[] = [
 ];
 
 /**
- * 四个职业的装束（第 4 版战士文件里的 sign_ / weapon_ / helmet_ / armor_ 四种节点，每个职业一套；靴子共用 boots_a）。
- * 文件里还没有这些节点时（第 3 版）什么都不变。某个职业的设计要留着左臂的盾，就把它写进 keepShield。
+ * 四个职业的装束（战士文件里的 sign_ / weapon_ / helmet_ / armor_ 四种节点，每个职业一套；靴子共用 boots_a）。
+ * 换回没有这些节点的文件（第 3 版）也能用：退回甲套和代码拼的背饰。四个职业的设计都不带左臂的盾；以后哪个要留着，就把它写进 keepShield。
  */
 const CLASS_DRESS: ClassDressRule = {
   ids: ['cleaver', 'bloodpact', 'gale', 'mist'],
@@ -80,10 +80,10 @@ export const MODEL_MANIFEST: ModelManifest = {
   },
   slots: {
     // ── 人类战士（8 个战士共用）。
-    // 现在用的是 hero_warrior 第 3 版（2026-12-25，就是 _test/hero_warrior_v3.glb 原样拷过来的）：第 2 版（2026-12-16）后面接了 4 段职业动作，别的没动。
+    // 现在用的是 hero_warrior 第 4 版（2026-12-25，就是 _test/hero_warrior_v4.glb 原样拷过来的）：第 3 版后面接了四个职业的装束，盾从队伍布里拆成单独的节点，别的没动。
     // 怎么做出来的见 README.md 第 8 节。
     // 这一版是按约定做的：米、身高 1.80、脸朝 +Z、原点在两脚中间的地面上、骨骼小写——所以不用写 scale / yawDeg / offset。
-    // 文件里有：身体（body）、队伍布（team：裙片 + 左臂的盾，染队伍色）、甲套装备 4 件（weapon_a 短剑 / helmet_a 头盔 / armor_a 铠甲 / boots_a 靴子，
+    // 文件里有：身体（body）、裙片（team，染队伍色）、左臂的盾（shield，没有职业的人才带）、四个职业各 4 件（sign_ / weapon_ / helmet_ / armor_<职业>，见上面的 CLASS_DRESS）、甲套装备 4 件（weapon_a 短剑 / helmet_a 头盔 / armor_a 铠甲 / boots_a 靴子，
     // 穿了才显示，金属和镶边按品质染色）、4 根挂点骨骼、10 段动作（idle / run / attack_1 / skill_whirl / hit / death，和职业用的 skill_dash / skill_cleave / skill_sweep / skill_cast）。
     // 还缺的：
     //  - 乙套、丙套装备（*_b / *_c 共 8 个节点）：入库工具会列 8 条“缺装备节点”，只是提示——品质 3 以上的装备先显示甲套的造型、染上自己那一档的颜色
