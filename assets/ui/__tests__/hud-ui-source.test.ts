@@ -8,6 +8,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { classifyUiAuthoring } from '@forgeax/engine/ui/authoring';
 import { describe, expect, it } from 'vitest';
+import { CLASS_IDS } from '../../sim/config.ts';
 import { HUD_PARTS } from '../hud-view.ts';
 
 const read = (name: string) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
@@ -206,6 +207,30 @@ describe('HUD UI 源文件', () => {
     expect(rule('.streak')).toMatch(/position:\s*absolute/);
     expect(z('.streak')).toBeGreaterThan(z('.floaters'));
     expect(z('.streak')).toBeLessThan(z('.result'));
+  });
+
+  it('选职业的立绘：四张都是 640 × 960、带透明、不超过 110 KB；关在卡片里、垫在字下面；减少动态效果时不动', () => {
+    const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/\./g, '\\.')} \\{([^}]*)\\}`))?.[1] ?? '';
+    for (const id of CLASS_IDS) {
+      const file = readFileSync(new URL(`../art/p-${id}.webp`, import.meta.url));
+      expect(file.length, id).toBeLessThanOrEqual(110 * 1024);
+      // WebP 扩展头：第 20 字节的 0x10 = 带透明；宽、高各三个字节，存的是减一以后的数
+      expect(file.toString('latin1', 12, 16), id).toBe('VP8X');
+      expect(file[20]! & 0x10, id).toBe(0x10);
+      expect([file.readUIntLE(24, 3) + 1, file.readUIntLE(27, 3) + 1], id).toEqual([640, 960]);
+      expect(rule(`.p-${id} .pick-figure`)).toContain(`url("art/p-${id}.webp")`);
+      expect(rule(`.result-classed.c-${id}::before`)).toContain(`url("art/p-${id}.webp")`);
+    }
+    const z = (selector: string) => Number(rule(selector).match(/z-index:\s*(\d+)/)?.[1] ?? Number.NaN);
+    expect(rule('.pick-card')).toMatch(/position: relative; z-index: 0;/); // 卡片自成一层，里面的先后不影响外面
+    expect(rule('.pick-art')).toMatch(/overflow: hidden/);
+    for (const text of ['.pick-key', '.pick-head', '.pick-tagline', '.pick-skills', '.pick-facts']) {
+      expect(z(text), text).toBeGreaterThan(z('.pick-art'));
+      expect(rule(text), text).toMatch(/position: (relative|absolute)/); // 不定位的话 z-index 不起作用
+    }
+    const still = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
+    expect(still).toMatch(/\.pick-card\.on \.pick-figure \{ animation: none; \}/);
+    expect(still).toMatch(/\.pick-card\.on \.pick-motes \{ display: none; \}/);
   });
 
   it('文案：操作说明、装备格、技能按键提示；模板自带的英文说明已删掉', () => {

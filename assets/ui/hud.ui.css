@@ -1023,7 +1023,13 @@ kbd {
 .result-grid .result-realm { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 26)); line-height: 1.7; color: var(--fx-q, #f6ead2); }
 /* 自己的职业：排在最前面一格；没有职业时整格不在 */
 .result-grid .result-classed { display: none; order: -1; border-left: 0; border-right: 1px solid rgb(255 255 255 / 12%); }
-.result-grid .result-classed.on { display: flex; }
+.result-grid .result-classed.on { position: relative; display: flex; flex: 1.7 1 0; padding-left: calc(var(--fx-u) * 84); }
+/* 自己职业的小头像：就是选职业那张立绘，只露脸那一块 */
+.result-classed::before { content: ""; position: absolute; left: calc(var(--fx-u) * 3); top: 50%; width: calc(var(--fx-u) * 76); height: calc(var(--fx-u) * 76); margin-top: calc(var(--fx-u) * -39); border-radius: calc(var(--fx-u) * 6); background-color: #0c0e0f; background-size: calc(var(--fx-u) * 176) auto; background-repeat: no-repeat; box-shadow: inset 0 0 calc(var(--fx-u) * 8) #000, 0 0 0 calc(var(--fx-u) * 1.5) #55524c; }
+.result-classed.c-cleaver::before { background-image: url("art/p-cleaver.webp"); background-position: calc(var(--fx-u) * -69) calc(var(--fx-u) * -11); }
+.result-classed.c-bloodpact::before { background-image: url("art/p-bloodpact.webp"); background-position: calc(var(--fx-u) * -68) calc(var(--fx-u) * -9); }
+.result-classed.c-gale::before { background-image: url("art/p-gale.webp"); background-position: calc(var(--fx-u) * -47) calc(var(--fx-u) * -13); }
+.result-classed.c-mist::before { background-image: url("art/p-mist.webp"); background-position: calc(var(--fx-u) * -68) calc(var(--fx-u) * -15); }
 .result-grid .result-class { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 28)); line-height: 1.58; color: var(--fx-hot); }
 .result-class::before { content: ""; display: inline-block; width: 1.05em; height: 1.05em; margin-right: 0.25em; vertical-align: -0.16em; }
 .result-btns { display: flex; align-items: center; gap: calc(var(--fx-u) * 18); }
@@ -1055,40 +1061,96 @@ kbd {
 .restart:active { transform: translate(0, 1px); }
 .result-tip { margin: calc(var(--fx-u) * 16) 0 0; font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 400; color: var(--fx-dim); }
 
-/* ---------- 选职业：全屏压暗，四张铁卡片；选中的那张镶一圈热边、完全亮，其余退后一点。
-   主次：图标和名字 → 一句话玩法 → 四行技能 → 最下面三行小字 ---------- */
-.pick { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 11; display: none; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box; pointer-events: auto; background: radial-gradient(ellipse at 50% 46%, rgb(9 10 13 / 66%), rgb(4 4 6 / 90%) 84%); }
+/* ---------- 选职业：全屏压暗，四张铁卡片；选中的那张镶一圈热边、完全亮、立绘会呼吸，其余压暗退后。
+   主次：立绘 → 名字 → 一句话玩法 → 四行技能 → 最下面三行小字。
+   卡片里的先后（卡片自己是一个层叠上下文）：铁框底图 → 立绘 .pick-art 0 → 字和图标 1。立绘和飘屑都关在 .pick-art 里（overflow: hidden），出不了铁边。
+   高矮：卡片高度按屏幕定，字占多少是多少，剩下的全给立绘（.pick-head 是可伸缩的那一格）；四张卡片的字从同一条线开始。 ---------- */
+.pick { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 11; display: none; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box; padding: calc(var(--fx-u) * 14) 0 calc(var(--fx-u) * 12); pointer-events: auto; background: radial-gradient(ellipse at 50% 46%, rgb(9 10 13 / 74%), rgb(4 4 6 / 93%) 84%); }
 .pick.on { display: flex; animation: fade-in 0.2s ease-out; }
 /* 还没开打：别的面板先不露面，免得从卡片后面透出来 */
 .pick.on ~ .top, .pick.on ~ .side, .pick.on ~ .hint, .pick.on ~ .settings-btn, .pick.on ~ .status, .pick.on ~ .labels, .pick.on ~ .loot-labels, .pick.on ~ .foot { visibility: hidden; }
-.pick-h { margin: 0; font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 38)); line-height: 1.25; font-weight: 900; letter-spacing: 0.14em; color: #f0e4cc; text-shadow: 0 calc(var(--fx-u) * 2) calc(var(--fx-u) * 2) #000; }
-.pick-cards { display: flex; justify-content: center; gap: calc(var(--fx-u) * 16); max-width: 97%; margin: calc(var(--fx-u) * 20) 0 calc(var(--fx-u) * 24); }
-.pick-card { --fx-c: calc(var(--fx-u) * 26); flex: 0 1 calc(var(--fx-u) * 356); min-width: 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: stretch; padding: calc(var(--fx-u) * 22) calc(var(--fx-u) * 24) calc(var(--fx-u) * 20); border: 0; cursor: pointer; color: var(--fx-bone); font: inherit; text-align: left; text-shadow: 0 1px 1px #000; opacity: 0.82; transition: opacity 0.12s linear, transform 0.12s ease-out; }
-.pick-card:hover { opacity: 0.95; }
-.pick-card.on { opacity: 1; transform: translate(0, calc(var(--fx-u) * -6)); filter: drop-shadow(0 0 calc(var(--fx-u) * 16) rgb(255 110 30 / 75%)); }
-.pick-head { display: flex; align-items: center; gap: calc(var(--fx-u) * 15); }
-.pick-emblem { flex: none; width: calc(var(--fx-u) * 68); height: calc(var(--fx-u) * 68); background: linear-gradient(180deg, #e9e3d6, #8d8a84); }
+.pick-h { flex: none; margin: 0; font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 34)); line-height: 1.25; font-weight: 900; letter-spacing: 0.14em; color: #f0e4cc; text-shadow: 0 calc(var(--fx-u) * 2) calc(var(--fx-u) * 2) #000; }
+.pick-cards { flex: 0 1 calc(var(--fx-u) * 704); display: flex; justify-content: center; gap: calc(var(--fx-u) * 12); max-width: 97.6%; margin: calc(var(--fx-u) * 15) 0 calc(var(--fx-u) * 14); }
+.pick-card { --fx-c: calc(var(--fx-u) * 26); position: relative; z-index: 0; flex: 0 1 calc(var(--fx-u) * 380); min-width: 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: stretch; padding: calc(var(--fx-u) * 14) calc(var(--fx-u) * 20) calc(var(--fx-u) * 18); border: 0; cursor: pointer; color: var(--fx-bone); font: inherit; text-align: left; text-shadow: 0 1px 1px #000, 0 0 calc(var(--fx-u) * 5) rgb(0 0 0 / 85%); transition: transform 0.12s ease-out; }
+.pick-card.on { transform: translate(0, calc(var(--fx-u) * -5)); filter: drop-shadow(0 0 calc(var(--fx-u) * 14) rgb(255 110 30 / 75%)); }
+/* 立绘：2:3 的图按卡片宽度铺、顶上对齐；往下淡到只剩一点影子，字压在淡掉的那一段上。--fx-glow = 人背后那团光，--fx-mote = 飘屑 */
+.pick-art { position: absolute; z-index: 0; left: calc(var(--fx-u) * 10); right: calc(var(--fx-u) * 10); top: calc(var(--fx-u) * 10); bottom: calc(var(--fx-u) * 10); overflow: hidden; border-radius: calc(var(--fx-u) * 10); opacity: 0.7; filter: saturate(0.6); transition: opacity 0.18s ease-out; }
+.pick-card:hover .pick-art { opacity: 0.88; }
+.pick-card.on .pick-art { opacity: 1; filter: brightness(1.1); }
+.pick-art::before { content: ""; position: absolute; left: 8%; top: 0; width: 104%; height: 50%; background: radial-gradient(ellipse at 50% 46%, var(--fx-glow), rgb(0 0 0 / 0%) 70%); opacity: 0; transition: opacity 0.25s ease-out; }
+.pick-card.on .pick-art::before { opacity: 1; }
+.pick-figure { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background-position: 50% 0; background-size: 100% auto; background-repeat: no-repeat; transform-origin: 60% 60%; mask-image: linear-gradient(180deg, #000 32%, rgb(0 0 0 / 40%) 48%, rgb(0 0 0 / 14%) 66%, rgb(0 0 0 / 0%) 80%); }
+.pick-card.on .pick-figure { animation: breathe 3.2s ease-in-out infinite alternate; }
+.p-cleaver { --fx-glow: rgb(150 62 22 / 38%); --fx-mote: #ff9a4a; }
+.p-bloodpact { --fx-glow: rgb(118 20 22 / 46%); --fx-mote: #c23236; }
+.p-gale { --fx-glow: rgb(112 134 118 / 36%); --fx-mote: #a9bfae; }
+.p-mist { --fx-glow: rgb(86 99 125 / 46%); }
+.p-cleaver .pick-figure { background-image: url("art/p-cleaver.webp"); }
+.p-bloodpact .pick-figure { background-image: url("art/p-bloodpact.webp"); }
+.p-gale .pick-figure { background-image: url("art/p-gale.webp"); }
+.p-mist .pick-figure { background-image: url("art/p-mist.webp"); }
+/* 飘屑：只在选中的那张上，几粒，飘一趟就淡掉，两层错开半拍。裁锋是往上的火星，血契是往上的暗红碎点，逐风是横着往后飞的草屑，雾影是贴着慢慢挪的雾丝 */
+.pick-motes { position: absolute; left: 0; top: 0; width: 100%; height: 48%; display: none; }
+.pick-card.on .pick-motes { display: block; }
+.pick-motes::before, .pick-motes::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  background:
+    radial-gradient(circle at 20% 84%, var(--fx-mote) calc(var(--fx-u) * 0.8), rgb(0 0 0 / 0%) calc(var(--fx-u) * 2)),
+    radial-gradient(circle at 39% 96%, var(--fx-mote) calc(var(--fx-u) * 1.2), rgb(0 0 0 / 0%) calc(var(--fx-u) * 2.8)),
+    radial-gradient(circle at 91% 58%, var(--fx-mote) calc(var(--fx-u) * 1), rgb(0 0 0 / 0%) calc(var(--fx-u) * 2.4)),
+    radial-gradient(circle at 11% 56%, var(--fx-mote) calc(var(--fx-u) * 1), rgb(0 0 0 / 0%) calc(var(--fx-u) * 2.4));
+  animation: mote-rise 4.4s linear infinite;
+}
+.pick-motes::after { animation-name: mote-rise-b; animation-delay: 2.2s; }
+.p-gale .pick-motes::before, .p-gale .pick-motes::after {
+  background:
+    radial-gradient(ellipse calc(var(--fx-u) * 7) calc(var(--fx-u) * 1.1) at 18% 34%, var(--fx-mote) 40%, rgb(0 0 0 / 0%)),
+    radial-gradient(ellipse calc(var(--fx-u) * 5) calc(var(--fx-u) * 1) at 8% 62%, var(--fx-mote) 40%, rgb(0 0 0 / 0%)),
+    radial-gradient(ellipse calc(var(--fx-u) * 6) calc(var(--fx-u) * 1) at 62% 12%, var(--fx-mote) 40%, rgb(0 0 0 / 0%)),
+    radial-gradient(ellipse calc(var(--fx-u) * 90) calc(var(--fx-u) * 1.2) at 40% 46%, rgb(169 191 174 / 26%), rgb(0 0 0 / 0%));
+  animation: mote-blow 2.8s ease-in infinite;
+}
+.p-gale .pick-motes::after { animation-name: mote-blow-b; animation-delay: 1.4s; }
+.p-mist .pick-motes::before, .p-mist .pick-motes::after {
+  background:
+    radial-gradient(ellipse calc(var(--fx-u) * 120) calc(var(--fx-u) * 20) at 30% 84%, rgb(110 126 156 / 42%), rgb(0 0 0 / 0%)),
+    radial-gradient(ellipse calc(var(--fx-u) * 90) calc(var(--fx-u) * 14) at 78% 70%, rgb(110 126 156 / 32%), rgb(0 0 0 / 0%));
+  animation: mote-drift 7s ease-in-out infinite;
+}
+.p-mist .pick-motes::after { animation-name: mote-drift-b; animation-delay: 3.5s; }
+.pick-key { position: absolute; z-index: 1; top: calc(var(--fx-u) * 19); right: calc(var(--fx-u) * 19); margin: 0; font-size: max(12px, calc(var(--fx-u) * 15)); }
+.pick-head { position: relative; z-index: 1; flex: 1 1 0; min-height: calc(var(--fx-u) * 120); display: flex; align-items: flex-end; gap: calc(var(--fx-u) * 11); }
+.pick-emblem { flex: none; width: calc(var(--fx-u) * 46); height: calc(var(--fx-u) * 46); margin-bottom: calc(var(--fx-u) * 5); background: linear-gradient(180deg, #e9e3d6, #8d8a84); }
 .pick-card.on .pick-emblem { background: linear-gradient(180deg, #fff0c0, #ff9a3c 62%, #e0480c); }
 .pick-title { display: flex; flex-direction: column; }
-.pick-name { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 34)); line-height: 1.15; font-weight: 900; letter-spacing: 0.08em; }
+.pick-name { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 38)); line-height: 1.16; font-weight: 900; letter-spacing: 0.08em; text-shadow: 0 calc(var(--fx-u) * 2) calc(var(--fx-u) * 2) #000, 0 0 calc(var(--fx-u) * 10) #000, 0 0 calc(var(--fx-u) * 18) rgb(0 0 0 / 80%); }
 .pick-card.on .pick-name { color: var(--fx-hot); }
-.pick-style { font-size: max(12px, calc(var(--fx-u) * 15)); font-weight: 600; line-height: 1.35; color: var(--fx-dim); }
-.pick-key { align-self: flex-start; margin: 0 0 0 auto; font-size: max(12px, calc(var(--fx-u) * 15)); }
-.pick-tagline { min-height: 2.9em; margin: calc(var(--fx-u) * 13) 0 calc(var(--fx-u) * 11); font-size: max(12px, calc(var(--fx-u) * 17)); font-weight: 600; line-height: 1.45; }
-.pick-skills { display: flex; flex-direction: column; gap: calc(var(--fx-u) * 9); padding: calc(var(--fx-u) * 12) 0; border-top: 1px solid rgb(255 255 255 / 14%); border-bottom: 1px solid rgb(255 255 255 / 14%); }
-.pick-skill { display: flex; align-items: flex-start; gap: calc(var(--fx-u) * 11); }
+.pick-style { font-size: max(12px, calc(var(--fx-u) * 15)); font-weight: 600; line-height: 1.35; color: #c3bbab; text-shadow: 0 1px 1px #000, 0 0 calc(var(--fx-u) * 8) #000; }
+.pick-tagline { position: relative; z-index: 1; flex: none; min-height: 2.8em; margin: calc(var(--fx-u) * 8) 0 calc(var(--fx-u) * 9); font-size: max(12px, calc(var(--fx-u) * 17)); font-weight: 600; line-height: 1.4; }
+.pick-skills { position: relative; z-index: 1; flex: none; display: flex; flex-direction: column; gap: calc(var(--fx-u) * 6); padding: calc(var(--fx-u) * 10) 0 calc(var(--fx-u) * 8); border-top: 1px solid rgb(255 255 255 / 14%); border-bottom: 1px solid rgb(255 255 255 / 14%); }
+.pick-skill { display: flex; align-items: flex-start; gap: calc(var(--fx-u) * 10); }
 .pick-icon { flex: none; width: calc(var(--fx-u) * 40); height: calc(var(--fx-u) * 40); margin-top: calc(var(--fx-u) * 3); }
 .pick-icon.mask { width: calc(var(--fx-u) * 30); height: calc(var(--fx-u) * 30); margin: calc(var(--fx-u) * 5); color: #d8d0c0; }
 .pick-skill-body { min-width: 0; }
 .pick-skill-name { display: flex; align-items: baseline; gap: calc(var(--fx-u) * 8); font-size: max(12px, calc(var(--fx-u) * 16)); line-height: 1.3; }
 .pick-skill-key { font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; color: #ffc27a; }
-.pick-text { display: block; min-height: 2.7em; font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 400; line-height: 1.35; color: #cbc3b3; }
-.pick-facts { display: grid; grid-template-columns: auto 1fr; column-gap: calc(var(--fx-u) * 11); row-gap: calc(var(--fx-u) * 3); padding-top: calc(var(--fx-u) * 11); font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 400; line-height: 1.35; }
+.pick-text { display: block; min-height: 2.7em; font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 400; line-height: 1.35; color: #d3cbbb; }
+.pick-facts { position: relative; z-index: 1; flex: none; min-height: calc(4.05em + var(--fx-u) * 4); display: grid; grid-template-columns: auto 1fr; align-content: start; column-gap: calc(var(--fx-u) * 11); row-gap: calc(var(--fx-u) * 2); padding-top: calc(var(--fx-u) * 9); font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 400; line-height: 1.35; }
 .pick-fact-key { color: var(--fx-dim); }
 .pick-fact { color: #ded5c3; }
-.pick .restart { transition: opacity 0.12s linear; }
+.pick .restart { --fx-c: calc(var(--fx-u) * 18); flex: none; padding: calc(var(--fx-u) * 11) calc(var(--fx-u) * 40) calc(var(--fx-u) * 13); transition: opacity 0.12s linear; }
 .pick.sent .restart, .pick.sent .pick-cards { opacity: 0.6; }
-.pick-tip { margin: calc(var(--fx-u) * 16) 0 0; font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 400; color: var(--fx-dim); }
+.pick-tip { flex: none; margin: calc(var(--fx-u) * 11) 0 0; font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 400; color: var(--fx-dim); }
+/* 小窗口里字缩到 12 像素就不再缩了，写得长的（雾影怕什么）会折成两行：四张都多留一行，字才从同一条线开始 */
+@media (max-height: 830px), (max-width: 1476px) {
+  .pick-facts { min-height: calc(5.4em + var(--fx-u) * 6); }
+}
 
 /* ---------- 动画（a / b 两份一样的：换类名就能重新播放）。出现 = 淡入 + 4px 位移，没有弹跳和抖动 ---------- */
 @keyframes pulse { from { opacity: 1; } to { opacity: 0.62; } }
@@ -1102,6 +1164,26 @@ kbd {
 }
 @keyframes key-bob { from { transform: translate(0, 0); } to { transform: translate(0, -2px); } }
 @keyframes title-bob { from { opacity: 1; } to { opacity: 0.88; } }
+/* 选职业的立绘：呼吸 = 胸口往上提一点点；飘屑（b 那份左右或上下翻过来，免得两层看着一样） */
+@keyframes breathe { from { transform: translate(0, 0) scale(1); } to { transform: translate(0, -0.5%) scale(1.014); } }
+@keyframes mote-rise { 0% { opacity: 0; transform: translate(0, 10%); } 15% { opacity: 0.9; } 65% { opacity: 0.6; } 100% { opacity: 0; transform: translate(5%, -50%); } }
+@keyframes mote-rise-b { 0% { opacity: 0; transform: translate(0, 10%) scale(-1, 1); } 15% { opacity: 0.8; } 65% { opacity: 0.5; } 100% { opacity: 0; transform: translate(-4%, -42%) scale(-1, 1); } }
+@keyframes mote-blow { 0% { opacity: 0; transform: translate(-14%, 6%); } 25% { opacity: 0.8; } 100% { opacity: 0; transform: translate(58%, -20%); } }
+@keyframes mote-blow-b { 0% { opacity: 0; transform: translate(-20%, 4%) scale(1, -1); } 25% { opacity: 0.6; } 100% { opacity: 0; transform: translate(46%, -14%) scale(1, -1); } }
+@keyframes mote-drift { 0% { opacity: 0; transform: translate(-10%, 0); } 50% { opacity: 0.9; } 100% { opacity: 0; transform: translate(12%, -3%); } }
+@keyframes mote-drift-b { 0% { opacity: 0; transform: translate(12%, 4%) scale(-1, 1); } 50% { opacity: 0.8; } 100% { opacity: 0; transform: translate(-10%, 0) scale(-1, 1); } }
+@keyframes beat {
+  0% { opacity: 1; }
+  12% { opacity: 0.6; }
+  45% { opacity: 1; }
+  100% { opacity: 1; }
+}
+@keyframes key-bob { from { transform: translate(0, 0); } to { transform: translate(0, -2px); } }
+@keyframes title-bob { from { opacity: 1; } to { opacity: 0.88; } }
+/* 选职业立绘：呼吸 = 胸口往上提一点点；飘屑 = 从下往上（b 那份左右翻过来，免得两层看着一样） */
+@keyframes breathe { from { transform: translate(0, 0) scale(1); } to { transform: translate(0, -0.5%) scale(1.014); } }
+@keyframes mote-rise { 0% { opacity: 0; transform: translate(0, 12%); } 18% { opacity: 0.85; } 70% { opacity: 0.5; } 100% { opacity: 0; transform: translate(5%, -46%); } }
+@keyframes mote-rise-b { 0% { opacity: 0; transform: translate(0, 12%) scale(-1, 1); } 18% { opacity: 0.7; } 70% { opacity: 0.4; } 100% { opacity: 0; transform: translate(-4%, -40%) scale(-1, 1); } }
 @keyframes pop-in { from { opacity: 0; transform: translate(0, -4px); } to { opacity: 1; transform: translate(0, 0); } }
 @keyframes card-in { from { opacity: 0; transform: translate(0, -4px); } to { opacity: 1; transform: translate(0, 0); } }
 @keyframes slide-in { from { opacity: 0; transform: translate(4px, 0); } to { opacity: 1; transform: translate(0, 0); } }
@@ -1349,6 +1431,8 @@ kbd {
 }
 @media (prefers-reduced-motion: reduce) {
   .q-rainbow, .vignette.on::after, .vignette.low::before, .label.danger .label-tag, .label.casting .label-cast, .skill.ult::before, .plate.soon .storm-time, .warn.on, .hp.low, .foot.low .foot-fill, .prompt kbd, .result.won h1 { animation: none; }
+  .pick-card.on .pick-figure { animation: none; }
+  .pick-card.on .pick-motes { display: none; }
   .hurt-edge { background: radial-gradient(ellipse at center, rgb(190 24 12 / 0%) 62%, rgb(190 24 12 / 8%) 71%, rgb(190 24 12 / 24%) 100%); }
   .hurt-edge.ha, .hurt-edge.hb { animation-duration: 0.6s; }
 }

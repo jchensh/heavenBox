@@ -290,6 +290,8 @@ describe('战报、结算', () => {
     port.deliver(makeState({ self: { alive: false }, result: { rank: 3, won: false, winnerName: '', kills: 0, monsterKills: 0, power: 300, realmLevel: 0, survivedSec: 9, classId: 'bloodpact', styleTier: 2 } }));
     expect([text('result-class'), text('result-style')]).toEqual(['血契', '吸血流 二级']);
     expect(parts['result-class']!.classList.contains('c-bloodpact')).toBe(true);
+    // 小头像跟着这一格的职业类名走
+    expect(parts['result-class']!.parentElement!.classList.contains('c-bloodpact')).toBe(true);
     expect(parts['result-change']!.hidden).toBe(false);
     clock.t = 5000;
     parts['result-change']!.dispatch('click');

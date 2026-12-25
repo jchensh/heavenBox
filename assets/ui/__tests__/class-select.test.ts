@@ -65,6 +65,15 @@ describe('选职业：打开和收起', () => {
     expect(cards()[0]!.allText).toContain('暴击 +10%，攻击 +5%');
     expect(cards()[2]!.allText).toContain('连击 +6%，移速 +8%');
   });
+  it('每张卡片垫着自己职业的立绘：在最底下、读屏软件跳过、里面没有字', () => {
+    const { cards } = setup();
+    CLASS_IDS.forEach((id, i) => {
+      const art = cards()[i]!.children[0]!;
+      expect(art.classList.contains('pick-art') && art.classList.contains(`p-${id}`), id).toBe(true);
+      expect(art.attrs.get('aria-hidden')).toBe('true');
+      expect(art.allText.trim()).toBe('');
+    });
+  });
   it('默认停在：引擎记着的 → 浏览器存的 → 血契', () => {
     const a = setup();
     a.ask();
