@@ -63,8 +63,8 @@ describe('选职业：打开和收起', () => {
       }
       expect(cards()[i]!.attrs.get('tabindex')).toBe('-1');
     });
-    expect(cards()[0]!.allText).toContain('暴击 +10%，攻击 +5%');
-    expect(cards()[2]!.allText).toContain('连击 +6%，移速 +8%');
+    expect(cards()[0]!.allText).toContain('暴击 +10%，攻击 +6%，生命 +9%');
+    expect(cards()[2]!.allText).toContain('连击 +6%，攻击 +12%，移速 +4%');
   });
   it('默认停在：引擎记着的 → 浏览器存的 → 血契', () => {
     const a = setup();

@@ -88,7 +88,8 @@ describe('打不打得过（killSeconds）', () => {
   it('大招好了、Q 好了都算进去；血契中着重创就吸不回来', () => {
     for (const id of CLASS_IDS) {
       expect(change(id, 'cleaver', (f) => { f.skillCdTicks[1] = 0; })).toBeLessThan(1);
-      expect(change(id, 'cleaver', charge)).toBeLessThan(0.95);
+      // 大招占一场架的份量看双方的血和攻击（调平衡会动），这里只要求明显更快。
+      expect(change(id, 'cleaver', charge)).toBeLessThan(0.96);
     }
     const steal = (o: Fighter) => { o.stats.lifesteal = 0.2; };
     const healthy = change('gale', 'bloodpact', (_, o) => steal(o));
@@ -243,7 +244,9 @@ describe('逐风', () => {
   });
 
   it('追人只交一次突进，另一次留着；长风等到贴身了才开', () => {
-    const { s, f, o } = duel('gale', 9);
+    // 站在“一次突进差两米够不着”的地方；远的那次站在两次突进刚好够得着的地方。
+    const reach = CLASSES.gale.dash.distance;
+    const { s, f, o } = duel('gale', reach + 2);
     charge(f);
     const events = run(s, 90, { 1: { moveZ: 1 } });
     expect(dashes(events)).toBe(1);
@@ -253,7 +256,7 @@ describe('逐风', () => {
     expect(Math.hypot(o.x - f.x, o.z - f.z)).toBeLessThan(REACH + 1);
     // 一次没追上也不接着交第二次；他快死了才值得。
     for (const hp of [1, 0.2]) {
-      const far = duel('gale', 13);
+      const far = duel('gale', reach * 2 - 1);
       far.f.skillCdTicks[1] = 1e6;
       far.o.stats.speed = far.f.stats.speed;
       far.o.hp *= hp;
