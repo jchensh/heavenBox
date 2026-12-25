@@ -87,15 +87,15 @@ describe('HUD UI 源文件', () => {
     expect(new Set(HUD_PARTS).size).toBe(HUD_PARTS.length);
   });
 
-  it('整层不接收鼠标；能点的只有：再来一局、对比窗口的两个按钮、拾取提示条、设置齿轮和设置面板；按钮都不抢键盘焦点', () => {
+  it('整层不接收鼠标；能点的只有：再来一局、换职业、对比窗口的两个按钮、拾取提示条、设置齿轮和设置面板、选职业界面；按钮都不抢键盘焦点', () => {
     expect(css).toMatch(/:host \{[^}]*pointer-events: none/);
     const clickable = [...css.matchAll(/(?:^|\n)([^\n{}]+) \{[^}]*pointer-events:\s*auto/g)].map((m) => m[1]!.trim()).sort();
-    expect(clickable).toEqual(['.loot-btn', '.prompt', '.restart', '.settings', '.settings-btn', '.settings-option']);
+    expect(clickable).toEqual(['.change', '.loot-btn', '.pick', '.prompt', '.restart', '.settings', '.settings-btn', '.settings-option']);
     // 对比窗口本身不拦鼠标（只有里面的两个按钮能点）
     expect(css).toMatch(/(?:^|\n)\.loot \{/);
     expect(css.match(/(?:^|\n)\.loot \{([^}]*)\}/)![1]).not.toMatch(/pointer-events/);
     const buttons = html.match(/<button[^>]*>/g) ?? [];
-    expect(buttons).toHaveLength(5);
+    expect(buttons).toHaveLength(8);
     for (const b of buttons) {
       expect(b).toContain('type="button"');
       expect(b).toContain('tabindex="-1"');

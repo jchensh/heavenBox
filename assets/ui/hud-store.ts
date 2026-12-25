@@ -19,8 +19,10 @@
 import type { HudEvent, HudMessage, HudState } from '../shared/royale-protocol.ts';
 import { BOSS_TIER } from '../sim/config.ts';
 import {
-  autoDismantleToastText, bossKillFeedText, bossSpawnFeedText, killFeedText, lootCloseText, rareDropText, rarityColor, replaceToastText,
+  autoDismantleToastText, bossKillFeedText, bossSpawnFeedText, killFeedParts, killFeedText, lootCloseText, rareDropText, rarityColor, replaceToastText,
+  type FeedPart,
 } from './hud-format.ts';
+import { styleTierText } from './class-format.ts';
 import { rarityStyle } from './rarity-style.ts';
 import { showdownFeedText } from './showdown-format.ts';
 
@@ -46,6 +48,8 @@ export interface FeedEntry {
   circle: boolean;
   /** 全场大事（首领新一代出现 / 被打死，王冠决战开始）：用醒目的样式。 */
   boss: boolean;
+  /** 名字旁边要画职业图标时，这句话拆成的几段（合起来就是 text）。 */
+  parts?: FeedPart[];
   bornMs: number;
 }
 
@@ -205,7 +209,8 @@ export function applyMessage(store: HudStore, message: HudMessage, nowMs: number
   }
 
   if (message.kind === 'kill') {
-    pushFeed(store, { text: killFeedText(message), self: message.selfInvolved, circle: message.byCircle, boss: false }, nowMs);
+    const parts = killFeedParts(message);
+    pushFeed(store, { text: killFeedText(message), self: message.selfInvolved, circle: message.byCircle, boss: false, ...(parts === null ? {} : { parts }) }, nowMs);
   } else if (message.kind === 'boss-spawn') {
     pushFeed(store, { text: bossSpawnFeedText(message.generation, message.maxHp, message.atk), self: false, circle: false, boss: true }, nowMs);
   } else if (message.kind === 'showdown') {
@@ -235,6 +240,9 @@ export function applyMessage(store: HudStore, message: HudMessage, nowMs: number
         pushToast(store, { text: autoDismantleToastText(1, message.exp), color: null, equipped: false, rainbow: false, auto: { count: 1, exp: message.exp } }, nowMs);
       }
     }
+  } else if (message.kind === 'style-tier') {
+    // 升级走顶部横幅（hud-view）；掉级只出一条普通提示。
+    if (message.to < message.from) pushToast(store, { text: styleTierText(message.classId, message.from, message.to), color: null, equipped: false, rainbow: false, auto: null }, nowMs);
   } else if (message.kind === 'loot-close') {
     const text = lootCloseText(message.reason);
     if (text !== '') pushToast(store, { text, color: null, equipped: false, rainbow: false, auto: null }, nowMs);

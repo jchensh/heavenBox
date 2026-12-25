@@ -1,11 +1,20 @@
+<section class="pick" data-ui-part="pick" aria-label="选职业" hidden>
+  <h1 class="pick-h">选一个职业</h1>
+  <div class="pick-cards" data-ui-part="pick-cards"></div>
+  <button type="button" tabindex="-1" class="restart" data-ui-part="pick-start">开战</button>
+  <p class="pick-tip"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd> 选择　<kbd>空格</kbd> 或 <kbd>回车</kbd> 开战　双击卡片直接开战</p>
+</section>
+
 <div class="vignette" data-ui-part="vignette" aria-hidden="true"></div>
 <div class="hurt-edge" data-ui-part="hurt-edge" aria-hidden="true"></div>
 
 <div class="loot-labels" data-ui-part="loot-labels" aria-hidden="true"></div>
 <div class="foot" data-ui-part="foot" aria-hidden="true">
   <span class="foot-pip" data-ui-part="foot-s0"></span>
-  <div class="foot-bar"><div class="foot-fill" data-ui-part="foot-fill"></div></div>
+  <div class="foot-bar"><div class="foot-fill" data-ui-part="foot-fill"></div><span class="shield" data-ui-part="foot-shield"></span></div>
   <span class="foot-pip" data-ui-part="foot-s1"></span>
+  <div class="foot-cells" data-ui-part="foot-cells"></div>
+  <div class="foot-cast" data-ui-part="foot-cast"></div>
 </div>
 <div class="labels" data-ui-part="labels" aria-hidden="true"></div>
 <div class="floaters" data-ui-part="floaters" aria-hidden="true"></div>
@@ -37,8 +46,8 @@
   <strong>操作说明</strong>
   <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span>
   <span>按住<kbd>鼠标左键</kbd>朝光标移动</span>
-  <span><kbd>空格</kbd> 突进</span>
-  <span><kbd>Q</kbd> 回旋斩</span>
+  <span><kbd>空格</kbd> <span data-ui-part="hint-dash">突进</span></span>
+  <span><kbd>Q</kbd> <span data-ui-part="hint-q">回旋斩</span></span>
   <span>靠近敌人自动攻击</span>
   <span>站在掉落物旁按 <kbd>F</kbd> 搜刮遗物（不会自动捡）</span>
   <span><kbd>1</kbd> 替换 <kbd>2</kbd> 分解，移动即关闭</span>
@@ -52,6 +61,7 @@
   <span class="settings-now" data-ui-part="settings-now">自动分解：关</span>
   <span class="settings-tip">品质低于所选档位的装备，按 F 时直接分解成余烬，不弹窗口</span>
   <div class="settings-options" data-ui-part="settings-options"></div>
+  <button type="button" tabindex="-1" class="settings-option keep" data-ui-part="settings-keep" hidden>本职业词条不自动分解：开</button>
   <span class="settings-tip">打开这个面板时，左下角会列出每件装备的属性</span>
 </section>
 
@@ -70,6 +80,10 @@
       <span class="loot-arrow" aria-hidden="true">→</span>
     </div>
     <div class="loot-col loot-new" data-ui-part="loot-new"></div>
+  </div>
+  <div class="loot-style" data-ui-part="loot-style">
+    <b class="loot-style-title" data-ui-part="loot-style-title"></b>
+    <span class="loot-style-detail" data-ui-part="loot-style-detail"></span>
   </div>
   <div class="loot-btns">
     <button type="button" tabindex="-1" class="loot-btn replace" data-ui-part="loot-replace"></button>
@@ -149,25 +163,32 @@
       <span class="stat">吸血 <b data-ui-part="attr-lifesteal">0%</b></span>
       <span class="stat">反击 <b data-ui-part="attr-counter">0%</b></span>
     </div>
+    <div class="style-line" data-ui-part="style-line"><b class="style-name" data-ui-part="style-name"></b><span data-ui-part="style-rest"></span></div>
   </div>
   <div class="vital">
+    <div class="effects" data-ui-part="effects" aria-label="持续状态"></div>
     <div class="skill dash" data-ui-part="skill-0" aria-label="迅捷突进">
-      <div class="skill-face"><span class="skill-icon" aria-hidden="true"></span><div class="skill-sweep" data-ui-part="skill-0-sweep"></div></div>
+      <div class="skill-face"><span class="skill-icon" data-ui-part="skill-0-icon" aria-hidden="true"></span><div class="skill-sweep" data-ui-part="skill-0-sweep"></div></div>
+      <div class="skill-arc" data-ui-part="skill-0-arc"></div>
       <span class="skill-cd" data-ui-part="skill-0-cd"></span>
-      <span class="skill-name">迅捷突进</span>
+      <span class="skill-name" data-ui-part="skill-0-name">迅捷突进</span>
       <kbd>空格</kbd>
+      <span class="skill-stock" data-ui-part="skill-0-stock"></span>
     </div>
     <div class="trough">
       <div class="hp">
         <div class="hp-lag" data-ui-part="hp-lag"></div>
         <div class="hp-fill" data-ui-part="hp-fill"></div>
+        <span class="shield" data-ui-part="hp-shield"></span>
       </div>
       <span class="hp-text" data-ui-part="hp-text">0 / 0</span>
     </div>
     <div class="skill whirl" data-ui-part="skill-1" aria-label="钢刃回旋">
-      <div class="skill-face"><span class="skill-icon" aria-hidden="true"></span><div class="skill-sweep" data-ui-part="skill-1-sweep"></div></div>
+      <div class="skill-face"><span class="skill-icon" data-ui-part="skill-1-icon" aria-hidden="true"></span><div class="skill-sweep" data-ui-part="skill-1-sweep"></div><div class="skill-cast" data-ui-part="skill-1-cast"></div></div>
+      <div class="skill-arc" data-ui-part="skill-1-arc"></div>
       <span class="skill-cd" data-ui-part="skill-1-cd"></span>
-      <span class="skill-name">钢刃回旋</span>
+      <span class="skill-note" data-ui-part="skill-1-note"></span>
+      <span class="skill-name" data-ui-part="skill-1-name">钢刃回旋</span>
       <kbd>Q</kbd>
     </div>
     <div class="realm-box">
@@ -190,8 +211,12 @@
       <div><dt>最终战力</dt><dd data-ui-part="result-power">0</dd></div>
       <div><dt>阶位</dt><dd class="result-realm" data-ui-part="result-realm">扈从·初阶</dd></div>
       <div><dt>存活时间</dt><dd data-ui-part="result-time">00:00</dd></div>
+      <div class="result-classed"><dt data-ui-part="result-style"></dt><dd class="result-class" data-ui-part="result-class"></dd></div>
     </dl>
-    <button type="button" tabindex="-1" class="restart" data-ui-part="result-restart">再来一局 (R)</button>
+    <div class="result-btns">
+      <button type="button" tabindex="-1" class="restart" data-ui-part="result-restart">再来一局 (R)</button>
+      <button type="button" tabindex="-1" class="change" data-ui-part="result-change" hidden>换职业</button>
+    </div>
     <p class="result-tip">用鼠标点上面的按钮，或者直接按 <kbd>R</kbd> 键</p>
   </div>
 </section>

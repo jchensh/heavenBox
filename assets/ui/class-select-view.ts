@@ -1,0 +1,199 @@
+/**
+ * 选职业界面：HudState.classSelect 带着时全屏显示（这时世界停着），四张卡片，选好就开打。卡片内容全部从 config.CLASSES 读。
+ *  - 鼠标：点一张 = 选中，再点“开战”或双击卡片 = 确认。键盘：1～4 / 左右方向键选，回车或空格确认。
+ *  - 默认停在上次选的那张（引擎记着的 → 浏览器里存的 → 血契：血厚能吸，最适合新手）。
+ *  - 整个界面拦住鼠标，开着时告诉引擎“指针在界面上”；点完按钮失焦（同 result-view.ts，焦点留在界面里引擎收不到键盘）。
+ *  - HUD 平时不听键盘；只有这个界面开着时才在 keyTarget 上临时听，关掉就解除。它用到的键都拦下来不给游戏；
+ *    确认用的那个键要拦到松手为止：按着不放会连发，漏进游戏就是第一下突进。
+ *  - 一次打开只确认一次；确认以后停在“准备开战”，等引擎把 classSelect 拿掉再收起。
+ */
+import { CLASS_IDS, CLASSES } from '../sim/config.ts';
+import type { ClassId } from '../sim/types.ts';
+import type { HudClassSelect } from '../shared/royale-protocol.ts';
+import type { StorageLike } from './auto-dismantle-setting.ts';
+import { baseBonusText, dashIconClass, skillIconClass, ultUnlockText } from './class-format.ts';
+import { loadClass, saveClass } from './class-setting.ts';
+import { blurButton, makeEl, setText } from './dom-util.ts';
+import type { UiPointerTracker } from './ui-pointer.ts';
+
+export const PICK_PARTS = ['pick', 'pick-cards', 'pick-start'] as const;
+export type PickPartName = (typeof PICK_PARTS)[number];
+
+/** 第一次玩默认停在这张。 */
+export const FIRST_CLASS: ClassId = 'bloodpact';
+
+export interface KeySource {
+  addEventListener(type: string, listener: (event: never) => void, options?: unknown): void;
+  removeEventListener(type: string, listener: (event: never) => void, options?: unknown): void;
+}
+type KeyEventLike = Pick<KeyboardEvent, 'code' | 'repeat' | 'preventDefault' | 'stopImmediatePropagation'>;
+
+export interface ClassSelectView {
+  /** 按最新状态打开 / 收起（null = 没在选）。 */
+  update(select: HudClassSelect | null): void;
+  readonly open: boolean;
+  dispose(): void;
+}
+
+/** 一张卡片。 */
+function buildCard(host: HTMLElement, id: ClassId, index: number): HTMLElement {
+  const c = CLASSES[id];
+  const el = (tag: string, cls: string, text = '') => makeEl(host, tag, cls, text);
+  const card = el('button', 'pick-card');
+  card.setAttribute('type', 'button');
+  card.setAttribute('tabindex', '-1');
+
+  const head = el('span', 'pick-head');
+  const title = el('span', 'pick-title');
+  title.append(el('strong', 'pick-name', c.name), el('span', 'pick-style', c.style));
+  head.append(el('span', `pick-emblem c-${id}`), title, el('kbd', 'pick-key', String(index + 1)));
+
+  const skills = el('span', 'pick-skills');
+  const row = (icon: string, key: string, name: string, text: string) => {
+    const line = el('span', 'pick-skill');
+    const label = el('span', 'pick-skill-name');
+    label.append(el('b', '', name), el('span', 'pick-skill-key', key));
+    const body = el('span', 'pick-skill-body');
+    body.append(label, el('span', 'pick-text', text));
+    line.append(el('span', `pick-icon ${icon}`), body);
+    return line;
+  };
+  skills.append(
+    row(`mask c-${id}`, '一直有效', c.passive.name, c.passive.text),
+    row(dashIconClass(id), '空格', c.dash.name, c.dash.text),
+    row(skillIconClass(c.q.id), 'Q', c.q.name, c.q.text),
+    row(skillIconClass(c.ult.id), `大招 · ${ultUnlockText()}`, c.ult.name, c.ult.text),
+  );
+
+  const facts = el('span', 'pick-facts');
+  for (const [key, text] of [['初始', baseBonusText(id)], ['怕', c.weakness], ['适合', c.fits]] as const) {
+    facts.append(el('span', 'pick-fact-key', key), el('span', 'pick-fact', text));
+  }
+  card.append(head, el('span', 'pick-tagline', c.tagline), skills, facts);
+  return card;
+}
+
+export function createClassSelectView(
+  part: (name: PickPartName) => HTMLElement,
+  onPick: (id: ClassId) => void,
+  pointer: UiPointerTracker,
+  keys: KeySource | undefined,
+  storage: StorageLike | null | undefined,
+): ClassSelectView {
+  const panel = part('pick');
+  const list = part('pick-cards');
+  const start = part('pick-start');
+  let open = false;
+  let sent = false;
+  let selected: ClassId = FIRST_CLASS;
+  /** 确认时按着的键，松手前它的连发都拦下来。 */
+  let held: string | null = null;
+  let listening = false;
+
+  const select = (id: ClassId) => {
+    if (sent) return;
+    selected = id;
+    CLASS_IDS.forEach((other, i) => {
+      cards[i]!.classList.toggle('on', other === id);
+      cards[i]!.setAttribute('aria-pressed', other === id ? 'true' : 'false');
+    });
+    setText(start, `用${CLASSES[id].name}开战`);
+  };
+  const confirm = () => {
+    if (!open || sent) return;
+    sent = true;
+    panel.classList.add('sent');
+    setText(start, '准备开战…');
+    saveClass(storage, selected);
+    onPick(selected);
+  };
+
+  const offs: (() => void)[] = [];
+  const on = (el: HTMLElement, type: string, fn: () => void) => {
+    const handler = () => {
+      fn();
+      blurButton(el);
+    };
+    el.addEventListener(type, handler);
+    offs.push(() => el.removeEventListener(type, handler));
+  };
+  const cards = CLASS_IDS.map((id, i) => {
+    const card = buildCard(list, id, i);
+    on(card, 'click', () => select(id));
+    on(card, 'dblclick', confirm);
+    return card;
+  });
+  list.replaceChildren(...cards);
+  on(start, 'click', confirm);
+
+  const swallow = (e: KeyEventLike) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  const onKeyDown = (e: KeyEventLike) => {
+    if (!open) {
+      if (e.code === held && e.repeat) swallow(e);
+      else if (e.code === held) release();
+      return;
+    }
+    const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+    const at = CLASS_IDS.indexOf(selected);
+    const to = digit ? CLASS_IDS[Number(digit[1]) - 1]
+      : e.code === 'ArrowLeft' ? CLASS_IDS[Math.max(0, at - 1)]
+      : e.code === 'ArrowRight' ? CLASS_IDS[Math.min(CLASS_IDS.length - 1, at + 1)]
+      : undefined;
+    if (to !== undefined) {
+      swallow(e);
+      select(to);
+    } else if (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter') {
+      swallow(e);
+      if (e.repeat) return;
+      held = e.code;
+      confirm();
+    }
+  };
+  const onKeyUp = (e: KeyEventLike) => {
+    if (e.code === held) release();
+  };
+  const listen = (yes: boolean) => {
+    if (listening === yes || keys === undefined) return;
+    listening = yes;
+    // capture：赶在引擎读键盘之前。
+    const method = yes ? 'addEventListener' : 'removeEventListener';
+    keys[method]('keydown', onKeyDown as (e: never) => void, { capture: true });
+    keys[method]('keyup', onKeyUp as (e: never) => void, { capture: true });
+  };
+  const release = () => {
+    held = null;
+    if (!open) listen(false);
+  };
+
+  return {
+    update(next) {
+      if ((next !== null) === open) return;
+      open = next !== null;
+      sent = false;
+      panel.classList.remove('sent');
+      panel.classList.toggle('on', open);
+      panel.hidden = !open;
+      if (next !== null) {
+        select(next.chosen ?? loadClass(storage) ?? FIRST_CLASS);
+        held = null;
+        listen(true);
+        pointer.enter('pick');
+      } else {
+        if (held === null) listen(false);
+        pointer.leave('pick');
+      }
+    },
+    get open() {
+      return open;
+    },
+    dispose() {
+      open = false;
+      listen(false);
+      pointer.leave('pick');
+      for (const off of offs) off();
+    },
+  };
+}

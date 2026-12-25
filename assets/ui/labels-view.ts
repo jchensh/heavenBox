@@ -9,9 +9,12 @@
  *  - 离得越远越小、越淡；近的盖在远的上面。
  *  - 玩家名字下面多一行小字：阶位（颜色跟大阶走）；正在搜刮的加“搜刮中”（站着不动、不还手 = 下手的好机会），
  *    被晕住的加“眩晕”。怪物被晕只是血条变色。
+ *  - 职业（没有就什么都不多）：名字前面画职业图标；正在前摇的人头上顶一块写着技能名的牌子（大招更大更红）；
+ *    裁锋的破绽在目标头顶画三道刻痕（攒几下亮几道，只有血条的怪也画）；重创 / 减速 / 千雾在血条右边各一个小图标，护盾画在血条上。
  */
-import { BOSS_TIER, NORMAL_MONSTER_TIER_COUNT } from '../sim/config.ts';
+import { BOSS_TIER, CLASSES, NORMAL_MONSTER_TIER_COUNT } from '../sim/config.ts';
 import type { HudLabel } from '../shared/royale-protocol.ts';
+import { applyShield } from './class-status-view.ts';
 import { setStyle, setText } from './dom-util.ts';
 import { bossName, clamp01, comparePower, formatPower, labelAlpha, labelScale, monsterTierName, truncateName, type PowerRelation } from './hud-format.ts';
 import { LabelPool } from './label-pool.ts';
@@ -27,6 +30,9 @@ interface LabelNode {
   state: HTMLElement;
   power: HTMLElement;
   fill: HTMLElement;
+  /** 正在放的技能名、破绽刻痕、护盾。 */
+  cast: HTMLElement;
+  shield: HTMLElement;
   /** 上一次写进去的类名（没变就不写）。 */
   cls: string;
 }
@@ -62,6 +68,12 @@ export function labelClassName(label: HudLabel, ownPower: number, fresh: boolean
   if (label.looting) cls += ' looting';
   if (label.stunned) cls += ' stunned';
   if (label.targeted) cls += ' targeted';
+  if (label.classId) cls += ` c-${label.classId}`;
+  if (label.casting) cls += label.casting === 'ult' ? ' casting ult' : ' casting';
+  if (label.openings) cls += ` cuts-${Math.min(3, Math.max(1, Math.round(label.openings)))}`;
+  if (label.wounded) cls += ' wounded';
+  if (label.slowed) cls += ' slowed';
+  if (label.misted) cls += ' misted';
   if (fresh) cls += ' snap';
   return cls;
 }
@@ -83,6 +95,12 @@ export function labelStateText(label: Pick<HudLabel, 'kind' | 'realmLevel' | 'lo
   if (label.stunned) parts.push(STUNNED_TEXT);
   if (label.looting) parts.push(LOOTING_TEXT);
   return parts.join(' · ');
+}
+
+/** 正在前摇的人头上写的技能名；没在放为空串。 */
+export function castText(label: Pick<HudLabel, 'casting' | 'classId'>): string {
+  if (!label.casting) return '';
+  return label.classId === undefined ? '出招' : CLASSES[label.classId][label.casting].name;
 }
 
 export interface LabelsView {
@@ -110,11 +128,20 @@ export function createLabelsView(layer: HTMLElement): LabelsView {
       const power = make('span', 'label-power');
       const bar = make('div', 'label-bar');
       const fill = make('div', 'label-fill');
-      bar.append(fill);
-      inner.append(tag, name, state, power, bar);
+      const shield = make('span', 'shield');
+      bar.append(fill, shield);
+      // 血条上方：技能名的牌子、三道刻痕；血条右边：三种状态的小图标。平时全部不显示。
+      const top = make('div', 'label-top');
+      const cast = make('span', 'label-cast');
+      const cuts = make('div', 'label-cuts');
+      for (let i = 1; i <= 3; i++) cuts.append(make('span', `label-cut n-${i}`));
+      top.append(cast, cuts);
+      const marks = make('div', 'label-marks');
+      for (const kind of ['wound', 'slow', 'mist']) marks.append(make('span', `label-mark ${kind}`));
+      inner.append(tag, name, state, power, bar, top, marks);
       root.append(inner);
       layer.append(root);
-      return { root, tag, name, state, power, fill, cls: 'label off' };
+      return { root, tag, name, state, power, fill, cast, shield, cls: 'label off' };
     },
     release(node) {
       node.cls = 'label off';
@@ -150,6 +177,8 @@ export function createLabelsView(layer: HTMLElement): LabelsView {
         setText(node.state, labelStateText(label));
         setStyle(node.state, '--fx-q', label.kind === 'fighter' ? realmInfo(label.realmLevel ?? 0).color : null);
         setStyle(node.fill, 'transform', `scaleX(${Math.round(clamp01(label.hpFraction) * 100) / 100})`);
+        setText(node.cast, castText(label));
+        applyShield(node.shield, clamp01(label.hpFraction), label.shield);
         setStyle(node.root, 'transform', labelTransform(label, width, height));
         setStyle(node.root, 'opacity', String(labelAlpha(label.dist)));
         setStyle(node.root, 'z-index', String(Math.max(1, 1000 - Math.round(label.dist))));

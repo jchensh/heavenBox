@@ -3,7 +3,7 @@
  * 所有给玩家看的字都从这里出。
  */
 import { BOSS_TIER, EXP_NAME, MONSTER_TIERS, RARITY_COLORS, RARITY_NAMES, SLOT_NAMES } from '../sim/config.ts';
-import type { EquippedRarity, Rarity, Slot } from '../sim/types.ts';
+import type { ClassId, EquippedRarity, Rarity, Slot } from '../sim/types.ts';
 import type { HudEvent, HudState } from '../shared/royale-protocol.ts';
 
 export function clamp01(v: number): number {
@@ -178,6 +178,20 @@ export function killFeedText(event: Pick<KillEvent, 'killer' | 'victim' | 'byCir
   if (event.byCircle) return `${event.victim} 被凋零风暴吞没`;
   if (event.byMonster) return `${event.victim} 被怪物「${event.killer}」击杀`;
   return `${event.killer} 击败了 ${event.victim}`;
+}
+
+/** 战报拆成几段，名字那一段带上职业（前面画图标）。双方都没有职业为 null（整句照旧写成一段）。 */
+export function killFeedParts(event: Pick<KillEvent, 'killer' | 'victim' | 'byCircle' | 'byMonster' | 'killerClass' | 'victimClass'>): FeedPart[] | null {
+  if (event.killerClass === undefined && event.victimClass === undefined) return null;
+  const victim: FeedPart = { text: event.victim, classId: event.victimClass };
+  if (event.byCircle) return [victim, { text: ' 被凋零风暴吞没' }];
+  if (event.byMonster) return [victim, { text: ` 被怪物「${event.killer}」击杀` }];
+  return [{ text: event.killer, classId: event.killerClass }, { text: ' 击败了 ' }, victim];
+}
+
+export interface FeedPart {
+  text: string;
+  classId?: ClassId;
 }
 
 // ───────────────────────── 头顶标签 ─────────────────────────
