@@ -2,7 +2,8 @@
  * 网址里的调试参数（无界面验收 / 截图用，正式玩法没有入口）：
  *   ?auto=1   → 让 AI 接管 0 号玩家
  *   ?speed=N  → 时间加速 N 倍（限制在 1～16）
- *   ?class=cleaver|bloodpact|gale|mist|auto → 不停在选职业界面，直接选好（auto = 按种子随便分一个）
+ *   ?class=cleaver|bloodpact|gale|mist|auto → 不停在选职业界面，直接选好（auto = 按种子随便分一个）；
+ *             玩家在结算界面点过“换职业”以后不再替他选（没人看着的页面除外，见 isUnattended）
  */
 import type { ClassId } from '../sim/types.ts';
 import { parseShowcaseStage } from '../shared/showcase-message.ts';
@@ -32,6 +33,11 @@ export function parseUrlOptions(search: string): UrlOptions {
   };
 }
 
+/** 没人看着的页面：AI 代打、展台、看风景。这些不能卡在任何要人点的界面上。 */
+export function isUnattended(search: string): boolean {
+  return parseUrlOptions(search).auto || parseShowcaseStage(search) > 0 || parseTerrainTour(search) >= 0;
+}
+
 /**
  * 选职业界面要不要跳过、跳过时选哪个；null = 照常停下来让玩家选。
  * 没写 class、但写了 auto=1 / showcase / tour 的一律当 class=auto：无界面截图和 AI 代打不能卡在选职业界面。
@@ -39,5 +45,5 @@ export function parseUrlOptions(search: string): UrlOptions {
 export function parseClassOption(search: string): ClassId | 'auto' | null {
   const raw = new URLSearchParams(search).get('class');
   if (raw === 'auto' || isClassId(raw)) return raw;
-  return parseUrlOptions(search).auto || parseShowcaseStage(search) > 0 || parseTerrainTour(search) >= 0 ? 'auto' : null;
+  return isUnattended(search) ? 'auto' : null;
 }

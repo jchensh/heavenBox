@@ -67,7 +67,7 @@ import { createStormView, STORM_PARTS } from './storm-view.ts';
 import { createStreakView, STREAK_PARTS } from './streak-view.ts';
 import { createUiPointerTracker, trackHover } from './ui-pointer.ts';
 import { createUpgradeBannerView, UPGRADE_PARTS } from './upgrade-banner-view.ts';
-import { parseClassOption, parseUrlOptions } from './url-options.ts';
+import { isUnattended, parseClassOption, parseUrlOptions } from './url-options.ts';
 import { parseShowcaseSpot, parseShowcaseStage, type ShowcaseMessage } from '../shared/showcase-message.ts';
 import { parseLightLab } from '../shared/light-lab-message.ts';
 import { parseTerrainTour, type TerrainTourMessage } from '../shared/terrain-tour-message.ts';
@@ -103,6 +103,11 @@ export const BOSS_BANNER_HOLD_MS = 3000;
 export const BOSS_KILL_BANNER_HOLD_MS = 1800;
 /** “王冠决战！”的横幅保这么久（毫秒）：它紧跟在“击败 某某！”和捡遗物的提示后面，不保的话会被顶掉。 */
 export const SHOWDOWN_BANNER_HOLD_MS = 2500;
+/**
+ * “流派成型”的横幅亮出来后，这么久以内的“威名晋升”不顶掉它（毫秒）：流派成型会加战力，常常同一步就跨了威名，
+ * 不让的话玩家看不到成型给了什么。只让这一种：别的横幅照旧能顶掉它，它也照旧顶不掉首领 / 决战的横幅。
+ */
+export const STYLE_BANNER_KEEP_MS = 2500;
 /** 顶部横幅的样子：plain = 象牙白，gold = 金色（好事），boss = 龙焰色、停留更久（首领的消息）。 */
 export type BannerTone = 'plain' | 'gold' | 'boss';
 
@@ -138,8 +143,10 @@ export interface HudHandle {
 export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}): HudHandle {
   const now = env.now ?? (() => Date.now());
   const options = parseUrlOptions(env.search ?? '');
-  /** 不停在选职业界面、直接替玩家选的职业（null = 让玩家选）。 */
-  const presetClass = parseClassOption(env.search ?? '');
+  /** 不停在选职业界面、直接替玩家选的职业（null = 让玩家选）。玩家自己点过“换职业”以后就作废，不然一点又选回原来那个。 */
+  let presetClass = parseClassOption(env.search ?? '');
+  /** 没人看着的页面（代打 / 展台 / 看风景）：每次都得自动选，不能卡在选职业界面。 */
+  const unattended = isUnattended(env.search ?? '');
   /** 看画面用的调试参数 ?showcase=N（0 = 关）和 &spot=K（那一档里的第几个站位，不写 = 0）。 */
   const showcaseStage = parseShowcaseStage(env.search ?? '');
   const showcaseSpot = parseShowcaseSpot(env.search ?? '');
@@ -237,6 +244,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     const t = now();
     if (t - lastRestartMs < RESTART_GUARD_MS) return;
     lastRestartMs = t;
+    if (kind === 'change-class' && !unattended) presetClass = null;
     send({ type: 'br-command', kind });
     // 焦点留在界面里引擎会收不到键盘：点完把焦点放掉。
     ((root as ShadowRoot).activeElement as HTMLElement | null)?.blur?.();
@@ -258,14 +266,19 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
 
   /** 这个时刻之前，不带 holdMs 的横幅不显示（首领横幅正亮着）。 */
   let bannerHoldUntil = -Infinity;
-  const showBanner = (text: string, tone: BannerTone, holdMs = 0) => {
+  /** 现在横幅上写的就是“流派成型”时，它亮起来的时刻；被压住没亮、已经被别的顶掉为 -Infinity。 */
+  let styleBannerAt = -Infinity;
+  /** 返回亮没亮出来（false = 首领 / 决战的横幅还压着）。 */
+  const showBanner = (text: string, tone: BannerTone, holdMs = 0): boolean => {
     const t = now();
-    if (holdMs <= 0 && t < bannerHoldUntil) return;
+    if (holdMs <= 0 && t < bannerHoldUntil) return false;
     bannerHoldUntil = holdMs > 0 ? t + holdMs : -Infinity;
+    styleBannerAt = -Infinity;
     setText(el.banner, text);
     el.banner.classList.toggle('gold', tone === 'gold');
     el.banner.classList.toggle('boss', tone === 'boss');
     replayAnimation(el.banner, 'ba', 'bb');
+    return true;
   };
 
   const renderState = (state: HudState) => {
@@ -315,7 +328,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     }
     const promoted = power.update(state, now(), gained);
     if (promoted) {
-      showBanner(tierUpText(promoted), 'gold');
+      // 流派成型的说明正亮着：威名只响声音、闪徽章（power-view 里闪），不抢横幅。
+      if (now() - styleBannerAt >= STYLE_BANNER_KEEP_MS) showBanner(tierUpText(promoted), 'gold');
       sfx?.play('tierup');
     }
     setText(el.selfName, truncateName(self.name, 10));
@@ -484,7 +498,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
       case 'style-tier':
         killfeed.render(store, now());
         if (event.to > event.from) {
-          showBanner(styleTierText(event.classId, event.from, event.to), 'gold');
+          if (showBanner(styleTierText(event.classId, event.from, event.to), 'gold')) styleBannerAt = now();
           sfx?.play('style-up');
         }
         break;
@@ -520,6 +534,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
       debugSentFor = -1;
       wonPlayedFor = -1;
       bannerHoldUntil = -Infinity;
+      styleBannerAt = -Infinity;
       skills.reset();
       prevHpFraction = 1;
       foot.clear();

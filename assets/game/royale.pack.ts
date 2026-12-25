@@ -31,7 +31,7 @@ import { isLightLabMessage, type LightLabMessage } from '../shared/light-lab-mes
 import { isShowcaseMessage } from '../shared/showcase-message.ts';
 import { isTerrainTourMessage } from '../shared/terrain-tour-message.ts';
 import { TICKS_PER_SECOND } from '../sim/config.ts';
-import { bossMonster, lootReach } from '../sim/index.ts';
+import { bossMonster, isCastBusy, lootReach } from '../sim/index.ts';
 import type { SimEvent } from '../sim/types.ts';
 import { ActorView } from './actor-view.ts';
 import { BagView } from './bag-view.ts';
@@ -437,8 +437,11 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           if (driver.interactPending) clearMoveGoal(goal);
           // 这一步要送出“拾取”而左键还按着：这一次按住从现在起不再设目的地（见 holdBlocked）。
           if ((latch.interact || driver.interactPending) && mouseDown) holdBlocked = true;
-          // 前摇里站定或走得慢，不算“被挡住走不过去”：放完接着走。
-          if (self !== undefined && self.cls.cast !== null) goal.stalledTicks = 0;
+          // 前摇里站定、掠风斩把人带远了，都不算“被挡住走不过去”：放完从停下的地方重新量距离，接着走。
+          if (self !== undefined && isCastBusy(self, driver.state.tick)) {
+            goal.stalledTicks = 0;
+            goal.best = Infinity;
+          }
           driver.step(takeFighterInput(keyboard(), latch, goal, self?.x ?? 0, self?.z ?? 0), {
             beforeStep: (state) => {
               actors.captureBeforeStep(state);
