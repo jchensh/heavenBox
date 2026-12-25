@@ -8,17 +8,17 @@
  *   右上 小地图，下面战报和装备提示；
  *   底部正中 .vital：血槽，两端是两个技能，下面是阶位和余烬条；它的上方是“按 F”提示条；
  *   左下角 .me：战力、威名、排名、四个装备格、十项属性；它的上方是操作说明 / 对比窗口；
- *   主角脚下 .foot：一条小血条和两颗技能灯（位置由引擎发来：镜头跟随有滞后，主角不总在屏幕正中）；
- *   中间偏上 “战力 +N”横幅；左上角 设置齿轮、连杀；最上面是结算。
+ *   主角脚下 .foot：一条小血条和两颗技能灯，有职业时下面多一排机制计数格（位置由引擎发来：镜头跟随有滞后，主角不总在屏幕正中）；
+ *   中间偏上 “战力 +N”横幅；左上角 设置齿轮、连杀；再上面是结算；最上面是选职业。
  * 尺寸：全部写成 calc(var(--fx-u) * N)，N 是 1600 × 900 窗口里的像素；--fx-u 跟着窗口缩放（0.8～2.4 倍）。
  *   字号用 max(12px, …) 兜底，小窗口里也看得清。小地图的边长单独算（见 .side）。
  * 图片：都在 art/ 里（两倍图，WebP）。引擎的 UI 校验不认 border-image，所以铁框是九块小图拼的（搜“铁框”）；
  *   图标的品质色由程序染，图里不带文字。引擎打包时会自动收走样式里引用到的图，不用另外登记。
  * 层叠（都在挂载点这一个层叠上下文里，从下到上）：
- *   暗角 0 → 掉落物标签 / 脚下小血条 / 头顶标签 1 → 伤害飘字 2 → 各面板 3 → 升级横幅 4 → 对比窗口 / 拾取提示 / 设置按钮 5 → 设置面板 6 → 结算 10。
+ *   暗角 0 → 掉落物标签 / 脚下小血条 / 头顶标签 1 → 伤害飘字 2 → 各面板 3 → 升级横幅 4 → 对比窗口 / 拾取提示 / 设置按钮 5 → 设置面板 6 → 结算 10 → 选职业 11。
  *   标签层和飘字层自带 z-index，各自是封闭的层叠上下文：标签节点上按距离写的 z-index（1～1000）只在层内排先后，盖不到面板上。
  * 鼠标：镜头是固定俯视角，鼠标不锁定。整层不接收鼠标（会继承），点击都落到下面的游戏画面上；
- *   能点的只有这几样：结算的“再来一局”、对比窗口的“替换 / 分解”两个按钮、拾取提示条、设置齿轮和设置面板。
+ *   能点的只有这几样：结算的“再来一局 / 换职业”、对比窗口的“替换 / 分解”两个按钮、拾取提示条、设置齿轮和设置面板；选职业界面开着时整个屏幕都归它。
  *   对比窗口本身不拦鼠标（点它 = 点地面 = 走开关窗），所以两个按钮做得很大。
  * 品质颜色：JS 把 config.RARITY_COLORS 写进 --fx-q；彩色档（烬冠）加类名 q-rainbow，由关键帧在 RAINBOW_COLORS 之间循环变色
  *   （变的是 border-color 和 color；要跟着变的地方用 currentColor 画）。
@@ -74,7 +74,7 @@ kbd {
    都在各自的规则后面补一条“两段动画一起挂”的写法（搜 q-rainbow 能看到）。hud-ui-source.test 会检查这一点。 */
 
 /* ---------- 铁框：九块小图拼成（四角、四边、底），--fx-c = 角的边长。冷铁 iron-*，烧热 hot-* ---------- */
-.loot, .settings, .hint, .result-grid, .loot-btn, .settings-btn, .prompt, .restart {
+.loot, .settings, .hint, .result-grid, .loot-btn, .settings-btn, .prompt, .restart, .change, .pick-card {
   background:
     url("art/iron-tl.webp") 0 0 / var(--fx-c) var(--fx-c) no-repeat,
     url("art/iron-tr.webp") 100% 0 / var(--fx-c) var(--fx-c) no-repeat,
@@ -86,7 +86,7 @@ kbd {
     url("art/iron-r.webp") 100% 50% / var(--fx-c) calc(100% - var(--fx-c) * 2 + 1px) no-repeat,
     url("art/iron-c.webp") 50% 50% / calc(100% - var(--fx-c) * 2 + 2px) calc(100% - var(--fx-c) * 2 + 2px) no-repeat;
 }
-.loot-btn.hot, .restart {
+.loot-btn.hot, .restart, .pick-card.on {
   background:
     url("art/hot-tl.webp") 0 0 / var(--fx-c) var(--fx-c) no-repeat,
     url("art/hot-tr.webp") 100% 0 / var(--fx-c) var(--fx-c) no-repeat,
@@ -120,6 +120,38 @@ kbd {
   opacity: 0.62;
 }
 .slot-icon::after, .loot-icon::after { content: ""; position: absolute; left: 10%; top: 10%; right: 10%; bottom: 10%; background-position: center; background-size: contain; background-repeat: no-repeat; }
+
+/* ---------- 职业和技能的图标（图由 icons/class-icons.mjs 画）。职业是白色剪影：
+   压在游戏画面上的（名牌、战报）垫一块深色小牌子直接画；面板上的当遮罩用，颜色由各处自己定 ---------- */
+.label-name::before, .feed-name::before { display: none; content: ""; vertical-align: -0.24em; width: 1.36em; height: 1.36em; margin-right: 0.3em; border-radius: 0.24em; background: rgb(9 9 11 / 88%) center / 78% 78% no-repeat; box-shadow: 0 0 0 1px rgb(0 0 0 / 80%); }
+.label.c-cleaver .label-name::before, .label.c-bloodpact .label-name::before, .label.c-gale .label-name::before, .label.c-mist .label-name::before { display: inline-block; }
+.feed-name.c-cleaver::before, .feed-name.c-bloodpact::before, .feed-name.c-gale::before, .feed-name.c-mist::before { display: inline-block; }
+.label.c-cleaver .label-name::before, .feed-name.c-cleaver::before { background-image: url("art/c-cleaver.webp"); }
+.label.c-bloodpact .label-name::before, .feed-name.c-bloodpact::before { background-image: url("art/c-bloodpact.webp"); }
+.label.c-gale .label-name::before, .feed-name.c-gale::before { background-image: url("art/c-gale.webp"); }
+.label.c-mist .label-name::before, .feed-name.c-mist::before { background-image: url("art/c-mist.webp"); }
+.mask, .pick-emblem, .style-name::before, .result-class::before, .label-mark::before { background: currentColor; mask-position: center; mask-size: contain; mask-repeat: no-repeat; }
+.mask.c-cleaver, .pick-emblem.c-cleaver, .style-name.c-cleaver::before, .result-class.c-cleaver::before { mask-image: url("art/c-cleaver.webp"); }
+.mask.c-bloodpact, .pick-emblem.c-bloodpact, .style-name.c-bloodpact::before, .result-class.c-bloodpact::before { mask-image: url("art/c-bloodpact.webp"); }
+.mask.c-gale, .pick-emblem.c-gale, .style-name.c-gale::before, .result-class.c-gale::before { mask-image: url("art/c-gale.webp"); }
+.mask.c-mist, .pick-emblem.c-mist, .style-name.c-mist::before, .result-class.c-mist::before, .label-mark.mist::before { mask-image: url("art/c-mist.webp"); }
+.mask.e-wound, .label-mark.wound::before { mask-image: url("art/e-wound.webp"); }
+.mask.e-slow, .label-mark.slow::before { mask-image: url("art/e-slow.webp"); }
+.pick-icon, .effect-icon { background-position: center; background-size: contain; background-repeat: no-repeat; }
+.k-press-step, .skill .skill-icon.k-press-step { background-image: url("art/i-press-step.webp"); }
+.k-blood-dash, .skill .skill-icon.k-blood-dash { background-image: url("art/i-blood-dash.webp"); }
+.k-dash, .skill .skill-icon.k-dash { background-image: url("art/i-dash.webp"); }
+.k-mist-step, .skill .skill-icon.k-mist-step { background-image: url("art/i-mist-step.webp"); }
+.k-verdict, .skill .skill-icon.k-verdict { background-image: url("art/i-verdict.webp"); }
+.k-finale, .skill .skill-icon.k-finale { background-image: url("art/i-finale.webp"); }
+.k-whirl, .skill .skill-icon.k-whirl { background-image: url("art/i-whirl.webp"); }
+.k-crimson-tide, .skill .skill-icon.k-crimson-tide { background-image: url("art/i-crimson-tide.webp"); }
+.k-skim, .skill .skill-icon.k-skim { background-image: url("art/i-skim.webp"); }
+.k-long-gale, .skill .skill-icon.k-long-gale { background-image: url("art/i-long-gale.webp"); }
+.k-mist-blade, .skill .skill-icon.k-mist-blade { background-image: url("art/i-mist-blade.webp"); }
+.k-thousand-mist, .skill .skill-icon.k-thousand-mist { background-image: url("art/i-thousand-mist.webp"); }
+/* 护盾：接在血后面的一段浅钢色斜纹，和血的红、掉血的残影都分得开 */
+.shield { position: absolute; top: 0; width: 0; height: 100%; background: linear-gradient(180deg, #ffffff, #b8cbdc 60%, #8ea6bb); box-shadow: inset 1px 0 0 #1b222a; }
 
 /* ---------- 全屏：四周压暗，中间（主角一带）完全干净。
    以前这里还有上沿的薄雾和两角的暖 / 冷色，2026-12-24 起由引擎真的做：薄雾见 environment.ts 的 HAZE，暖光冷影见 grade-lut.ts。
@@ -242,6 +274,7 @@ kbd {
   grid-row: 2;
   grid-column: 1 / 4;
   width: calc(var(--fx-u) * 98);
+  position: relative;
   height: calc(var(--fx-u) * 9);
   box-sizing: border-box;
   background: #0b0809;
@@ -285,6 +318,27 @@ kbd {
 .label.boss .label-fill { background: linear-gradient(180deg, #ffa04e, #d8481f 45%, #8e2a1f); }
 .label.monster.targeted .label-bar { box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) #f0dfc4, 0 0 calc(var(--fx-u) * 9) calc(var(--fx-u) * 1) rgb(255 210 122 / 75%); }
 
+/* 职业的标记。头顶正上方：正在放的技能名（普通技能一块铁牌，大招一大块烧红的）和裁锋的三道破绽刻痕；
+   血条右边：重创 / 减速 / 千雾。都是绝对定位或不占宽度，不挤动名牌原来的排版 */
+.label-top { position: absolute; left: 50%; bottom: calc(100% + calc(var(--fx-u) * 3)); transform: translate(-50%, 0); display: flex; flex-direction: column; align-items: center; gap: calc(var(--fx-u) * 4); }
+.label-cast { display: none; padding: calc(var(--fx-u) * 1) calc(var(--fx-u) * 11); background: #1a1206; box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2.5) #ffb04a; font-size: max(12px, calc(var(--fx-u) * 14)); font-weight: 700; line-height: 1.4; color: #ffdf9e; }
+.label.casting .label-cast { display: block; animation: cast-beat 0.14s ease-in-out infinite alternate; }
+.label.casting .label-bar { box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) #ffb04a; }
+.label.casting.ult .label-cast { padding: calc(var(--fx-u) * 2) calc(var(--fx-u) * 18) calc(var(--fx-u) * 3); background: linear-gradient(180deg, #ff6a2e, #a3170a); box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 3) #ffe0a0, 0 0 calc(var(--fx-u) * 26) calc(var(--fx-u) * 6) rgb(255 50 20 / 85%); font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 22)); letter-spacing: 0.16em; color: #fff6dc; }
+.label.casting.ult .label-bar { box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 3) #ff5a34; }
+.label-cuts { display: none; gap: calc(var(--fx-u) * 5); }
+.label.cuts-1 .label-cuts, .label.cuts-2 .label-cuts, .label.cuts-3 .label-cuts { display: flex; }
+.label-cut { width: calc(var(--fx-u) * 6); height: calc(var(--fx-u) * 15); transform: skewX(-22deg); background: rgb(20 18 18 / 78%); box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000; }
+.label.cuts-1 .n-1, .label.cuts-2 .n-1, .label.cuts-2 .n-2 { background: #f6ead2; }
+.label.cuts-3 .label-cut { background: #ffc04e; box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000, 0 0 calc(var(--fx-u) * 9) calc(var(--fx-u) * 2) #ff7a1e; }
+.label-marks { grid-row: 2; grid-column: 1 / 4; justify-self: center; position: relative; left: calc(var(--fx-u) * 56); width: 0; height: 0; display: flex; align-items: center; gap: calc(var(--fx-u) * 3); }
+.label-mark { display: none; flex: none; position: relative; width: max(14px, calc(var(--fx-u) * 18)); height: max(14px, calc(var(--fx-u) * 18)); border-radius: 50%; background: rgb(9 9 11 / 90%); box-shadow: 0 0 0 1px currentColor; }
+.label-mark::before { content: ""; position: absolute; left: 18%; top: 18%; width: 64%; height: 64%; }
+.label-mark.wound { color: #ff8d76; }
+.label-mark.slow { color: #9fd0ff; }
+.label-mark.mist { color: #e6ecf2; }
+.label.wounded .label-mark.wound, .label.slowed .label-mark.slow, .label.misted .label-mark.mist { display: block; }
+
 /* ---------- 主角脚下的小血条 + 两颗技能灯（左 = 突进，右 = 回旋；亮着 = 能用） ---------- */
 .foot { position: absolute; left: 0; top: 0; z-index: 1; display: none; transition: transform 0.07s linear; }
 .foot.on { display: block; }
@@ -295,6 +349,18 @@ kbd {
 .foot-pip { position: absolute; top: 0; left: calc(var(--fx-u) * -60); width: calc(var(--fx-u) * 8); height: calc(var(--fx-u) * 8); transform: rotate(45deg); background: #3a3d44; box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000; }
 .foot-bar + .foot-pip { left: calc(var(--fx-u) * 52); }
 .foot-pip.ready { background: #ffb04a; box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000, 0 0 calc(var(--fx-u) * 9) calc(var(--fx-u) * 2) #ff7a1e; }
+
+/* 职业机制的计数格：冷的 = 攒着，烧亮 = 下一刀就触发（血债：正在生效）；前摇时换成一条走满就放出来的细条 */
+.foot-cells { position: absolute; left: calc(var(--fx-u) * -42); top: calc(var(--fx-u) * 14); width: calc(var(--fx-u) * 84); display: none; gap: calc(var(--fx-u) * 5); }
+.foot-cells.on { display: flex; }
+.foot-cell { display: none; flex: 1 1 0; height: calc(var(--fx-u) * 6); background: rgb(12 12 14 / 88%); box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000, 0 0 0 calc(var(--fx-u) * 2.5) rgb(200 190 170 / 35%); overflow: hidden; }
+.foot-cell.on { display: block; }
+.foot-cell-fill { display: block; width: 100%; height: 100%; background: #e6dcc6; transform-origin: 0 50%; transform: scaleX(0); }
+.foot-cells.ready .foot-cell { box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000, 0 0 calc(var(--fx-u) * 9) calc(var(--fx-u) * 2) #ff7a1e; }
+.foot-cells.ready .foot-cell-fill { background: linear-gradient(180deg, #ffe6a8, #ff9a3c); }
+.foot-cast { position: absolute; left: calc(var(--fx-u) * -42); top: calc(var(--fx-u) * 13); width: calc(var(--fx-u) * 84); height: calc(var(--fx-u) * 8); display: none; background: linear-gradient(90deg, #ffb04a, #fff0c8) 0 0 / calc(var(--fx-p, 0) * 100%) 100% no-repeat, #17110a; box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000, 0 0 0 calc(var(--fx-u) * 2.5) #ffb04a; }
+.foot-cast.on { display: block; }
+.foot-cast.ult { background-image: linear-gradient(90deg, #ff4a24, #ffe0a0); }
 
 /* ---------- 全屏：伤害飘字（骨白 = 打出的；暴击 = 白热的金；治疗 = 绿；自己挨打 = 朱红；都带暗边，草地上也读得清） ---------- */
 .floater {
@@ -584,6 +650,7 @@ kbd {
 }
 .settings-option:hover { background: linear-gradient(180deg, #3c4049, #212429); }
 .settings-option:active { transform: translate(0, 1px); }
+.settings-option.keep { padding: calc(var(--fx-u) * 7) calc(var(--fx-u) * 6); }
 .settings-option.active { background: linear-gradient(180deg, #7a2a08, #c4500e); box-shadow: inset 0 0 0 calc(var(--fx-u) * 1.5) var(--fx-ember), 0 0 calc(var(--fx-u) * 10) rgb(255 110 30 / 60%); color: #fff0d0; font-weight: 700; }
 
 /* ---------- 左侧上下居中：对比窗口（“搜刮”窗口） ---------- */
@@ -652,6 +719,18 @@ kbd {
 .loot-row-d { font-weight: 700; text-align: right; white-space: nowrap; }
 .loot-row.up .loot-row-d { color: #8fe07a; }
 .loot-row.down .loot-row-d { color: #ff7d66; }
+/* 本职业的主词条：前面一颗余烬色的菱形，名字也亮起来 */
+.loot-row.main .loot-row-name { color: var(--fx-hot); font-weight: 700; }
+.loot-row.main .loot-row-name::before, .stat.main::before { content: "◆"; margin-right: 0.25em; font-size: max(12px, calc(var(--fx-u) * 11)); color: var(--fx-ember); }
+/* 换上以后流派升级 / 掉级：比一行属性醒目，掉级红、升级金 */
+.loot-style { display: none; flex-direction: column; margin: calc(var(--fx-u) * 9) 0 0; padding: calc(var(--fx-u) * 6) calc(var(--fx-u) * 12) calc(var(--fx-u) * 7); border-left: calc(var(--fx-u) * 4) solid; }
+.loot-style.on { display: flex; }
+.loot-style.down { border-color: #ff5a44; background: linear-gradient(90deg, rgb(120 22 12 / 78%), rgb(70 14 8 / 30%)); }
+.loot-style.up { border-color: var(--fx-hot); background: linear-gradient(90deg, rgb(116 72 14 / 72%), rgb(70 44 10 / 26%)); }
+.loot-style-title { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 18)); line-height: 1.3; }
+.loot-style.down .loot-style-title { color: #ffa08e; }
+.loot-style.up .loot-style-title { color: var(--fx-hot); }
+.loot-style-detail { font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 400; line-height: 1.35; color: #ddd3c0; }
 .loot-btns { display: flex; gap: calc(var(--fx-u) * 8); margin: calc(var(--fx-u) * 9) calc(var(--fx-u) * -7) 0; }
 /* 两个大按钮：更划算的那个烧热（hot，由 loot-panel-view 按战力变化定），另一个是冷铁；按下整体下移 1px */
 .loot-btn {
@@ -816,6 +895,14 @@ kbd {
 .stats b { font-weight: 700; color: var(--fx-bone); }
 .stats b.zero { font-weight: 400; color: #77715f; }
 .stats b.capped { color: var(--fx-hot); }
+/* 本职业的主词条；最下面一行写流派到几级、还差多少 */
+.stat.main { color: var(--fx-hot); }
+.stat.main b { color: var(--fx-hot); }
+.style-line { grid-row: 5; grid-column: 1 / 3; display: none; align-items: baseline; gap: calc(var(--fx-u) * 9); margin: calc(var(--fx-u) * 2) 0 0 calc(var(--fx-u) * 4); font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; line-height: 1.3; color: var(--fx-dim); }
+.style-line.on { display: flex; }
+.style-name { font-size: max(12px, calc(var(--fx-u) * 13)); color: var(--fx-bone); }
+.style-name.formed { color: var(--fx-hot); }
+.style-name::before { content: ""; display: inline-block; width: 1.3em; height: 1.3em; margin-right: 0.35em; vertical-align: -0.28em; }
 /* 换上装备时，这一项短暂换成绿色的 +x（盖在原来的字上，不挤动布局，也不压到品质名） */
 .stat-d { position: absolute; left: calc(var(--fx-u) * -3); right: calc(var(--fx-u) * -3); top: 0; bottom: 0; opacity: 0; background: rgb(14 26 12 / 96%); box-shadow: 0 0 0 1px rgb(143 224 122 / 55%); font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 700; line-height: 1.3; text-align: center; color: #a8f090; }
 .stat-d.da { animation: stat-a 1.8s ease-out forwards; }
@@ -849,6 +936,23 @@ kbd {
 .skill-cd { position: absolute; left: 0; top: 0; width: 100%; line-height: calc(var(--fx-u) * 122); text-align: center; font-family: var(--fx-num); font-size: calc(var(--fx-u) * 44); font-weight: 700; color: #fff; text-shadow: var(--fx-st2); }
 .skill-name { position: absolute; left: 50%; bottom: calc(100% - calc(var(--fx-u) * 3)); transform: translate(-50%, 0); font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 600; line-height: 1.2; color: #d9cfbb; text-shadow: var(--fx-st1); }
 .skill kbd { position: absolute; left: 50%; bottom: calc(var(--fx-u) * -3); margin: 0; padding: 0 calc(var(--fx-u) * 9); transform: translate(-50%, 0); font-size: max(12px, calc(var(--fx-u) * 13)); }
+/* 职业：环外圈的进度（空格 = 下一次什么时候攒好，Q = 战意）；还存着几次；大招还差多少 */
+.skill-arc { position: absolute; left: calc(var(--fx-u) * 5); top: calc(var(--fx-u) * 5); width: calc(var(--fx-u) * 114); height: calc(var(--fx-u) * 114); display: none; border-radius: 50%; background: conic-gradient(#ffd27a calc(var(--fx-p, 0) * 360deg), rgb(8 8 10 / 82%) 0); mask: radial-gradient(closest-side, rgb(0 0 0 / 0%) 89.5%, #000 91%, #000 98.5%, rgb(0 0 0 / 0%) 100%); }
+.skill-arc.on { display: block; }
+.skill-stock { position: absolute; right: calc(var(--fx-u) * 6); bottom: calc(var(--fx-u) * 10); display: none; width: calc(var(--fx-u) * 30); height: calc(var(--fx-u) * 30); border-radius: 50%; background: #1b1209; box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2.5) #ffb04a; font-family: var(--fx-num); font-size: calc(var(--fx-u) * 21); line-height: calc(var(--fx-u) * 30); font-weight: 700; text-align: center; color: #ffe2b0; }
+.skill-stock.on { display: block; }
+.skill-stock.none { background: #16181c; box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2.5) #5b5e67; color: #a9a294; }
+.skill-note { position: absolute; left: 50%; bottom: calc(100% + max(12px, calc(var(--fx-u) * 13))); transform: translate(-50%, 0); font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; line-height: 1.2; color: #ffc27a; text-shadow: var(--fx-st1); }
+.skill.locked .skill-note { color: var(--fx-dim); }
+/* 前摇：格子从下往上烧满 = 放出来 */
+.skill-cast { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; transform-origin: 50% 100%; transform: scaleY(0); background: linear-gradient(0deg, rgb(255 236 190 / 88%), rgb(255 160 60 / 66%)); }
+/* 大招好了：整颗变金，一下一下地亮 */
+.skill.ult .skill-arc { background: linear-gradient(180deg, #fff6d8, #ffc94e); }
+.skill.ult::before { content: ""; position: absolute; left: calc(var(--fx-u) * -8); top: calc(var(--fx-u) * -8); right: calc(var(--fx-u) * -8); bottom: calc(var(--fx-u) * -8); border-radius: 50%; background: radial-gradient(closest-side, rgb(255 214 110 / 0%) 74%, rgb(255 205 90 / 95%) 84%, rgb(255 170 40 / 0%) 100%); animation: pulse 0.6s ease-in-out infinite alternate; }
+.skill.ult .skill-face { background: radial-gradient(circle at 50% 42%, #fff3c4, #ffcb52 48%, #c9780f); }
+.skill.ult .skill-icon { filter: brightness(0.22); }
+.skill.ult .skill-name { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 20)); font-weight: 700; letter-spacing: 0.1em; color: #ffe08a; }
+.skill.ult kbd { background: linear-gradient(180deg, #fff2c4, #f0b73a); }
 /* 眩晕：两个技能都用不了，整个罩灰 */
 .status.stunned .skill { filter: grayscale(1); }
 .skill.ready-a { animation: ready-a 0.4s ease-out; }
@@ -860,6 +964,16 @@ kbd {
 /* 技能伤害的飘字也带类名 skill（damage-view.ts 的 "floater skill"）：把上面技能的盒子样式还原，否则飘字会变成一个铁环、位置也不对。
    必须写在技能的规则后面（同级，靠顺序赢）。 */
 .floater.skill { width: auto; height: auto; background: none; }
+
+/* 血槽上方的持续状态：自己的（热）和中的（冷），图标加剩余秒数 */
+.effects { position: absolute; left: 50%; bottom: calc(var(--fx-u) * 90); transform: translate(-50%, 0); display: flex; gap: calc(var(--fx-u) * 7); }
+.effect { display: none; align-items: center; gap: calc(var(--fx-u) * 5); padding: calc(var(--fx-u) * 2) calc(var(--fx-u) * 11) calc(var(--fx-u) * 2) calc(var(--fx-u) * 6); background: rgb(9 9 11 / 84%); box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) currentColor; font-family: var(--fx-num); font-size: max(12px, calc(var(--fx-u) * 16)); line-height: 1.3; }
+.effect.on { display: flex; }
+.effect.good { color: #ffb04a; }
+.effect.wound { color: #ff8d76; }
+.effect.slow { color: #9fd0ff; }
+.effect-icon { width: calc(var(--fx-u) * 27); height: calc(var(--fx-u) * 27); }
+.effect-icon.mask { width: calc(var(--fx-u) * 19); height: calc(var(--fx-u) * 19); }
 
 /* 阶位 + 余烬条；分解装备时，条下面正中冒“余烬 +N” */
 .realm-box { position: absolute; left: calc(var(--fx-u) * 188); top: calc(var(--fx-u) * 98); width: calc(var(--fx-u) * 352); height: calc(var(--fx-u) * 26); }
@@ -907,6 +1021,17 @@ kbd {
 .result-grid dt { font-size: max(12px, calc(var(--fx-u) * 14)); font-weight: 400; color: var(--fx-dim); }
 .result-grid dd { margin: 0; font-family: var(--fx-num); font-size: max(12px, calc(var(--fx-u) * 34)); line-height: 1.3; font-weight: 700; color: #f6ead2; white-space: nowrap; }
 .result-grid .result-realm { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 26)); line-height: 1.7; color: var(--fx-q, #f6ead2); }
+/* 自己的职业：排在最前面一格；没有职业时整格不在 */
+.result-grid .result-classed { display: none; order: -1; border-left: 0; border-right: 1px solid rgb(255 255 255 / 12%); }
+.result-grid .result-classed.on { display: flex; }
+.result-grid .result-class { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 28)); line-height: 1.58; color: var(--fx-hot); }
+.result-class::before { content: ""; display: inline-block; width: 1.05em; height: 1.05em; margin-right: 0.25em; vertical-align: -0.16em; }
+.result-btns { display: flex; align-items: center; gap: calc(var(--fx-u) * 18); }
+/* 换职业：冷的铁牌，次要 */
+.change { --fx-c: calc(var(--fx-u) * 20); display: none; pointer-events: auto; cursor: pointer; padding: calc(var(--fx-u) * 16) calc(var(--fx-u) * 34) calc(var(--fx-u) * 18); border: 0; color: var(--fx-bone); font: inherit; font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 21)); line-height: 1.3; font-weight: 700; letter-spacing: 0.1em; text-shadow: 0 1px 2px #000; }
+.change.on { display: block; }
+.change:hover { color: var(--fx-hot); }
+.change:active { transform: translate(0, 1px); }
 /* 再来一局：烧热的大铁牌 */
 .restart {
   --fx-c: calc(var(--fx-u) * 22);
@@ -930,8 +1055,44 @@ kbd {
 .restart:active { transform: translate(0, 1px); }
 .result-tip { margin: calc(var(--fx-u) * 16) 0 0; font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 400; color: var(--fx-dim); }
 
+/* ---------- 选职业：全屏压暗，四张铁卡片；选中的那张镶一圈热边、完全亮，其余退后一点。
+   主次：图标和名字 → 一句话玩法 → 四行技能 → 最下面三行小字 ---------- */
+.pick { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 11; display: none; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box; pointer-events: auto; background: radial-gradient(ellipse at 50% 46%, rgb(9 10 13 / 66%), rgb(4 4 6 / 90%) 84%); }
+.pick.on { display: flex; animation: fade-in 0.2s ease-out; }
+/* 还没开打：别的面板先不露面，免得从卡片后面透出来 */
+.pick.on ~ .top, .pick.on ~ .side, .pick.on ~ .hint, .pick.on ~ .settings-btn, .pick.on ~ .status, .pick.on ~ .labels, .pick.on ~ .loot-labels, .pick.on ~ .foot { visibility: hidden; }
+.pick-h { margin: 0; font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 38)); line-height: 1.25; font-weight: 900; letter-spacing: 0.14em; color: #f0e4cc; text-shadow: 0 calc(var(--fx-u) * 2) calc(var(--fx-u) * 2) #000; }
+.pick-cards { display: flex; justify-content: center; gap: calc(var(--fx-u) * 16); max-width: 97%; margin: calc(var(--fx-u) * 20) 0 calc(var(--fx-u) * 24); }
+.pick-card { --fx-c: calc(var(--fx-u) * 26); flex: 0 1 calc(var(--fx-u) * 356); min-width: 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: stretch; padding: calc(var(--fx-u) * 22) calc(var(--fx-u) * 24) calc(var(--fx-u) * 20); border: 0; cursor: pointer; color: var(--fx-bone); font: inherit; text-align: left; text-shadow: 0 1px 1px #000; opacity: 0.82; transition: opacity 0.12s linear, transform 0.12s ease-out; }
+.pick-card:hover { opacity: 0.95; }
+.pick-card.on { opacity: 1; transform: translate(0, calc(var(--fx-u) * -6)); filter: drop-shadow(0 0 calc(var(--fx-u) * 16) rgb(255 110 30 / 75%)); }
+.pick-head { display: flex; align-items: center; gap: calc(var(--fx-u) * 15); }
+.pick-emblem { flex: none; width: calc(var(--fx-u) * 68); height: calc(var(--fx-u) * 68); background: linear-gradient(180deg, #e9e3d6, #8d8a84); }
+.pick-card.on .pick-emblem { background: linear-gradient(180deg, #fff0c0, #ff9a3c 62%, #e0480c); }
+.pick-title { display: flex; flex-direction: column; }
+.pick-name { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 34)); line-height: 1.15; font-weight: 900; letter-spacing: 0.08em; }
+.pick-card.on .pick-name { color: var(--fx-hot); }
+.pick-style { font-size: max(12px, calc(var(--fx-u) * 15)); font-weight: 600; line-height: 1.35; color: var(--fx-dim); }
+.pick-key { align-self: flex-start; margin: 0 0 0 auto; font-size: max(12px, calc(var(--fx-u) * 15)); }
+.pick-tagline { min-height: 2.9em; margin: calc(var(--fx-u) * 13) 0 calc(var(--fx-u) * 11); font-size: max(12px, calc(var(--fx-u) * 17)); font-weight: 600; line-height: 1.45; }
+.pick-skills { display: flex; flex-direction: column; gap: calc(var(--fx-u) * 9); padding: calc(var(--fx-u) * 12) 0; border-top: 1px solid rgb(255 255 255 / 14%); border-bottom: 1px solid rgb(255 255 255 / 14%); }
+.pick-skill { display: flex; align-items: flex-start; gap: calc(var(--fx-u) * 11); }
+.pick-icon { flex: none; width: calc(var(--fx-u) * 40); height: calc(var(--fx-u) * 40); margin-top: calc(var(--fx-u) * 3); }
+.pick-icon.mask { width: calc(var(--fx-u) * 30); height: calc(var(--fx-u) * 30); margin: calc(var(--fx-u) * 5); color: #d8d0c0; }
+.pick-skill-body { min-width: 0; }
+.pick-skill-name { display: flex; align-items: baseline; gap: calc(var(--fx-u) * 8); font-size: max(12px, calc(var(--fx-u) * 16)); line-height: 1.3; }
+.pick-skill-key { font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; color: #ffc27a; }
+.pick-text { display: block; min-height: 2.7em; font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 400; line-height: 1.35; color: #cbc3b3; }
+.pick-facts { display: grid; grid-template-columns: auto 1fr; column-gap: calc(var(--fx-u) * 11); row-gap: calc(var(--fx-u) * 3); padding-top: calc(var(--fx-u) * 11); font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 400; line-height: 1.35; }
+.pick-fact-key { color: var(--fx-dim); }
+.pick-fact { color: #ded5c3; }
+.pick .restart { transition: opacity 0.12s linear; }
+.pick.sent .restart, .pick.sent .pick-cards { opacity: 0.6; }
+.pick-tip { margin: calc(var(--fx-u) * 16) 0 0; font-size: max(12px, calc(var(--fx-u) * 13)); font-weight: 400; color: var(--fx-dim); }
+
 /* ---------- 动画（a / b 两份一样的：换类名就能重新播放）。出现 = 淡入 + 4px 位移，没有弹跳和抖动 ---------- */
 @keyframes pulse { from { opacity: 1; } to { opacity: 0.62; } }
+@keyframes cast-beat { from { transform: scale(1); } to { transform: scale(1.06); } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes beat {
   0% { opacity: 1; }
@@ -1181,8 +1342,13 @@ kbd {
   .upgrade.major .upgrade-card { min-width: 260px; padding: 8px 40px 10px; }
   .upgrade.major .upgrade-title, .result h1, .result.won h1 { font-size: 36px; }
 }
+/* 对比窗口属性行很多、又多出“失去 暴击流一级”那一行时：收掉最后一行提示，矮窗口里连说明也收掉，免得压到上下两边 */
+.loot.tight .loot-hint { display: none; }
+@media (max-height: 800px) {
+  .loot.tight .loot-style-detail { display: none; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .q-rainbow, .vignette.on::after, .vignette.low::before, .label.danger .label-tag, .plate.soon .storm-time, .warn.on, .hp.low, .foot.low .foot-fill, .prompt kbd, .result.won h1 { animation: none; }
+  .q-rainbow, .vignette.on::after, .vignette.low::before, .label.danger .label-tag, .label.casting .label-cast, .skill.ult::before, .plate.soon .storm-time, .warn.on, .hp.low, .foot.low .foot-fill, .prompt kbd, .result.won h1 { animation: none; }
   .hurt-edge { background: radial-gradient(ellipse at center, rgb(190 24 12 / 0%) 62%, rgb(190 24 12 / 8%) 71%, rgb(190 24 12 / 24%) 100%); }
   .hurt-edge.ha, .hurt-edge.hb { animation-duration: 0.6s; }
 }

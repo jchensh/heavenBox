@@ -2,7 +2,13 @@
  * 网址里的调试参数（无界面验收 / 截图用，正式玩法没有入口）：
  *   ?auto=1   → 让 AI 接管 0 号玩家
  *   ?speed=N  → 时间加速 N 倍（限制在 1～16）
+ *   ?class=cleaver|bloodpact|gale|mist|auto → 不停在选职业界面，直接选好（auto = 按种子随便分一个）
  */
+import type { ClassId } from '../sim/types.ts';
+import { parseShowcaseStage } from '../shared/showcase-message.ts';
+import { parseTerrainTour } from '../shared/terrain-tour-message.ts';
+import { isClassId } from './class-format.ts';
+
 export interface UrlOptions {
   auto: boolean;
   /** null = 没给或不是数字。 */
@@ -24,4 +30,14 @@ export function parseUrlOptions(search: string): UrlOptions {
     auto: params.get('auto') === '1',
     speed: Number.isFinite(speed) ? clampSpeed(speed) : null,
   };
+}
+
+/**
+ * 选职业界面要不要跳过、跳过时选哪个；null = 照常停下来让玩家选。
+ * 没写 class、但写了 auto=1 / showcase / tour 的一律当 class=auto：无界面截图和 AI 代打不能卡在选职业界面。
+ */
+export function parseClassOption(search: string): ClassId | 'auto' | null {
+  const raw = new URLSearchParams(search).get('class');
+  if (raw === 'auto' || isClassId(raw)) return raw;
+  return parseUrlOptions(search).auto || parseShowcaseStage(search) > 0 || parseTerrainTour(search) >= 0 ? 'auto' : null;
 }

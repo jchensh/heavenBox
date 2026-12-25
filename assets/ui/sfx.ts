@@ -1,11 +1,26 @@
 /**
- * 很轻量的合成音效（Web Audio，不用任何音频文件）：命中、暴击、受伤、换上装备、升段、连杀、击杀、缩圈警报、技能、首领降临、古龙的重招。
+ * 很轻量的合成音效（Web Audio，不用任何音频文件）：命中、暴击、受伤、换上装备、升段、连杀、击杀、缩圈警报、技能、首领降临、古龙的重招、四个职业的 12 个技能和机制。
  * 每种音效 = 几个滑音（SFX_TONES）+ 可选的几段噪声（SFX_NOISES，负责“脆”“风声”“碎石”）。
  * 所有声音都过同一个限幅器再出去，同时发声的数量也有上限：混战里只会显得满，不会爆音。
  * 浏览器不允许页面一打开就出声，所以 AudioContext 要等玩家第一次按键 / 点击后才创建；在那之前的音效直接丢弃。
  */
+import type { ClassId, ClassProc, ClassSkillId } from '../sim/types.ts';
+
 export type SfxName = 'hit' | 'crit' | 'whirl-hit' | 'hurt' | 'hurt-heavy' | 'upgrade' | 'tierup' | 'streak' | 'kill' | 'slay' | 'circle' | 'dash' | 'whirlwind' | 'win' | 'boss'
-  | 'dragon-slam' | 'dragon-land' | 'dragon-roar' | 'dragon-breath';
+  | 'dragon-slam' | 'dragon-land' | 'dragon-roar' | 'dragon-breath'
+  // 职业：三个新的空格（逐风沿用 dash）、七个新的 Q / 大招（血契的 Q 沿用 whirlwind）
+  | 'press-step' | 'blood-dash' | 'mist-step'
+  | 'verdict' | 'finale' | 'crimson-tide' | 'skim' | 'long-gale' | 'mist-blade' | 'thousand-mist'
+  // 前摇预备音（threat = 朝着自己来的，有警示感）、四种机制触发、大招攒满、流派成型、选好职业
+  | 'windup' | 'windup-ult' | 'threat' | 'threat-ult'
+  | 'opening' | 'gust' | 'riposte' | 'evade' | 'ult-ready' | 'style-up' | 'class-pick';
+
+/** 职业的技能和机制各放哪个声音。 */
+export const CLASS_DASH_SFX: Readonly<Record<ClassId, SfxName>> = { cleaver: 'press-step', bloodpact: 'blood-dash', gale: 'dash', mist: 'mist-step' };
+export const CLASS_CAST_SFX: Readonly<Record<ClassSkillId, SfxName>> = {
+  verdict: 'verdict', finale: 'finale', whirl: 'whirlwind', 'crimson-tide': 'crimson-tide', skim: 'skim', 'long-gale': 'long-gale', 'mist-blade': 'mist-blade', 'thousand-mist': 'thousand-mist',
+};
+export const CLASS_PROC_SFX: Readonly<Record<ClassProc, SfxName>> = { opening: 'opening', gust: 'gust', riposte: 'riposte', evade: 'evade' };
 
 interface Layer {
   /** 起始 / 结束频率（Hz）；噪声层是滤波器的频率。 */
@@ -103,6 +118,75 @@ export const SFX_TONES: Readonly<Record<SfxName, readonly Tone[]>> = {
     { from: 111, to: 63, dur: 0.9, type: 'sawtooth', gain: 0.14, attack: 0.1, hold: 0.35 },
   ],
   'dragon-breath': [{ from: 70, to: 50, dur: 1, type: 'triangle', gain: 0.1, attack: 0.15, hold: 0.45 }],
+
+  // ── 空格：最轻的一档，短，只是“动了”。 ──
+  // 压步：短促的金属声，剑刃亮起。
+  'press-step': [{ from: 1500, to: 900, dur: 0.09, type: 'triangle', gain: 0.1 }, { from: 420, to: 190, dur: 0.1, type: 'sine', gain: 0.1 }],
+  // 血影冲：往下沉的一下，闷。
+  'blood-dash': [{ from: 340, to: 95, dur: 0.2, type: 'sine', gain: 0.16 }],
+  // 雾步：只有气声（见噪声层），垫一点点往上飘的音。
+  'mist-step': [{ from: 300, to: 520, dur: 0.2, type: 'sine', gain: 0.05, attack: 0.05 }],
+  // ── Q：第二档，和回旋差不多重。 ──
+  // 裁决斩：重物劈下来。
+  verdict: [{ from: 210, to: 48, dur: 0.24, type: 'sine', gain: 0.28 }, { from: 880, to: 300, dur: 0.07, type: 'square', gain: 0.05 }],
+  // 掠风斩：贴着地刷过去的一下，亮。
+  skim: [{ from: 980, to: 320, dur: 0.18, type: 'triangle', gain: 0.1 }],
+  // 雾刃：三片薄刃前后脚甩出去。
+  'mist-blade': [
+    { from: 1300, to: 760, dur: 0.07, type: 'triangle', gain: 0.07 },
+    { from: 1500, to: 860, dur: 0.07, type: 'triangle', gain: 0.07, at: 0.035 },
+    { from: 1750, to: 980, dur: 0.09, type: 'triangle', gain: 0.07, at: 0.07 },
+  ],
+  // ── 大招：开场最重。 ──
+  // 终裁：落地的重击，后面跟着地裂的余响。
+  finale: [
+    { from: 170, to: 32, dur: 0.5, type: 'sine', gain: 0.4 },
+    { from: 260, to: 70, dur: 0.18, type: 'triangle', gain: 0.16 },
+    { from: 70, to: 40, dur: 0.4, type: 'triangle', gain: 0.12, at: 0.14 },
+  ],
+  // 赤潮：开场一记重的，然后压着嗓子低鸣（持续 4 秒，只响开头这一声，每跳用普通命中声）。
+  'crimson-tide': [
+    { from: 130, to: 44, dur: 0.35, type: 'sine', gain: 0.32 },
+    { from: 82, to: 62, dur: 1.1, type: 'sawtooth', gain: 0.07, attack: 0.15, hold: 0.45 },
+    { from: 87, to: 66, dur: 1.1, type: 'sawtooth', gain: 0.06, attack: 0.15, hold: 0.45 },
+  ],
+  // 长风：往上卷的风，带一个越来越亮的音。
+  'long-gale': [{ from: 180, to: 640, dur: 0.5, type: 'triangle', gain: 0.14, attack: 0.08 }, { from: 120, to: 60, dur: 0.25, type: 'sine', gain: 0.24 }],
+  // 千雾：吸进去的一口气，然后空了。
+  'thousand-mist': [{ from: 440, to: 220, dur: 0.6, type: 'sine', gain: 0.1, attack: 0.12 }, { from: 663, to: 331, dur: 0.6, type: 'sine', gain: 0.06, attack: 0.12 }, { from: 110, to: 55, dur: 0.22, type: 'sine', gain: 0.22 }],
+  // ── 前摇：拉弓一样往上提；朝着自己来的换成两下急的高音，一听就知道要躲。 ──
+  windup: [{ from: 220, to: 420, dur: 0.18, type: 'triangle', gain: 0.07, attack: 0.05 }],
+  'windup-ult': [{ from: 140, to: 420, dur: 0.38, type: 'sawtooth', gain: 0.06, attack: 0.12 }, { from: 70, to: 105, dur: 0.38, type: 'sine', gain: 0.14, attack: 0.12 }],
+  threat: [{ from: 1180, to: 1180, dur: 0.07, type: 'square', gain: 0.075 }, { from: 1180, to: 1180, dur: 0.08, type: 'square', gain: 0.075, at: 0.1 }],
+  'threat-ult': [
+    { from: 1180, to: 1180, dur: 0.07, type: 'square', gain: 0.09 },
+    { from: 1180, to: 1180, dur: 0.07, type: 'square', gain: 0.09, at: 0.1 },
+    { from: 1480, to: 1480, dur: 0.14, type: 'square', gain: 0.09, at: 0.2 },
+    { from: 95, to: 60, dur: 0.4, type: 'sine', gain: 0.24 },
+  ],
+  // ── 机制触发：叠在暴击 / 命中声上面，所以只补一点各自的味道。 ──
+  // 破绽必暴：刃口“叮”的一声。
+  opening: [{ from: 2100, to: 1900, dur: 0.16, type: 'triangle', gain: 0.09 }, { from: 3150, to: 2900, dur: 0.1, type: 'sine', gain: 0.04 }],
+  // 满层风势：一股风推着打出去。
+  gust: [{ from: 240, to: 70, dur: 0.2, type: 'sine', gain: 0.22 }],
+  // 反隙：格开、马上还手，两下。
+  riposte: [{ from: 1700, to: 1500, dur: 0.05, type: 'triangle', gain: 0.09 }, { from: 620, to: 200, dur: 0.11, type: 'square', gain: 0.07, at: 0.05 }],
+  // 让一刀落空：轻轻一闪。
+  evade: [{ from: 760, to: 1240, dur: 0.1, type: 'sine', gain: 0.05 }],
+  // 大招攒满：炉火点着，往上三个音，最后一个留住。
+  'ult-ready': [
+    { from: 392, to: 392, dur: 0.1, type: 'triangle', gain: 0.13 },
+    { from: 587, to: 587, dur: 0.1, type: 'triangle', gain: 0.13, at: 0.09 },
+    { from: 784, to: 784, dur: 0.42, type: 'triangle', gain: 0.15, at: 0.18 },
+    { from: 98, to: 98, dur: 0.4, type: 'sine', gain: 0.16, at: 0.18 },
+  ],
+  // 流派成型：比威名晋升短的两声号角。
+  'style-up': [
+    { from: 587, to: 587, dur: 0.12, type: 'square', gain: 0.08, at: 0.12 },
+    { from: 880, to: 880, dur: 0.36, type: 'square', gain: 0.08, at: 0.24 },
+  ],
+  // 选好职业：铁砧上落一锤。
+  'class-pick': [{ from: 150, to: 52, dur: 0.3, type: 'sine', gain: 0.32 }, { from: 1240, to: 1180, dur: 0.35, type: 'triangle', gain: 0.08 }],
 };
 
 /** 噪声层：没写的音效就没有。 */
@@ -118,6 +202,19 @@ export const SFX_NOISES: Readonly<Partial<Record<SfxName, readonly Noise[]>>> = 
     { filter: 'lowpass', from: 380, to: 260, dur: 1, gain: 0.24, attack: 0.12, hold: 0.5 },
     { filter: 'bandpass', from: 700, to: 1100, dur: 1, gain: 0.14, attack: 0.18, hold: 0.45 },
   ],
+  'press-step': [{ filter: 'highpass', from: 3200, to: 3200, dur: 0.05, gain: 0.08 }],
+  'blood-dash': [{ filter: 'lowpass', from: 900, to: 260, dur: 0.2, gain: 0.14 }],
+  'mist-step': [{ filter: 'bandpass', from: 1400, to: 500, dur: 0.24, gain: 0.14, attack: 0.05 }],
+  verdict: [{ filter: 'lowpass', from: 1600, to: 180, dur: 0.18, gain: 0.2 }],
+  finale: [{ filter: 'lowpass', from: 1300, to: 100, dur: 0.45, gain: 0.26 }],
+  'crimson-tide': [{ filter: 'lowpass', from: 520, to: 180, dur: 0.6, gain: 0.16, attack: 0.05 }],
+  skim: [{ filter: 'bandpass', from: 2600, to: 800, dur: 0.22, gain: 0.18 }],
+  'long-gale': [{ filter: 'bandpass', from: 400, to: 1800, dur: 0.7, gain: 0.22, attack: 0.15, hold: 0.15 }],
+  'mist-blade': [{ filter: 'highpass', from: 2200, to: 3400, dur: 0.16, gain: 0.1 }],
+  'thousand-mist': [{ filter: 'bandpass', from: 1500, to: 380, dur: 0.7, gain: 0.16, attack: 0.1, hold: 0.1 }],
+  gust: [{ filter: 'bandpass', from: 900, to: 2200, dur: 0.2, gain: 0.18 }],
+  evade: [{ filter: 'bandpass', from: 1800, to: 900, dur: 0.12, gain: 0.08 }],
+  'class-pick': [{ filter: 'highpass', from: 2800, to: 2800, dur: 0.05, gain: 0.1 }],
 };
 
 /** 同一种音效两次之间至少隔这么久（毫秒），避免一堆命中声叠成噪音。 */
@@ -125,13 +222,14 @@ export const SFX_MIN_GAP_MS = 55;
 /** 个别音效要隔得更久：连着来时重音会糊成一片。 */
 const SFX_GAP_MS: Readonly<Partial<Record<SfxName, number>>> = {
   crit: 90, slay: 120, 'hurt-heavy': 200, 'dragon-slam': 200, 'dragon-land': 200, 'dragon-roar': 700, 'dragon-breath': 700,
+  windup: 120, 'windup-ult': 250, threat: 200, 'threat-ult': 300, evade: 150,
 };
 /** 回旋的命中声晚这么多秒响：这段时间里又打中的都并进同一声，只把它加重（耳朵听不出这点延迟）。 */
 export const WHIRL_MERGE_SECONDS = 0.04;
 /** 同时在响的音效上限；普通打击的上限更低，给击杀、升级、首领这些重要的声音留位置。暴击和挨重击也算重要的，最挤时不能被丢掉。 */
 export const SFX_MAX_ACTIVE = 14;
 export const SFX_MAX_ACTIVE_HITS = 7;
-const HIT_SOUNDS: ReadonlySet<SfxName> = new Set<SfxName>(['hit', 'whirl-hit', 'slay', 'hurt']);
+const HIT_SOUNDS: ReadonlySet<SfxName> = new Set<SfxName>(['hit', 'whirl-hit', 'slay', 'hurt', 'windup', 'evade']);
 /** 比这还轻的（古龙在很远处）就不放了。 */
 const MIN_STRENGTH = 0.03;
 const MAX_STRENGTH = 1.3;
