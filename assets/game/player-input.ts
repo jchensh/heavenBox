@@ -3,7 +3,7 @@
  *  - W/A/S/D 是相对屏幕的：镜头角度固定，所以 W 永远往屏幕上方（北，+Z）走，D 永远往屏幕右边走；
  *  - 按住鼠标左键 = 朝指针指着的地面走（暗黑式）；松开后会走到最后指的那一点再停；键盘一按就以键盘为准；
  *    松开后如果被树、石头、地图边缘挡住走不过去（约半秒没有靠近目的地），就自动停下，不会一直顶着障碍原地跑；
- *  - 技能键是“按下那一下”，画面帧和模拟步不是一一对应的，所以先记在 latch 里，等下一个模拟步取走；
+ *  - 技能键（空格 / Q；有职业时是本职业的空格，和 Q 或大招）是“按下那一下”，画面帧和模拟步不是一一对应的，所以先记在 latch 里，等下一个模拟步取走；
  *  - 搜刮的三个键（键位取自 config 的 LOOT_KEYS）也是“按下那一下”：F = 拾取，1 = 替换，2 = 分解。
  *    按 F 的那一步会取消“朝指针走”的目的地（否则之前点地板留下的目的地会让人接着走，把刚开的窗口关掉）。
  *    按 F 时左键还按着（按住走过去、不松手就按 F）：根插件 royale.pack.ts 会让这一次“按住”不再设目的地，
@@ -46,6 +46,11 @@ export interface InputLatch {
 
 export function createLatch(): InputLatch {
   return { dash: false, whirlwind: false, restart: false, interact: false, lootChoice: 'none' };
+}
+
+/** 记着的按键全部作废（选职业时按的键不能留到开打那一步）。 */
+export function clearLatch(latch: InputLatch): void {
+  Object.assign(latch, createLatch());
 }
 
 /** 每个画面帧调用：把这一帧新按下的键记进 latch。 */

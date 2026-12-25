@@ -13,6 +13,7 @@ import type { World } from '@forgeax/engine/ecs';
 import { INPUT_SNAPSHOT_RESOURCE_KEY, type InputSnapshot } from '@forgeax/engine/input';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { isHudMessage, type HudCommand, type HudEvent, type HudState } from '../../shared/royale-protocol.ts';
+import type { ClassId, ClassSkillId } from '../../sim/types.ts';
 import type { MatchDriver } from '../match-driver.ts';
 import { royale, type RoyaleConfig } from '../royale.pack.ts';
 import { setWaterMaterialSource, type WaterMaterialSource } from '../water-view.ts';
@@ -30,6 +31,8 @@ export interface RoyaleRead {
   winnerId: number;
   autopilot: boolean;
   timescale: number;
+  /** 停在选职业界面。 */
+  classSelect: boolean;
   self: {
     alive: boolean; hp: number; maxHp: number; power: number; x: number; z: number; rank: number;
     exp: number; realmLevel: number;
@@ -38,6 +41,11 @@ export interface RoyaleRead {
     stunned: boolean;
     autoDismantleBelow: number;
     looting: { sourceKind: 'loot' | 'bag'; sourceId: number; itemUid: number; handled: number } | null;
+    /** 职业、流派等级、战意、正在前摇的技能（没有职业：null / 0 / 0 / null）。 */
+    classId: ClassId | null;
+    styleTier: number;
+    fury: number;
+    casting: { skill: ClassSkillId; ticks: number } | null;
   };
   /** 玩家设置的自动分解门槛（驱动里记着的，跨局保留）。 */
   autoDismantleSetting: number;
