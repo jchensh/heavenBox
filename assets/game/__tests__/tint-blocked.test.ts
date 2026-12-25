@@ -91,13 +91,14 @@ async function dressedHeroes(bytes: Uint8Array) {
 }
 
 describe('染色材质不合规格时要报出来（不能悄悄多占材质）', () => {
-  it('正式的战士文件：一个不合规格的材质都没有，没有警告；汇总行就是“网格 36 份，退回 0 处”，镶边染色 6 个', async () => {
+  it('正式的战士文件：一个不合规格的材质都没有，没有警告；汇总行就是“网格 44 份，退回 0 处”，镶边染色 6 个', async () => {
     const { registry, blockedWarnings, summaries } = await dressedHeroes(heroBytes());
     expect(registry.vertexTintBlocked).toEqual([]);
     expect(blockedWarnings).toEqual([]);
-    expect(summaries).toEqual(['[models] 顶点色染色：网格 36 份，退回 0 处']);
+    // 8 份裙片 + 8 份盾（第 4 版起两个节点）+ 4 件装备 × 7 档 = 44。
+    expect(summaries).toEqual(['[models] 顶点色染色：网格 44 份，退回 0 处']);
     // 0～7 档都有人穿：只有会发光的镶边（第 1～6 档；烬冠在这几档之间轮换）各占 1 个材质。
-    expect([registry.tintMaterialCount, registry.vertexTintFallbacks, registry.tintedMeshCount]).toEqual([6, 0, 36]);
+    expect([registry.tintMaterialCount, registry.vertexTintFallbacks, registry.tintedMeshCount]).toEqual([6, 0, 44]);
   });
 
   it('规则点名的材质在模型里根本没有（读不出数值）：同样算不合规格，警告一次、列出来', async () => {
@@ -128,9 +129,9 @@ describe('染色材质不合规格时要报出来（不能悄悄多占材质）'
     for (let r = 0; r < 7; r += 1) expect(registry.peekTint(SLOT, 'gear_metal', 'rarity-metal', r), `金属第 ${r} 档`).not.toBeNull();
     // 这不是“建网格失败”，所以退回数不动——只看它发现不了这种情况，要看 vertexTintBlocked。
     expect(registry.vertexTintFallbacks).toBe(0);
-    // 染色网格只剩 8 份队伍布 + 4 件装备的第 0 档（镶边第 0 档仍然写在顶点色里）。
-    expect(registry.tintedMeshCount).toBe(8 + 4);
-    expect(summaries).toEqual(['[models] 顶点色染色：网格 12 份，退回 0 处；不合规格、改走材质染色的材质 1 个（character.hero 的 gear_metal）']);
+    // 染色网格只剩 8 份裙片、8 份盾 + 4 件装备的第 0 档（镶边第 0 档仍然写在顶点色里）。
+    expect(registry.tintedMeshCount).toBe(8 + 8 + 4);
+    expect(summaries).toEqual(['[models] 顶点色染色：网格 20 份，退回 0 处；不合规格、改走材质染色的材质 1 个（character.hero 的 gear_metal）']);
   });
 
   it('三个染色材质的底色都不是纯白：一份染色网格都排不出来，汇总行照样打（网格 0 份、3 个材质不合规格）；三个材质各警告一次', async () => {
@@ -157,8 +158,8 @@ describe('染色材质不合规格时要报出来（不能悄悄多占材质）'
     expect(registry.tintMaterialCount).toBe(7);
     expect(registry.peekTint(SLOT, 'gear_trim', 'rarity-trim', 0)).not.toBeNull();
     for (let r = 0; r < 7; r += 1) expect(registry.peekTint(SLOT, 'gear_metal', 'rarity-metal', r)).toBeNull();
-    // 金属色照样在网格里：8 份队伍布 + 4 件 × 7 档。
-    expect([registry.tintedMeshCount, registry.vertexTintFallbacks]).toEqual([36, 0]);
-    expect(summaries).toEqual(['[models] 顶点色染色：网格 36 份，退回 0 处；不合规格、改走材质染色的材质 1 个（character.hero 的 gear_trim）']);
+    // 金属色照样在网格里：8 份裙片、8 份盾 + 4 件 × 7 档。
+    expect([registry.tintedMeshCount, registry.vertexTintFallbacks]).toEqual([44, 0]);
+    expect(summaries).toEqual(['[models] 顶点色染色：网格 44 份，退回 0 处；不合规格、改走材质染色的材质 1 个（character.hero 的 gear_trim）']);
   });
 });

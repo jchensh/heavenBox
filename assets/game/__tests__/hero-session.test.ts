@@ -1,24 +1,25 @@
 /**
- * 整机测试（真的根插件，没有渲染器）：战士（第 2 版：身体 + 队伍布 + 甲套装备）和六种怪都用上美术模型以后，
- * 两条硬预算（网格实体 ≤ 900、材质 ≤ 60）的实测数，以及战士模型在整机里的换装 / 染色 / “鼓一下”。
+ * 整机测试（真的根插件，没有渲染器）：战士（第 4 版；这里的人都没有职业，露着的是身体 + 裙片 + 盾 + 甲套装备）和六种怪都用上美术模型以后，
+ * 两条硬预算（网格实体 ≤ 900、材质 ≤ 92）的实测数，以及战士模型在整机里的换装 / 染色 / “鼓一下”。
  *
  * 别的整机测试（royale-session.test.ts 等）里模型是加载不出来的（测试环境没有构建出来的资源包），量到的是“全部占位模型”的数；
  * 这里用内存加载器把 assets/models 下七个正式文件的字节直接读进来（不解贴图、不经过资源包），其余和正式运行走同一条路。
  * 证明不了的：真机上按资产编号从资源包加载、帧率、画面的样子。
  *
- * 这里量的是“环境套件之前”的账（env-rules.ts 的 ENTITIES_WORST_BEFORE_ENV = 774 就是这里钉的）：2026-12-22 起古林、原野、废堡、王座四套正式环境套件已经入库，
+ * 这里量的是“环境套件之前”的账（env-rules.ts 的 ENTITIES_WORST_BEFORE_ENV = 782 就是这里钉的）：2026-12-22 起古林、原野、废堡、王座四套正式环境套件已经入库，
  * 所以这里装机时明确用一份拿掉了正式环境套件的索引（importedWithoutEnvKits），五个环境槽位全是占位——不靠“测试里没给它字节、碰巧加载不出来”。
- * 四套都接着的真实现状（材质开局 41、最坏 48；实体在这里的数上加 28 个实例实体、减去不用再建的占位）在 all-kits-session.test.ts；只接古林的那本账在 forest-session.test.ts。
+ * 四套都接着的真实现状（材质开局 50、最坏 57；实体在这里的数上加 28 个实例实体、减去不用再建的占位）在 all-kits-session.test.ts；只接古林的那本账在 forest-session.test.ts。
  *
- * 材质这条预算：18 个公共材质 + 水面 1 个 + 战士文件自带 4 个 + 六种怪各 1 个 = 29 个是常驻的
+ * 材质这条预算：18 个公共材质 + 水面 1 个 + 战士文件自带 12 个 + 六种怪各 1 个 = 37 个是常驻的
  *（队伍色、装备金属色、第 0 档的镶边色不再是材质：写在网格副本的顶点色里，见 model-vertex-tint.ts；品质光 8 个材质并成了 1 个，见 beam-tint.ts）；
  * 另外两样是“按使用借”的，没人用了当场归还（model-registry.ts 的 acquireTint / acquireVariant）：
  *  - 镶边染色：只有会发光的镶边（第 1 档以上）还要另建材质，此刻有人穿着几档（第 1～6 档；烬冠是在这几档之间轮换）就留几个，上限 6 个。
  *  - 首领的热度材质：场上只有一只首领，只留正在用的那一级，最多 1 个。
- * 所以理论最坏 = 29 + 6 + 1 = 36 / 60，余量 24。下面“最坏情况”那个测试把这 36 个真的摆出来数了一遍。
+ * 所以理论最坏 = 37 + 6 + 1 = 44 / 92。下面“最坏情况”那个测试把这 44 个真的摆出来数了一遍。
+ * （2026-12-25 战士第 4 版以前是 29 / 36、774：文件多了四个职业的 8 个材质；盾从队伍布里拆成单独的节点，每人多 1 个实体。有职业的人的账在 class-dress-session.test.ts。）
  * （2026-12-22 狼、兽人、龙裔、禁卫到货：每个文件正好 1 个材质，24 / 31 → 28 / 35；网格实体按“每只 1 个”早就留着名额，只因为把兽人 / 龙裔 / 禁卫的上限从 12 / 8 / 8 提到 20 / 10 / 10 多了 12 个，757 → 769。）
- * 余量是留给环境套件和还没到货的模型的：四套环境件自带 9 + 淡化 4 → 48（all-kits-session.test.ts 实测）；
- * 再加散件 9（自带 2 + 会发光的镶边 7 档，常驻）、遗物 2、断崖 1（docs/asset-list.md 第 7 节的规格），正好 60，一个不剩；上限不能调大。
+ * 余量给环境套件（自带 9 + 淡化 4 → 57，all-kits-session.test.ts 实测）、四个职业会发光的镶边（24）和还没到货的模型：
+ * 散件 9（自带 2 + 会发光的镶边 7 档，常驻）、遗物 2（docs/asset-list.md 第 7 节的规格），正好 92。
  */
 import { animationPlugin } from '@forgeax/engine/animation';
 import { createWorldContext, type EntityHandle } from '@forgeax/engine/ecs';
@@ -51,17 +52,17 @@ const MONSTERS = MONSTER_TIER_SLOTS.map((id) => MODEL_MANIFEST.slots[id].file);
 /** 六种怪的文件自带的材质：每种正好 1 个。 */
 const MONSTER_MATERIALS = 6;
 const GEAR_NODES = ['weapon_a', 'helmet_a', 'armor_a', 'boots_a'];
-/** 每个战士模型有几个带网格的节点（身体、队伍布、4 件装备；藏着的装备也算）。 */
-const HERO_MESH_NODES = 6;
-/** 战士文件自带的材质数（body / team_cloth / gear_metal / gear_trim）。 */
-const HERO_MATERIALS = 4;
+/** 没有职业的战士有几个带网格的节点（身体、裙片、盾、4 件装备；藏着的装备也算，四个职业的 16 个收起来了不算）。 */
+const HERO_MESH_NODES = 7;
+/** 战士文件自带的材质数（body / team_cloth / gear_metal / gear_trim，和四个职业各自的 gear_metal_ / gear_trim_）。 */
+const HERO_MATERIALS = 12;
 /**
  * 镶边染色同一刻最多留多少个：身上的装备只会用第 0～6 档的颜色（烬冠档是在 1～6 档之间轮换），
  * 其中只有会发光的镶边（第 1～6 档）要另建材质，每档 1 个；金属色和第 0 档的镶边色在网格的顶点色里，不占材质。
  */
 const RARITY_TINTS_MAX = 6;
-/** 染色网格一共多少份：8 份队伍布 + 4 件装备 × 7 档（第 0～6 档），再加主角提亮的那一套（身体、他的队伍布、4 件 × 7 档，见 self-look.ts）。根插件在战士槽位就绪后分帧预建。 */
-const TINTED_MESHES = 8 + 4 * 7 + (1 + 1 + 4 * 7);
+/** 染色网格一共多少份：8 份裙片 + 8 份盾 + 4 件装备 × 7 档（第 0～6 档），再加主角提亮的那一套（身体、他的裙片和盾、4 件 × 7 档，见 self-look.ts）。根插件在战士槽位就绪后分帧预建。 */
+const TINTED_MESHES = 8 * 2 + 4 * 7 + (1 + 2 + 4 * 7);
 /** 首领的热度材质同一刻最多留多少个：只有一只首领、模型只有 1 个材质，只留正在用的那一级。 */
 const BOSS_HEAT_MAX = 1;
 const DRAGON_MATERIAL = Object.keys(resolveSlot('monster.ember_dragon', MODEL_MANIFEST, IMPORTED_MODELS)!.materials)[0]!;
@@ -158,7 +159,7 @@ const glowingTiers = (tiers: readonly number[]): number[] => tiers.filter((tier)
 const GUARD_FRAMES = Math.round(LOOT_HUMAN_DECISION_GUARD_SECONDS * TICKS_PER_SECOND) + 2;
 
 describe('预算：战士和六种怪用美术模型时（环境套件之前的账：索引里拿掉了正式环境套件）', () => {
-  it('开局：两条预算都不超；比全部占位模型时少 64 个网格实体、少 7 个材质（镜头附近的怪物模型另算）；最坏情况算下来实体 774 / 900、材质 36 / 60', async () => {
+  it('开局：两条预算都不超；比全部占位模型时少 56 个网格实体、多 1 个材质（镜头附近的怪物模型另算）；最坏情况算下来实体 782 / 900、材质 44 / 92', async () => {
     // 先量一遍“全部占位模型”的数（模型加载不出来）。
     const plain = install();
     await plain.frame(5);
@@ -173,15 +174,15 @@ describe('预算：战士和六种怪用美术模型时（环境套件之前的�
     // 8 个战士都是模型；镜头附近的怪也换成了模型（开局不一定有，所以单独数）。首领在地图中心，开局不在镜头里，它的模型还没摆出来。
     expect(read.modelInstances).toBeGreaterThanOrEqual(8);
     const monsterModels = read.modelInstances - 8;
-    // 网格实体：占位木偶的 8 × 14 个部件删掉了（软阴影留着），换成 8 × 6 个模型实体（身体、队伍布、4 件装备——没穿的装备只是藏着，照样占名额）；
+    // 网格实体：占位木偶的 8 × 14 个部件删掉了（软阴影留着），换成 8 × 7 个模型实体（身体、裙片、盾、4 件装备——没穿的装备只是藏着，照样占名额）；
     // 每只怪物模型都是 1 个实体。
     expect(read.meshEntities).toBe(base.meshEntities - 8 * 14 + 8 * HERO_MESH_NODES + monsterModels);
-    // 材质：35 个公共材质里只给占位战士用的 17 个还掉了；战士模型自带 4 个（8 个人的队伍色在网格里，不占材质）；六种怪的模型各自带 1 个。
+    // 材质：35 个公共材质里只给占位战士用的 17 个还掉了；战士模型自带 12 个（8 个人的队伍色在网格里，不占材质）；六种怪的模型各自带 1 个。
     // 开局谁都没有装备，镶边染色一个都还没建（穿到会发光的那一档才借）。
     // 2026-12-23 世界地形的水面占 1 个：35 → 36、28 → 29、最坏 35 → 36；网格实体多 3 个（桥和岩坎、焦土裂纹、水面）。
     expect(base.materials).toBe(36);
     expect(read.materials).toBe(base.materials - 17 + HERO_MATERIALS + MONSTER_MATERIALS);
-    expect(read.materials).toBe(29);
+    expect(read.materials).toBe(37);
     expect(read.meshEntities).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
     expect(read.materials).toBeLessThanOrEqual(MATERIAL_BUDGET);
     // 顶点色染色这条路走通了：没有一处退回材质染色（退回了材质数也不会超预算，所以要单独看这个数）。
@@ -192,9 +193,9 @@ describe('预算：战士和六种怪用美术模型时（环境套件之前的�
     expect(registry.tintMaterialCount).toBe(0);
     // 材质的最坏情况：同一刻第 1～6 档品质的装备都有人穿着（6 个镶边染色；没人穿的档会归还，所以只算“此刻”）
     // + 首领正烧着某一级热度（只留正在用的那一级，1 个）。
-    // 29 + 6 + 1 = 36，余量 24；下面“最坏情况”那个测试把它们真的摆出来数了一遍，数字一样。
+    // 37 + 6 + 1 = 44；下面“最坏情况”那个测试把它们真的摆出来数了一遍，数字一样。
     const materialsWorst = read.materials + RARITY_TINTS_MAX + BOSS_HEAT_MAX;
-    expect(materialsWorst).toBe(36);
+    expect(materialsWorst).toBe(44);
     expect(materialsWorst).toBeLessThanOrEqual(MATERIAL_BUDGET);
     // 实体的最坏情况：六种怪的模型池全部摆满（40 + 24 + 20 + 10 + 10 + 1 = 105 个实例，每个正好 1 个网格实体）。
     expect(MONSTER_MODEL_RESERVE).toBe(105);
@@ -205,7 +206,7 @@ describe('预算：战士和六种怪用美术模型时（环境套件之前的�
     expect(entitiesWorst).toBe(ENTITIES_WORST_BEFORE_ENV);
     expect(entitiesWorst).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
     console.log(
-      `[预算·战士第 2 版 / 六种怪用美术模型] 开局：带网格的实体 ${read.meshEntities} / ${MESH_ENTITY_BUDGET}（全部占位时 ${base.meshEntities}；模型实例 ${read.modelInstances} 个，其中怪物 ${monsterModels} 只；` +
+      `[预算·战士第 4 版 / 六种怪用美术模型] 开局：带网格的实体 ${read.meshEntities} / ${MESH_ENTITY_BUDGET}（全部占位时 ${base.meshEntities}；模型实例 ${read.modelInstances} 个，其中怪物 ${monsterModels} 只；` +
         `怪物模型池全满时 ${entitiesWorst}），材质 ${read.materials} / ${MATERIAL_BUDGET}（全部占位时 ${base.materials}；同一刻第 1～6 档的镶边都有人穿、首领烧着一级热度时 ${materialsWorst}，余量 ${MATERIAL_BUDGET - materialsWorst}）`,
     );
   });
@@ -291,7 +292,7 @@ describe('预算：战士和六种怪用美术模型时（环境套件之前的�
     expect(endTiers).toEqual(glowingTiers(mountedRarityTiers(h, registry)));
     expect(end.materials).toBe(start.materials + endTiers.length + liveHeatLevels(registry).length);
     console.log(
-      `[预算·战士第 2 版 / 六种怪用美术模型] 一整局的峰值：带网格的实体 ${peakEntities} / ${MESH_ENTITY_BUDGET}，材质 ${peakMaterials} / ${MATERIAL_BUDGET}（开局 ${start.materials}，余量 ${MATERIAL_BUDGET - peakMaterials}），模型实例 ${peakInstances} 个；` +
+      `[预算·战士第 4 版 / 六种怪用美术模型] 一整局的峰值：带网格的实体 ${peakEntities} / ${MESH_ENTITY_BUDGET}，材质 ${peakMaterials} / ${MATERIAL_BUDGET}（开局 ${start.materials}，余量 ${MATERIAL_BUDGET - peakMaterials}），模型实例 ${peakInstances} 个；` +
         `同一刻最多有 ${peakGearShown} 件装备显示在战士模型上；镶边染色峰值 ${peakRarityTints} 个、平均 ${(sumRarityTints / Math.max(1, samples)).toFixed(1)} 个（采样 ${samples} 次），首领热度峰值 ${peakBossHeat} 个；` +
         `终局时材质 ${end.materials}（留着第 ${endTiers.join('、') || '—'} 档）。整局战士身上挂过第 ${[...everMounted].sort().join('、')} 档品质色，其中借过镶边染色的是第 ${[...everTiers].sort().join('、')} 档，首领烧过第 ${[...everHeat].sort().join('、') || '—'} 级热度——不回收的话终局会是 ${oldEnd} 个；` +
         `染色网格 ${registry.tintedMeshCount} 份，退回材质染色 ${registry.vertexTintFallbacks} 处`,
@@ -375,7 +376,7 @@ describe('预算：战士和六种怪用美术模型时（环境套件之前的�
     );
   }, 180_000);
 
-  it('最坏情况（实测）：同一刻 7 档品质的装备都有人穿着、首领烧着热度——材质 36 / 60，余量 24；脱掉 / 首领换回原样后回落', async () => {
+  it('最坏情况（实测）：同一刻 7 档品质的装备都有人穿着、首领烧着热度——材质 44 / 92；脱掉 / 首领换回原样后回落', async () => {
     const h = await installWithModels();
     const registry = registryOf(h);
     await h.frame(5);
@@ -417,11 +418,11 @@ describe('预算：战士和六种怪用美术模型时（环境套件之前的�
     expect([...everHeat].sort()).toEqual([1, 2, 3, 4]);
     // 染色 / 变体材质的峰值：6 个镶边染色 + 1 个首领热度 = 7，一个不多（上一轮是 8 个队伍色 + 14 个品质染色 + 1 = 23）。
     expect(peakTints).toBe(RARITY_TINTS_MAX + BOSS_HEAT_MAX);
-    // 文件自带的：战士 4 + 六种怪各 1。
+    // 文件自带的：战士 12 + 六种怪各 1。
     expect(registry.baseMaterialCount).toBe(HERO_MATERIALS + MONSTER_MATERIALS);
     expect(peakMaterials).toBe(start.materials + RARITY_TINTS_MAX + BOSS_HEAT_MAX);
-    expect(peakMaterials).toBe(36);
-    // 顶点色染色全程没有退回；染色网格就是预建的那 66 份。
+    expect(peakMaterials).toBe(44);
+    // 顶点色染色全程没有退回；染色网格就是预建的那 75 份。
     expect([registry.tintedMeshCount, registry.vertexTintFallbacks]).toEqual([TINTED_MESHES, 0]);
     expect(registry.vertexTintBlocked).toEqual([]);
     expect(peakMaterials).toBeLessThanOrEqual(MATERIAL_BUDGET);

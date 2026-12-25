@@ -514,7 +514,7 @@ export class ModelRegistry {
    * also = 同一种染法还要再备一份别的样子（主角提亮的那一份，见 self-look.ts）。
    * 排进去的由 pumpTintPrebuild 每帧建一两份；排队期间有人先要用，tintedMesh 会当场建，不用等。返回排了几份。
    */
-  prebuildTintedMeshes(id: ModelSlotId, instance: ModelInstance, options: { readonly who?: string; readonly team?: number; readonly rarities?: readonly number[]; readonly also?: ((plan: NodeTintPlan) => NodeTintPlan) | undefined }): number {
+  prebuildTintedMeshes(id: ModelSlotId, instance: ModelInstance, options: { readonly who?: string; readonly team?: number; readonly rarities?: readonly number[]; readonly also?: ((plan: NodeTintPlan, node: string) => NodeTintPlan) | undefined }): number {
     const slot = this.slots.get(id)?.resolved ?? null, who = `${id}|${options.who ?? ''}`;
     if (this.disposed || slot === null || slot.tints.length === 0 || this.prebuilt.has(who)) return 0;
     this.prebuilt.add(who);
@@ -530,7 +530,7 @@ export class ModelRegistry {
       for (const rarity of byRarity ? (options.rarities ?? []) : [-1]) {
         const plan = this.vertexTints.plan(id, rules, source.slots, options.team ?? 0, rarity);
         if (!plan.colored) continue;
-        for (const p of options.also === undefined ? [plan] : [plan, options.also(plan)]) jobs.push({ id, node, source, variant: p.variant, tints: p.tints });
+        for (const p of options.also === undefined ? [plan] : [plan, options.also(plan, node)]) jobs.push({ id, node, source, variant: p.variant, tints: p.tints });
       }
     }
     this.vertexTints.enqueue(jobs);
@@ -544,13 +544,13 @@ export class ModelRegistry {
   }
 
   /** 把这个实例闪白用的网格排进预建的队，免得第一次挨打时现建。also = 再备一份别的样子（主角更亮的那一份）。 */
-  prebuildFlash(id: ModelSlotId, instance: ModelInstance, also?: (plan: NodeTintPlan) => NodeTintPlan): void {
+  prebuildFlash(id: ModelSlotId, instance: ModelInstance, also?: (plan: NodeTintPlan, node: string) => NodeTintPlan): void {
     const jobs: TintedMeshJob[] = [];
     for (const node of instance.meshNodeNames()) {
       const source = instance.nodeMesh(node);
       if (source === null) continue;
       const plan = this.flashPlan(id, source.slots, node);
-      for (const p of also === undefined ? [plan] : [plan, also(plan)]) jobs.push({ id, node, source, variant: p.variant, tints: p.tints });
+      for (const p of also === undefined ? [plan] : [plan, also(plan, node)]) jobs.push({ id, node, source, variant: p.variant, tints: p.tints });
     }
     this.vertexTints.enqueue(jobs, false);
   }

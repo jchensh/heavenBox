@@ -22,7 +22,7 @@ import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import type { AssetHandle } from '@forgeax/engine/types';
 import { IMPACT } from './impact.ts';
 import { WEAPON_GLOW } from './materials.ts';
-import type { Rgb } from './mesh-kit.ts';
+import { hex, type Rgb } from './mesh-kit.ts';
 import { tintMeshBySlot, type SlotTint } from './mesh-tint.ts';
 import type { NodeMesh } from './model-instance.ts';
 import type { ModelSlotId, TintRule, TintSource } from './model-slots.ts';
@@ -41,7 +41,7 @@ export interface NodeTintPlan {
   readonly tinted: boolean;
 }
 
-/** 闪白网格的变体名：都从它开头（主角那一份后面还有 .self）。 */
+/** 闪白网格的变体名：都从它开头（主角那一份后面还有 .self / .cloth）。 */
 const FLASH_VARIANT = 'flash';
 
 /**
@@ -57,6 +57,21 @@ export function flashPlan(id: ModelSlotId, rules: readonly TintRule[], slots: re
     colored: true,
     tinted: true,
   };
+}
+
+/**
+ * 没装备武器时，手上那把职业武器的颜色：磨旧的铁。
+ * 武器的贴图是给品质色乘的浅钢灰，原样画会比装备了还亮，像把新的；所以钢面压暗、偏褐，镶边压成同一个调子，不像开了刃的新家伙。
+ */
+export const BARE_IRON: Readonly<Record<Exclude<TintSource, 'team'>, Rgb>> = { 'rarity-metal': hex('#756d62'), 'rarity-trim': hex('#8a8175') };
+
+/** 没装备的职业武器怎么写顶点色（不占材质，所有人共用一份网格）。 */
+export function barePlan(rules: readonly TintRule[], slots: readonly string[]): NodeTintPlan {
+  const tints = slots.map((name): SlotTint => {
+    const by = rules.find((rule) => rule.material === name)?.by ?? 'team';
+    return by === 'team' ? null : BARE_IRON[by];
+  });
+  return { variant: 'bare', tints, viaMaterial: slots.map(() => null), colored: true, tinted: true };
 }
 
 /** 排队预建的一份染色网格。 */

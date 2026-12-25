@@ -20,6 +20,7 @@ import { createMaterials } from '../materials.ts';
 import { HERO_DEATH_LINGER } from '../model-hero-layer.ts';
 import { acquireModelRegistry, tintColor } from '../model-registry.ts';
 import { classNodeNames, dressNodeFor, GEAR_SLOT_KEYS, type ModelManifest, nodeTints, resolveSlot, wardrobeOf } from '../model-slots.ts';
+import { BARE_IRON } from '../model-vertex-tint.ts';
 import { SELF_LOOK } from '../self-look.ts';
 import { createHeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
@@ -110,7 +111,9 @@ function expectDressed(s: Stage): void {
       expect([MeshFilter, MeshRenderer, Skin].map((c) => s.world.hasComponent(entity, c)), `${id} 号的 ${node}`).toEqual([false, false, false]);
       expect(s.hidden(id, node)).toBe(true);
     }
-    const cloth = tintColor('team', id).map((v, k) => (id === 0 ? v * SELF_LOOK.gain[k]! : v));
+    // 主角提亮：没有职业的整身一样；有职业的，布少提一点，标志件上不染色的部分压一点（大块的浅色会发白）。
+    const lit = own === null ? SELF_LOOK.gain : SELF_LOOK.cloth, cloth = tintColor('team', id).map((v, k) => (id === 0 ? v * lit[k]! : v));
+    if (own !== null) expect(s.colors(id, `sign_${own}`)[1]!.color, `${id} 号标志件上的金属`).toEqual(asVertexColor(id === 0 ? SELF_LOOK.sign : [1, 1, 1]));
     for (const node of ['team', own === null ? 'shield' : `sign_${own}`]) expect(s.colors(id, node)[0], `${id} 号的 ${node}`).toEqual({ slot: 'team_cloth', color: asVertexColor(cloth) });
     GEAR.forEach((slot, k) => {
       const item = f.gear[k];
@@ -169,10 +172,11 @@ describe('摆出来', () => {
     s.frame(2);
     expectDressed(s);
     expect([s.registry.meshEntityCount, s.view.shown.backs, s.view.meshEntityCount]).toEqual([8 * 7, 0, 16]);
-    // 没装备的武器是贴图原本的颜色：没有顶点色，材质是自带的；主角全身提亮，武器也跟着亮。
-    expect(s.meshOf(5, 'weapon_bloodpact')).toBe(s.modelOf(5).nodeMesh('weapon_bloodpact')!.mesh);
-    expect(s.materialsOf(5, 'weapon_bloodpact')).toEqual([]);
-    for (const { color } of s.colors(0, 'weapon_cleaver')) expect(color).toEqual(asVertexColor(SELF_LOOK.gain));
+    // 没装备的武器是旧铁色（贴图是给品质色乘的浅钢灰，不压会比装备了还亮）：写在顶点色里，材质是自带的；主角全身提亮，武器也跟着亮。
+    const iron = [BARE_IRON['rarity-metal'], BARE_IRON['rarity-trim']];
+    expect(s.colors(5, 'weapon_bloodpact').map((c) => c.color)).toEqual(iron.map((rgb) => asVertexColor(rgb)));
+    expect(s.materialsOf(5, 'weapon_bloodpact')).toEqual(['gear_metal_bloodpact', 'gear_trim_bloodpact'].map((name) => s.registry.baseMaterial(SLOT, name)));
+    expect(s.colors(0, 'weapon_cleaver').map((c) => c.color)).toEqual(iron.map((rgb) => asVertexColor(rgb.map((v, k) => v * SELF_LOOK.gain[k]!))));
     expect([s.registry.borrowedMaterialCount, s.registry.vertexTintFallbacks, s.registry.vertexTintBlocked]).toEqual([0, 0, []]);
   });
 
@@ -189,7 +193,7 @@ describe('摆出来', () => {
     expect(old.registry.materialCount).toBe(4 + 1);
   });
 
-  it('穿上按品质染色、镶边借一份材质；换档、脱下时当场还，武器变回旧铁本色而不是消失', async () => {
+  it('穿上按品质染色、镶边借一份材质；换档、脱下时当场还，武器变回旧铁色而不是消失', async () => {
     const s = await stage(TWO_EACH);
     s.frame();
     const bare = [s.meshOf(5, 'weapon_bloodpact'), s.materialsOf(5, 'weapon_bloodpact')], assets = s.liveAssets(), meshes = s.registry.tintedMeshCount;
@@ -341,9 +345,9 @@ describe('背饰、退路和预建', () => {
     const s = await stage(['cleaver', 'gale', 'gale', 'cleaver', 'gale', 'cleaver', 'gale', 'cleaver']);
     s.frame();
     while (s.registry.tintPrebuildPending > 0) expect(s.registry.pumpTintPrebuild()).toBeLessThanOrEqual(2);
-    // 8 人的裙片和标志件 + 靴子和两个职业各三件 × 7 档；主角提亮的：身体、裙片、标志件、没装备的武器 + 四件 × 7 档。
+    // 8 人的裙片和标志件 + 靴子和两个职业各三件 × 7 档 + 两个职业的旧铁武器；主角提亮的：身体、裙片、标志件、旧铁武器 + 四件 × 7 档。
     const meshes = [s.registry.tintedMeshCount, s.registry.flashMeshCount];
-    expect(meshes[0]).toBe(8 + 8 + 7 * (1 + 2 * 3) + (4 + 7 * 4));
+    expect(meshes[0]).toBe(8 + 8 + 7 * (1 + 2 * 3) + 2 + (4 + 7 * 4));
     for (const id of ['bloodpact', 'mist'] as const) expect(s.registry.peekTintedMesh(SLOT, `weapon_${id}`, 'r3')).toBeNull();
     for (let rarity = 0; rarity <= 6; rarity += 1) {
       for (let id = 0; id < 8; id += 1) for (const slot of GEAR) s.wear(id, slot, rarity);

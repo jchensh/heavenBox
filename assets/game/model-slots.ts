@@ -78,7 +78,7 @@ export interface ClassDressRule {
   readonly sign: string;
   /** 顶替甲乙丙套的部位。没写的部位（靴子）四个职业共用原来的。 */
   readonly gear: Readonly<Partial<Record<GearSlotKey, string>>>;
-  /** 上面这些部位里，没装备也显示的（武器）：不染品质色，就是贴图原本的旧铁色。 */
+  /** 上面这些部位里，没装备也显示的（武器）：不染品质色，压成旧铁色（model-vertex-tint.ts 的 BARE_IRON）。 */
   readonly always: readonly GearSlotKey[];
   /** 职业自己的材质怎么染（材质名同样用 {class}）；文件里有这个职业时才加进槽位的染色规则。 */
   readonly tints: readonly TintRule[];
@@ -265,22 +265,24 @@ export interface Wardrobe {
   readonly unused: ReadonlySet<string>;
   /** 穿了才显示的。 */
   readonly worn: ReadonlySet<string>;
+  /** 自己职业的部位里没装备也显示的（武器）：没装备时画成旧铁色。 */
+  readonly bare: ReadonlySet<string>;
   /** 自己职业的标志件；没有职业、或文件里没有为 null。 */
   readonly sign: string | null;
 }
 
 export function wardrobeOf(slot: Dressed, id: ClassId | null, hasNode: HasNode): Wardrobe {
-  const unused = new Set<string>(), worn = new Set<string>(), { gear, classes } = slot;
+  const unused = new Set<string>(), worn = new Set<string>(), bare = new Set<string>(), { gear, classes } = slot;
   for (const key of GEAR_SLOT_KEYS) {
     const own = classGearNode(slot, id, key, hasNode);
     if (gear !== null) for (const set of gear.sets) (own === null ? worn : unused).add(gearNodeName(gear, key, set));
-    if (own !== null && !classes!.always.includes(key)) worn.add(own);
+    if (own !== null) (classes!.always.includes(key) ? bare : worn).add(own);
   }
-  if (classes === null) return { unused, worn, sign: null };
+  if (classes === null) return { unused, worn, bare, sign: null };
   for (const other of classes.ids) if (other !== id) for (const name of classNodeNames(classes, other)) unused.add(name);
   if (id !== null && !classes.keepShield.includes(id)) unused.add(classes.shield);
   const sign = id === null ? null : classNodeName(classes.sign, id);
-  return { unused, worn, sign: sign !== null && hasNode(sign) ? sign : null };
+  return { unused, worn, bare, sign: sign !== null && hasNode(sign) ? sign : null };
 }
 
 /** 这个节点用哪几条染色规则：标志件只认队伍色，别的节点用全部。 */

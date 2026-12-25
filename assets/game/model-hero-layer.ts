@@ -10,7 +10,7 @@
  *    职业技能有前摇：前摇里播到命中帧为止，放出来那一刻正好打下去（clip-map.ts 的 skillAction）；
  *  - 队伍色：team_cloth 材质（裙片、盾、职业的标志件）染成这个战士的队伍色，8 个人 8 种颜色，玩家自己（0 号）也染；
  *  - 装备：四个部位各按品质显示对应那一套的节点（没穿就全藏；该用的那一套文件里还没有就退到低一套），金属 / 镶边按品质染色，烬冠档慢慢轮换颜色；
- *  - 职业：有职业的人穿自己职业的武器、头盔、铠甲，标志件和武器一直显示（没装备武器就是旧铁本色），不带盾；规则在清单的 classes（model-slots.ts 的 ClassDressRule）。
+ *  - 职业：有职业的人穿自己职业的武器、头盔、铠甲，标志件和武器一直显示（没装备武器就画成旧铁色），不带盾；规则在清单的 classes（model-slots.ts 的 ClassDressRule）。
  *    别的职业的节点整个收起来（model-instance.ts 的 stowNodes），不占实体；换了职业当帧重新配。文件里没有职业节点时，和没有职业的人一样；
  *  - 染色怎么落到画面上（登记处的 tintPlan 定）：队伍色、装备金属色、不发光的镶边色（第 0 档）写在网格副本的顶点色里——
  *    节点换上“这一队 / 这一档”的那份网格，材质用模型自带的，不占材质预算；网格副本由登记处留着（建了就留到拆除，换色只是换网格句柄）。
@@ -33,6 +33,7 @@ import { type AnimState, oneShotSeconds, pickAnimState, SKILL_STATES, whirlTwist
 import { RAINBOW_RARITY } from '../sim/config.ts';
 import type { ModelInstance, NodeMesh } from './model-instance.ts';
 import { acquireModelRegistry, type ModelRegistryLease } from './model-registry.ts';
+import { barePlan, type NodeTintPlan } from './model-vertex-tint.ts';
 import { dressNodeFor, GEAR_SLOT_KEYS, type ModelSlotId, type ResolvedSlot, type TintSource, wardrobeOf } from './model-slots.ts';
 import { createHold, heldAge, type Hold } from './impact.ts';
 import { gearRarity, wornRarity } from './rarity-look.ts';
@@ -101,6 +102,10 @@ interface Hero {
   classId: ClassId | null | undefined;
   /** 穿了才显示的装备节点（职业武器不在里面：没装备也显示）。 */
   gearNodes: ReadonlySet<string>;
+  /** 没装备也显示的装备节点（职业武器）：没装备时画成旧铁色。 */
+  bareNodes: ReadonlySet<string>;
+  /** 有标志件的人身上带队伍布的节点（标志件、裙片）：主角提亮时这几处少提一点（self-look.ts）。 */
+  clothNodes: ReadonlySet<string>;
   /** 有没有自己职业的标志件（有的话不画代码拼的背饰）。 */
   signed: boolean;
   /** 这个人是不是整个走材质染色（只有对照开关打开时的单号战士是 true）。 */
@@ -187,7 +192,7 @@ export class HeroModelLayer {
       if (instance === null) return false;
       const socket = instance.nodes.get(BACK_SOCKET);
       hero = {
-        instance, root: null, placeholderShown: null, classId: undefined, gearNodes: new Set(), signed: false,
+        instance, root: null, placeholderShown: null, classId: undefined, gearNodes: new Set(), bareNodes: new Set(), clothNodes: new Set(), signed: false,
         team: tintCompare ? f.id - (f.id % 2) : f.id, materialOnly: tintCompare && f.id % 2 === 1, self: standsOut(f.id) && !tintCompare,
         node: GEAR_SLOT_KEYS.map(() => null), tint: GEAR_SLOT_KEYS.map(() => -9), borrowed: GEAR_SLOT_KEYS.map(() => []), attackTick: -1, attackCount: 0,
         overlay: instance.overlayStates.length > 0 ? [...instance.overlayStates, ...SKILL_STATES] : [],
@@ -234,7 +239,7 @@ export class HeroModelLayer {
     }
 
     // 挨打闪白：开始和结束各换一次网格。放在换装后面，刚穿上的那一件也一起闪。
-    instance.setFlash(now < (p.flashUntil ?? 0) ? (node, source) => this.flashMesh(node, source, hero!.self) : null);
+    instance.setFlash(now < (p.flashUntil ?? 0) ? (node, source) => this.flashMesh(node, source, hero!) : null);
 
     // “顿”住的时间从动作的进度里扣掉（人消失的时间在上面，按原来的算）。
     const hold = p.hold ?? NO_HOLD;
@@ -278,25 +283,27 @@ export class HeroModelLayer {
   private outfit(hero: Hero, slot: ResolvedSlot, classId: ClassId | null, fighterId: number): void {
     const registry = this.lease.registry, { instance } = hero;
     this.strip(hero);
-    const { unused, worn, sign } = wardrobeOf(slot, classId, (name) => instance.hasNode(name));
+    const { unused, worn, bare, sign } = wardrobeOf(slot, classId, (name) => instance.hasNode(name));
     instance.stowNodes(unused);
     hero.classId = classId;
     hero.gearNodes = worn;
+    hero.bareNodes = bare;
     hero.signed = sign !== null;
     for (const name of worn) instance.setNodeVisible(name, false);
     // 队伍色：凡是带队伍布材质的节点都染上（之后不变）。自己全身都要提亮，身体也写一遍（装备等穿上时再写）。
     const steady = new Set<string>();
     for (const rule of slot.tints) if (rule.by === 'team') for (const name of instance.nodesWithMaterial(rule.material)) steady.add(name);
-    if (hero.self) for (const name of instance.meshNodeNames()) if (!worn.has(name)) steady.add(name);
+    hero.clothNodes = new Set(sign === null ? [] : steady);
+    if (hero.self) for (const name of instance.meshNodeNames()) if (!worn.has(name) && !bare.has(name)) steady.add(name);
     for (const name of steady) this.paint(hero, name, -1);
     // 这个人会用到的染色网格和闪白网格排进预建的队（自己再加提亮的那一份），换装备、挨打时不用在战斗里现建。几个人要同一份时只建一份。
-    const also = hero.self ? brighten : undefined;
+    const also = hero.self ? (plan: NodeTintPlan, node: string) => brighten(plan, hero.clothNodes.has(node)) : undefined;
     registry.prebuildTintedMeshes(SLOT, instance, { who: `${fighterId}|${classId ?? ''}`, team: hero.team, rarities: WORN_RARITIES, also });
     registry.prebuildFlash(SLOT, instance, also);
   }
 
   /**
-   * 把节点 node 画成“这个人的队伍色 + 第 rarity 档品质色”的样子（rarity < 0 = 没穿：按品质染的材质位换回原样）。
+   * 把节点 node 画成“这个人的队伍色 + 第 rarity 档品质色”的样子（rarity < 0 = 没穿：按品质染的材质位换回原样；一直拿在手上的职业武器是旧铁色）。
    * 能用顶点色的材质位：节点换上带颜色的网格副本、材质用自带的；必须靠材质的（会发光的镶边）：挂上借来的染色材质。
    * 网格副本建不出来（或者这个人被对照开关指定走材质）：整个节点退回材质染色。
    * 返回这次新借的染色材质（调用方记下来，以后按它去还）；队伍色退回材质时用的是常驻的 tint()，不用还，不在返回值里。
@@ -307,9 +314,10 @@ export class HeroModelLayer {
     const instance = hero.instance;
     const source = instance.nodeMesh(node);
     if (source === null) return [];
-    let plan = registry.tintPlan(SLOT, source.slots, hero.team, rarity, hero.materialOnly);
+    const bare = rarity < 0 && hero.bareNodes.has(node);
+    let plan = bare ? barePlan(registry.resolved(SLOT)!.tints, source.slots) : registry.tintPlan(SLOT, source.slots, hero.team, rarity, hero.materialOnly);
     // 没穿的装备节点是藏着的，不用提亮。
-    if (hero.self && (rarity >= 0 || !hero.gearNodes.has(node))) plan = brighten(plan);
+    if (hero.self && (rarity >= 0 || !hero.gearNodes.has(node))) plan = brighten(plan, hero.clothNodes.has(node));
     let mesh = plan.colored ? registry.tintedMesh(SLOT, node, source, plan.variant, plan.tints) : null;
     if (plan.colored && mesh === null) {
       plan = registry.tintPlan(SLOT, source.slots, hero.team, rarity, true);
@@ -332,10 +340,10 @@ export class HeroModelLayer {
   }
 
   /** 闪白时这个节点换上的网格：主角平时就更亮，闪的那一份也按同样的倍数更亮。 */
-  private flashMesh(node: string, source: NodeMesh, self: boolean): AssetHandle<'mesh'> | null {
+  private flashMesh(node: string, source: NodeMesh, hero: Hero): AssetHandle<'mesh'> | null {
     const registry = this.lease.registry;
     const plan = registry.flashPlan(SLOT, source.slots, node);
-    const { variant, tints } = self ? brighten(plan) : plan;
+    const { variant, tints } = hero.self ? brighten(plan, hero.clothNodes.has(node)) : plan;
     return registry.tintedMesh(SLOT, node, source, variant, tints);
   }
 

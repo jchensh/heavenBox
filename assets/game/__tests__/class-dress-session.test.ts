@@ -1,8 +1,8 @@
 /**
- * 整机（真的根插件，没有渲染器）+ 六种怪 + 四套正式环境件 + 带四个职业装束的战士（假的第 4 版，class-dress-fixture.ts）：
+ * 整机（真的根插件，没有渲染器）+ 六种怪 + 四套正式环境件 + 正式的战士文件（第 4 版，带四个职业的装束）：
  * 8 个人每个职业 2 个时，两条硬预算的账。别的几本账（all-kits / hero / forest-session）里的人都没有职业。
  *
- * 实体：每人 7 个（身体、裙片、靴子、标志件、武器、头盔、铠甲），比第 3 版没有职业的人多 1 个；预警和脚下圈每人 2 个，技能特效的池子 8 个。
+ * 实体：每人 7 个（身体、裙片、靴子、标志件、武器、头盔、铠甲），和没有职业的人（身体、裙片、盾、甲套 4 件）一样多；预警和脚下圈每人 2 个，技能特效的池子 8 个。
  *   别的职业的 12 个节点、甲套的 3 个、盾都收起来了，不算；要是只藏着不收，每人会多 16 个，8 个人 128 个，就超 900 了。
  * 材质：每个职业自带 2 个；会发光的镶边原来全场共用一种材质，最多 6 档 6 个，现在是“公共那份（靴子）+ 四个职业各一份”，最坏每份 6 档都有人穿 = 30 个。
  */
@@ -12,7 +12,6 @@ import { ENTITIES_WORST_BEFORE_ENV, type EnvSlotId } from '../env-rules.ts';
 import { MATERIAL_BUDGET, MESH_ENTITY_BUDGET } from '../royale.pack.ts';
 import { BOSS_LOOK_SECONDS } from '../showcase.ts';
 import { giveClass } from './class-fixtures.ts';
-import { heroWithClasses } from './class-dress-fixture.ts';
 import { quiet, wear } from './loot-fixtures.ts';
 import { BOSS_HEAT_MAX, entitiesWorstAt, installReal, MATERIALS_BEFORE_ENV, RARITY_TINTS_MAX, registryOf, releaseRegistries } from './real-session-tools.ts';
 import { disposeHarnesses, type Harness } from './royale-harness.ts';
@@ -20,13 +19,11 @@ import { disposeHarnesses, type Harness } from './royale-harness.ts';
 const KITS: readonly EnvSlotId[] = ['env.forest_kit', 'env.plains_kit', 'env.ruins_kit', 'env.throne_landmark'];
 /** 四套环境件 + 淡化的材质；实例实体 28 减去让出来的占位（地标 2、这张地图上空掉的 5 块），见 all-kits-session.test.ts。 */
 const ENV_MATERIALS = 9 + 4, ENV_ENTITIES = 28 - 2, FREED_BLOCKS = 5;
-/** 四个职业的金属和镶边。 */
-const CLASS_MATERIALS = CLASS_IDS.length * 2;
 /** 会发光的镶边：公共的（靴子）+ 每个职业一份，各最多 6 档。 */
 const TRIMS_MAX = (1 + CLASS_IDS.length) * RARITY_TINTS_MAX;
-const MATERIALS_START = MATERIALS_BEFORE_ENV + ENV_MATERIALS + CLASS_MATERIALS, MATERIALS_WORST = MATERIALS_START + TRIMS_MAX + BOSS_HEAT_MAX;
-/** 每人多 1 个节点 + 预警和脚下圈 2 个；技能特效的池子 8 个（第一次有人放技能时才建）。 */
-const CLASS_ENTITIES = 8 * (1 + 2), STRIKE_POOL = 8;
+const MATERIALS_START = MATERIALS_BEFORE_ENV + ENV_MATERIALS, MATERIALS_WORST = MATERIALS_START + TRIMS_MAX + BOSS_HEAT_MAX;
+/** 每人预警和脚下圈 2 个；技能特效的池子 8 个（第一次有人放技能时才建）。 */
+const CLASS_ENTITIES = 8 * 2, STRIKE_POOL = 8;
 const ENTITIES_ANY_MAP = ENTITIES_WORST_BEFORE_ENV + ENV_ENTITIES + CLASS_ENTITIES + STRIKE_POOL;
 
 vi.setConfig({ testTimeout: 240_000 });
@@ -46,7 +43,7 @@ function wearWorst(h: Harness): void {
 
 it('最坏情况（实测）：每个职业 2 个人、五种镶边的 6 档都有人穿、首领烧着热度——材质 81；重开一局全还掉', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  const h = await installReal(KITS, 0, heroWithClasses()), registry = registryOf(h);
+  const h = await installReal(KITS), registry = registryOf(h);
   quiet(h.driver.state);
   deal(h);
   await h.frame(3);
@@ -77,7 +74,7 @@ it('最坏情况（实测）：每个职业 2 个人、五种镶边的 6 档都�
 });
 
 it('AI 接管 + 16 倍速打完一整局：不报错；实体这张地图最坏 827、任何地图不超过 832，没有一刻多出代码拼的背饰', async () => {
-  const h = await installReal(KITS, 0, heroWithClasses()), registry = registryOf(h);
+  const h = await installReal(KITS), registry = registryOf(h);
   deal(h);
   h.send({ type: 'br-command', kind: 'autopilot', value: 1 });
   h.send({ type: 'br-command', kind: 'timescale', value: 16 });

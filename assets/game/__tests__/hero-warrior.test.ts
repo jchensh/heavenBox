@@ -2,17 +2,20 @@
  * 人类战士（assets/models/characters/hero_warrior.glb）的专门测试。
  * 第 2 版（2026-12-16 接入）是在 Blender 里做的：合规的身体 + 队伍布（裙片和盾）+ 甲套装备 4 件（短剑 / 头盔 / 铠甲 / 靴子）；
  * 第 3 版（2026-12-25）只在第 2 版后面接了 4 段职业动作（突进 / 直劈 / 横扫 / 施法），别的一个字节没动。
- * 现在的文件就是 assets/models/_test/hero_warrior_v3.glb 原样拷过来的（报告见同目录的 hero_warrior_v2.report.md 和 hero_warrior_v3.report.md）。
+ * 第 4 版（2026-12-25）在第 3 版后面接了四个职业的装束（每个职业：标志件 / 武器 / 头盔 / 铠甲 4 个节点、2 个材质、一套 1024 图集），
+ * 并把队伍布里的盾拆成单独的节点 shield；身体、甲套装备、骨架、10 段动作一个字节没动。
+ * 现在的文件就是 assets/models/_test/hero_warrior_v4.glb 原样拷过来的（报告见同目录的 hero_warrior_v2 / v3 / v4.report.md）。
  * 这里把“现在到底是什么样”钉住：换成下一版文件时这里会有测试失败，正好逐条重新核对。
  *
- * 五层：
+ * 六层：
  *  1. 文件本身：节点 / 材质 / 贴图 / 骨骼的名字和数量、三角面数、谁挂在哪根骨骼上——全部对照 docs/asset-list.md 的约定；
- *  2. 清单 / 索引（纯数据）：槽位用上了这个文件，缺的只剩乙套、丙套的 8 个装备节点；10 段动作的名字和时长；
+ *  2. 清单 / 索引（纯数据）：槽位用上了这个文件，四个职业的装束都在，缺的只剩乙套、丙套的 8 个装备节点；10 段动作的名字和时长；
  *  3. 运行时（真的引擎 World，没有渲染器）：用引擎自己的蒙皮算法（骨骼世界矩阵 × 逆绑定矩阵，再按权重混合——
  *     和显卡上做的是同一个算式）把顶点算出来，核对身高 1.8 米、脚踩在地上、脸朝移动方向；8 个人的队伍布各染各的颜色；
  *     装备穿上 / 脱下时节点显示 / 隐藏、按品质染色；“变强了”整个人鼓一下；模型用不了时占位木偶回来；剑跟着右手的挂点走；
  *  4. 动作的实测值：跑步的步幅（决定脚滑不滑）、出手的方向、落不落地（回旋斩、倒地）；
- *  5. 4 段职业动作：命中那一刻剑在哪、根骨骼动没动、踩住的脚滑没滑、首尾接不接得上（直接从文件里的动作数据算）。
+ *  5. 4 段职业动作：命中那一刻剑在哪、根骨骼动没动、踩住的脚滑没滑、首尾接不接得上（直接从文件里的动作数据算）；
+ *  6. 四个职业的装束穿在身上：站着、跑着时标志件和武器在哪、拖不拖地、有没有飘走。换装规则本身在 class-dress.test.ts。
  *
  * 这里证明不了的：画面上实际的样子（贴图、染色后的明暗、法线、衬甲从铠甲里露出来多少）、帧率、动作好不好看。要靠构建后截图 / 真人看。
  * 加载用的是 glb-memory-source.ts 的内存加载器（不解贴图、不经过资源包）。
@@ -28,7 +31,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { IMPORTED_MODELS } from '../../models/imported.generated.ts';
 import { MODEL_MANIFEST } from '../../models/manifest.ts';
 import { createMatch } from '../../sim/match.ts';
-import type { MatchState, Slot } from '../../sim/types.ts';
+import { CLASS_IDS } from '../../sim/config.ts';
+import type { ClassId, MatchState, Slot } from '../../sim/types.ts';
 import { ActorView, MAJOR_REALM_POP, POWER_POP_SECONDS, powerPopScale } from '../actor-view.ts';
 import { createBudgetWatch } from '../budget-watch.ts';
 import { buildClipTable, ClipDriver, missingStates, oneShotSeconds } from '../clip-map.ts';
@@ -45,22 +49,30 @@ import { assetWorld } from './asset-world.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
 import { newItem } from './loot-fixtures.ts';
 import { expectGearLook, gearTierOf } from './gear-look.ts';
+import { giveClass } from './class-fixtures.ts';
 import { asVertexColor, nodeSlotColors } from './node-colors.ts';
 import { measureSkinned, skinnedVertex, type SkinnedDoc } from './skin-measure.ts';
 
 const HERO = 'characters/hero_warrior.glb';
 const HERO_PATH = `assets/models/${HERO}`;
-/** 约定的名字（docs/asset-list.md 3.2）：6 个带网格的节点、4 个材质、4 根挂点骨骼。 */
-const MESH_NODES = ['armor_a', 'body', 'boots_a', 'helmet_a', 'team', 'weapon_a'];
+/** 约定的名字（docs/asset-list.md 3.2）：没有职业的人带着的 7 个带网格的节点、公共的 4 个材质、4 根挂点骨骼。 */
+const MESH_NODES = ['armor_a', 'body', 'boots_a', 'helmet_a', 'shield', 'team', 'weapon_a'];
+/** 四个职业的装束：每个职业 4 个节点、2 个材质。 */
+const PARTS = ['sign', 'weapon', 'helmet', 'armor'];
+const CLASS_NODES = CLASS_IDS.flatMap((id) => PARTS.map((part) => `${part}_${id}`));
+const CLASS_MATERIALS = CLASS_IDS.flatMap((id) => [`gear_metal_${id}`, `gear_trim_${id}`]);
 const GEAR_NODES = ['weapon_a', 'helmet_a', 'armor_a', 'boots_a'];
 const MATERIALS = ['body', 'gear_metal', 'gear_trim', 'team_cloth'];
 const SOCKETS = ['socket_back', 'socket_head', 'socket_shield_l', 'socket_weapon_r'];
 /** 不穿装备时看得见的部分。 */
-const BARE = ['body', 'team'];
+const BARE = ['body', 'team', 'shield'];
 const GEAR_SLOTS: readonly Slot[] = ['weapon', 'helmet', 'armor', 'boots'];
 /** 三角面上限（规格 2.4）和这一版的实际数。 */
-const TRIANGLE_CAPS: Record<string, number> = { body: 5000, team: 1200, weapon_a: 600, helmet_a: 900, armor_a: 2500, boots_a: 800 };
-const TRIANGLES: Record<string, number> = { body: 4576, team: 568, weapon_a: 506, helmet_a: 760, armor_a: 2114, boots_a: 740 };
+const TRIANGLE_CAPS: Record<string, number> = { body: 5000, team: 700, shield: 500, weapon_a: 600, helmet_a: 900, armor_a: 2500, boots_a: 800 };
+const TRIANGLES: Record<string, number> = { body: 4576, team: 144, shield: 424, weapon_a: 506, helmet_a: 760, armor_a: 2114, boots_a: 740 };
+/** 职业装束：标志件 / 武器 / 头盔 / 铠甲的上限和实际数。 */
+const CLASS_CAPS = [2200, 900, 900, 2500];
+const CLASS_TRIANGLES: Record<ClassId, readonly number[]> = { cleaver: [1857, 295, 643, 2072], bloodpact: [2120, 895, 890, 2439], gale: [1512, 840, 464, 1434], mist: [2128, 204, 390, 988] };
 const DT = 1 / 60;
 const heroBytes = (): Uint8Array => new Uint8Array(readFileSync(HERO_PATH));
 
@@ -81,7 +93,8 @@ interface GltfJson {
   meshes: { name?: string; primitives: { attributes: Record<string, number>; indices: number; material: number }[] }[];
   accessors: { count: number }[];
   skins: { name?: string; joints: number[] }[];
-  images: { name?: string; mimeType?: string }[];
+  images: { name?: string; mimeType?: string; bufferView: number }[];
+  bufferViews: { byteOffset?: number }[];
   samplers: { name?: string }[];
   textures: { source: number; sampler?: number }[];
   materials: {
@@ -114,15 +127,15 @@ async function parseHero(): Promise<HeroDoc> {
 const jointName = (doc: HeroDoc, j: number): string => doc.skeletons[0]!.jointPaths[j]!.split('/').pop()!;
 
 describe('文件本身', () => {
-  it('就是 _test/hero_warrior_v3.glb 原样拷过来的（原件还在的话逐字节相同）', () => {
-    const source = 'assets/models/_test/hero_warrior_v3.glb';
+  it('就是 _test/hero_warrior_v4.glb 原样拷过来的（原件还在的话逐字节相同）', () => {
+    const source = 'assets/models/_test/hero_warrior_v4.glb';
     if (!existsSync(source)) return;
     const sha = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
     expect(sha(HERO_PATH)).toBe(sha(source));
   });
 
-  it('和第 2 版比只多了 4 段动作：旧的二进制数据原样在前、逐字节相同；网格 / 材质 / 贴图 / 骨骼 / 节点和原有 6 段动作一项没变（第 2 版还在的话）', () => {
-    const source = 'assets/models/_test/hero_warrior_v2.glb';
+  it('和第 3 版比只多了职业装束：旧的二进制数据原样在前、逐字节相同；骨架、10 段动作、身体、甲套装备、旧材质和贴图一项没变，只有队伍布那块网格拆成了裙片和盾（第 3 版还在的话）', () => {
+    const source = 'assets/models/_test/hero_warrior_v3.glb';
     if (!existsSync(source)) return;
     const old = new Uint8Array(readFileSync(source)), now = heroBytes();
     // 二进制块 = 文件头 12 + JSON 块头 8 + JSON + 二进制块头 8 之后。
@@ -131,12 +144,23 @@ describe('文件本身', () => {
     expect(Buffer.compare(bin(now).subarray(0, bin(old).length), bin(old))).toBe(0);
     const a = glbJson(old) as unknown as Record<string, unknown[]>, b = glbJson(now) as unknown as Record<string, unknown[]>;
     expect(Object.keys(b).sort()).toEqual(Object.keys(a).sort());
-    const grown = ['animations', 'accessors', 'bufferViews'];
-    for (const key of Object.keys(a).filter((k) => k !== 'buffers')) expect(grown.includes(key) ? b[key]!.slice(0, a[key]!.length) : b[key], key).toEqual(a[key]);
-    expect((b.animations as { name: string }[]).slice(a.animations!.length).map((c) => c.name)).toEqual(['skill_dash', 'skill_cleave', 'skill_sweep', 'skill_cast']);
+    const grown = ['nodes', 'meshes', 'materials', 'textures', 'images', 'accessors', 'bufferViews'];
+    // 旧的东西里只有两处动过：骨架根节点的名单后面多了新节点；team 这块网格换成只有裙片的。先把这两处换回旧的再比，它们自己在下面单独核。
+    const at = (rows: unknown[], name: string): number => (rows as { name?: string }[]).findIndex((row) => row.name === name);
+    const rig = at(a.nodes!, 'hero_warrior_rig'), team = at(a.meshes!, 'team');
+    const children = (rows: unknown[]): number[] => (rows[rig] as { children: number[] }).children;
+    expect(children(b.nodes!)).toEqual([...children(a.nodes!), ...b.nodes!.slice(a.nodes!.length).map((_, i) => a.nodes!.length + i)]);
+    const swap = (rows: unknown[], old: unknown[], i: number): unknown[] => rows.map((row, k) => (k === i ? old[i] : row));
+    const patched: Record<string, unknown[]> = { ...b, nodes: swap(b.nodes!, a.nodes!, rig), meshes: swap(b.meshes!, a.meshes!, team) };
+    for (const key of Object.keys(a).filter((k) => k !== 'buffers')) expect(grown.includes(key) ? patched[key]!.slice(0, a[key]!.length) : b[key], key).toEqual(a[key]);
+    expect(b.nodes!.slice(a.nodes!.length).map((n) => (n as { name: string }).name)).toEqual(['shield', ...CLASS_NODES]);
+    expect(b.materials!.slice(a.materials!.length).map((m) => (m as { name: string }).name)).toEqual(CLASS_MATERIALS);
+    // 裙片 + 盾的三角面正好是原来那一块。
+    const count = (doc: GltfJson, name: string): number => doc.meshes.find((m) => m.name === name)!.primitives.reduce((sum, p) => sum + doc.accessors[p.indices]!.count / 3, 0);
+    expect(count(glbJson(now), 'team') + count(glbJson(now), 'shield')).toBe(count(glbJson(old), 'team'));
   });
 
-  it('结构：一个有名字的顶层节点，下面是 6 个蒙皮网格节点和骨架；节点、贴图、采样器都有名字且不重名（否则引擎拒绝导入）；没有用扩展', () => {
+  it('结构：一个有名字的顶层节点，下面是 23 个蒙皮网格节点和骨架；节点、贴图、采样器都有名字且不重名（否则引擎拒绝导入）；没有用扩展', () => {
     const json = glbJson(heroBytes());
     expect(json.extensionsUsed ?? []).toEqual([]);
     expect(json.scenes).toHaveLength(1);
@@ -144,9 +168,9 @@ describe('文件本身', () => {
     const top = json.nodes[json.scenes[0]!.nodes[0]!]!;
     expect(top.name).toBe('hero_warrior_rig');
     const children = top.children!.map((i) => json.nodes[i]!);
-    expect(children.map((n) => n.name).sort()).toEqual([...MESH_NODES, 'root'].sort());
-    // 39 个节点 = 顶层 1 + 网格 6 + 骨骼 32；一副骨架。
-    expect(json.nodes).toHaveLength(39);
+    expect(children.map((n) => n.name).sort()).toEqual([...MESH_NODES, ...CLASS_NODES, 'root'].sort());
+    // 56 个节点 = 顶层 1 + 网格 23（公共 7 + 职业 16）+ 骨骼 32；一副骨架。
+    expect(json.nodes).toHaveLength(56);
     expect(json.skins).toHaveLength(1);
     expect(json.skins[0]!.joints).toHaveLength(32);
     for (const list of [json.nodes, json.images, json.samplers]) {
@@ -155,25 +179,25 @@ describe('文件本身', () => {
     }
     // 名字只用小写字母、数字、下划线（规格 2.5）；骨骼和网格节点不重名（程序按名字找节点，重名时只认先遇到的）。
     expect(json.nodes.every((n) => /^[a-z0-9_]+$/.test(n.name!))).toBe(true);
-    // 顶层节点和 6 个网格节点都没有自己的位移 / 旋转 / 缩放（引擎的蒙皮不看网格节点自己的变换，写了会对不上）。
+    // 顶层节点和 23 个网格节点都没有自己的位移 / 旋转 / 缩放（引擎的蒙皮不看网格节点自己的变换，写了会对不上）。
     for (const node of [top, ...children.filter((n) => n.mesh !== undefined)]) {
       expect(node.matrix).toBeUndefined();
       expect(node.translation ?? [0, 0, 0]).toEqual([0, 0, 0]);
       expect(node.rotation ?? [0, 0, 0, 1]).toEqual([0, 0, 0, 1]);
       expect(node.scale ?? [1, 1, 1]).toEqual([1, 1, 1]);
     }
-    // 6 个网格节点：全部蒙皮到同一副骨架；节点名 = 网格名（资产编号按网格名记）。
+    // 23 个网格节点：全部蒙皮到同一副骨架；节点名 = 网格名（资产编号按网格名记）。
     const meshNodes = json.nodes.filter((n) => n.mesh !== undefined);
-    expect(meshNodes.map((n) => n.name).sort()).toEqual(MESH_NODES);
+    expect(meshNodes.map((n) => n.name).sort()).toEqual([...MESH_NODES, ...CLASS_NODES].sort());
     for (const node of meshNodes) {
       expect(node.skin).toBe(0);
       expect(json.meshes[node.mesh!]!.name).toBe(node.name);
     }
   });
 
-  it('材质：正好是约定的 4 个（body / team_cloth / gear_metal / gear_trim）；没有自发光、底色倍数是 1；只有队伍布是双面；装备的两个材质共用一套图集', () => {
+  it('材质：正好是约定的 12 个（公共 4 个 + 每个职业的金属和镶边）；没有自发光、底色倍数是 1；只有队伍布是双面；装备的两个材质共用一套图集', () => {
     const json = glbJson(heroBytes());
-    expect(json.materials.map((m) => m.name).sort()).toEqual(MATERIALS);
+    expect(json.materials.map((m) => m.name).sort()).toEqual([...MATERIALS, ...CLASS_MATERIALS].sort());
     for (const material of json.materials) {
       // 染色是“把底色换成要染的颜色去乘贴图”，镶边的微光是程序加的：文件里写了自发光或压暗的底色都会让颜色不对。
       expect(material.emissiveTexture).toBeUndefined();
@@ -188,9 +212,9 @@ describe('文件本身', () => {
       expect(pbr.metallicRoughnessTexture).toBeDefined();
       expect(material.occlusionTexture?.index).toBe(pbr.metallicRoughnessTexture!.index);
     }
-    // 9 张贴图 = 身体 / 装备 / 队伍布各 3 张，都是内嵌的 PNG；全文件只有 1 个采样器。
+    // 21 张贴图 = 身体 / 装备 / 队伍布和四个职业各 3 张，都是内嵌的 PNG；全文件只有 1 个采样器。
     expect(json.images.map((i) => i.name).sort()).toEqual(
-      ['body', 'gear', 'team'].flatMap((set) => ['basecolor', 'normal', 'orm'].map((kind) => `hero_${set}_${kind}`)).sort(),
+      ['body', 'gear', 'team', ...CLASS_IDS].flatMap((set) => ['basecolor', 'normal', 'orm'].map((kind) => `hero_${set}_${kind}`)).sort(),
     );
     expect(json.images.every((i) => i.mimeType === 'image/png')).toBe(true);
     expect(json.samplers.map((s) => s.name)).toEqual(['hero_sampler']);
@@ -201,10 +225,17 @@ describe('文件本身', () => {
       team_cloth: ['hero_team_basecolor', 'hero_team_normal', 'hero_team_orm'],
       gear_metal: ['hero_gear_basecolor', 'hero_gear_normal', 'hero_gear_orm'],
       gear_trim: ['hero_gear_basecolor', 'hero_gear_normal', 'hero_gear_orm'],
+      ...Object.fromEntries(CLASS_IDS.flatMap((id) => ['gear_metal', 'gear_trim'].map((kind) => [`${kind}_${id}`, ['basecolor', 'normal', 'orm'].map((map) => `hero_${id}_${map}`)]))),
     });
+    // 职业的图集都是 1024 见方、8 位（PNG 的文件头里写着）。
+    const bytes = heroBytes(), head = new DataView(bytes.buffer, bytes.byteOffset), bin = 28 + head.getUint32(12, true);
+    for (const image of json.images.filter((i) => CLASS_IDS.some((id) => i.name!.startsWith(`hero_${id}_`)))) {
+      const start = bin + (json.bufferViews[image.bufferView]!.byteOffset ?? 0);
+      expect([head.getUint32(start + 16), head.getUint32(start + 20), bytes[start + 24]], image.name).toEqual([1024, 1024, 8]);
+    }
   });
 
-  it('网格：身体 1 个材质、队伍布 1 个、四件装备各“金属 + 镶边”两个；三角面数都在规格上限以内（全穿上 9,264 / 11,000）；没有顶点色', () => {
+  it('网格：身体 1 个材质、裙片和盾各 1 个、装备都是“金属 + 镶边”、标志件是“队伍布 + 金属”；三角面数都在规格上限以内（甲套全穿上 9,264 / 11,000；有职业的人最多 11,804）；没有顶点色', () => {
     const json = glbJson(heroBytes());
     const materialsOf: Record<string, string[]> = {};
     const triangles: Record<string, number> = {};
@@ -215,12 +246,18 @@ describe('文件本身', () => {
       for (const p of mesh.primitives) expect(Object.keys(p.attributes).sort()).toEqual(['JOINTS_0', 'NORMAL', 'POSITION', 'TEXCOORD_0', 'WEIGHTS_0']);
     }
     expect(materialsOf).toEqual({
-      body: ['body'], team: ['team_cloth'],
+      body: ['body'], team: ['team_cloth'], shield: ['team_cloth'],
       weapon_a: ['gear_metal', 'gear_trim'], helmet_a: ['gear_metal', 'gear_trim'], armor_a: ['gear_metal', 'gear_trim'], boots_a: ['gear_metal', 'gear_trim'],
+      ...Object.fromEntries(CLASS_IDS.flatMap((id) => PARTS.map((part) => [`${part}_${id}`, part === 'sign' ? ['team_cloth', `gear_metal_${id}`] : [`gear_metal_${id}`, `gear_trim_${id}`]]))),
     });
-    expect(triangles).toEqual(TRIANGLES);
-    for (const [name, count] of Object.entries(triangles)) expect(count).toBeLessThanOrEqual(TRIANGLE_CAPS[name]!);
-    expect(Object.values(triangles).reduce((a, b) => a + b, 0)).toBe(9264);
+    const classTriangles = Object.fromEntries(CLASS_IDS.flatMap((id) => PARTS.map((part, k) => [`${part}_${id}`, CLASS_TRIANGLES[id][k]!])));
+    expect(triangles).toEqual({ ...TRIANGLES, ...classTriangles });
+    for (const [name, count] of Object.entries(TRIANGLES)) expect(count).toBeLessThanOrEqual(TRIANGLE_CAPS[name]!);
+    for (const id of CLASS_IDS) CLASS_TRIANGLES[id].forEach((count, k) => expect(count, `${PARTS[k]!}_${id}`).toBeLessThanOrEqual(CLASS_CAPS[k]!));
+    expect(Object.values(TRIANGLES).reduce((a, b) => a + b, 0)).toBe(9264);
+    // 有职业的人全穿上：身体 + 裙片 + 靴子 + 自己职业的 4 件。
+    const dressed = CLASS_IDS.map((id) => TRIANGLES['body']! + TRIANGLES['team']! + TRIANGLES['boots_a']! + CLASS_TRIANGLES[id].reduce((a, b) => a + b, 0));
+    expect(dressed).toEqual([10327, 11804, 9710, 9170]);
     expect(Object.values(TRIANGLE_CAPS).reduce((a, b) => a + b, 0)).toBe(11000);
   });
 
@@ -251,9 +288,11 @@ describe('文件本身', () => {
 
   it('蒙皮：每个顶点最多 4 根骨骼、权重之和是 1；剑 100% 挂在右手挂点上、头盔 100% 挂在头的挂点上、盾 100% 挂在左前臂的挂点上；铠甲和靴子跟着身体的骨骼', async () => {
     const doc = await parseHero();
-    // 10 个图元（身体 1、队伍布 1、四件装备各 2），7,924 个顶点。
-    expect(doc.meshes.map((m) => m.name)).toEqual(['armor_a', 'armor_a', 'body', 'boots_a', 'boots_a', 'helmet_a', 'helmet_a', 'team', 'weapon_a', 'weapon_a']);
-    expect(doc.meshes.reduce((sum, m) => sum + m.positions.length / 3, 0)).toBe(7924);
+    // 公共的 11 个图元（身体、裙片、盾各 1，四件装备各 2），7,924 个顶点；后面是四个职业的 16 件，各 2 个图元。
+    const common = doc.meshes.filter((m) => MESH_NODES.includes(m.name));
+    expect(common.map((m) => m.name).sort()).toEqual(['armor_a', 'armor_a', 'body', 'boots_a', 'boots_a', 'helmet_a', 'helmet_a', 'shield', 'team', 'weapon_a', 'weapon_a']);
+    expect(common.reduce((sum, m) => sum + m.positions.length / 3, 0)).toBe(7924);
+    expect(doc.meshes.filter((m) => !common.includes(m)).map((m) => m.name)).toEqual(CLASS_NODES.flatMap((name) => [name, name]));
     /** 每个节点：有多少顶点、其中 100% 挂在一根骨骼上的各有多少（按骨骼名）、一共用到了哪些骨骼。 */
     const stats: Record<string, { vertices: number; rigid: Record<string, number>; joints: Set<string> }> = {};
     for (const mesh of doc.meshes) {
@@ -273,10 +312,22 @@ describe('文件本身', () => {
     }
     expect(stats['weapon_a']!.rigid).toEqual({ socket_weapon_r: stats['weapon_a']!.vertices });
     expect(stats['helmet_a']!.rigid).toEqual({ socket_head: stats['helmet_a']!.vertices });
-    // 队伍布 = 盾（527 个顶点，整块跟左前臂的挂点）+ 裙片（其余 226 个顶点，跟胯和腿）。
-    expect(stats['team']!.vertices).toBe(753);
-    expect(stats['team']!.rigid['socket_shield_l']).toBe(527);
-    expect([...stats['team']!.joints].some((j) => j === 'hips' || j.endsWith('upleg'))).toBe(true);
+    // 盾 527 个顶点，整块跟左前臂的挂点；裙片 226 个顶点，只跟胯和大腿。
+    expect(stats['shield']).toMatchObject({ vertices: 527, rigid: { socket_shield_l: 527 } });
+    expect(stats['team']!.vertices).toBe(226);
+    expect([...stats['team']!.joints].sort()).toEqual(['hips', 'leftupleg', 'rightupleg']);
+    // 四个职业：右手的武器 100% 跟右手挂点，左手的（血契的爪甲、逐风和雾影的左刃）跟左手（爪甲还跟一点左前臂）；头盔跟头，雾影那串叶片还顺着兜帽尾巴跟到胸；
+    // 标志件和铠甲跟躯干、肩和上臂，谁也不碰挂点骨骼。
+    const joints = (part: string) => Object.fromEntries(CLASS_IDS.map((id) => [id, [...stats[`${part}_${id}`]!.joints].sort()]));
+    expect(joints('weapon')).toEqual({ cleaver: ['socket_weapon_r'], bloodpact: ['leftforearm', 'lefthand', 'socket_weapon_r'], gale: ['lefthand', 'socket_weapon_r'], mist: ['lefthand', 'socket_weapon_r'] });
+    expect(joints('helmet')).toEqual({ cleaver: ['socket_head'], bloodpact: ['socket_head'], gale: ['socket_head'], mist: ['head', 'spine2'] });
+    for (const id of CLASS_IDS) {
+      expect(stats[`weapon_${id}`]!.rigid['socket_weapon_r'], id).toBeGreaterThan(100);
+      for (const part of ['sign', 'armor']) {
+        expect(stats[`${part}_${id}`]!.joints.has('spine2'), `${part}_${id}`).toBe(true);
+        expect([...stats[`${part}_${id}`]!.joints].filter((j) => j.startsWith('socket_') || /foot|toebase|leg$/.test(j) && !j.endsWith('upleg')), `${part}_${id}`).toEqual([]);
+      }
+    }
     // 铠甲、靴子、身体都不碰挂点骨骼；靴子只跟腿和脚。
     for (const name of ['armor_a', 'boots_a', 'body']) expect([...stats[name]!.joints].filter((j) => j.startsWith('socket_'))).toEqual([]);
     expect([...stats['boots_a']!.joints].every((j) => /leg|foot|toebase/.test(j))).toBe(true);
@@ -285,23 +336,23 @@ describe('文件本身', () => {
 });
 
 describe('清单和索引', () => {
-  it('战士槽位用上了这个文件；三种染色材质、甲套的 4 个装备节点、挂点骨骼、上半身叠加的根骨骼都在——缺的只剩乙套、丙套的 8 个装备节点，和四个职业的装束', () => {
+  it('战士槽位用上了这个文件；三种染色材质、甲套的 4 个装备节点、挂点骨骼、上半身叠加的根骨骼、四个职业的装束和单独的盾都在——缺的只剩乙套、丙套的 8 个装备节点', () => {
     const row = slotReport(MODEL_MANIFEST, IMPORTED_MODELS).find((r) => r.id === 'character.hero')!;
     expect(row).toMatchObject({ use: 'model', file: HERO, reason: '文件已导入' });
     // 没有“缺材质”、没有“缺骨骼”。乙套 / 丙套还没做：品质 3 以上的装备先显示甲套（见下面“装备”那几个测试）。
-    expect(row.issues).toEqual(['weapon', 'helmet', 'armor', 'boots'].flatMap((slot) => ['b', 'c'].map((set) => `缺装备节点 ${slot}_${set}`)).concat('缺职业装束（四个职业的节点一个都没有：先用甲套和代码拼的背饰）'));
+    expect(row.issues).toEqual(['weapon', 'helmet', 'armor', 'boots'].flatMap((slot) => ['b', 'c'].map((set) => `缺装备节点 ${slot}_${set}`)));
     const slot = resolveSlot('character.hero', MODEL_MANIFEST, IMPORTED_MODELS)!;
     expect(slot.overlay).toEqual({ root: 'spine', states: ['attack', 'hit'] });
     expect(slot.nodes).toContain('spine');
     expect(slot.nodes).not.toContain('Spine');
-    expect(Object.keys(slot.materials).sort()).toEqual(MATERIALS);
-    expect(slot.tints).toEqual([{ material: 'team_cloth', by: 'team' }, { material: 'gear_metal', by: 'rarity-metal' }, { material: 'gear_trim', by: 'rarity-trim' }]);
+    expect(Object.keys(slot.materials).sort()).toEqual([...MATERIALS, ...CLASS_MATERIALS].sort());
+    expect(slot.tints).toEqual([{ material: 'team_cloth', by: 'team' }, ...['', ...CLASS_IDS.map((id) => `_${id}`)].flatMap((tail) => [{ material: `gear_metal${tail}`, by: 'rarity-metal' }, { material: `gear_trim${tail}`, by: 'rarity-trim' }])]);
     // 摆法：文件按约定做的（米、脸朝 +Z、原点在脚底），清单里不用缩放、不用转、不用平移。
     expect([slot.scale, slot.yaw, slot.offset]).toEqual([1, 0, [0, 0, 0]]);
     expect(MODEL_MANIFEST.slots['character.hero'].scale).toBeUndefined();
     expect(slot.nodes.filter((n) => n.startsWith('socket_')).sort()).toEqual(SOCKETS);
-    expect(slot.nodes.filter((n) => /^(weapon|helmet|armor|boots)_/.test(n)).sort()).toEqual([...GEAR_NODES].sort());
-    expect(slot.nodes).toEqual(expect.arrayContaining(['body', 'team', 'hero_warrior_rig']));
+    expect(slot.nodes.filter((n) => /^(sign|weapon|helmet|armor|boots)_/.test(n)).sort()).toEqual([...GEAR_NODES, ...CLASS_NODES].sort());
+    expect(slot.nodes).toEqual(expect.arrayContaining(['body', 'team', 'shield', 'hero_warrior_rig']));
     // 三套造型的规则没变（和地上的散件共用）；乙套、丙套做进文件以后自动生效。
     expect(slot.gear).toEqual({ sets: ['a', 'b', 'c'], setFromRarity: [0, 3, 6], nodes: { weapon: 'weapon_{set}', helmet: 'helmet_{set}', armor: 'armor_{set}', boots: 'boots_{set}' } });
   });
@@ -394,8 +445,8 @@ function findSwordTip(world: Parameters<typeof skinnedVertex>[0], instance: Mode
   return best;
 }
 
-describe('运行时：战士用 hero_warrior 第 2 版', () => {
-  it('8 个战士都换成这个模型：每人 6 个带网格的实体（身体、队伍布、4 件装备）；占位木偶和它的 17 个材质退役；上半身叠加可用', async () => {
+describe('运行时：没有职业的战士（身体、裙片、盾和甲套装备）', () => {
+  it('8 个战士都换成这个模型：每人 7 个带网格的实体（身体、裙片、盾、4 件装备；四个职业的 16 个节点收起来了，不算）；占位木偶和它的 17 个材质退役；上半身叠加可用', async () => {
     const { actors, registry, materials, frame } = await heroWorld();
     expect(registry.report().find((r) => r.id === 'character.hero')).toMatchObject({ status: 'ready', file: HERO, error: '' });
     frame(1);
@@ -408,18 +459,18 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
     expect(model.driver).not.toBeNull();
     expect(model.overlayStates).toEqual(['attack', 'hit']);
     for (const name of [...SOCKETS, 'spine', 'hips', 'root']) expect(model.hasNode(name)).toBe(true);
-    // 预算（战士这一块）：模型 8 × 6 = 48 个实体（藏着的装备也算）+ 8 个软阴影；占位木偶是 8 ×（14 个部件 + 1 个软阴影）= 120。
-    expect(registry.meshEntityCount).toBe(48);
+    // 预算（战士这一块）：模型 8 × 7 = 56 个实体（藏着的装备也算）+ 8 个软阴影；占位木偶是 8 ×（14 个部件 + 1 个软阴影）= 120。
+    expect(registry.meshEntityCount).toBe(56);
     expect(actors.meshEntityCount).toBe(8);
     expect(actors.retiredPuppets).toBe(8);
-    // 材质：公共的 35 个里退役 17 个剩 18；模型只占自带的 4 个——队伍色不再是材质（写在 8 份网格副本的顶点色里）。
+    // 材质：公共的 35 个里退役 17 个剩 18；模型只占自带的 12 个（公共 4 + 四个职业各 2）——队伍色不再是材质（写在网格副本的顶点色里）。
     // 开局没人有装备，镶边染色一个都还没建（穿到会发光的那一档才借）。
     expect(materials.count).toBe(18);
-    expect([registry.baseMaterialCount, registry.tintMaterialCount, registry.materialCount]).toEqual([4, 0, 4]);
-    // 染色网格：这时只有 8 份队伍布（装备的还在预建的队里，没人泵它——这个夹具没有根插件）；没有一处退回材质染色。
-    expect([registry.tintedMeshCount, registry.vertexTintFallbacks]).toEqual([8, 0]);
-    // 四个自带材质的底色都是纯白，所以都能用顶点色染（判定函数不能把它们判错，否则会悄悄全部退回材质染色）。
-    for (const name of MATERIALS) expect(registry.vertexTintable('character.hero', name)).toBe(true);
+    expect([registry.baseMaterialCount, registry.tintMaterialCount, registry.materialCount]).toEqual([12, 0, 12]);
+    // 染色网格：这时只有 8 份裙片和 8 份盾（装备的还在预建的队里，没人泵它——这个夹具没有根插件）；没有一处退回材质染色。
+    expect([registry.tintedMeshCount, registry.vertexTintFallbacks]).toEqual([16, 0]);
+    // 自带材质的底色都是纯白，所以都能用顶点色染（判定函数不能把它们判错，否则会悄悄全部退回材质染色）。
+    for (const name of [...MATERIALS, ...CLASS_MATERIALS]) expect(registry.vertexTintable('character.hero', name)).toBe(true);
     expect(registry.vertexTintable('character.hero', 'no_such_material')).toBe(false);
     // 队伍色和金属色永远不用另建材质；镶边只有第 0 档（不发光）不用，第 1 档起要。
     for (let k = 0; k < 8; k += 1) {
@@ -427,16 +478,16 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
       expect(registry.tintNeedsMaterial('character.hero', { material: 'gear_metal', by: 'rarity-metal' }, k)).toBe(false);
       expect(registry.tintNeedsMaterial('character.hero', { material: 'gear_trim', by: 'rarity-trim' }, k)).toBe(k > 0);
     }
-    // 排着队的预建泵完：8 份队伍布 + 4 件装备 × 7 档 = 36 份，一处退回都没有；每次最多建 2 份；再泵不会多建。
+    // 排着队的预建泵完：8 份裙片 + 8 份盾 + 4 件装备 × 7 档 = 44 份，一处退回都没有；每次最多建 2 份；再泵不会多建。
     expect(registry.tintPrebuildPending).toBeGreaterThan(0);
     for (let i = 0; i < 40 && registry.tintPrebuildPending > 0; i += 1) expect(registry.pumpTintPrebuild()).toBeLessThanOrEqual(2);
-    expect([registry.tintedMeshCount, registry.vertexTintFallbacks, registry.tintPrebuildPending]).toEqual([36, 0, 0]);
+    expect([registry.tintedMeshCount, registry.vertexTintFallbacks, registry.tintPrebuildPending]).toEqual([44, 0, 0]);
     expect(registry.pumpTintPrebuild()).toBe(0);
     for (const name of GEAR_NODES) for (let k = 0; k < 7; k += 1) expect(registry.peekTintedMesh('character.hero', name, `r${k}`)).not.toBeNull();
     // 烬冠是在 1～6 档之间轮换，没有“第 7 档”的网格。
     for (const name of GEAR_NODES) expect(registry.peekTintedMesh('character.hero', name, 'r7')).toBeNull();
     // 网格不占材质：泵完以后材质数没变。
-    expect(registry.materialCount).toBe(4);
+    expect(registry.materialCount).toBe(12);
     // 调试用的“同屏对照”开关默认是关的（截完图必须改回来）。
     expect(heroTintCompare()).toBe(false);
   });
@@ -453,7 +504,7 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
       expect(bare.maxY - p.y).toBeGreaterThan(1.78);
       expect(bare.maxY - p.y).toBeLessThan(1.82);
       expect(Math.abs(bare.minY - p.y)).toBeLessThan(0.005);
-      // 5 号穿着全套：量全部 6 个节点。
+      // 5 号穿着全套：量全部 7 个节点。
       const all = measure(id, MESH_NODES);
       expect(all.count).toBe(7924);
       expect(all.maxY - p.y).toBeGreaterThan(1.82);
@@ -463,7 +514,7 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
       expect(HERO_LABEL_HEIGHT).toBeGreaterThan(all.maxY - p.y + 0.2);
       // 人没有被摆歪 / 摆偏：身体的水平范围以战士的位置为中心，离中轴最远不到 0.75 米（T 字站的话会是 0.9）。
       expect(all.reach).toBeLessThan(0.75);
-      if (id === 5) console.log(`[战士第 2 版] 站姿：不穿装备头顶 ${(bare.maxY - p.y).toFixed(3)} 米、最低点 ${((bare.minY - p.y) * 100).toFixed(2)} 厘米；全套甲套头顶 ${(all.maxY - p.y).toFixed(3)} 米、最低点 ${((all.minY - p.y) * 100).toFixed(2)} 厘米`);
+      if (id === 5) console.log(`[战士] 站姿：不穿装备头顶 ${(bare.maxY - p.y).toFixed(3)} 米、最低点 ${((bare.minY - p.y) * 100).toFixed(2)} 厘米；全套甲套头顶 ${(all.maxY - p.y).toFixed(3)} 米、最低点 ${((all.minY - p.y) * 100).toFixed(2)} 厘米`);
     }
   });
 
@@ -740,12 +791,12 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
   it('镶边染色按使用回收：8 个人各 4 个部位随便穿，此刻留着的染色材质永远 = 此刻有人穿的“第 1 档以上”的档数（金属色和第 0 档在网格里，不占材质），上限 6；全场同穿烬冠只要 4 个；全脱光 / 拆除后归零', async () => {
     const { actors, state, registry, frame, expectGear, hidden, wear, liveAssets } = await heroWorld();
     frame(1);
-    // 开局谁都没穿：这时还有效的资产句柄数记下来当底数（公共材质、模型、8 份队伍布的染色网格……）。
+    // 开局谁都没穿：这时还有效的资产句柄数记下来当底数（公共材质、模型、8 份裙片和 8 份盾的染色网格……）。
     expect(registry.borrowedMaterialCount).toBe(0);
     const bareAssets = liveAssets();
     // 染色网格是“建了就留着”的（不借还），穿到新的一档会多一份网格资产：核对句柄数时把这部分单独扣掉。
     const bareMeshes = registry.tintedMeshCount;
-    expect(bareMeshes).toBe(8);
+    expect(bareMeshes).toBe(16);
     /** 此刻 8 个人身上正在用的品质色档（烬冠按这一刻轮到的颜色算）。 */
     const wornTiers = (now: number): Set<number> => {
       const tiers = new Set<number>();
@@ -763,8 +814,8 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
       // 引擎那一头也真的还了：还有效的资产句柄数 = 什么都没穿时的数 + 此刻借着的材质 + 这期间新建的染色网格。
       //（上面两条数的是登记处的账本；要是归还时只删了账本、忘了把材质还给引擎，账本照样对得上，只有这一条会多出来。）
       expect(liveAssets()).toBe(bareAssets + glowing + (registry.tintedMeshCount - bareMeshes));
-      // 染色网格只有固定的那么多种：8 份队伍布 + 4 件装备 × 7 档，再怎么穿也不会超过 36 份；没有一处退回材质染色。
-      expect(registry.tintedMeshCount).toBeLessThanOrEqual(36);
+      // 染色网格只有固定的那么多种：8 份裙片 + 8 份盾 + 4 件装备 × 7 档，再怎么穿也不会超过 44 份；没有一处退回材质染色。
+      expect(registry.tintedMeshCount).toBeLessThanOrEqual(44);
       expect(registry.vertexTintFallbacks).toBe(0);
       let dressed = 0;
       state.fighters.forEach((f, id) => {
@@ -824,8 +875,8 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
     }
     // 上限的算式：身上的装备只会用第 0～6 档的颜色（烬冠是在 1～6 档里轮），其中只有第 1～6 档的镶边要另建材质 → 最多 6 个。
     expect(peak).toBeLessThanOrEqual(6);
-    // 4 件装备 × 7 档的网格这时全都建过了，一份不多。
-    expect(registry.tintedMeshCount).toBe(36);
+    // 8 份裙片、8 份盾和 4 件装备 × 7 档的网格这时全都建过了，一份不多。
+    expect(registry.tintedMeshCount).toBe(44);
     console.log(`[镶边染色回收] 随机穿 400 轮：染色材质峰值 ${peak} 个（上限 6）；染色网格 ${registry.tintedMeshCount} 份；各数量出现的轮数 ${[...histogram].sort((a, b) => a[0] - b[0]).map(([n, c]) => `${n}个×${c}`).join('、')}`);
     // ⑤ 全脱光：一个不剩，每一档的借用数都是 0（没有漏记、没有多还）。
     strip();
@@ -906,7 +957,7 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
     const model = actors.heroModels.instanceOf(2)!;
     expect(hidden(model.nodes.get('weapon_a')!)).toBe(false);
     expect(registry.instancesOf('character.hero')).toHaveLength(8);
-    expect(registry.meshEntityCount).toBe(8 * 6);
+    expect(registry.meshEntityCount).toBe(8 * 7);
     // 2 号的剑是第 3 档：借着 1 个镶边染色（金属色在网格里）。
     expect([registry.tintMaterialCount, registry.borrowedMaterialCount]).toEqual([1, 1]);
     expectGear(model, 'weapon_a', 3);
@@ -915,7 +966,7 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
     const ready = registry.ready.bind(registry);
     registry.ready = (id) => (id === 'character.hero' ? false : ready(id));
     frame(1.1);
-    // 模型这一头：8 个实例全部拆掉（不是藏起来），48 个带网格的实体不再占预算。
+    // 模型这一头：8 个实例全部拆掉（不是藏起来），56 个带网格的实体不再占预算。
     expect(actors.heroModels.count).toBe(0);
     expect(actors.heroModels.instanceOf(2)).toBeNull();
     expect(registry.instancesOf('character.hero')).toHaveLength(0);
@@ -930,18 +981,18 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
     expect(actors.meshEntityCount).toBe(8 * 15);
     expect(materials.fighterMaterialsLive).toBe(true);
     expect(materials.count).toBe(35);
-    // 这是材质最多的时候（场上一个模型实例都没有，木偶的材质却全建回来了）：公共 35 个（木偶的 17 个都在）+ 登记处还留着的自带 4 个 = 39。
-    // 这里只是把 ready() 换成了假的（好让后面能恢复），槽位其实没失效，所以自带的 4 个还留着；真的失效时它们会还掉（登记处的 retireFailed），
-    // 不然白占 4 个名额——整机上这种情况的数由 all-kits-session.test.ts 守着。
+    // 这是材质最多的时候（场上一个模型实例都没有，木偶的材质却全建回来了）：公共 35 个（木偶的 17 个都在）+ 登记处还留着的自带 12 个 = 47。
+    // 这里只是把 ready() 换成了假的（好让后面能恢复），槽位其实没失效，所以自带的 12 个还留着；真的失效时它们会还掉（登记处的 retireFailed），
+    // 不然白占 12 个名额——整机上这种情况的数由 all-kits-session.test.ts 守着。
     expect(registry.instanceCount).toBe(0);
     expect(registry.hasModelSlots).toBe(true);
-    expect(materials.count + registry.materialCount).toBe(35 + 4);
-    const watch = createBudgetWatch({ meshEntities: 900, materials: 60 }, 1);
+    expect(materials.count + registry.materialCount).toBe(35 + 12);
+    const watch = createBudgetWatch({ meshEntities: 900, materials: 92 }, 1);
     expect(watch.frame(materials.count + registry.materialCount, () => ({ meshEntities: actors.meshEntityCount, hasModels: registry.hasModelSlots }))).toBeNull();
     // 根插件核预算看的是“有没有接了模型的槽位”（hasModelSlots），不是 instanceCount：场上没有实例时照样在核（budget-watch.ts）。
-    // 拿一个比现在的数小 1 的上限来证明——真超了的话这时会报，报的就是这 39 个。
-    const tight = createBudgetWatch({ meshEntities: 900, materials: 38 }, 1);
-    expect(tight.frame(materials.count + registry.materialCount, () => ({ meshEntities: actors.meshEntityCount, hasModels: registry.hasModelSlots }))).toEqual({ meshEntities: 8 * 15, materials: 39 });
+    // 拿一个比现在的数小 1 的上限来证明——真超了的话这时会报，报的就是这 47 个。
+    const tight = createBudgetWatch({ meshEntities: 900, materials: 46 }, 1);
+    expect(tight.frame(materials.count + registry.materialCount, () => ({ meshEntities: actors.meshEntityCount, hasModels: registry.hasModelSlots }))).toEqual({ meshEntities: 8 * 15, materials: 47 });
     const p = actors.fighters[2]!;
     expect(p.parts.length).toBe(14);
     expect(hidden(p.root)).toBe(false);
@@ -954,7 +1005,7 @@ describe('运行时：战士用 hero_warrior 第 2 版', () => {
     expect(materials.count).toBe(18);
     expect(p.parts.length).toBe(0);
     expect(registry.instancesOf('character.hero')).toHaveLength(8);
-    expect(registry.meshEntityCount).toBe(8 * 6);
+    expect(registry.meshEntityCount).toBe(8 * 7);
     const rebuilt = actors.heroModels.instanceOf(2)!;
     expect(rebuilt).not.toBe(model);
     expect(rebuilt.isShown).toBe(true);
@@ -1149,8 +1200,8 @@ describe('躯干不拧成麻花（逐帧，直接从动作数据算）', () => {
   it('10 段动作的每一个关键帧：相邻两根躯干骨（胯→腰→胸→脖子→头、胸→两肩）相对转角不超过 35 度，两肩的间距不缩（复核前的那一版里胸那根骨头是被翻了面的：110～180 度）', async () => {
     const now = await torsoTwist(HERO_PATH);
     const fmt = (r: Record<string, number>, digits: number) => Object.entries(r).map(([k, v]) => `${k} ${v.toFixed(digits)}`).join('、');
-    console.log(`[战士第 2 版] 相邻躯干骨最大相对转角（度）：${fmt(now.twist, 0)}；最糟的是 ${JSON.stringify(now.worstPair)}`);
-    console.log(`[战士第 2 版] 两肩间距最小缩到绑定姿势的：${fmt(now.shoulders, 2)}`);
+    console.log(`[战士] 相邻躯干骨最大相对转角（度）：${fmt(now.twist, 0)}；最糟的是 ${JSON.stringify(now.worstPair)}`);
+    console.log(`[战士] 两肩间距最小缩到绑定姿势的：${fmt(now.shoulders, 2)}`);
     expect(Object.keys(now.twist).sort()).toEqual(['attack_1', 'death', 'hit', 'idle', 'run', 'skill_cast', 'skill_cleave', 'skill_dash', 'skill_sweep', 'skill_whirl']);
     // 实测：idle 21、run 8、attack_1 29、skill_whirl 25、hit 34、death 29、skill_dash 13、skill_cleave 31、skill_sweep 29、skill_cast 22（最大的是“脖子→头”：挨打时头甩到一边）。
     // 复核前的那一版（同一把尺子量）：run 180、skill_whirl 179、death 177、hit 167、attack_1 160——胸被翻面，腰拧成一个点，铠甲跟着塌。
@@ -1328,7 +1379,7 @@ describe('跑步的步幅（实测）', () => {
     expect(speeds.length).toBeGreaterThan(55);
     expect(Math.min(...bySide)).toBeGreaterThan(24);
     const natural = speeds.reduce((a, b) => a + b, 0) / speeds.length;
-    console.log(`[战士第 2 版] run 的步幅：鞋底着地的那一块对地平均 ${natural.toFixed(2)} 米 / 秒（${speeds.length} 个帧间隔，左脚 ${bySide[0]}、右脚 ${bySide[1]}；最慢 ${Math.min(...speeds).toFixed(2)}、最快 ${Math.max(...speeds).toFixed(2)}；清单 runSpeed ${slot.runSpeed}）`);
+    console.log(`[战士] run 的步幅：鞋底着地的那一块对地平均 ${natural.toFixed(2)} 米 / 秒（${speeds.length} 个帧间隔，左脚 ${bySide[0]}、右脚 ${bySide[1]}；最慢 ${Math.min(...speeds).toFixed(2)}、最快 ${Math.max(...speeds).toFixed(2)}；清单 runSpeed ${slot.runSpeed}）`);
     expect(natural).toBeGreaterThan(4.15);
     expect(natural).toBeLessThan(4.5);
     // 着地段里速度很不匀：刚落地接近 5 米 / 秒，快离地时不到 1 米 / 秒——所以不管 runSpeed 填多少，脚都会有一点滑。
@@ -1347,7 +1398,7 @@ describe('跑步的步幅（实测）', () => {
     const fastSlip = 1 - (natural * Math.min(1.8, 8.7 / slot.runSpeed)) / 8.7;
     expect(fastSlip).toBeGreaterThan(0.06);
     expect(fastSlip).toBeLessThan(0.15);
-    console.log(`[战士第 2 版] 战士基础移速 ${base} 米 / 秒 → 播放 ${rate.toFixed(2)} 倍，脚比地面慢 ${(slip * 100).toFixed(1)}%（负数 = 快）；最快 8.7 米 / 秒时慢 ${(fastSlip * 100).toFixed(0)}%`);
+    console.log(`[战士] 战士基础移速 ${base} 米 / 秒 → 播放 ${rate.toFixed(2)} 倍，脚比地面慢 ${(slip * 100).toFixed(1)}%（负数 = 快）；最快 8.7 米 / 秒时慢 ${(fastSlip * 100).toFixed(0)}%`);
   });
 });
 
@@ -1425,11 +1476,11 @@ describe('出手的方向（实测）', () => {
     const cm = (v: number) => (v * 100).toFixed(0);
     const deg = (list: ReturnType<typeof sample>[]) => `${Math.min(...list.map((s) => s.bearing)).toFixed(0)}～${Math.max(...list.map((s) => s.bearing)).toFixed(0)} 度`;
     console.log(
-      `[战士第 2 版] attack_1 原地：站姿时剑尖在身前 ${cm(rest.tip[2])} 厘米、离地 ${cm(rest.tip[1])} 厘米；出手后 0.3 秒内剑尖在身前 ${cm(Math.min(...seen.map((s) => s.tip[2])))}～${cm(Math.max(...seen.map((s) => s.tip[2])))} 厘米，` +
+      `[战士] attack_1 原地：站姿时剑尖在身前 ${cm(rest.tip[2])} 厘米、离地 ${cm(rest.tip[1])} 厘米；出手后 0.3 秒内剑尖在身前 ${cm(Math.min(...seen.map((s) => s.tip[2])))}～${cm(Math.max(...seen.map((s) => s.tip[2])))} 厘米，` +
         `偏离正前方 ${deg(seen)}（头 0.1 秒 ${deg(early)}；正 = 偏左），最左离中线 ${cm(side[leftMost]!)} 厘米（第 ${leftMost + 1} 帧），离地 ${cm(Math.min(...seen.map((s) => s.tip[1])))}～${cm(Math.max(...seen.map((s) => s.tip[1])))} 厘米；` +
         `右手最远在身体右侧 ${cm(Math.max(...seen.map((s) => s.hand[0])))} 厘米、身前 ${cm(Math.max(...seen.map((s) => s.hand[1])))} 厘米`,
     );
-    console.log(`[战士第 2 版] attack_1 边跑边砍：出手后 0.3 秒内剑尖偏离正前方 ${deg(running)}（头 0.1 秒 ${deg(runEarly)}），在身前 ${cm(Math.min(...running.map((s) => s.tip[2])))}～${cm(Math.max(...running.map((s) => s.tip[2])))} 厘米`);
+    console.log(`[战士] attack_1 边跑边砍：出手后 0.3 秒内剑尖偏离正前方 ${deg(running)}（头 0.1 秒 ${deg(runEarly)}），在身前 ${cm(Math.min(...running.map((s) => s.tip[2])))}～${cm(Math.max(...running.map((s) => s.tip[2])))} 厘米`);
   });
 });
 
@@ -1515,7 +1566,7 @@ describe('动作落不落地（实测）', () => {
     expect(sword).toBeLessThan(0.05);
     const cm = (v: number) => (v * 100).toFixed(1);
     console.log(
-      `[战士第 2 版] 全身最低点（厘米；括号里是穿着全套时的靴底）：跑步 ${cm(Math.min(...run.low))}～${cm(Math.max(...run.low))}（${cm(Math.min(...run.sole))}）；` +
+      `[战士] 全身最低点（厘米；括号里是穿着全套时的靴底）：跑步 ${cm(Math.min(...run.low))}～${cm(Math.max(...run.low))}（${cm(Math.min(...run.sole))}）；` +
         `回旋斩 ${cm(Math.min(...whirl.low))}～${cm(Math.max(...whirl.low))}（${cm(Math.min(...whirl.sole))}），最后一帧 ${cm(whirl.low.at(-1)!)}；` +
         `倒地 ${cm(Math.min(...death.low))}～${cm(Math.max(...death.low))}（${cm(Math.min(...death.sole))}），最后一帧最低 ${cm(death.low.at(-1)!)}、最高 ${cm(death.high.at(-1)!)}、` +
         `胯骨 ${cm(boneHeight('hips'))}、左右脚踝 ${cm(boneHeight('leftfoot'))} / ${cm(boneHeight('rightfoot'))}、靴底 ${cm(death.sole.at(-1)!)}、穿全套时最低（铠甲前片）${cm(death.worn.at(-1)!)}、剑 ${cm(sword)}`,
@@ -1543,12 +1594,65 @@ describe('主角更显眼（self-look.ts）', () => {
       expect(slot).toBe(plain[i]!.slot);
       for (let k = 0; k < 3; k += 1) expect(color![k]! / (plain[i]!.color?.[k] ?? 1)).toBeCloseTo(SELF_LOOK.gain[k]!, 4);
     });
-    expect([registry.baseMaterialCount, registry.tintMaterialCount, registry.vertexTintFallbacks]).toEqual([4, 0, 0]);
+    expect([registry.baseMaterialCount, registry.tintMaterialCount, registry.vertexTintFallbacks]).toEqual([12, 0, 0]);
     for (let i = 0; i < 80 && registry.tintPrebuildPending > 0; i += 1) registry.pumpTintPrebuild();
     for (const name of GEAR_NODES) for (let k = 0; k < 7; k += 1) expect(registry.peekTintedMesh('character.hero', name, `r${k}.self`)).not.toBeNull();
     const built = registry.tintedMeshCount;
     for (const slot of GEAR_SLOTS) wear(0, slot, 4);
     frame((now += DT));
     expect(registry.tintedMeshCount).toBe(built);
+  });
+});
+
+describe('四个职业的装束穿在身上（第 4 版）', () => {
+  /** 0～3 号各一个职业、穿着全套，脸朝 +Z；站着和跑一整圈，逐帧记标志件和武器的范围（相对脚底的中心）。 */
+  async function wornBy(moveSpeed: number) {
+    const { state, frame, measure, wear, actors, registry } = await heroWorld((s) => {
+      s.fighters.forEach((f, i) => {
+        f.yaw = 0;
+        f.moveSpeed = moveSpeed;
+        giveClass(f, CLASS_IDS[i % 4]!);
+      });
+    });
+    for (let id = 0; id < 4; id += 1) for (const slot of GEAR_SLOTS) wear(id, slot, 3);
+    let now = 1;
+    for (let i = 0; i < 30; i += 1) frame((now += DT));
+    const rows = CLASS_IDS.map(() => ({ sign: [9, -9, 9], weapon: [9, -9, 9], helmet: [9, -9, 9], armor: [9, -9, 9] }) as Record<string, number[]>);
+    for (let i = 0; i < 40; i += 4) {
+      for (let k = 0; k < 4; k += 1) frame((now += DT));
+      CLASS_IDS.forEach((id, k) => {
+        for (const part of PARTS) {
+          const p = actors.fighters[k]!, box = measure(k, [`${part}_${id}`]), row = rows[k]![part]!;
+          row[0] = Math.min(row[0]!, box.minY - p.y);
+          row[1] = Math.max(row[1]!, box.maxY - p.y);
+          row[2] = Math.min(row[2]!, box.minZ - p.z);
+        }
+      });
+    }
+    expect([registry.vertexTintFallbacks, state.fighters.length]).toEqual([0, 8]);
+    return Object.fromEntries(CLASS_IDS.map((id, k) => [id, rows[k]!])) as Record<ClassId, Record<string, number[]>>;
+  }
+
+  it('站着和跑着：标志件挂在身上不拖地，武器握在手里不碰地', async () => {
+    // 标志件的下沿最低到哪、往身后最远到哪（米；站着和跑着里更低 / 更远的那一次）。量出来是 0.89 / 0.25 / 0.70 / 0.64 和 0.38 / 0.54 / 1.12 / 0.56。
+    const hem: Record<ClassId, number> = { cleaver: 0.85, bloodpact: 0.22, gale: 0.67, mist: 0.6 }, back: Record<ClassId, number> = { cleaver: 0.42, bloodpact: 0.58, gale: 1.16, mist: 0.6 };
+    for (const [pose, rows] of [['站着', await wornBy(0)], ['跑着', await wornBy(7)]] as const) {
+      for (const id of CLASS_IDS) {
+        const { sign, weapon, helmet, armor } = rows[id] as Record<string, [number, number, number]>, who = `${id} ${pose}`;
+        // 血契的披风最长，也离地 20 厘米以上；逐风的飘带往后伸 1 米出头，别的都贴着背。
+        expect(sign[0], who).toBeGreaterThan(hem[id]);
+        expect(-sign[2], who).toBeLessThan(back[id]);
+        expect(-sign[2] > 1, who).toBe(id === 'gale');
+        // 武器在手上（腰的高度附近），刃尖离地 40 厘米以上。
+        expect(weapon[0], who).toBeGreaterThan(0.4);
+        expect(weapon[1], who).toBeLessThan(1.25);
+        // 头盔在头上，铠甲在躯干上：没有哪一件飘走或者掉到脚边。头顶标签挂在 HERO_LABEL_HEIGHT，不会被盖住。
+        expect(helmet[0], who).toBeGreaterThan(id === 'mist' ? 1.18 : 1.3);
+        expect(helmet[1], who).toBeLessThan(HERO_LABEL_HEIGHT - 0.2);
+        expect(sign[1], who).toBeLessThan(HERO_LABEL_HEIGHT - 0.2);
+        expect(armor[0], who).toBeGreaterThan(0.5);
+        expect(armor[1], who).toBeLessThan(1.65);
+      }
+    }
   });
 });

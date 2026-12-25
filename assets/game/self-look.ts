@@ -13,6 +13,13 @@ export const SELF_LOOK = {
   scale: 1.4,
   /** 身上每一处的底色乘多少（写在网格的顶点色里，不占材质）。 */
   gain: [1.6, 1.6, 1.6] as Rgb,
+  /**
+   * 有职业的主角，队伍布（斗篷、披肩、飘带和裙片）乘这个数：整片大布再乘 1.6 会发白，褶子也看不见，在枯黄的原野上反而和草地糊在一起。
+   * 他身上另有两盏灯照着，压到 1 以下仍然比别人的布亮，而且是沉一点的金色，草地上才跳得出来。
+   */
+  cloth: [0.9, 0.9, 0.9] as Rgb,
+  /** 标志件上不染色的部分（旧钢肩甲、骨牙、皮带）：本来就亮，不提亮，还压一点，免得成了一块白板。 */
+  sign: [0.62, 0.62, 0.62] as Rgb,
 } as const;
 
 let enabled = true;
@@ -27,13 +34,16 @@ export const standsOut = (fighterId: number): boolean => enabled && fighterId ==
 /** 这个玩家在画面上放大几倍。 */
 export const bodyScale = (fighterId: number): number => (standsOut(fighterId) ? SELF_LOOK.scale : 1);
 
-/** 把一个节点的染色计划整个提亮：没染色的材质位也写上顶点色，所以身体和布料一起亮。 */
-export function brighten(plan: NodeTintPlan): NodeTintPlan {
-  const { gain } = SELF_LOOK;
+/**
+ * 把一个节点的染色计划整个提亮：没染色的材质位也写上顶点色，所以身体和布料一起亮。
+ * cloth = 这是有职业的主角身上的布（标志件、裙片）：布用 SELF_LOOK.cloth，不染色的材质位用 SELF_LOOK.sign。
+ */
+export function brighten(plan: NodeTintPlan, cloth = false): NodeTintPlan {
+  const dyed = cloth ? SELF_LOOK.cloth : SELF_LOOK.gain, plain = cloth ? SELF_LOOK.sign : SELF_LOOK.gain;
   return {
     ...plan,
-    variant: `${plan.variant}.self`,
+    variant: `${plan.variant}.${cloth ? 'cloth' : 'self'}`,
     colored: true,
-    tints: plan.tints.map((tint): Rgb => (tint === null ? gain : [tint[0] * gain[0], tint[1] * gain[1], tint[2] * gain[2]])),
+    tints: plan.tints.map((tint): Rgb => (tint === null ? plain : [tint[0] * dyed[0], tint[1] * dyed[1], tint[2] * dyed[2]])),
   };
 }

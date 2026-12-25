@@ -15,7 +15,6 @@ import { acquireModelRegistry, setModelRegistryOverride, type ModelRegistry, typ
 import { MONSTER_TIER_SLOTS } from '../model-slots.ts';
 import { assetWorld } from './asset-world.ts';
 import { CHARACTER_SLOTS } from './character-slots.ts';
-import { HERO_FILE, importedWithHero } from './class-dress-fixture.ts';
 import { importedWithOnlyEnvKits } from './env-probe-tools.ts';
 import { memoryFadeSource } from './fade-fixtures.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
@@ -25,11 +24,11 @@ import { install, type Harness, type RoyaleRead } from './royale-harness.ts';
 const CHARACTERS = CHARACTER_SLOTS.map((id) => MODEL_MANIFEST.slots[id].file);
 export const modelBytes = (file: string): Uint8Array => new Uint8Array(readFileSync(`assets/models/${file}`));
 
-/** 角色文件自带的材质：战士 4 个，六种怪各 1 个。 */
-export const CHARACTER_MATERIALS = 4 + 6;
+/** 角色文件自带的材质：战士 12 个（公共 4 + 四个职业各 2），六种怪各 1 个。 */
+export const CHARACTER_MATERIALS = 12 + 6;
 /** 水面自己的 1 个材质（2026-12-23 世界地形加的，用的是原来留给断崖套件的那个名额）。 */
 export const WATER_MATERIALS = 1;
-/** “环境套件之前”的材质账（hero-session.test.ts 钉的）：公共 18 + 水面 1 + 角色自带 10 = 开局 29；镶边染色同一刻最多 6 个、首领热度最多 1 个，最坏 36。 */
+/** “环境套件之前”的材质账（hero-session.test.ts 钉的）：公共 18 + 水面 1 + 角色自带 18 = 开局 37；镶边染色同一刻最多 6 个（没有职业的人）、首领热度最多 1 个，最坏 44。 */
 export const MATERIALS_BEFORE_ENV = 18 + WATER_MATERIALS + CHARACTER_MATERIALS;
 export const RARITY_TINTS_MAX = 6;
 export const BOSS_HEAT_MAX = 1;
@@ -73,15 +72,13 @@ function failHeroAt(inner: ModelSource, nth: number, kitsGate: Promise<void>): M
 /**
  * 装一局：真的清单 + 七个角色模型 + 只有 kits 这几套正式环境套件到了货（[] = “环境套件之前”的对照局）。等到全部加载、换装、占位装饰块重画完。
  * heroFailsAt = 让战士模型的第几个实例建不出来（不写 = 都正常）：这时等到槽位失效为止。
- * hero = 战士换用这份字节（带四个职业装束的那一份，见 class-dress-fixture.ts）；不写 = 正式文件。
  */
-export async function installReal(kits: readonly EnvSlotId[], heroFailsAt = 0, hero: Uint8Array | null = null): Promise<Harness> {
+export async function installReal(kits: readonly EnvSlotId[], heroFailsAt = 0): Promise<Harness> {
   const files = Object.fromEntries([...CHARACTERS, ...kits.map((slot) => MODEL_MANIFEST.slots[slot].file)].map((file) => [file, modelBytes(file)]));
-  if (hero !== null) files[HERO_FILE] = hero;
   let openKits = (): void => {};
   const kitsGate = new Promise<void>((resolve) => (openKits = resolve));
   setModelRegistryOverride({
-    imported: hero === null ? importedWithOnlyEnvKits(kits) : importedWithHero(hero, importedWithOnlyEnvKits(kits)),
+    imported: importedWithOnlyEnvKits(kits),
     source: (assets) => {
       const source = createGlbMemorySource(assets, files);
       return heroFailsAt > 0 ? failHeroAt(source, heroFailsAt, kitsGate) : source;
