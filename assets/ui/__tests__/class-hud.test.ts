@@ -2,15 +2,16 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { HudEvent, HudLabel } from '../../shared/royale-protocol.ts';
-import { CLASS_IDS, CLASSES } from '../../sim/config.ts';
+import { CLASS_IDS, CLASS_MECHANICS, CLASSES } from '../../sim/config.ts';
 import { baseBonusText, dashIconClass, skillIconClass, styleChange, styleLine, styleTierText } from '../class-format.ts';
 import { KEEP_MAIN_STORAGE_KEY } from '../class-setting.ts';
 import { shieldSpan } from '../class-status-view.ts';
 import { killFeedParts, killFeedText } from '../hud-format.ts';
-import { installHud } from '../hud-view.ts';
+import { BOSS_BANNER_HOLD_MS, installHud, STYLE_BANNER_KEEP_MS } from '../hud-view.ts';
 import { monsterPriority, selectLabels } from '../label-priority.ts';
 import { labelClassName } from '../labels-view.ts';
 import { lootPanelModel } from '../loot-panel.ts';
+import { POWER_TIER_THRESHOLDS, powerTierInfo, tierUpText } from '../power-tier.ts';
 import { CLASS_CAST_SFX, CLASS_DASH_SFX, CLASS_PROC_SFX, SFX_NOISES, SFX_TONES, type SfxName } from '../sfx.ts';
 import { createFakeHudRoot, FakePort, FakeWindow } from './fake-dom.ts';
 import { makeClass, makeItem, makeLabel, makeLooting, makeState, zeroDelta } from './fixtures.ts';
@@ -167,18 +168,68 @@ describe('脚下、护盾、持续状态、流派', () => {
     expect(has('style-line', 'on')).toBe(true);
     expect([parts['attr-crit']!, parts['attr-combo']!].map((el) => el.parentElement!.classList.contains('main'))).toEqual([true, false]);
   });
-  it('升级出金色横幅，写明给了什么；掉级只出一条普通提示', () => {
+  it('升级出金色横幅，写明给了什么，再留一条金色提示；掉级只出一条普通提示', () => {
     expect(styleTierText('cleaver', 0, 1)).toBe('暴击流 一级成型：暴击伤害 1.8 倍变 2 倍');
     const { port, parts, text, has, played } = setup();
     port.deliver(makeState({ self: { cls: makeClass() } }));
     port.deliver(ev({ kind: 'style-tier', classId: 'cleaver', from: 1, to: 2 }));
     expect(text('banner')).toBe(`暴击流 二级成型：${CLASSES.cleaver.tierText[1]}`);
     expect(has('banner', 'gold')).toBe(true);
-    expect(parts.toasts!.children).toHaveLength(0);
+    expect(parts.toasts!.children.map((c) => [c.textContent, c.className, c.style.getPropertyValue('--fx-q')])).toEqual([[text('banner'), 'toast', '#ffc530']]);
     port.deliver(ev({ kind: 'style-tier', classId: 'cleaver', from: 2, to: 1 }));
     port.deliver(ev({ kind: 'style-tier', classId: 'cleaver', from: 1, to: 0 }));
-    expect(parts.toasts!.children.map((c) => [c.textContent, c.className])).toEqual([['暴击流 降到一级', 'toast plain'], ['暴击流 不成型了', 'toast plain']]);
+    expect(parts.toasts!.children.slice(1).map((c) => [c.textContent, c.className])).toEqual([['暴击流 降到一级', 'toast plain'], ['暴击流 不成型了', 'toast plain']]);
     expect(played.map(([n]) => n)).toEqual(['style-up']);
+  });
+  describe('成型的同一步战力也跨了威名', () => {
+    const [, second, third] = POWER_TIER_THRESHOLDS as readonly [number, number, number];
+    const at = (power: number) => makeState({ self: { cls: makeClass(), power } });
+    const promoted = (power: number) => tierUpText(powerTierInfo(power));
+    const styleUp = ev({ kind: 'style-tier', classId: 'cleaver', from: 0, to: 1 });
+    const gift = styleTierText('cleaver', 0, 1);
+
+    it('横幅还是流派的说明；威名只响一声、闪徽章；过了这一阵再升威名照常出横幅', () => {
+      const { port, text, has, played, clock } = setup();
+      port.deliver(at(second - 1));
+      port.deliver(styleUp);
+      port.deliver(at(second));
+      expect(text('banner')).toBe(gift);
+      expect(has('tier', 'ta')).toBe(true);
+      expect(played.map(([n]) => n)).toEqual(['style-up', 'tierup']);
+      clock.t = STYLE_BANNER_KEEP_MS;
+      port.deliver(at(third));
+      expect(text('banner')).toBe(promoted(third));
+    });
+    it('只让威名：别的横幅照样顶掉它，顶掉以后威名也不用再让', () => {
+      const { port, text } = setup();
+      port.deliver(at(second - 1));
+      port.deliver(styleUp);
+      port.deliver(ev({ kind: 'circle', phase: 0, started: true }));
+      expect(text('banner')).not.toBe(gift);
+      port.deliver(at(second));
+      expect(text('banner')).toBe(promoted(second));
+    });
+    it('首领的横幅还亮着：流派的横幅顶不掉它，但右边留着一条提示；首领那段过了，威名照常出', () => {
+      const { port, parts, text, clock } = setup();
+      port.deliver(at(second - 1));
+      port.deliver(ev({ kind: 'boss-spawn', generation: 2, maxHp: 9000, atk: 300 }));
+      const boss = text('banner');
+      clock.t = BOSS_BANNER_HOLD_MS - 1;
+      port.deliver(styleUp);
+      expect(text('banner')).toBe(boss);
+      expect(parts.toasts!.children.map((c) => c.textContent)).toEqual([gift]);
+      clock.t = BOSS_BANNER_HOLD_MS;
+      port.deliver(at(second));
+      expect(text('banner')).toBe(promoted(second));
+    });
+    it('新开一局：上一局的流派横幅不再压着威名', () => {
+      const { port, text } = setup();
+      port.deliver(at(second - 1));
+      port.deliver(styleUp);
+      port.deliver(makeState({ matchId: 2, self: { cls: makeClass(), power: second - 1 } }));
+      port.deliver(makeState({ matchId: 2, self: { cls: makeClass(), power: second } }));
+      expect(text('banner')).toBe(promoted(second));
+    });
   });
   it('初始加成的写法', () => {
     expect(CLASS_IDS.map(baseBonusText)).toEqual(['暴击 +10%，攻击 +5%', '吸血 +6%，生命 +12%', '连击 +6%，移速 +8%', '闪避 +6%，攻击 +5%']);
@@ -192,8 +243,34 @@ describe('头顶标签', () => {
     expect(cls({ classId: 'gale', casting: 'q' })).toBe('label fighter equal c-gale casting');
     expect(cls({ casting: 'ult' })).toBe('label fighter equal casting ult');
     expect(cls({ wounded: true, slowed: true, misted: true })).toBe('label fighter equal wounded slowed misted');
-    expect(cls({ kind: 'monster', power: 1, openings: 2 })).toBe('label monster tier-1 mini cuts-2');
-    expect(cls({ openings: 9 })).toBe('label fighter equal cuts-3');
+    expect(cls({ kind: 'monster', power: 1, openings: 2 })).toBe('label monster tier-1 mini cuts');
+    expect(cls({ openings: 9 })).toBe('label fighter equal cuts cuts-hot');
+  });
+  it('破绽刻痕跟着“第几下必暴”走：道数 = 那个数 - 1，攒几下亮几道，亮满才烧红', () => {
+    const opening = CLASS_MECHANICS.opening as { hits: number };
+    const original = opening.hits;
+    try {
+      for (const hits of [3, original, 6]) {
+        opening.hits = hits;
+        const { port, parts } = setup();
+        for (let openings = 1; openings < hits; openings++) {
+          port.deliver(makeState({ labels: [makeLabel({ openings })] }));
+          const node = parts.labels!.children[0]!;
+          const cuts = node.find('label-cuts')!.children;
+          expect(cuts.map((c) => c.classList.contains('on')), `第 ${hits} 下必暴，攒了 ${openings} 下`).toEqual(cuts.map((_, i) => i < openings));
+          expect(cuts).toHaveLength(hits - 1);
+          expect([node.classList.contains('cuts'), node.classList.contains('cuts-hot')]).toEqual([true, openings === hits - 1]);
+        }
+        port.deliver(makeState({ labels: [makeLabel()] }));
+        expect(parts.labels!.children[0]!.className).toBe('label fighter equal');
+      }
+    } finally {
+      opening.hits = original;
+    }
+    // 样式认的就是这几个类名，不写死道数。
+    const css = readFileSync(new URL('../hud.ui.css', import.meta.url), 'utf8');
+    for (const rule of ['.label.cuts .label-cuts {', '.label-cut.on {', '.label.cuts-hot .label-cut {']) expect(css).toContain(rule);
+    expect(css).not.toMatch(/\.cuts-\d/);
   });
   it('牌子写技能名；护盾画在血条上；标记没了就收掉', () => {
     const { port, parts } = setup();
@@ -201,7 +278,7 @@ describe('头顶标签', () => {
     const node = parts.labels!.children[0]!;
     expect(node.find('label-cast')!.textContent).toBe('终裁');
     expect(node.find('shield')!.style.getPropertyValue('left')).toBe('50%');
-    expect(node.find('label-cuts')!.children).toHaveLength(3);
+    expect(node.find('label-cuts')!.children).toHaveLength(CLASS_MECHANICS.opening.hits - 1);
     port.deliver(makeState({ labels: [makeLabel({ classId: 'cleaver', casting: 'q' })] }));
     expect(node.find('label-cast')!.textContent).toBe('裁决斩');
     port.deliver(makeState({ labels: [makeLabel({ classId: 'cleaver' })] }));

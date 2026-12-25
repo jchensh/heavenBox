@@ -318,7 +318,7 @@ kbd {
 .label.boss .label-fill { background: linear-gradient(180deg, #ffa04e, #d8481f 45%, #8e2a1f); }
 .label.monster.targeted .label-bar { box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2) #f0dfc4, 0 0 calc(var(--fx-u) * 9) calc(var(--fx-u) * 1) rgb(255 210 122 / 75%); }
 
-/* 职业的标记。头顶正上方：正在放的技能名（普通技能一块铁牌，大招一大块烧红的）和裁锋的三道破绽刻痕；
+/* 职业的标记。头顶正上方：正在放的技能名（普通技能一块铁牌，大招一大块烧红的）和裁锋的一排破绽刻痕（攒一下亮一道 .on，攒满整排烧红 .cuts-hot）；
    血条右边：重创 / 减速 / 千雾。都是绝对定位或不占宽度，不挤动名牌原来的排版 */
 .label-top { position: absolute; left: 50%; bottom: calc(100% + calc(var(--fx-u) * 3)); transform: translate(-50%, 0); display: flex; flex-direction: column; align-items: center; gap: calc(var(--fx-u) * 4); }
 .label-cast { display: none; padding: calc(var(--fx-u) * 1) calc(var(--fx-u) * 11); background: #1a1206; box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2.5) #ffb04a; font-size: max(12px, calc(var(--fx-u) * 14)); font-weight: 700; line-height: 1.4; color: #ffdf9e; }
@@ -327,10 +327,10 @@ kbd {
 .label.casting.ult .label-cast { padding: calc(var(--fx-u) * 2) calc(var(--fx-u) * 18) calc(var(--fx-u) * 3); background: linear-gradient(180deg, #ff6a2e, #a3170a); box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 3) #ffe0a0, 0 0 calc(var(--fx-u) * 26) calc(var(--fx-u) * 6) rgb(255 50 20 / 85%); font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 22)); letter-spacing: 0.16em; color: #fff6dc; }
 .label.casting.ult .label-bar { box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 3) #ff5a34; }
 .label-cuts { display: none; gap: calc(var(--fx-u) * 5); }
-.label.cuts-1 .label-cuts, .label.cuts-2 .label-cuts, .label.cuts-3 .label-cuts { display: flex; }
+.label.cuts .label-cuts { display: flex; }
 .label-cut { width: calc(var(--fx-u) * 6); height: calc(var(--fx-u) * 15); transform: skewX(-22deg); background: rgb(20 18 18 / 78%); box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000; }
-.label.cuts-1 .n-1, .label.cuts-2 .n-1, .label.cuts-2 .n-2 { background: #f6ead2; }
-.label.cuts-3 .label-cut { background: #ffc04e; box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000, 0 0 calc(var(--fx-u) * 9) calc(var(--fx-u) * 2) #ff7a1e; }
+.label-cut.on { background: #f6ead2; }
+.label.cuts-hot .label-cut { background: #ffc04e; box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000, 0 0 calc(var(--fx-u) * 9) calc(var(--fx-u) * 2) #ff7a1e; }
 .label-marks { grid-row: 2; grid-column: 1 / 4; justify-self: center; position: relative; left: calc(var(--fx-u) * 56); width: 0; height: 0; display: flex; align-items: center; gap: calc(var(--fx-u) * 3); }
 .label-mark { display: none; flex: none; position: relative; width: max(14px, calc(var(--fx-u) * 18)); height: max(14px, calc(var(--fx-u) * 18)); border-radius: 50%; background: rgb(9 9 11 / 90%); box-shadow: 0 0 0 1px currentColor; }
 .label-mark::before { content: ""; position: absolute; left: 18%; top: 18%; width: 64%; height: 64%; }

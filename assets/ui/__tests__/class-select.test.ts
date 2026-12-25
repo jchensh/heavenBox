@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { CLASS_IDS, CLASSES } from '../../sim/config.ts';
 import type { ClassId } from '../../sim/types.ts';
 import { CLASS_STORAGE_KEY } from '../class-setting.ts';
-import { HUD_PARTS, installHud } from '../hud-view.ts';
+import { HUD_PARTS, installHud, RESTART_GUARD_MS } from '../hud-view.ts';
 import { parseClassOption } from '../url-options.ts';
 import type { SfxName } from '../sfx.ts';
 import { createFakeHudRoot, FakePort, FakeWindow } from './fake-dom.ts';
@@ -14,12 +14,13 @@ function setup(search = '', stored: Record<string, string> = {}) {
   const port = new FakePort();
   const win = new FakeWindow();
   const played: SfxName[] = [];
+  const clock = { t: 0 };
   const storage = { data: { ...stored }, getItem: (k: string) => storage.data[k] ?? null, setItem: (k: string, v: string) => { storage.data[k] = v; } };
-  const hud = installHud(dom.root, port as unknown as MessagePort, { search, keyTarget: win, now: () => 0, storage, sfx: { play: (n) => played.push(n), dispose() {} } });
+  const hud = installHud(dom.root, port as unknown as MessagePort, { search, keyTarget: win, now: () => clock.t, storage, sfx: { play: (n) => played.push(n), dispose() {} } });
   const { parts } = dom;
   const cards = () => parts['pick-cards']!.children;
   return {
-    parts, port, win, played, storage, hud, cards,
+    parts, port, win, played, storage, hud, cards, clock,
     /** 打开选职业界面。 */
     ask: (chosen: ClassId | null = null, over = {}) => port.deliver(makeState({ timeSec: 0, classSelect: { chosen }, ...over })),
     /** 现在停在哪张。 */
@@ -102,6 +103,29 @@ describe('选职业：鼠标', () => {
     for (const type of ['click', 'click', 'dblclick']) cards()[3]!.dispatch(type);
     expect(picks()).toEqual([pick('mist')]);
   });
+  it('在结算界面双击“换职业”：第二下落到刚打开的卡片上，浏览器报的双击不算确认，只是选中；再好好双击才确认', () => {
+    const { cards, ask, picks, current, port } = setup();
+    // 打开以后只收到一下点击，或者一下都没收到。
+    ask();
+    cards()[2]!.dispatch('dblclick');
+    cards()[2]!.dispatch('click');
+    cards()[2]!.dispatch('dblclick');
+    expect(picks()).toEqual([]);
+    expect(current()).toBe('gale');
+    // 两下点在不同的卡片上也不算。
+    cards()[0]!.dispatch('click');
+    cards()[0]!.dispatch('dblclick');
+    expect(picks()).toEqual([]);
+    cards()[0]!.dispatch('click');
+    cards()[0]!.dispatch('dblclick');
+    expect(picks()).toEqual([pick('cleaver')]);
+    // 上一次打开时点过的不带到下一次。
+    port.deliver(makeState());
+    ask('cleaver', { matchId: 2 });
+    cards()[0]!.dispatch('click');
+    cards()[0]!.dispatch('dblclick');
+    expect(picks()).toHaveLength(1);
+  });
   it('重复确认只发一次；确认后也不能再换；下一次打开可以重新选', () => {
     const { cards, parts, ask, picks, key, current, port } = setup();
     ask();
@@ -116,8 +140,7 @@ describe('选职业：鼠标', () => {
     expect(current()).toBe('bloodpact');
     port.deliver(makeState());
     ask('bloodpact', { matchId: 2 });
-    cards()[0]!.dispatch('click');
-    cards()[0]!.dispatch('dblclick');
+    for (const type of ['click', 'click', 'dblclick']) cards()[0]!.dispatch(type);
     expect(picks()).toEqual([pick('bloodpact'), pick('cleaver')]);
   });
 });
@@ -183,7 +206,7 @@ describe('选职业：网址参数', () => {
     expect(parseClassOption('?auto=1&class=gale')).toBe('gale');
     for (const s of ['', '?class=nobody', '?auto=0', '?showcase=0', '?speed=8']) expect(parseClassOption(s), s).toBeNull();
   });
-  it('直接选好、界面不出来；同一次打开只发一次，每次打开都会替玩家选', () => {
+  it('直接选好、界面不出来；同一次打开只发一次；玩家没点过“换职业”，每次打开都会替他选', () => {
     const { ask, parts, picks, port, win } = setup('?class=mist');
     ask();
     ask();
@@ -193,6 +216,48 @@ describe('选职业：网址参数', () => {
     port.deliver(makeState());
     ask('mist', { matchId: 2 });
     expect(picks()).toHaveLength(2);
+  });
+  const ended = (matchId: number) => makeState({ matchId, self: { alive: false }, result: { rank: 3, won: false, winnerName: '', kills: 0, monsterKills: 0, power: 300, realmLevel: 0, survivedSec: 9, classId: 'mist', styleTier: 0 } });
+  it('?class=mist 打完点“换职业”：选职业界面照常打开，不再替玩家选回去，以后每次也一样', () => {
+    for (const search of ['?class=mist', '?class=auto', '?class=mist&speed=8']) {
+      const { ask, parts, picks, port, clock, current } = setup(search);
+      ask();
+      expect(picks()).toHaveLength(1);
+      port.deliver(ended(2));
+      parts['result-change']!.dispatch('click');
+      ask('mist', { matchId: 3 });
+      expect(parts.pick!.classList.contains('on'), search).toBe(true);
+      expect(current()).toBe('mist');
+      expect(picks()).toHaveLength(1);
+      port.deliver(makeState({ matchId: 4 }));
+      clock.t = 60_000;
+      ask('mist', { matchId: 5 });
+      expect(picks()).toHaveLength(1);
+      expect(parts.pick!.classList.contains('on')).toBe(true);
+    }
+  });
+  it('“换职业”没真正发出去（刚点过“再来一局”，被防连点挡掉）不算点过', () => {
+    const { ask, parts, picks, port, clock } = setup('?class=mist');
+    ask();
+    port.deliver(ended(2));
+    parts['result-restart']!.dispatch('click');
+    clock.t = RESTART_GUARD_MS - 1;
+    parts['result-change']!.dispatch('click');
+    expect(port.sent.filter((m) => (m as { kind: string }).kind === 'change-class')).toEqual([]);
+    ask('mist', { matchId: 3 });
+    expect(picks()).toHaveLength(2);
+    expect(parts.pick!.classList.contains('on')).toBe(false);
+  });
+  it('没人看着的页面（代打 / 展台 / 看风景）：点过“换职业”也照样每次自动选，不会卡住', () => {
+    for (const [search, id] of [['?auto=1', 'auto'], ['?auto=1&class=gale', 'gale'], ['?class=gale&showcase=5', 'gale'], ['?tour=0', 'auto']] as const) {
+      const { ask, parts, picks, port } = setup(search);
+      ask();
+      port.deliver(ended(2));
+      parts['result-change']!.dispatch('click');
+      ask(null, { matchId: 3 });
+      expect(picks(), search).toEqual([pick(id), pick(id)]);
+      expect(parts.pick!.classList.contains('on')).toBe(false);
+    }
   });
   it('代打：先选职业，等真开打了再发 autopilot / 加速（停在选职业时发了，新开的那一局就收不到）', () => {
     const { ask, port } = setup('?auto=1&speed=8');

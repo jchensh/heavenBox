@@ -1,6 +1,7 @@
 /**
  * 选职业界面：HudState.classSelect 带着时全屏显示（这时世界停着），四张卡片，选好就开打。卡片内容全部从 config.CLASSES 读。
- *  - 鼠标：点一张 = 选中，再点“开战”或双击卡片 = 确认。键盘：1～4 / 左右方向键选，回车或空格确认。
+ *  - 鼠标：点一张 = 选中，再点“开战”或双击卡片 = 确认（两下都要点在这次打开以后的同一张上：在结算界面双击“换职业”，
+ *    第二下会落到刚打开的卡片上，浏览器照样报双击）。键盘：1～4 / 左右方向键选，回车或空格确认。
  *  - 默认停在上次选的那张（引擎记着的 → 浏览器里存的 → 血契：血厚能吸，最适合新手）。
  *  - 整个界面拦住鼠标，开着时告诉引擎“指针在界面上”；点完按钮失焦（同 result-view.ts，焦点留在界面里引擎收不到键盘）。
  *  - HUD 平时不听键盘；只有这个界面开着时才在 keyTarget 上临时听，关掉就解除。它用到的键都拦下来不给游戏；
@@ -86,6 +87,8 @@ export function createClassSelectView(
   let open = false;
   let sent = false;
   let selected: ClassId = FIRST_CLASS;
+  /** 这次打开以后每张卡片收到过几次点击。 */
+  const clicks = CLASS_IDS.map(() => 0);
   /** 确认时按着的键，松手前它的连发都拦下来。 */
   let held: string | null = null;
   let listening = false;
@@ -119,8 +122,13 @@ export function createClassSelectView(
   };
   const cards = CLASS_IDS.map((id, i) => {
     const card = buildCard(list, id, i);
-    on(card, 'click', () => select(id));
-    on(card, 'dblclick', confirm);
+    on(card, 'click', () => {
+      clicks[i]! += 1;
+      select(id);
+    });
+    on(card, 'dblclick', () => {
+      if (clicks[i]! >= 2) confirm();
+    });
     return card;
   });
   list.replaceChildren(...cards);
@@ -173,6 +181,7 @@ export function createClassSelectView(
       if ((next !== null) === open) return;
       open = next !== null;
       sent = false;
+      clicks.fill(0);
       panel.classList.remove('sent');
       panel.classList.toggle('on', open);
       panel.hidden = !open;

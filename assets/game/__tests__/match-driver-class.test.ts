@@ -254,4 +254,43 @@ describe('根插件：选职业界面', () => {
       expect(h.read().moveGoal !== null, `前摇 ${casting}`).toBe(casting);
     }
   });
+
+  it('逐风点地板松手后，朝身后的怪放掠风斩：人被带远了，目的地还在，掠完接着走到', async () => {
+    const h = open();
+    h.send(select('gale'));
+    await h.frame(2);
+    const state = h.driver.state;
+    const self = quiet(state);
+    // 只留一只打不死、不还手的怪，免得别的怪搅进来。
+    state.monsters.forEach((m, i) => {
+      m.alive = i === 0;
+    });
+    h.mouse.position = { x: 1200, y: 300 };
+    h.mouse.buttons.add(0);
+    await h.frame(1);
+    h.mouse.buttons.clear();
+    await h.frame(5);
+    const goal = h.read().moveGoal!;
+    const away = () => Math.hypot(goal.x - self.x, goal.z - self.z);
+    const before = away();
+    const dirX = (goal.x - self.x) / before, dirZ = (goal.z - self.z) / before;
+    const monster = state.monsters[0]!;
+    Object.assign(monster, { x: self.x - dirX * 1.8, z: self.z - dirZ * 1.8, hp: 1e6, maxHp: 1e6, atk: 0 });
+    await h.frame(2);
+    h.keyboard.pressed.add('KeyQ');
+    await h.frame(1);
+    expect(h.read().self.casting?.skill).toBe('skim');
+    let farthest = 0;
+    for (let i = 0; i < 40; i += 1) {
+      await h.frame(1);
+      farthest = Math.max(farthest, away());
+    }
+    // 真的朝反方向掠出去了，不是原地放的。
+    expect(farthest).toBeGreaterThan(before + 3);
+    await h.frame(20);
+    expect(h.read().moveGoal).toEqual(goal);
+    for (let i = 0; i < 300 && h.read().moveGoal !== null; i += 1) await h.frame(1);
+    expect(h.read().moveGoal).toBeNull();
+    expect(away()).toBeLessThan(0.5);
+  });
 });
