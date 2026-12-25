@@ -43,6 +43,10 @@ node tools/models-sync.mjs --check                          # 只检查不改文
 node tools/make-env-probe-glb.mjs                           # 重新生成 4 个环境试验套件 _test/env_probe_*.glb（代码生成的方块假套件；平时不入库）
 node tools/make-env-probe-glb.mjs --check                   # 只核对磁盘上的试验套件和生成器是不是同样的字节（不一样时退出码 1）
 node tools/headless-shot.mjs <输出目录> --url <preview_url>  # 无界面截图（见下）
+node tools/match-stats.mjs --classes --seeds 3001-4000      # 全 AI 整局统计，按职业出胜率 / 名次（调平衡用，见“职业系统”；不写 --classes 就是没有职业的对局）
+node tools/match-stats.mjs --classes --set CLASSES.mist.q.damageMultiplier=2   # 临时改数跑一批，不动 config.ts
+node tools/class-duel.mjs --stage mid --rounds 200          # 职业一对一胜率表
+node tools/match-stats/selfcheck.mjs                        # 上面两个统计工具的自检，十来秒
 ```
 
 ### 模型入库（`tools/models-sync.mjs`）
@@ -63,8 +67,9 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
 - 用 Playwright 自带的 Chrome for Testing（`%LOCALAPPDATA%\ms-playwright\chromium-<版本>`，新版无头模式，参数 `--enable-unsafe-webgpu --ignore-gpu-blocklist --disable-gpu-sandbox --use-angle=d3d11 --enable-gpu`），`playwright-core` 从 `%APPDATA%\npm\node_modules` 下的全局包里找。
 - 等到"Preparing scene"消失且 HUD 挂上（最多 `--ready-timeout` 秒，默认 90；等不到就直接按时间截），然后在加载完成后的第 N 秒截图。
 - 输出：`<label>-t<秒>.png`、`<label>-console.txt`（控制台 + 页面报错）、`<label>-run.txt`（时间线和每张截图时的 HUD 文字）。
+- **不带参数截到的是选职业界面**（世界停着等人选）：要看对局就在 `--query` 里写 `class=auto` 或具体职业；`auto=1`、`showcase=N`、`tour=K` 会自动选。
 - `--query` 原样拼到地址后面。`auto=1`（AI 接管 0 号玩家）和 `speed=8`（时间加速）是约定给 HUD 解析的调试参数，对应 `royale-protocol.ts` 的 `autopilot` / `timescale` 命令；是否已实现要看 `assets/ui`。
-- 看全套美术用 `--query "showcase=N"`（1 古林 / 2 原野 / 3 废堡 / 4 王座 / 5 特效台 / 6 凋零风暴边 / 7 地图边 / 8 废墟旁 / 9 树林里，固定落在古林环带里最密的树丛 / 10 树后面 / 11 废墟全景 / 12 王座地标 / 13 原野的桦树和石冢 / 14 怪物动作 / 15 古龙全套动作；10～12 和 14 可以再加 `&spot=K` 换站位）：1～4 把 8 档散件、遗物、六种怪（五档普通怪 + 首领）和穿着不同品质的角色摆到主角身边，其中 4 的首领每隔几秒换一代的样子（看各代的大小和热度）；5～9 只站角色；10 把主角、一个敌人和几只怪摆到橡树背后，每隔几秒轮流用三种画法（套件自带材质 / 淡化材质但不开洞 / 正常开洞），控制台会写明现在是哪一种；14 是五档普通怪各一只，跑、边跑边打、追着打、挨打、眩晕、出手时被打死，11.5 秒一轮，`&spot=0～3` 换古林 / 原野 / 废堡 / 王座的地面。1～9 的镜头固定 26 米，10 和 13 用默认的 36 米，11 是 32 米，12 是 48 米，14 是 30 米。只是调试入口，默认关，见 `assets/game/showcase.ts`。
+- 看全套美术用 `--query "showcase=N"`（1 古林 / 2 原野 / 3 废堡 / 4 王座 / 5 特效台 / 6 凋零风暴边 / 7 地图边 / 8 废墟旁 / 9 树林里，固定落在古林环带里最密的树丛 / 10 树后面 / 11 废墟全景 / 12 王座地标 / 13 原野的桦树和石冢 / 14 怪物动作 / 15 古龙全套动作 / 16 职业；10～12、14 和 16 可以再加 `&spot=K` 换站位）：1～4 把 8 档散件、遗物、六种怪（五档普通怪 + 首领）和穿着不同品质的角色摆到主角身边，其中 4 的首领每隔几秒换一代的样子（看各代的大小和热度）；5～9 只站角色；10 把主角、一个敌人和几只怪摆到橡树背后，每隔几秒轮流用三种画法（套件自带材质 / 淡化材质但不开洞 / 正常开洞），控制台会写明现在是哪一种；14 是五档普通怪各一只，跑、边跑边打、追着打、挨打、眩晕、出手时被打死，11.5 秒一轮，`&spot=0～3` 换古林 / 原野 / 废堡 / 王座的地面；16 的 `&spot=0～3` 是裁锋 / 血契 / 逐风 / 雾影各自循环放空格、Q、大招和机制，14 秒一轮，4 是四个职业并排，5 是一个敌人朝主角挨个放四种 Q 的预警（前摇放慢了好截图，控制台写着演到哪一段）。1～9 和 16 的镜头固定 26 米，10 和 13 用默认的 36 米，11 是 32 米，12 是 48 米，14 是 30 米。只是调试入口，默认关，见 `assets/game/showcase.ts`。
 - 截完一定要打开 PNG 看（确认是游戏画面，不是黑屏或报错页）；一次只跑一个。声音和手感仍要真人确认。
 
 ## 架构
@@ -75,7 +80,20 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
 - `assets/game/` 及其他引擎侧 Pack：表现层。每个 FixedUpdate 调一次 `stepMatch`，读模拟状态去摆实体、管镜头和输入、播特效；**不在这里写规则**。只能引入 `@forgeax/engine` 或 `@forgeax/engine/<facade>`。
 - `assets/ui/`：前端 HUD（DOM，挂在 Host 的 `uiRoot` 下的影子 DOM 里）。只通过 `GameHost.port` 收发消息，不直接读模拟状态。现行皮肤是“余烬铸铁”（制作人 2026-12-22 定，规格见 `docs/art-direction.md` 第 10 节）：图放 `assets/ui/art/`，只用 WebP / WOFF2，总共不超过 1.5 MB；尺寸一律写 `calc(var(--fx-u) * N)`；铁框是九块小图拼的，不要用 CSS 的 `border-image`（引擎的界面校验不认）。
 
-几条跨层的约定（改怪物、首领、模型之前先看）：
+几条跨层的约定（改职业、怪物、首领、模型之前先看）：
+
+- **职业系统**（2026-12-25；什么时候发生什么，全文在 `assets/sim/CONTRACT-CLASSES.md`）：
+  - **`Fighter.classId === null` = 和加职业以前逐项相同**：`class-off.test.ts` 用三个种子的整局结果守着，标准答案是从旧版录的，**不要重录**，变红就是职业的改动漏到了没有职业的局里。只有 `createMatch({ classes: 'auto' })` 才发职业；正式游戏在 `royale.pack.ts` 末尾用 `config: { classes: true }` 打开，测试默认不开（所以下面两条预算的数都是没有职业的局量的，职业多占多少看 `class-telegraph.test.ts` 和 `showcase-class.test.ts`）。总开关是 `CLASS_SYSTEM.enabled`。
+  - **代码在哪**：数值在 `config.ts` 的 `CLASS_SYSTEM` / `CLASSES` / `CLASS_MECHANICS`；查表、判断、几何在 `classes.ts`（纯函数；规则、AI、画面和发给 HUD 的数据都用它）；会改状态的规则在 `class-rules.ts`，由 `match.ts` / `movement.ts` / `combat.ts` / `strike.ts` / `damage.ts` 在固定的位置调用；AI 怎么用职业在 `bots.ts` 的 `playClass`，参数在文件开头，只影响 AI。
+  - **技能打不打得到只有一份判定**：`skillReaches`。规则、AI 躲避、提醒玩家“这一下朝你来”（`hud-class.ts`）都调它，画面的预警照同一份 `SkillShape` 画（`class-telegraph.test.ts` 随机取点对照）。不要在别的层另写一份几何。
+  - **前摇和放出的先后**：按 Q 的那一步锁死方向、写 `cls.cast`、发 `cast-start`，Q 的冷却从这时算；倒数到 0 的那一步先发 `cast-release`（血契的 Q 接着照发旧的 `whirlwind`），再发它打出的 `attack`，按**当时的位置 + 锁死的方向**判定，大招的战意这时才清零。被晕或死了发 `cast-cancel`（死的时候排在 `fighter-death` 前面）。一步里每个人的次序：赤潮的跳 → 选目标 → 前摇到点就放 → 按了 Q 就开始前摇 → 普攻。
+  - **改数值必须同时改卡片文案**：说明文字和数写在同一张 `CLASSES` 表里，`class-text.test.ts` 把每句话里的数字和配置逐个比，漏改就红；新写一句带数字的话要去那里登记。
+  - **真人的自动普攻认“正在打谁”看 `cls.foeId` / `foeTick`**（只有普攻出手才换人，5 秒内算数；技能打中正在打的人会续时间，顺带扫到的路人不算）。不要改回看“他最近挨了谁的打”：那样追着人打时一放技能普攻就断，清怪时扫到路人又会丢下怪去追他。
+  - **选职业的流程**：`match-driver.ts` 第一局停在 `selecting`（对局建好了、能画、时间不走），HUD 见到 `HudState.classSelect` 就开界面、发 `select-class`，引擎用**同一个种子**重建对局再开打；按 R 沿用上次的职业，`change-class` 才再停下来选。网址 `?class=cleaver|bloodpact|gale|mist|auto` 直接选好（玩家点过“换职业”以后不再替他选）；`auto=1`、`showcase`、`tour` 每次都自动选；平时停在选职业界面。
+  - **战力认职业**：`computeStats` / `computePower` 的最后一个参数是 `classId`，漏传就按没有职业算。AI 换装、对比窗口推荐哪个按钮都看这个数。
+  - **打击反馈的归档**（制作人 2026-12-25）：四个 Q 和机制加强是第二档，大招放出来那一下最重，赤潮后面的跳和普攻一样轻，空格不顿（`impact.ts` 的 `skillWeight`）。
+  - **调平衡**：先 `--set` 临时改数，64 局看方向（胜率误差约 ±5%），再跑 1000 局定（约 ±1.3%，6 线程约 4 分钟），最后才写进 `config.ts`。`--set` 后面可以跟几个 `路径=值`，只能改对象里的数，写错路径直接报错；`--out` 存原始记录、`--compare 前.json 后.json` 并排比、`--sim <目录>` 量另一份规则。`class-duel.mjs` 是同装备、同阶位、空场地单挑到死，绝对数字不能当强弱，只看改数前后谁涨谁跌。改了这几个工具先跑 `selfcheck.mjs`。
+  - **合格线**（制作人定）：至少 1000 局，每个职业胜率 9.5%～15.5%、平均名次 4.2～4.8、单局中位 8～12 分钟。2026-12-25 验收（种子 3001～4000）全部合格：裁锋 13.9% / 4.69、血契 13.6% / 4.52、逐风 10.8% / 4.28、雾影 11.8% / 4.51，单局中位 637 秒。**这是 AI 打 AI 的胜率，不等于真人手感**，手感要真人试玩。
 
 - **怪物档位**：普通怪 1～5 档（棘妖 / 荒牙狼 / 灰疤兽人 / 烬鳞龙裔 / 烬冠禁卫），首领烬冠古龙是 `BOSS_TIER`，全图只有 1 只、永远是 `state.monsters` 的最后一只。三层判断“是不是首领”一律用 `m.tier === BOSS_TIER`，按档位查表一律用 `monsterTierSlot`，不要写死数字、不要自己写 `tier - 1`。
 - **首领换代**：首领被击败后，下一轮缩圈缩完的那一步在中心生成更强的下一代（沿用同一只怪、同一个 id，`Monster.generation` 加 1，发 `boss-spawn` 事件）；倍数和掉落规则在 `config.ts` 的 `BOSS_GENERATION`，纯函数在 `monsters.ts`。画面层按代数放大、换“热度”外观（`monster-view.ts` 的 `bossScale` / `bossLookLevel`），HUD 的名字、横幅、播报、倒计时在 `assets/ui/hud-format.ts`。
@@ -123,9 +141,11 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
 
 | 文件 | 内容 |
 |:--|:--|
-| `assets/sim/config.ts` | **全部玩法数值的唯一来源**（人数、缩圈时间表、属性、技能、装备表、怪物档位和数量、首领换代 `BOSS_GENERATION`、AI 参数）。改数值只改这里 |
-| `assets/sim/types.ts` | 模拟状态的类型，以及各 sim 模块必须导出的接口（见文件末尾的注释块） |
-| `assets/shared/royale-protocol.ts` | 引擎 ↔ HUD 的消息格式：`HudState`（`br-hud`，含首领状态 `boss`）、`HudEvent`（`br-event`，含 `boss-spawn` / `boss-kill`）、`HudCommand`（`br-command`：`restart` / `autopilot` / `timescale`） |
+| `assets/sim/config.ts` | **全部玩法数值的唯一来源**（人数、缩圈时间表、属性、技能、职业 `CLASS_SYSTEM` / `CLASSES` / `CLASS_MECHANICS`、装备表、怪物档位和数量、首领换代 `BOSS_GENERATION`、AI 参数）。改数值只改这里 |
+| `assets/sim/types.ts` | 模拟状态的类型，以及各 sim 模块必须导出的接口（见文件末尾的注释块）。职业：`ClassId` / `ClassSkillId` / `StyleTier` / `ClassProc`，`Fighter.classId` / `cls`（`ClassState`，前摇是 `CastState`）/ `autoKeepMain`，事件 `cast-start` / `cast-release` / `cast-cancel` / `class-proc` / `ult-ready` / `style-tier`，开局选项 `classes` / `humanClasses` |
+| `assets/sim/classes.ts` | 职业的纯函数，规则、AI、画面和发给 HUD 的数据（`hud-class.ts`）共用：`classOf` / `skillConfig` / `nextCast` / `ultReady` / `effectiveSpeed` / `skillReaches` / `styleTier` / `hasMainAffix` 等 |
+| `assets/sim/CONTRACT-CLASSES.md` | 职业的规矩：按键、前摇、战意、治疗和护盾、四个职业、一步里的先后。数字以 `config.ts` 为准 |
+| `assets/shared/royale-protocol.ts` | 引擎 ↔ HUD 的消息格式：`HudState`（`br-hud`，含首领状态 `boss`、职业面板 `self.cls`、选职业 `classSelect`）、`HudEvent`（`br-event`，含 `boss-spawn` / `boss-kill`，职业的 `cast` / `class-proc` / `ult-ready` / `style-tier`）、`HudCommand`（`br-command`：`restart` / `autopilot` / `timescale`，搜刮和设置的几条，职业的 `select-class` / `change-class` / `auto-keep-main`）。没有职业时，和职业有关的字段一律不带 |
 | `assets/models/manifest.ts` | 模型槽位清单：每个槽位用哪个文件、怎么摆、动画叫什么、哪些材质要染色，以及几个调试开关（`debug.*`，默认都是关）。槽位名（如 `character.hero`、`monster.thornling`）被画面层和测试引用 |
 
 `forge.json#roots` 的 GUID 由各根 Pack 的 packageId 和输出键派生，不是手写的；改了 Pack 的 packageId 就要同步 `forge.json`。
