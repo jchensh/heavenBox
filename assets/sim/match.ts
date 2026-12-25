@@ -27,7 +27,7 @@ import { computePower, computeStats } from './gear.ts';
 import { stepLooting } from './looting.ts';
 import { invalidateMonsterGrid, rebuildMonsterGrid } from './monster-grid.ts';
 import { respawnBossAfterShrink, spawnMonsters, stepMonsterRespawn, stepMonsters } from './monsters.ts';
-import { moveFighters, resolveUnitCollisions } from './movement.ts';
+import { moveFighters, resolveUnitCollisions, settleGust } from './movement.ts';
 import { nextInt, seedToState } from './rng.ts';
 import { beginShowdown, stepShowdown } from './showdown.ts';
 import type { CreateMatchOptions, Fighter, FighterInput, MatchState } from './types.ts';
@@ -170,6 +170,11 @@ export function createMatch(options: CreateMatchOptions): MatchState {
         routeX: x,
         routeZ: z,
         routeTick: 0,
+        dodgeKey: -1,
+        dodgeTick: -1,
+        ultIdleTick: 0,
+        ultHoldTick: 0,
+        orbit: id % 2 === 0 ? 1 : -1,
       },
     });
   }
@@ -317,6 +322,7 @@ function stepRunning(state: MatchState, inputs: readonly (FighterInput | undefin
   stepMonsters(state);
   if (state.phase !== 'running') return;
   resolveUnitCollisions(state);
+  settleGust(state);
   stepFighterCombat(state, resolvedInputs);
   if (state.phase !== 'running') return;
   applyCircleDamage(state);

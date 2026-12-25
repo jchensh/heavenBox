@@ -21,7 +21,7 @@
 4. 被晕：立刻取消，发 `cast-cancel`，大招留 `cancelFuryKeep` 的战意，Q 的冷却剩下的乘 `cancelCooldownFactor`。死了：清掉并发 `cast-cancel`。
 
 技能伤害（沿用钢刃回旋的规矩）：能暴击、能吸血、不能被闪避、不晕人、不触发连击和反击；正在冲刺的玩家打不到（记一次“躲开”，见雾影）。
-`attack` 事件的 `skill = true`。血契的 Q 放出来时【同时】照发原来的 `whirlwind` 事件；任何职业放 Q / 大招都写 `lastWhirlwindTick`（自动选目标用它区分“技能顺带扫到的”），画面用 `cls.lastSkill` 选动作。
+`attack` 事件的 `skill = true`。血契的 Q 放出来时【同时】照发原来的 `whirlwind` 事件；任何职业放 Q / 大招都写 `lastWhirlwindTick`，画面用 `cls.lastSkill` 选动作。真人的自动普攻认“我正在打谁”看 `cls.foeId / foeTick`（最近 5 秒用普攻朝谁出过手；技能打中正在打的人会续上，顺带扫到的路人不算），所以追着人打时放 Q、开赤潮，普攻不会断。
 
 单次伤害封顶照旧：玩家打玩家每一下 ≤ 目标最大生命 × `PVP_HIT_MAX_HP_FRACTION`。持续型大招每一跳的封顶 = 这个数 ÷ 总跳数，所以整个大招加起来也不超过它。
 
@@ -45,7 +45,7 @@
 **血契**：血量低于 `debtHpFraction` 时吸血乘 `debtFactor`，封顶 `debtCap`（这里可以超过词条上限）。血影冲每穿过一个活着的敌人（玩家或怪，身体碰到冲刺路径）回一次血，同一个只算一次，最多 `dashHealMax` 个。
 流派一级起溢出的【吸血】变成护盾。赤潮：放出来后 `durationSeconds` 内每 `tickSeconds` 对身边一圈各打一下（第一下就在放出来的那一步），期间照常普攻、移动。
 
-**逐风**：靠自己跑动攒风势（按这一步实际走的距离，冲刺和掠风斩的位移不算，乘 `gainFactor`）；满层后下一次 `HIT_BASIC` 伤害乘 `damageMultiplier`、无视闪避属性和雾步，放完留 `keepLayers` 层，发 `class-proc: 'gust'`。
+**逐风**：靠自己跑动攒风势（挤开之后按这一步实际挪动的距离，顶着怪或人原地跑不攒，冲刺和掠风斩的位移不算，乘 `gainFactor`）；满层后下一次 `HIT_BASIC` 伤害乘 `damageMultiplier`、无视闪避属性和雾步，放完留 `keepLayers` 层，发 `class-proc: 'gust'`。
 空格存 2 次：`dashCharges` / `dashRechargeTicks`；`skillCdTicks[0]` 始终等于“还要几步才能用”（有存货就是 0）。
 掠风斩：放出来的那一步起，`skimSeconds` 内沿锁死的方向位移 `shape.length`（撞到障碍、水照样停在边上，不免疫伤害，不能普攻）；伤害在放出来那一步按整条路径一次结算；打中至少一个玩家或怪就加 `skimLayers`。
 长风：期间移速加成、`HIT_BASIC` 后必定连击、普攻和连击无视闪避属性和雾步。
@@ -62,7 +62,7 @@
 
 ## 7. 一步里的先后（在原来的顺序上加）
 
-冷却倒数（加上 `ClassState` 里所有 …Ticks、护盾衰减、空格充能）→ 缩圈 → AI 出输入 → 搜刮 → 玩家移动（冲刺 / 掠风斩位移、攒风势、血影冲穿人）→ 怪物行动 → 挤开
+冷却倒数（加上 `ClassState` 里所有 …Ticks、护盾衰减、空格充能）→ 缩圈 → AI 出输入 → 搜刮 → 玩家移动（冲刺 / 掠风斩位移、血影冲穿人）→ 怪物行动 → 挤开 → 攒风势
 → 玩家出手（赤潮的跳 → 前摇倒数到 0 就放 → 按了 Q 就开始前摇 → 普攻）→ 风暴 → 脱战回血 → …
 
 ## 8. 谁写哪些文件

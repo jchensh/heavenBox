@@ -133,11 +133,17 @@ export function clampToMap(unit: Positioned, radius: number): void {
   }
 }
 
+/** 这一步自己走路的人：从哪出发、走了多远（0 = 没在走路）。挤开之后才知道实际挪了多少，风势到那时再记（settleGust）。 */
+const walkFromX: number[] = [];
+const walkFromZ: number[] = [];
+const walked: number[] = [];
+
 /** 所有活着的玩家按输入走一步（含发动冲刺、掠风斩的位移）。inputs[i] 缺省 = 不动。 */
 export function moveFighters(state: MatchState, inputs: readonly (FighterInput | undefined)[]): void {
   const fighters = state.fighters;
   for (let i = 0; i < fighters.length; i++) {
     const f = fighters[i]!;
+    walked[i] = 0;
     if (!f.alive) continue;
     // 搜刮中（窗口开着）和眩晕中的人不动，冲刺输入也无效。
     const input = f.looting !== null || f.stunTicks > 0 ? undefined : inputs[i];
@@ -200,11 +206,25 @@ export function moveFighters(state: MatchState, inputs: readonly (FighterInput |
       const ddz = f.z - oz;
       const moved = Math.sqrt(ddx * ddx + ddz * ddz);
       f.moveSpeed = moved * TICKS_PER_SECOND;
-      if (walking) gainGust(f, moved);
+      if (walking) {
+        walkFromX[i] = ox;
+        walkFromZ[i] = oz;
+        walked[i] = moved;
+      }
     } else {
       f.moveSpeed = 0;
     }
     if (f.dashTicks > 0 && f.classId === 'bloodpact') stepBloodDash(state, f, ox, oz);
+  }
+}
+
+/** 挤开之后记风势：按“自己走出去的”和“实际挪动的”里小的那个算，所以顶着怪或人原地跑不攒，被别人推着走也不攒。 */
+export function settleGust(state: MatchState): void {
+  const fighters = state.fighters;
+  for (let i = 0; i < fighters.length; i++) {
+    const f = fighters[i]!;
+    if (!f.alive || walked[i] === 0) continue;
+    gainGust(f, Math.min(walked[i]!, Math.hypot(f.x - walkFromX[i]!, f.z - walkFromZ[i]!)));
   }
 }
 

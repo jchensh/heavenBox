@@ -12,6 +12,7 @@ import {
   type ClassSkillConfig,
   CRIT_DAMAGE_MULTIPLIER,
   DT,
+  FIGHTER_HOSTILE_SECONDS,
   FIGHTER_RADIUS,
   SKILL_DASH,
   TICKS_PER_SECOND,
@@ -29,6 +30,7 @@ const STEP_EVADE_TICKS = toTicks(RIPOSTE.stepSeconds);
 const RIPOSTE_TICKS = toTicks(RIPOSTE.seconds);
 const SHIELD_KEEP_TICKS = toTicks(BLOOD.shieldKeepSeconds);
 const SKIM_TICKS = toTicks(GUST.skimSeconds);
+const FOE_TICKS = toTicks(FIGHTER_HOSTILE_SECONDS);
 const TIDE = CLASSES.bloodpact.ult;
 const TIDE_STEP_TICKS = toTicks(TIDE.tickSeconds);
 
@@ -280,6 +282,11 @@ export function stepTide(state: MatchState, f: Fighter): void {
   sweep(state, f, TIDE, 0, 1);
 }
 
+/** f 是不是正在打 o：最近 FIGHTER_HOSTILE_SECONDS 秒里用普攻朝他出过手（技能打中正在打的人会续上，顺带扫到的路人不算）。 */
+export function isMyFoe(f: Fighter, o: Fighter, tick: number): boolean {
+  return f.cls.foeId === o.id && tick - f.cls.foeTick <= FOE_TICKS;
+}
+
 /** 从 f 现在的位置朝 (dirX, dirZ) 放 cfg 这个技能：够得着的玩家和怪各打一下，返回打中了几个。冲刺中的玩家打不到，算他躲开一次。 */
 function sweep(state: MatchState, f: Fighter, cfg: ClassSkillConfig, dirX: number, dirZ: number): number {
   let hits = 0;
@@ -292,6 +299,7 @@ function sweep(state: MatchState, f: Fighter, cfg: ClassSkillConfig, dirX: numbe
       continue;
     }
     hits++;
+    if (isMyFoe(f, o, state.tick)) f.cls.foeTick = state.tick;
     fighterHitsFighter(state, f, o, HIT_SKILL, cfg);
     if (state.phase !== 'running') return hits;
   }

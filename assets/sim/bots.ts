@@ -16,8 +16,13 @@
  *  - 风暴收拢时：进决战场和对手拉开架势；对峙一阵子以后，谁有把握谁先动手，打不过的还可以躲；
  *  - 收到决战场以后：不管多远都去找对手打，不再逃。预告过后就不再打怪、不再慢慢搜刮。
  *
+ * 职业（有职业的 AI 才走，见 playClass）：先看要不要躲别人的预警，再决定放不放 Q / 大招、交不交空格；逐风绕着目标跑。
+ *    打不打得过也换成算上职业的估计（killSeconds / botCanKill）。没有职业的 AI 和以前逐项一样。
+ *
  * AI 的记忆全在 fighter.brain / fighter.goal 里（纯数据），本文件里的模块级变量只是每步都会重写的临时草稿。
  */
+import { isSkimming, shieldCap } from './class-rules.ts';
+import { effectiveSpeed, nextCast, skillConfig, skillReaches, ultReady } from './classes.ts';
 import {
   ATTACK_INTERVAL_SECONDS,
   ATTACK_RANGE,
@@ -34,8 +39,15 @@ import {
   BOSS_TIER,
   BOT_BOSS_MIN_POWER_PER_GENERATION,
   BOT_TIER_MIN_POWER,
+  CLASS_MECHANICS,
+  CLASS_SYSTEM,
+  CLASSES,
+  type ClassSkillConfig,
+  CRIT_DAMAGE_MULTIPLIER,
   DAMAGE_VARIANCE,
   DISMANTLE_EXP,
+  DT,
+  FIGHTER_COUNT,
   FIGHTER_RADIUS,
   LOOT_INTERACT_RADIUS,
   MAP_RADIUS,
@@ -43,20 +55,23 @@ import {
   MONSTER_LEASH_RADIUS,
   MONSTER_TIERS,
   NORMAL_MONSTER_TIER_COUNT,
+  PVP_HIT_MAX_HP_FRACTION,
   RARITY_COUNT,
   SKILL_WHIRLWIND,
+  STUN_IMMUNITY_SECONDS,
+  STUN_SECONDS,
   TICKS_PER_SECOND,
 } from './config.ts';
 import { expectedDamage, wasHitBy } from './damage.ts';
 import { powerAfterReplace } from './gear.ts';
 import { currentLootItem } from './looting.ts';
-import { isMonsterGridFresh, monsterQuery, queryMonstersNear } from './monster-grid.ts';
+import { isMonsterGridFresh, monsterGridMaxRadius, monsterQuery, queryMonstersNear } from './monster-grid.ts';
 import { bossDropCount, bossDropRarityWeights, campRange } from './monsters.ts';
 import { getObstacleGrid, gridCellIndex } from './movement.ts';
 import { worldTerrain } from './world-terrain.ts';
 import { detourAroundWater, hasWater, waterBetween, type WaterDetour } from './world-water.ts';
 import { nextFloat } from './rng.ts';
-import type { Fighter, FighterInput, Item, MatchState, Monster, ShowdownState } from './types.ts';
+import type { CastState, ClassSkillId, Fighter, FighterInput, Item, MatchState, Monster, ShowdownState } from './types.ts';
 
 // ───────────── AI 行为参数（只影响 AI 的决策，不是玩法数值） ─────────────
 
@@ -183,6 +198,70 @@ const STUCK_DISTANCE = 1.5;
 const DETOUR_TICKS = 45;
 const DETOUR_ANGLE = 1.2;
 
+// ───────────── AI 用职业的参数（只影响有职业的 AI 怎么打，不是玩法数值） ─────────────
+
+/** 估算对打时，每个技能打玩家大约有几成打得中（对手会走开、会冲刺躲）。 */
+const SKILL_LAND: Readonly<Record<ClassSkillId, number>> = {
+  verdict: 0.6, finale: 0.5, whirl: 0.85, 'crimson-tide': 0.6, skim: 0.8, 'long-gale': 1, 'mist-blade': 0.8, 'thousand-mist': 1,
+};
+/** 估算逐风攒风势时，当它有几成时间在跑。 */
+const GALE_RUN_SHARE = 0.8;
+/** 估算对打时，再能吸血的人，挨的伤害也至少有这么大比例是真的掉了（血是先掉后回的，溢出也浪费）。 */
+const DRAIN_FLOOR = 0.25;
+/** 估算打怪时，能吸回来的血只信这么多（满血时吸的都浪费了）。 */
+const FARM_HEAL_TRUST = 0.6;
+/** 看见预警会打到自己：有这么大几率反应过来要躲；反应过来要花多久（秒）。反应过来也可能来不及。 */
+const DODGE_CHANCE = 0.6;
+const DODGE_REACTION_SECONDS = { min: 0.15, max: 0.35 };
+/** 躲技能时多让出这么多米，免得擦着边挨打。 */
+const DODGE_MARGIN = 0.4;
+/** 大招满了以后，这么多秒身边都没有要打的人，才舍得拿来清怪；而且一次至少要扫到这么多只。 */
+const ULT_SPARE_SECONDS = 20;
+const ULT_SPARE_MONSTERS = 4;
+/** 只数少但够肉（内圈的怪）：加起来还要砍这么多刀也算一大窝。 */
+const ULT_SPARE_SWINGS = 10;
+/** 要打的人离我这么近就算“碰上人了”，大招接着留给他。 */
+const ULT_FOE_RADIUS = 25;
+/** 对手（或首领）已经在眼前，等好时机最多等这么多秒，再不放就是浪费。 */
+const ULT_PATIENCE_SECONDS = 4;
+/** 裁决斩碰上一直在动的对手：每一步有这么大几率不等了，照着他要去的地方砍。 */
+const VERDICT_GAMBLE = 0.03;
+/** 对手横着走得比这慢（米/秒），直线就容易砍中。 */
+const EASY_SIDE_SPEED = 2;
+/** 清怪用 Q：省下来的刀数到这么多才放（一只残血的怪补一刀就行，不值得）。 */
+const SWEEP_MIN_VALUE = 1;
+/** 赤潮要留到血量低于这么多才开（打人 / 打怪）。 */
+const TIDE_HP_FRACTION = 0.6;
+/** 血影冲：血量低于这么多、一路能穿过这么多个敌人，才专门拿来回血。 */
+const BLOOD_DASH_HP_FRACTION = 0.75;
+const BLOOD_DASH_MIN_HITS = 2;
+/** 千雾：血量低于这么多，或者对手正在爆发，才开。 */
+const MIST_HP_FRACTION = 0.55;
+/** 雾步：对手（或怪）的下一刀在这么多秒以内落下来才交；自己的刀至少还要等这么久才好（冲出去不耽误砍）。 */
+const MIST_STEP_THREAT_SECONDS = 0.25;
+const MIST_STEP_FREE_SECONDS = 0.35;
+/** 打怪时，从第几档起才值得用雾步躲一下（弱的怪打一下不疼，冲出去反而耽误）。 */
+const MIST_STEP_MIN_TIER = 3;
+/** 冲过去打怪：身边这么多米以内有别的玩家时不冲，空格留着防身。 */
+const DASH_FARM_CLEAR_RADIUS = 24;
+/** 逐风的第二次突进：离上一次至少隔这么多秒；除非威胁已经贴到这么近。 */
+const GALE_DASH_GAP_SECONDS = 1.2;
+const GALE_DASH_PANIC_RADIUS = 3.5;
+/** 逐风绕着目标跑：离“刚好够得着”再近这么多米；每次想的时候有这么大几率掉头，免得路线太好猜。 */
+const ORBIT_INSIDE = 0.9;
+const ORBIT_TURN_CHANCE = 0.05;
+/** 对手开着赤潮 / 千雾：退到够不着的地方再多这么多米；还剩不到这么多秒就不退了。 */
+const BACK_OFF_MARGIN = 0.8;
+const BACK_OFF_MIN_SECONDS = 0.35;
+
+const { opening: OPENING, blood: BLOOD, gust: GUST, riposte: RIPOSTE } = CLASS_MECHANICS;
+const secondsToTicks = (s: number): number => Math.round(s * TICKS_PER_SECOND);
+/** 普攻打得到玩家的圆心距离。 */
+const FIGHTER_REACH = FIGHTER_RADIUS * 2 + ATTACK_RANGE;
+const ULT_SPARE_TICKS = secondsToTicks(ULT_SPARE_SECONDS);
+const PATIENCE_TICKS = secondsToTicks(ULT_PATIENCE_SECONDS);
+const MIST_STEP_THREAT_TICKS = secondsToTicks(MIST_STEP_THREAT_SECONDS);
+
 const ROTATE_EARLY_TICKS = ROTATE_EARLY_SECONDS * TICKS_PER_SECOND;
 const PEACE_TICKS = BOT_PEACE_SECONDS * TICKS_PER_SECOND;
 const LOOT_UNDER_ATTACK_TICKS = Math.round(BOT_LOOT_UNDER_ATTACK_SECONDS * TICKS_PER_SECOND);
@@ -220,6 +299,115 @@ function bossOf(state: MatchState): Monster | undefined {
   return m !== undefined && m.tier === BOSS_TIER && m.alive ? m : undefined;
 }
 
+// ───────────── 有职业时的估算 ─────────────
+
+/** 治疗打几折：现在中着重创就按重创算；对手是裁锋的话，预计有一部分时间会中。 */
+function healFactor(f: Fighter, by: Fighter | null = null): number {
+  if (f.cls.woundTicks > 0) return CLASS_SYSTEM.woundHealFactor;
+  if (by === null || by.classId === null) return 1;
+  const q = CLASSES[by.classId].q;
+  return 1 - (1 - CLASS_SYSTEM.woundHealFactor) * (q.woundSeconds / (q.cooldownSeconds || 1)) * skillLand(q, f);
+}
+
+/** 从现在的血打到死，平均吸血多少（血债：残血以后那一段吸得更多）。 */
+function averageLifesteal(f: Fighter): number {
+  const ls = f.stats.lifesteal;
+  if (f.classId !== 'bloodpact') return ls;
+  const line = f.stats.maxHp * BLOOD.debtHpFraction;
+  return ls + (Math.min(ls * BLOOD.debtFactor, BLOOD.debtCap) - ls) * (f.hp > line ? line / f.hp : 1);
+}
+
+/** 平均每一下因为暴击变成几倍。openings = 能连着砍同一个目标，裁锋的必暴算得上。 */
+function critFactor(a: Fighter, openings: boolean): number {
+  if (a.classId !== 'cleaver') return 1 + a.stats.crit * (CRIT_DAMAGE_MULTIPLIER - 1);
+  const p = openings ? a.stats.crit + (1 - a.stats.crit) / OPENING.hits : a.stats.crit;
+  return 1 + p * (OPENING.critMultiplier[a.cls.tier] - 1);
+}
+
+/** 逐风的普攻里，满层风势的占几成。 */
+function gustShare(a: Fighter): number {
+  const meters = (GUST.metersPerLayer / GUST.gainFactor[a.cls.tier]) * (GUST.layers - GUST.keepLayers[a.cls.tier]);
+  const share = (a.stats.speed * GALE_RUN_SHARE * ATTACK_INTERVAL_SECONDS) / meters;
+  return share < 1 ? share : 1;
+}
+
+/** a 站着和 t 对打，平均每秒打掉他多少血（暴击、连击、闪避、反击、职业机制、Q 都摊进去；大招另算）。 */
+function duelDps(a: Fighter, t: Fighter): number {
+  const land = 1 - t.stats.dodge;
+  const swings = 1 + a.stats.combo;
+  let hits = land * swings;
+  if (a.classId === 'gale') hits += gustShare(a) * (GUST.damageMultiplier - land);
+  else if (a.classId === 'mist') {
+    // 他这一轮出手被我躲掉过至少一下，我的下一刀就是反隙。
+    hits += (1 - (1 - a.stats.dodge) ** (1 + t.stats.combo)) * (RIPOSTE.damageMultiplier[a.cls.tier] - land);
+  }
+  hits += a.stats.counter * (1 - a.stats.dodge);
+  let perSecond = hits / ATTACK_INTERVAL_SECONDS;
+  if (a.classId !== null) {
+    const q = CLASSES[a.classId].q;
+    perSecond += (q.damageMultiplier * skillLand(q, t)) / q.cooldownSeconds;
+  }
+  // 被他打晕的那些时间出不了手。
+  const stunRate = (t.stats.stun * (1 - a.stats.dodge) * (1 + t.stats.combo)) / ATTACK_INTERVAL_SECONDS;
+  const stunned = stunRate > 0 ? STUN_SECONDS / (STUN_SECONDS + STUN_IMMUNITY_SECONDS + 1 / stunRate) : 0;
+  return expectedDamage(a.stats.atk, t.stats.def) * critFactor(a, true) * perSecond * (1 - stunned);
+}
+
+/** 这个技能打得中 t 的几成；逐风一直在绕圈，直线多半砍空。 */
+function skillLand(cfg: ClassSkillConfig, t: Fighter): number {
+  return SKILL_LAND[cfg.id] * (cfg.shape.kind === 'line' && t.classId === 'gale' ? 0.5 : 1);
+}
+
+/** 平均以外的爆发：现在就好了的 Q、满了的或正开着的大招，预计一共能打掉 t 多少血。 */
+function duelBurst(a: Fighter, t: Fighter): number {
+  if (a.classId === null) return 0;
+  const { q, ult } = CLASSES[a.classId];
+  const cap = t.stats.maxHp * PVP_HIT_MAX_HP_FRACTION;
+  const base = expectedDamage(a.stats.atk, t.stats.def) * critFactor(a, false);
+  let burst = a.skillCdTicks[1] === 0 ? Math.min(base * q.damageMultiplier, cap) * skillLand(q, t) : 0;
+  // 正开着的大招只算剩下的那一截。
+  const left = (a.cls.tideTicks + a.cls.galeTicks + a.cls.mistTicks) / TICKS_PER_SECOND;
+  const seconds = ultReady(a) ? ult.durationSeconds : left;
+  if (seconds === 0 && !ultReady(a)) return burst;
+  const land = 1 - t.stats.dodge;
+  if (a.classId === 'cleaver') burst += Math.min(base * ult.damageMultiplier, cap) * skillLand(ult, t);
+  else if (a.classId === 'bloodpact') burst += Math.min((base * ult.damageMultiplier * seconds) / ult.tickSeconds, cap) * skillLand(ult, t);
+  else if (a.classId === 'gale') burst += (base * seconds * (2 - land * (1 + a.stats.combo))) / ATTACK_INTERVAL_SECONDS;
+  else burst += (base * seconds * (RIPOSTE.damageMultiplier[a.cls.tier] - land)) / ATTACK_INTERVAL_SECONDS;
+  return burst > 0 ? burst : 0;
+}
+
+/**
+ * a 砍死 t 大约要几秒。双方都没有职业：普攻间隔一样，直接比“血 ÷ 每刀伤害”。
+ * 只要有一方有职业，就把两边的六个属性、职业机制、护盾、重创、Q 和大招好没好都算进去（只是平均的估计，不是预测）。
+ */
+export function killSeconds(a: Fighter, t: Fighter): number {
+  if (a.classId === null && t.classId === null) return t.hp / expectedDamage(a.stats.atk, t.stats.def);
+  const dps = duelDps(a, t);
+  // t 一边挨打一边吸回来的。大招期间吸得更凶（赤潮）。
+  const steal = averageLifesteal(t) * healFactor(t, a);
+  const ultSteal = t.classId === 'bloodpact' && (ultReady(t) || t.cls.tideTicks > 0) ? CLASSES.bloodpact.ult.lifestealFactor : 1;
+  const heal = Math.min(duelBurst(t, a) * steal * ultSteal, t.stats.maxHp * PVP_HIT_MAX_HP_FRACTION);
+  // 流派成型的血契，打到最后护盾大约是半满的。
+  let pool = t.hp + t.cls.shield + (shieldCap(t) - t.cls.shield) / 2 + heal - duelBurst(a, t);
+  if (pool < t.hp * 0.1) pool = t.hp * 0.1;
+  let net = dps - duelDps(t, a) * steal;
+  if (net < dps * DRAIN_FLOOR) net = dps * DRAIN_FLOOR;
+  // 千雾期间谁也打不中他。
+  const mist = t.classId === 'mist' ? (ultReady(t) ? CLASSES.mist.ult.durationSeconds : t.cls.mistTicks / TICKS_PER_SECOND) : 0;
+  return pool / net + mist;
+}
+
+/** 有职业的人打怪时，平均每一刀相当于几刀（暴击、连击、风势、反隙）。没有职业恒为 1：旧的估算不看这些。 */
+function farmFactor(f: Fighter, boss: boolean): number {
+  if (f.classId === null) return 1;
+  let hits = 1 + f.stats.combo;
+  if (f.classId === 'gale') hits += gustShare(f) * (GUST.damageMultiplier - 1);
+  // 一般是两三只一起打我。
+  else if (f.classId === 'mist') hits += (1 - (1 - f.stats.dodge) ** 2) * (RIPOSTE.damageMultiplier[f.cls.tier] - 1);
+  return hits * critFactor(f, boss);
+}
+
 /**
  * 估算能不能安全打掉这只怪：预计挨的总伤害 ≤ （当前血 − 逃跑线）× 安全余量。
  * 算进去的怪有三部分：
@@ -239,8 +427,9 @@ export function botCanKill(state: MatchState, f: Fighter, m: Monster): boolean {
   for (let i = campStart; i < campEnd; i++) if (monsters[i]!.alive) mates++;
   if (mates < 1) mates = 1;
   // 首领血厚：按持续输出算（含技能加成）。小怪血薄：按“几刀一只”算（按最低伤害算，保守一点）。
-  const myDps = (f.stats.atk / ATTACK_INTERVAL_SECONDS) * SKILL_DPS_BONUS;
-  const hit = f.stats.atk * (1 - DAMAGE_VARIANCE);
+  const edge = farmFactor(f, m.tier === BOSS_TIER);
+  const myDps = (f.stats.atk / ATTACK_INTERVAL_SECONDS) * SKILL_DPS_BONUS * edge;
+  const hit = f.stats.atk * (1 - DAMAGE_VARIANCE) * edge;
   let firstTime: number;
   let eachTime: number;
   if (m.tier === BOSS_TIER) {
@@ -253,6 +442,8 @@ export function botCanKill(state: MatchState, f: Fighter, m: Monster): boolean {
   }
   // 一窝 n 只同时打我：第一只死之前挨 n 份伤害，之后依次减少。
   let taken = incomingDps * (firstTime * mates + (eachTime * (mates - 1) * mates) / 2);
+  /** 要打掉的血一共多少（算能吸回多少用）。 */
+  let toKill = m.hp + m.maxHp * (mates - 1);
 
   // 别的窝：已经盯上我的，和我站过去打时会被引来的。
   // 我打 m 时站的位置：从 m 朝我这边退开一个普攻站位的距离（我已经更近的话就是我现在的位置）。
@@ -283,6 +474,7 @@ export function botCanKill(state: MatchState, f: Fighter, m: Monster): boolean {
     if (dx > ON_ME_RADIUS || dx < -ON_ME_RADIUS || dz > ON_ME_RADIUS || dz < -ON_ME_RADIUS) continue;
     clock += o.tier === BOSS_TIER ? o.hp / myDps : Math.ceil(o.hp / hit) * ATTACK_INTERVAL_SECONDS;
     taken += (expectedDamage(o.atk, f.stats.def) / MONSTER_TIERS[o.tier - 1]!.attackIntervalSeconds) * clock;
+    toKill += o.hp;
     others++;
   }
   // 第二遍：别的窝里还在待机、离我站的位置够近的（一开打就会被引来）。盯着别人的不算。
@@ -298,11 +490,16 @@ export function botCanKill(state: MatchState, f: Fighter, m: Monster): boolean {
     if (dx * dx + dz * dz > BOT_PULL_RADIUS * BOT_PULL_RADIUS) continue;
     clock += o.tier === BOSS_TIER ? o.hp / myDps : Math.ceil(o.hp / hit) * ATTACK_INTERVAL_SECONDS;
     taken += (expectedDamage(o.atk, f.stats.def) / MONSTER_TIERS[o.tier - 1]!.attackIntervalSeconds) * clock;
+    toKill += o.hp;
     others++;
   }
   // 实际上怪是陆续跑过来的，顺劈和钢刃回旋又会一次带走好几只，所以一群怪打下来掉的血比“一只一只砍”少得多。
   if (mates + others > 1) taken *= BOT_PACK_DAMAGE_FACTOR;
-  const budget = (f.hp - f.stats.maxHp * BOT_FLEE_HP_FRACTION) * FARM_SAFETY;
+  let budget = (f.hp - f.stats.maxHp * BOT_FLEE_HP_FRACTION) * FARM_SAFETY;
+  if (f.classId !== null) {
+    taken = taken * (1 - f.stats.dodge) - toKill * averageLifesteal(f) * healFactor(f) * FARM_HEAL_TRUST;
+    budget += f.cls.shield;
+  }
   return taken <= budget;
 }
 
@@ -666,9 +863,9 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
     const dz = o.z - f.z;
     const d = Math.sqrt(dx * dx + dz * dz);
     if (d > BOT_SIGHT_RADIUS && !huntDown) continue;
-    // 互相砍死对方各要多少秒（普攻间隔一样，所以直接比“血 ÷ 每刀伤害”）。
-    const myTime = o.hp / expectedDamage(f.stats.atk, o.stats.def);
-    const theirTime = f.hp / expectedDamage(o.stats.atk, f.stats.def);
+    // 互相砍死对方各要多少秒。
+    const myTime = killSeconds(f, o);
+    const theirTime = killSeconds(o, f);
     /** 他把我当成了普攻目标（可能只是站得近）。 */
     const targetingMe = o.targetKind === 'fighter' && o.targetId === f.id;
     /** 他是真要打我：刚连着打了我好几下。只蹭到一下不算。 */
@@ -693,7 +890,7 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
     }
     // 追不上的不追：对方正背着我跑、速度不比我慢、离得又远，而我的冲刺还没好。
     let uncatchable = false;
-    if (!endgame && d > CHASE_GIVE_UP_DISTANCE && f.skillCdTicks[0] > 0 && o.moveSpeed >= f.stats.speed - 0.2) {
+    if (!endgame && d > CHASE_GIVE_UP_DISTANCE && f.skillCdTicks[0] > 0 && o.moveSpeed >= effectiveSpeed(f) - 0.2) {
       const away = (Math.sin(o.yaw) * dx + Math.cos(o.yaw) * dz) / d;
       if (away > 0.6) uncatchable = true;
     }
@@ -757,10 +954,10 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
     }
   }
 
-  // ── 技能：钢刃回旋 ──
+  // ── 技能：钢刃回旋（没有职业的；有职业的 Q、大招和打人时的空格见 playClass）──
   // 清怪用的钢刃回旋：旁边站着不想打的人时先不放（会把他卷进来，变成一场谁也没打算打的架）。
   const whirlForMonsters = whirlBystanders === 0 && (whirlMonsters >= 2 || (whirlMonsters >= 1 && whirlWorth));
-  if (f.skillCdTicks[1] === 0 && (whirlFighters >= 1 || whirlForMonsters) && !(showdown !== null && wouldWakeBoss(state, f))) {
+  if (f.classId === null && f.skillCdTicks[1] === 0 && (whirlFighters >= 1 || whirlForMonsters) && !(showdown !== null && wouldWakeBoss(state, f))) {
     input.whirlwind = true;
   }
   const dashReady = f.skillCdTicks[0] === 0 && f.dashTicks === 0;
@@ -816,7 +1013,7 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
     // 3. 打人。
     f.goal = 'fight';
     b.goalId = preyId;
-    if (dashReady && preyDist > 6 && preyDist < 14) input.dash = true;
+    if (f.classId === null && dashReady && preyDist > 6 && preyDist < 14) input.dash = true;
   } else if (finalBrawl) {
     // 决战圈里没看到人：往圆心走。
     f.goal = 'rotate';
@@ -1039,7 +1236,7 @@ function pickMonster(state: MatchState, f: Fighter, planR: number): boolean {
     }
   }
   computeTierValues(state, f);
-  const myDps = (f.stats.atk / ATTACK_INTERVAL_SECONDS) * SKILL_DPS_BONUS;
+  const myDps = (f.stats.atk / ATTACK_INTERVAL_SECONDS) * SKILL_DPS_BONUS * farmFactor(f, false);
   const safe = planR - ROTATE_MARGIN - 2 > 0 ? planR - ROTATE_MARGIN - 2 : 0;
   const phase = state.circle.phase;
   // 先按“直线走过去”算出每只的上限，再从最划算的往下试：第一只各项都过关、而且算上绕路仍然最划算的就是它。
@@ -1138,9 +1335,7 @@ function pickHunt(state: MatchState, f: Fighter): boolean {
     const o = fighters[i]!;
     if (o === f || !o.alive) continue;
     if (f.power < o.power * BOT_ENGAGE_POWER_RATIO) continue;
-    const myTime = o.hp / expectedDamage(f.stats.atk, o.stats.def);
-    const theirTime = f.hp / expectedDamage(o.stats.atk, f.stats.def);
-    if (myTime > theirTime) continue;
+    if (killSeconds(f, o) > killSeconds(o, f)) continue;
     const dx = o.x - f.x;
     const dz = o.z - f.z;
     const d2 = dx * dx + dz * dz;
@@ -1276,6 +1471,411 @@ function botLootWindow(state: MatchState, f: Fighter, input: FighterInput): void
   if (tick >= L.decideTick) input.lootChoice = gain > 0 ? 'replace' : 'dismantle';
 }
 
+// ───────────── 用职业：躲预警、Q / 大招、空格、走位 ─────────────
+
+/** 归一化的朝向草稿。 */
+const aim = { x: 0, z: 0 };
+/** 扫怪的草稿：打得到几只、值几刀、会不会吵醒没惹我的首领。 */
+const swept = { count: 0, value: 0, wakesBoss: false };
+
+/** 把 aim 写成从 f 指向 (x, z) 的方向；叠在一起就用面向。返回距离。 */
+function aimTo(f: Fighter, x: number, z: number): number {
+  const dx = x - f.x;
+  const dz = z - f.z;
+  const d = Math.sqrt(dx * dx + dz * dz);
+  aim.x = d > 1e-6 ? dx / d : Math.sin(f.yaw);
+  aim.z = d > 1e-6 ? dz / d : Math.cos(f.yaw);
+  return d;
+}
+
+/** 现在真的在跟谁打：我决定要打的人，或者连着打了我好几下的人（逃跑时就是追兵）；没有为 null。 */
+function currentFoe(state: MatchState, f: Fighter): Fighter | null {
+  const id = f.goal === 'fight' ? f.brain.goalId : f.lastAttackerHits >= BOT_PROVOKE_HITS ? f.lastAttackerId : -1;
+  const o = state.fighters[id];
+  return o !== undefined && o.alive && (f.goal === 'fight' || wasHitBy(f, o, state.tick)) ? o : null;
+}
+
+/** 从 f 朝 aim 走 / 冲 dist 米，落点还在圈里、中间不隔着深水。 */
+function landsSafe(state: MatchState, f: Fighter, dist: number): boolean {
+  const x = f.x + aim.x * dist;
+  const z = f.z + aim.z * dist;
+  const c = state.circle;
+  return Math.hypot(x - c.cx, z - c.cz) < c.radius - 1 && !waterBetween(state.map, f.x, f.z, x, z);
+}
+
+/** 这个还没放出来的技能，站在这里会不会挨到。margin = 站在圈外多远也当作会挨到。 */
+function castReaches(o: Fighter, cast: CastState, f: Fighter, margin: number): boolean {
+  return skillReaches(skillConfig(cast.skill), o.x, o.z, cast.dirX, cast.dirZ, f.x, f.z, FIGHTER_RADIUS + margin);
+}
+
+/**
+ * 看见别人的预警会打到自己：掷一次“反应得过来吗”，反应过来的要等反应时间过了才动。
+ * 走得出去就走，走不出去就交空格（冲刺免疫），空格也没有就硬走（多半还是挨打）。返回 true = 这一步在躲，别的先不管。
+ */
+function dodgeCast(state: MatchState, f: Fighter, input: FighterInput): boolean {
+  const b = f.brain;
+  const fighters = state.fighters;
+  let by: Fighter | null = null;
+  let key = -1;
+  for (let i = 0; i < fighters.length; i++) {
+    const o = fighters[i]!;
+    const cast = o.cls.cast;
+    if (o === f || !o.alive || cast === null) continue;
+    // 同一次前摇从头到尾是同一个数（哪一步开始的 × 人数 + 谁）。
+    const k = (state.tick - cast.totalTicks + cast.ticks) * FIGHTER_COUNT + o.id;
+    const tracked = k === b.dodgeKey;
+    // 千雾不打人，但看见了要停手（退开见 backOff），所以离得近的也掷一次。
+    const near = cast.skill === 'thousand-mist' && Math.hypot(o.x - f.x, o.z - f.z) < FIGHTER_REACH + 1;
+    if (!near && !castReaches(o, cast, f, tracked ? DODGE_MARGIN : 0)) continue;
+    by = o;
+    key = k;
+    if (tracked) break;
+  }
+  if (by === null) return false;
+  if (key !== b.dodgeKey) {
+    b.dodgeKey = key;
+    const { min, max } = DODGE_REACTION_SECONDS;
+    b.dodgeTick = nextFloat(state) < DODGE_CHANCE ? state.tick + secondsToTicks(min + (max - min) * nextFloat(state)) : -1;
+  }
+  const cast = by.cls.cast!;
+  const cfg = skillConfig(cast.skill);
+  const s = cfg.shape;
+  if (b.dodgeTick < 0 || state.tick < b.dodgeTick || s.kind === 'self' || f.cls.cast !== null) return false;
+  input.interact = false;
+
+  // 往哪边出去最近、还差多少米。
+  const dist = aimTo(by, f.x, f.z);
+  const across = (f.x - by.x) * cast.dirZ - (f.z - by.z) * cast.dirX;
+  let need: number;
+  if (s.kind === 'line' || s.kind === 'rush') {
+    const side = across < 0 ? -1 : 1;
+    aim.x = cast.dirZ * side;
+    aim.z = -cast.dirX * side;
+    need = s.width / 2 + FIGHTER_RADIUS + DODGE_MARGIN - Math.abs(across);
+  } else need = s.radius + FIGHTER_RADIUS + DODGE_MARGIN - dist;
+  if (need <= 0) {
+    // 已经出来了：等它放完再回去。
+    input.moveX = input.moveZ = 0;
+    return true;
+  }
+  if (f.skillCdTicks[0] === 0 && need > effectiveSpeed(f) * cast.ticks * DT) {
+    input.dash = true;
+    // 冲刺中正好挨得过这一下、我又不想跑：从他身边穿过去，落点离他更近，接着打。赤潮要持续好几秒，还是往外冲。
+    const dash = CLASSES[f.classId!].dash;
+    if (cfg.durationSeconds === 0 && f.goal !== 'flee' && cast.ticks <= secondsToTicks(dash.durationSeconds)) aimTo(f, by.x, by.z);
+  }
+  input.moveX = aim.x;
+  input.moveZ = aim.z;
+  return true;
+}
+
+/** 对手身上那种“离远点就没用”的大招还开着：返回要退到多远；没有为 0。 */
+function hotZone(o: Fighter): number {
+  const least = BACK_OFF_MIN_SECONDS * TICKS_PER_SECOND;
+  const ult = CLASSES.bloodpact.ult.shape;
+  if (o.cls.tideTicks > least && ult.kind === 'circle') return ult.radius + FIGHTER_RADIUS + BACK_OFF_MARGIN;
+  return o.cls.mistTicks > least ? FIGHTER_REACH + BACK_OFF_MARGIN : 0;
+}
+
+/** 反应过来了的（和躲预警同一次掷点）：对手开着赤潮就跑出圈，开着千雾就停手退开，等它过去再回来。快要砍死他了就不退。 */
+function backOff(state: MatchState, f: Fighter, input: FighterInput, foe: Fighter | null): boolean {
+  const b = f.brain;
+  if (foe === null || b.dodgeTick < 0 || b.dodgeKey % FIGHTER_COUNT !== foe.id || f.goal === 'flee') return false;
+  const zone = hotZone(foe);
+  if (zone === 0 || foe.hp < 2 * expectedDamage(f.stats.atk, foe.stats.def)) return false;
+  const d = aimTo(foe, f.x, f.z);
+  if (d > zone + 1) return false;
+  const out = d < zone && landsSafe(state, f, 2) ? 1 : 0;
+  input.moveX = aim.x * out;
+  input.moveZ = aim.z * out;
+  return true;
+}
+
+/** 从 (x, z) 朝 aim 放 cfg，能扫到哪些怪（惹着我的、和我正在砍的那一窝都算），写进 swept。 */
+function sweepMonsters(state: MatchState, f: Fighter, cfg: ClassSkillConfig, x: number, z: number): void {
+  swept.count = 0;
+  swept.value = 0;
+  swept.wakesBoss = false;
+  const s = cfg.shape;
+  const reach = s.kind === 'self' ? 0 : s.kind === 'circle' || s.kind === 'fan' ? s.radius : s.length + s.width / 2;
+  const useGrid = isMonsterGridFresh(state);
+  const count = useGrid ? queryMonstersNear(x, z, reach + monsterGridMaxRadius()) : state.monsters.length;
+  const each = f.stats.atk * cfg.damageMultiplier * (cfg.tickSeconds > 0 ? cfg.durationSeconds / cfg.tickSeconds : 1);
+  for (let k = 0; k < count; k++) {
+    const m = state.monsters[useGrid ? monsterQuery[k]! : k]!;
+    if (!m.alive || !skillReaches(cfg, x, z, aim.x, aim.z, m.x, m.z, m.radius)) continue;
+    if (m.tier === BOSS_TIER && m.targetFighterId !== f.id && !(f.goal === 'farm' && f.brain.goalId === m.id)) swept.wakesBoss = true;
+    swept.count++;
+    swept.value += Math.min(m.hp, each) / f.stats.atk;
+  }
+}
+
+/** 会不会把不想打的人扫进来：清怪时旁边站着路人（或者前摇里走得进来）就先不放。持续的大招要一直带着走，多留几米。 */
+function hitsBystander(state: MatchState, f: Fighter, cfg: ClassSkillConfig, x: number, z: number): boolean {
+  const extra = cfg.durationSeconds > 0 ? 3 : 0.5;
+  const fighters = state.fighters;
+  for (let i = 0; i < fighters.length; i++) {
+    const o = fighters[i]!;
+    if (o !== f && o.alive && skillReaches(cfg, x, z, aim.x, aim.z, o.x, o.z, FIGHTER_RADIUS + extra + o.moveSpeed * cfg.windupSeconds)) return true;
+  }
+  return false;
+}
+
+/** 盯着我、而且打得到我的怪：几只、一共还要砍几刀。写进 swept。 */
+function countOnMe(state: MatchState, f: Fighter): void {
+  swept.count = 0;
+  swept.value = 0;
+  const useGrid = isMonsterGridFresh(state);
+  const count = useGrid ? queryMonstersNear(f.x, f.z, LOOT_MONSTER_CLEAR_RADIUS) : state.monsters.length;
+  for (let k = 0; k < count; k++) {
+    const m = state.monsters[useGrid ? monsterQuery[k]! : k]!;
+    if (!m.alive || m.targetFighterId !== f.id || Math.hypot(m.x - f.x, m.z - f.z) > LOOT_MONSTER_CLEAR_RADIUS) continue;
+    swept.count++;
+    swept.value += m.hp / f.stats.atk;
+  }
+}
+
+/** 直线技能砍他合不合适：晕着、开着搜刮窗口、自己也在前摇、被减速；或者空格交了，又没有在横着走（站着、直直追我、直直逃开）。aim = 砍的方向。 */
+function isEasyTarget(o: Fighter, windup: number): boolean {
+  const sideways = Math.abs(Math.sin(o.yaw) * aim.z - Math.cos(o.yaw) * aim.x) * o.moveSpeed;
+  return o.stunTicks > windup / 2 || o.looting !== null || o.cls.cast !== null || o.cls.slowTicks > windup || (o.skillCdTicks[0] > windup && sideways < EASY_SIDE_SPEED);
+}
+
+/** 够得着他了，现在是不是放这个技能的好时候。方向已经写在 aim 里。 */
+function goodOnFoe(state: MatchState, f: Fighter, foe: Fighter, cfg: ClassSkillConfig, dist: number): boolean {
+  const held = state.tick - f.brain.ultHoldTick >= PATIENCE_TICKS;
+  const hpFrac = f.hp / f.stats.maxHp;
+  // 他只剩一刀的血，不值得交大招。
+  if (cfg.ult && dist <= FIGHTER_REACH && foe.hp + foe.cls.shield <= expectedDamage(f.stats.atk, foe.stats.def)) return false;
+  switch (cfg.id) {
+    case 'verdict': return isEasyTarget(foe, cfg.windupSeconds * TICKS_PER_SECOND) || nextFloat(state) < VERDICT_GAMBLE;
+    case 'finale': return isEasyTarget(foe, cfg.windupSeconds * TICKS_PER_SECOND) || held;
+    // 正中着重创时吸不回来，等它过去；实在没血了才顾不上。
+    case 'crimson-tide': return held || (hpFrac < TIDE_HP_FRACTION && (f.cls.woundTicks === 0 || hpFrac < TIDE_HP_FRACTION / 2));
+    case 'skim': return f.cls.gust <= GUST.layers - GUST.skimLayers || dist > FIGHTER_REACH;
+    case 'thousand-mist': {
+      if (foe.targetKind !== 'fighter' || foe.targetId !== f.id) return false;
+      const c = foe.cls;
+      const bursting = c.galeTicks > 0 || c.gust >= GUST.layers || c.riposteTicks > 0 || c.sureCritTicks > 0 || (c.openingId === f.id && c.openingHits === OPENING.hits - 1);
+      return hpFrac < MIST_HP_FRACTION || bursting || held || state.fighters.some((o) => o !== foe && o.alive && o.targetKind === 'fighter' && o.targetId === f.id);
+    }
+    default: return true;
+  }
+}
+
+/** 该不该现在按 Q（放的是 Q 还是大招由 nextCast 定）。要瞄准的话顺手把移动方向摆好：没有普攻目标时，技能朝移动方向放。 */
+function tryCast(state: MatchState, f: Fighter, input: FighterInput, foe: Fighter | null): boolean {
+  const cfg = nextCast(f);
+  if (cfg === null) return false;
+  const b = f.brain;
+  // 普攻目标是上一步选的，可能刚被砍死。
+  const locked = f.targetKind === 'fighter' ? state.fighters[f.targetId]! : f.targetKind === 'monster' ? state.monsters[f.targetId]! : null;
+  const target = locked !== null && locked.alive ? locked : null;
+  /** 他在普攻距离里：逃跑时就是贴在身后砍得到我。 */
+  const close = foe !== null && Math.hypot(foe.x - f.x, foe.z - f.z) <= FIGHTER_REACH;
+  // 刚砍完一刀再起手，前摇不耽误下一刀；千雾是救命的，不等。
+  if ((target !== null || close) && f.attackCdTicks < cfg.windupSeconds * TICKS_PER_SECOND && cfg.id !== 'thousand-mist') return false;
+  const self = cfg.shape.kind === 'self';
+  /** 掠风斩会把自己带出去多远；别的技能为 0。 */
+  const rush = cfg.shape.kind === 'rush' ? cfg.shape.length : 0;
+  const fleeing = f.goal === 'flee';
+  // 逃跑时不站定放技能；除非他已经贴上来了，那就回身给他一下。
+  if (fleeing && cfg.windupMoveFactor === 0 && !close) return false;
+  // 放出来时我在哪：转圈的技能边走边放；要瞄准的，前摇里只会正对着目标走，不会往旁边偏。
+  const walk = cfg.shape.kind === 'circle' || fleeing ? effectiveSpeed(f) * cfg.windupMoveFactor * cfg.windupSeconds : 0;
+  const x = f.x + input.moveX * walk;
+  const z = f.z + input.moveZ * walk;
+
+  if (fleeing && cfg.id === 'skim') {
+    // 被人追：没有东西可砍的时候，掠风斩就是再往前蹿一截；路上有人有怪就算了。怪跑不过逐风，用不着。
+    if (foe === null || target !== null || (input.moveX === 0 && input.moveZ === 0)) return false;
+    aim.x = input.moveX;
+    aim.z = input.moveZ;
+    sweepMonsters(state, f, cfg, x, z);
+    return swept.count === 0 && !hitsBystander(state, f, cfg, x, z) && landsSafe(state, f, rush);
+  }
+
+  if (foe !== null) {
+    const dist = Math.hypot(foe.x - f.x, foe.z - f.z);
+    if (self) return dist <= FIGHTER_REACH + 1 && goodOnFoe(state, f, foe, cfg, dist);
+    if (foe.dashTicks === 0) {
+      // 按他现在走的方向，放出来的时候他会在哪。
+      const step = foe.cls.cast === null ? foe.moveSpeed * cfg.windupSeconds : 0;
+      const tx = foe.x + Math.sin(foe.yaw) * step;
+      const tz = foe.z + Math.cos(foe.yaw) * step;
+      if (target !== null) aimTo(f, target.x, target.z);
+      else aimTo(f, tx, tz);
+      const dirX = aim.x;
+      const dirZ = aim.z;
+      // 现在和放出来的时候都得在范围里：光赌他会走进来，多半落空。
+      if (skillReaches(cfg, x, z, dirX, dirZ, tx, tz, FIGHTER_RADIUS / 2) && skillReaches(cfg, x, z, dirX, dirZ, foe.x, foe.z, FIGHTER_RADIUS) && goodOnFoe(state, f, foe, cfg, dist)) {
+        sweepMonsters(state, f, cfg, x, z);
+        if (swept.wakesBoss || (rush > 0 && !landsSafe(state, f, rush))) return false;
+        if (target === null) {
+          input.moveX = dirX;
+          input.moveZ = dirZ;
+        }
+        return true;
+      }
+    }
+    // 人就在眼前：技能留给他，不拿去扫怪。
+    if (dist < BOT_SIGHT_RADIUS / 2) return false;
+  }
+
+  if (target === null || f.targetKind !== 'monster') return false;
+  const m = target as Monster;
+  const boss = m.tier === BOSS_TIER;
+  if (cfg.ult && !boss && state.tick - b.ultIdleTick < ULT_SPARE_TICKS) return false;
+  aimTo(f, m.x, m.z);
+  if (hitsBystander(state, f, cfg, x, z) || (rush > 0 && !landsSafe(state, f, rush))) return false;
+  if (cfg.ult && !boss) {
+    // 一大窝：盯着我的够多，或者够肉。
+    countOnMe(state, f);
+    if (swept.count < ULT_SPARE_MONSTERS && swept.value < ULT_SPARE_SWINGS) return false;
+    if (self) return true;
+  }
+  if (boss && cfg.id === 'thousand-mist' && m.targetFighterId !== f.id) return false;
+  if (boss && cfg.id === 'crimson-tide' && f.hp > f.stats.maxHp * TIDE_HP_FRACTION && state.tick - b.ultHoldTick < PATIENCE_TICKS) return false;
+  if (boss) return true;
+  sweepMonsters(state, f, cfg, x, z);
+  return !swept.wakesBoss && (cfg.ult ? swept.count >= 2 : swept.value >= SWEEP_MIN_VALUE);
+}
+
+/** 血影冲挑方向的草稿：附近敌人相对我的位置，和碰得到的距离。 */
+const pierceX: number[] = [];
+const pierceZ: number[] = [];
+const pierceR: number[] = [];
+
+/** 血影冲往哪冲能穿过最多的敌人（盯着我的怪、正在打的人），方向写进 aim，返回几个。 */
+function bestPierce(state: MatchState, f: Fighter, foe: Fighter | null, dist: number): number {
+  const useGrid = isMonsterGridFresh(state);
+  const count = useGrid ? queryMonstersNear(f.x, f.z, dist) : state.monsters.length;
+  let n = 0;
+  for (let k = 0; k < count; k++) {
+    const m = state.monsters[useGrid ? monsterQuery[k]! : k]!;
+    if (!m.alive || m.targetFighterId !== f.id || Math.hypot(m.x - f.x, m.z - f.z) > dist) continue;
+    pierceX[n] = m.x - f.x;
+    pierceZ[n] = m.z - f.z;
+    pierceR[n++] = m.radius + FIGHTER_RADIUS;
+  }
+  if (foe !== null) {
+    pierceX[n] = foe.x - f.x;
+    pierceZ[n] = foe.z - f.z;
+    pierceR[n++] = FIGHTER_RADIUS * 2;
+  }
+  let best = 0;
+  let bestX = 0;
+  let bestZ = 0;
+  for (let a = 0; a < n; a++) {
+    aimTo(f, f.x + pierceX[a]!, f.z + pierceZ[a]!);
+    let hits = 0;
+    for (let k = 0; k < n; k++) {
+      const along = Math.min(Math.max(pierceX[k]! * aim.x + pierceZ[k]! * aim.z, 0), dist);
+      if (Math.hypot(pierceX[k]! - aim.x * along, pierceZ[k]! - aim.z * along) <= pierceR[k]!) hits++;
+    }
+    if (hits <= best || !landsSafe(state, f, dist)) continue;
+    best = hits;
+    bestX = aim.x;
+    bestZ = aim.z;
+  }
+  aim.x = bestX;
+  aim.z = bestZ;
+  return best;
+}
+
+/** 打人、打怪时要不要交空格（逃跑和出圈时交空格在 think 里）。要的话方向写进 aim。 */
+function tryDash(state: MatchState, f: Fighter, foe: Fighter | null): boolean {
+  if (f.skillCdTicks[0] > 0 || f.brain.routing) return false;
+  const id = f.classId!;
+  const { distance } = CLASSES[id].dash;
+  if (id === 'bloodpact' && f.hp < f.stats.maxHp * BLOOD_DASH_HP_FRACTION && f.cls.woundTicks === 0 && f.targetKind !== 'none') {
+    if (bestPierce(state, f, foe, distance) >= BLOOD_DASH_MIN_HITS) return true;
+  }
+  /** 自己的刀还没好：冲出去再回来不耽误砍。 */
+  const free = f.attackCdTicks >= MIST_STEP_FREE_SECONDS * TICKS_PER_SECOND;
+  if (f.goal === 'fight' && foe !== null) {
+    const d = aimTo(f, foe.x, foe.z);
+    if (d > FIGHTER_REACH + 1) {
+      if (hotZone(foe) > 0 || d > distance * 2) return false;
+      // 冲过头不行；太远冲不到的也冲，追得上就行。逐风留一次防身，除非他快死了。
+      if (d < distance - FIGHTER_REACH + 0.4) return false;
+      return (id !== 'gale' || f.cls.dashCharges > 1 || foe.hp < foe.stats.maxHp * 0.25) && landsSafe(state, f, distance);
+    }
+    if (!free || !landsSafe(state, f, distance)) return false;
+    // 压步：穿过他，回头一刀必暴。他的 Q、大招都还没交时先留着躲。
+    if (id === 'cleaver') return f.cls.sureCritTicks === 0 && f.cls.openingHits < OPENING.hits - 1 && foe.skillCdTicks[1] > 0 && !ultReady(foe);
+    // 雾步：他下一刀要来了。躲不掉的（长风、满层风势、反隙）不用试。
+    return id === 'mist' && wantStep(f) && foe.targetId === f.id && foe.targetKind === 'fighter' && foe.attackCdTicks <= MIST_STEP_THREAT_TICKS && foe.cls.galeTicks === 0 && foe.cls.gust < GUST.layers && foe.cls.riposteTicks === 0;
+  }
+  if (f.goal !== 'farm' || (id === 'gale' && f.cls.dashCharges < 2)) return false;
+  const m = state.monsters[f.brain.goalId];
+  if (m === undefined || !m.alive || m.returning) return false;
+  const d = aimTo(f, m.x, m.z);
+  const reach = FIGHTER_RADIUS + m.radius + ATTACK_RANGE;
+  const arrive = d > reach + 1.5 && Math.abs(d - distance) < reach - 0.4;
+  const step = id === 'mist' && d <= reach && free && wantStep(f) && m.tier >= MIST_STEP_MIN_TIER && m.targetFighterId === f.id && m.attackCdTicks <= MIST_STEP_THREAT_TICKS;
+  if (!arrive && !step) return false;
+  for (const o of state.fighters) if (o !== f && o.alive && Math.hypot(o.x - f.x, o.z - f.z) < DASH_FARM_CLEAR_RADIUS) return false;
+  return landsSafe(state, f, distance);
+}
+
+/** 雾影手上没有现成的反隙，也没有还没用掉的雾步。 */
+function wantStep(f: Fighter): boolean {
+  return f.cls.riposteTicks === 0 && f.cls.evadeTicks === 0;
+}
+
+/** 逐风：打人打怪时不站定，绕着目标跑（跑动攒风势，普攻不需要站定）。被挡住、要出圈就掉头。 */
+function orbitTarget(state: MatchState, f: Fighter, input: FighterInput): void {
+  const b = f.brain;
+  if ((f.goal !== 'fight' && f.goal !== 'farm') || !goalPoint.valid || b.routing) return;
+  // goalPoint.stop 是别人站定的距离：半径之和 + 普攻距离的六成。
+  const r = goalPoint.stop - MELEE_STOP + ATTACK_RANGE - ORBIT_INSIDE;
+  const dx = f.x - goalPoint.x;
+  const dz = f.z - goalPoint.z;
+  const d = Math.sqrt(dx * dx + dz * dz);
+  if (d > r + 1.5 || d < 1e-6) return;
+  const ux = dx / d;
+  const uz = dz / d;
+  const c = state.circle;
+  const nx = f.x + uz * b.orbit * 2 - c.cx;
+  const nz = f.z - ux * b.orbit * 2 - c.cz;
+  const blocked = nx * nx + nz * nz > c.radius * c.radius || (f.moveSpeed > 0 && f.moveSpeed < f.stats.speed * 0.3);
+  // 刚想过的那一步（每 THINK_INTERVAL 步一次）才掷。
+  if (blocked || (b.nextThinkTick === state.tick + THINK_INTERVAL && nextFloat(state) < ORBIT_TURN_CHANCE)) b.orbit = -b.orbit;
+  const mx = uz * b.orbit + ux * (r - d);
+  const mz = -ux * b.orbit + uz * (r - d);
+  const len = Math.sqrt(mx * mx + mz * mz);
+  input.moveX = mx / len;
+  input.moveZ = mz / len;
+}
+
+/** 有职业的 AI 每一步在“走”之后补上：躲预警 → 避开对手的大招 → 逐风绕圈 → 按 Q → 交空格。 */
+function playClass(state: MatchState, f: Fighter, input: FighterInput): void {
+  const b = f.brain;
+  const tick = state.tick;
+  const foe = currentFoe(state, f);
+  const dist = foe === null ? Infinity : Math.hypot(foe.x - f.x, foe.z - f.z);
+  const boss = bossOf(state);
+  const bossFight = f.targetKind === 'monster' && boss !== undefined && f.targetId === boss.id;
+  const ready = ultReady(f);
+  if (!ready || dist < ULT_FOE_RADIUS) b.ultIdleTick = tick;
+  if (!ready || (dist > FIGHTER_REACH + 1 && !bossFight)) b.ultHoldTick = tick;
+  if (f.stunTicks > 0 || f.dashTicks > 0 || isSkimming(f, tick)) return;
+  if (dodgeCast(state, f, input) || f.cls.cast !== null || backOff(state, f, input, foe)) return;
+  if (f.classId === 'gale') {
+    orbitTarget(state, f, input);
+    // 逃跑时两次突进别一口气全交。
+    if (input.dash && f.cls.dashCharges < 2 && dist > GALE_DASH_PANIC_RADIUS && CLASSES.gale.dash.cooldownSeconds * TICKS_PER_SECOND - f.cls.dashRechargeTicks < GALE_DASH_GAP_SECONDS * TICKS_PER_SECOND) input.dash = false;
+  }
+  if (input.dash) return;
+  if (tryCast(state, f, input, foe)) input.whirlwind = true;
+  else if (tryDash(state, f, foe)) {
+    input.dash = true;
+    input.moveX = aim.x;
+    input.moveZ = aim.z;
+  }
+}
+
 /** 算出一个 AI 玩家这一步的输入。返回的对象是复用的，调用方用完即可，不要存起来。 */
 export function computeBotInput(state: MatchState, f: Fighter): FighterInput {
   const input = inputFor(f.id);
@@ -1298,5 +1898,6 @@ export function computeBotInput(state: MatchState, f: Fighter): FighterInput {
     f.brain.routeTick = state.tick;
   }
   drive(state, f, input);
+  if (f.classId !== null) playClass(state, f, input);
   return input;
 }

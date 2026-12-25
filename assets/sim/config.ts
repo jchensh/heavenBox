@@ -301,13 +301,13 @@ export interface ClassConfig {
 
 export const CLASS_IDS: readonly ClassId[] = ['cleaver', 'bloodpact', 'gale', 'mist'];
 
-/** 四个职业。名字是暂名（2026-12-25），没做过重名检索。数值第一版来自一对一的纸面模型，按全 AI 对局再调。【可调】 */
+/** 四个职业。名字是暂名（2026-12-25），没做过重名检索。数值第一版来自一对一的纸面模型，2026-12-25 按全 AI 整局调过一轮（初始属性和风势倍数）。【可调】 */
 export const CLASSES: Readonly<Record<ClassId, ClassConfig>> = {
   cleaver: {
     id: 'cleaver', name: '裁锋', style: '暴击流',
     tagline: '盯住一个人连续砍，第四下必定暴击，再用重斩收掉。',
     weakness: '打不中、追不上人；重斩会被横着走开', fits: '喜欢抓时机、打爆发的玩家',
-    mainAffix: 'crit', base: { affix: 0.1, atk: 0.05, maxHp: 0, speed: 0 },
+    mainAffix: 'crit', base: { affix: 0.1, atk: 0.06, maxHp: 0.09, speed: 0 },
     tierAt: [0.2, 0.3], tierText: ['暴击伤害 1.8 倍变 2 倍', '每次暴击让 Q 的冷却少 0.5 秒'],
     passive: { name: '破绽', text: '普攻打中同一个目标，每第 4 下必定暴击' },
     dash: { name: '压步', text: '冲 7 米，1.5 秒内下一次普攻必定暴击', cooldownSeconds: 7, distance: 7, durationSeconds: 0.2, charges: 1 },
@@ -324,8 +324,8 @@ export const CLASSES: Readonly<Record<ClassId, ClassConfig>> = {
     id: 'bloodpact', name: '血契', style: '吸血流',
     tagline: '越残血越能吸，站进人堆里打。',
     weakness: '治疗减半的重创、一口气的爆发', fits: '新手，和喜欢正面硬打的玩家',
-    mainAffix: 'lifesteal', base: { affix: 0.06, atk: 0, maxHp: 0.12, speed: 0 },
-    tierAt: [0.11, 0.16], tierText: ['溢出的治疗变成护盾，最多 7% 生命', '护盾上限变 12%'],
+    mainAffix: 'lifesteal', base: { affix: 0.06, atk: 0, maxHp: 0.07, speed: 0 },
+    tierAt: [0.11, 0.16], tierText: ['溢出的吸血变成护盾，最多 7% 生命', '护盾上限变 12%'],
     passive: { name: '血债', text: '血量低于一半时，吸血变成 1.5 倍' },
     dash: { name: '血影冲', text: '冲 8 米，每穿过一个敌人回 3% 生命，最多 3 个', cooldownSeconds: 8, distance: 8, durationSeconds: 0.25, charges: 1 },
     q: {
@@ -341,10 +341,10 @@ export const CLASSES: Readonly<Record<ClassId, ClassConfig>> = {
     id: 'gale', name: '逐风', style: '速度流',
     tagline: '不停地跑，跑满三层风势，下一刀又重又躲不掉。',
     weakness: '减速、狭窄地形、站着不动打', fits: '手快、爱绕圈和拉扯的玩家',
-    mainAffix: 'combo', base: { affix: 0.06, atk: 0, maxHp: 0, speed: 0.08 },
+    mainAffix: 'combo', base: { affix: 0.06, atk: 0.12, maxHp: 0, speed: 0.04 },
     tierAt: [0.16, 0.26], tierText: ['风势攒得快 25%', '放完风势还留一层'],
-    passive: { name: '风势', text: '每跑 15 米攒一层，满 3 层后下一次普攻伤害 +60%，不能被闪避' },
-    dash: { name: '迅捷突进', text: '冲 7 米，能存 2 次', cooldownSeconds: 7, distance: 7, durationSeconds: 0.2, charges: 2 },
+    passive: { name: '风势', text: '每跑 15 米攒一层，满 3 层后下一次普攻伤害 +70%，不能被闪避' },
+    dash: { name: '迅捷突进', text: '冲 6 米，能存 2 次', cooldownSeconds: 7, distance: 6, durationSeconds: 0.2, charges: 2 },
     q: {
       id: 'skim', name: '掠风斩', text: '向前掠 8 米，割伤路上的敌人，打中多攒一层风势', ult: false, cooldownSeconds: 9, windupSeconds: 0.2, windupMoveFactor: 1,
       shape: { kind: 'rush', length: 8, width: 2.4 }, damageMultiplier: 1.4, lifestealFactor: 1, woundSeconds: 0, slowSeconds: 0, slowFraction: 0, durationSeconds: 0, tickSeconds: 0,
@@ -358,7 +358,7 @@ export const CLASSES: Readonly<Record<ClassId, ClassConfig>> = {
     id: 'mist', name: '雾影', style: '闪避流',
     tagline: '躲开一刀，立刻还一刀更重的。',
     weakness: '技能不吃闪避；逐风满层的那一刀；一群怪围殴', fits: '愿意看对手动作再出手的玩家',
-    mainAffix: 'dodge', base: { affix: 0.06, atk: 0.05, maxHp: 0, speed: 0 },
+    mainAffix: 'dodge', base: { affix: 0.06, atk: 0.03, maxHp: 0, speed: 0 },
     tierAt: [0.14, 0.22], tierText: ['每次躲开让空格的冷却少 0.5 秒', '反隙从 1.5 倍变 1.7 倍'],
     passive: { name: '反隙', text: '躲开一次攻击后 3 秒内，下一次普攻 1.5 倍伤害，不能被闪避' },
     dash: { name: '雾步', text: '冲 8 米，落地后 2 秒内挨的下一次普攻必定落空', cooldownSeconds: 7, distance: 8, durationSeconds: 0.25, charges: 1 },
@@ -380,7 +380,7 @@ export const CLASS_MECHANICS = {
   /** 血契：血低于几成时吸血乘多少、最高到多少；血影冲每穿一个回几成血、最多几个；护盾上限、脱战几秒开始掉、每秒掉上限的几成。 */
   blood: { debtHpFraction: 0.5, debtFactor: 1.5, debtCap: 0.3, dashHealFraction: 0.03, dashHealMax: 3, shieldFraction: [0, 0.07, 0.12], shieldKeepSeconds: 4, shieldDecayPerSecond: 0.25, tideSpeedFactor: 0.8 },
   /** 逐风·风势：跑多少米一层、几层满、满层那一下的倍数、攒得多快、放完留几层；掠风斩打中加几层；掠过去要多少秒；长风移速乘多少。 */
-  gust: { metersPerLayer: 15, layers: 3, damageMultiplier: 1.6, gainFactor: [1, 1.25, 1.25], keepLayers: [0, 0, 1], skimLayers: 1, skimSeconds: 0.25, galeSpeedFactor: 1.25 },
+  gust: { metersPerLayer: 15, layers: 3, damageMultiplier: 1.7, gainFactor: [1, 1.25, 1.25], keepLayers: [0, 0, 1], skimLayers: 1, skimSeconds: 0.25, galeSpeedFactor: 1.25 },
   /** 雾影·反隙：持续几秒、倍数、每次躲开空格少几秒冷却；雾步后几秒内下一次普攻落空。 */
   riposte: { seconds: 3, damageMultiplier: [1.5, 1.5, 1.7], dashRefundSeconds: [0, 0.5, 0.5], stepSeconds: 2 },
 } as const;

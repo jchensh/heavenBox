@@ -90,6 +90,11 @@ describe('裁锋', () => {
     expect(hit(s, f, o)).toMatchObject({ crit: true, procs: ['opening'] });
     expect(f.cls.openingHits).toBe(1);
     expect(hit(s, f, o).crit).toBe(false);
+    // 连击那一下不会把必暴用掉。
+    f.cls.sureCritTicks = 9;
+    expect(hit(s, f, o, HIT_COMBO).crit).toBe(false);
+    expect(f.cls.sureCritTicks).toBe(9);
+    f.cls.sureCritTicks = 0;
     f.skillCdTicks[0] = f.cls.dashRechargeTicks = 1;
     run(s, 1);
     run(s, 1, { 0: { dash: true } });
@@ -261,6 +266,25 @@ describe('逐风', () => {
     expect(s.fighters[0]!.cls.gust).toBeLessThan(0.1);
   });
 
+  it('顶着怪、顶着人原地跑也不攒；被别人推着走不攒', () => {
+    const s = classArena(['gale', 'mist']);
+    const f = s.fighters[0]!;
+    hold(f);
+    dummy(s, 0, 1.6, 0);
+    run(s, 60, { 0: { moveX: 1 } });
+    const before = f.cls.gust;
+    run(s, 300, { 0: { moveX: 1 } });
+    expect(f.cls.gust - before).toBeLessThan(0.1);
+    // 站着不动，被旁边的人一路推着走。
+    const t = classArena(['gale', 'mist']);
+    const g = t.fighters[0]!;
+    hold(g, near(t, 1, -1, 0));
+    const from = g.x;
+    run(t, 120, { 1: { moveX: 1 } });
+    expect(g.x - from).toBeGreaterThan(2);
+    expect(g.cls.gust).toBe(0);
+  });
+
   it('满层的下一次普攻 1.6 倍、躲不掉；放完清零，二级留一层；落空（千雾）不算用掉；连击和技能不会用掉', () => {
     for (const tier of [0, 1, 2] as StyleTier[]) {
       const { s, f, o } = duel('gale', 'mist');
@@ -365,6 +389,22 @@ describe('雾影', () => {
       run(s, 5);
       expect(f.cls.riposteTicks).toBe(0);
     }
+  });
+
+  it('靠闪避词条躲开怪的攻击，一样得到反隙和空格退冷却', () => {
+    const { s, f } = duel('mist');
+    const m = dummy(s, 0, 0, 2);
+    f.cls.tier = 1;
+    f.stats.dodge = 1;
+    run(s, 1, { 0: { dash: true, moveX: 1 } });
+    f.dashTicks = 0;
+    const cd = f.skillCdTicks[0];
+    expect([f.cls.riposteTicks, f.cls.evadeTicks]).toEqual([0, 0]);
+    s.events.length = 0;
+    monsterHitsFighter(s, m, f);
+    expect(of(s.events, 'attack')[0]!.dodged).toBe(true);
+    expect(f.cls.riposteTicks).toBe(ticks(riposte.seconds));
+    expect(f.skillCdTicks[0]).toBe(cd - ticks(riposte.dashRefundSeconds[1]));
   });
 
   it('别的职业靠词条躲开，什么都不会得到', () => {
@@ -490,6 +530,14 @@ describe('战意', () => {
       m.alive = false;
     }
     expect(seen.size).toBe(BOSS_TIER);
+    // 只剩 1 点血的怪：战意和吸血都只算这 1 点，溢出的不算。
+    const boss = dummy(s, s.monsters.find((m) => m.tier === BOSS_TIER)!.id, 0, 2, 1000);
+    boss.hp = 1;
+    f.cls.fury = 0;
+    f.stats.lifesteal = 1;
+    f.hp = 1;
+    expect(hit(s, f, boss)).toMatchObject({ lifesteal: 1 });
+    expect(f.cls.fury).toBeCloseTo(0.1, 6);
   });
 
   it('攒满的那一下发一次 ult-ready，之后不重复发、不超过上限', () => {

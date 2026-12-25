@@ -204,8 +204,11 @@ export interface ClassState {
   woundTicks: number;
   slowTicks: number;
   slowFraction: number;
-  /** 血契·赤潮：最近一次跳是第几步（-1 = 没有）。和 lastWhirlwindTick 一起用来认出“技能顺带扫到的人”，自动选目标不追他。 */
+  /** 血契·赤潮：最近一次跳是第几步（-1 = 没有）。规则自己不看，给画面和统计认“这一下是赤潮的跳”。 */
   tideHitTick: number;
+  /** 我最近一次用普攻（含连击）出手打的是哪个玩家（-1 = 没有）、第几步：真人的自动普攻靠它认“我正在打谁”，技能顺带扫到的人不算。 */
+  foeId: number;
+  foeTick: number;
 }
 
 export interface Fighter {
@@ -311,6 +314,15 @@ export interface BotBrain {
   routeX: number;
   routeZ: number;
   routeTick: number;
+  /** 以下只有有职业的 AI 用。躲预警：正在盯着哪一次前摇（开始的步数 × 人数 + 谁放的，-1 = 没有）；第几步开始躲（-1 = 没反应过来）。 */
+  dodgeKey: number;
+  dodgeTick: number;
+  /** 大招最近一次“还没满，或者身边有要打的人”是第几步：从它起算，太久没碰上人就拿来清怪。 */
+  ultIdleTick: number;
+  /** 大招最近一次“还没满，或者对手不在眼前”是第几步：从它起算，等好时机等太久就直接放。 */
+  ultHoldTick: number;
+  /** 逐风绕着目标往哪边跑：1 / -1。 */
+  orbit: number;
 }
 
 /** 怪物档位：1～5 是普通怪（越大越强、越靠中心），6（config.ts 的 BOSS_TIER）是首领。 */
