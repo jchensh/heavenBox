@@ -12,7 +12,7 @@
  * 标了【可调】的数是第一版估的，负责模拟层的人可以按测试结果改数值（不改名字和结构）；
  * 没标的是“规则的一部分”，改之前要三层一起商量。
  */
-import type { AffixKind, MonsterTier } from './types.ts';
+import type { AffixKind, ClassId, ClassSkillId, MonsterTier } from './types.ts';
 
 /** 模拟固定步长：每秒 60 步，和引擎 FixedUpdate 一致。所有“秒”在模拟里都换算成整数步。 */
 export const TICKS_PER_SECOND = 60;
@@ -193,6 +193,197 @@ export const SKILL_WHIRLWIND = {
 } as const;
 
 export const SKILLS: readonly SkillConfig[] = [SKILL_DASH, SKILL_WHIRLWIND];
+
+// ───────────────────────── 职业、流派、大招（2026-12-25 制作人通过） ─────────────────────────
+
+/**
+ * 职业系统的公共数值。没有职业的人（Fighter.classId === null）一条都不沾，规则和以前完全一样。
+ * 【可调】这一节里除了 perMatch、ultRealmLevel 以外的数都可以按对局统计调。
+ */
+export const CLASS_SYSTEM = {
+  /** 总开关：false = 不管开局怎么要求，谁都没有职业（回到没有职业的玩法）。 */
+  enabled: true,
+  /** 一局里同一个职业最多几个人（8 个人、4 个职业，正好各 2 个）。 */
+  perMatch: 2,
+  /** 定向掉落：自己打死的怪掉装备时，本职业主词条被抽中的权重是别的词条的几倍。 */
+  favourWeight: 3,
+  /** 战力认职业：本职业主词条的权重乘这个数；流派每成型一级再加多少战力（下标 = 流派等级）。 */
+  mainPowerFactor: 1.5,
+  tierPower: [0, 60, 140],
+  /** 大招从第几层阶位起解锁（3 = 骑士·初阶）；之前不攒战意。 */
+  ultRealmLevel: 3,
+  furyMax: 100,
+  /** 打掉别的玩家 1% 最大生命得几点战意；自己被玩家打掉 1% 得几点。 */
+  furyPerDealtPercent: 1,
+  furyPerTakenPercent: 0.5,
+  /** 打死一只怪得几点（下标 = 档位 - 1；首领不按只算，按打掉它 1% 血得几点算）。 */
+  furyPerKill: [1.5, 2.5, 3.5, 6, 9, 0],
+  furyPerBossPercent: 1,
+  /** 从第几层阶位起（6 = 领主·初阶）攒战意的速度乘多少。 */
+  furyFastRealmLevel: 6,
+  furyFastFactor: 1.25,
+  /** 前摇被打断：大招留下几成战意；Q 只进几成冷却。 */
+  cancelFuryKeep: 0.5,
+  cancelCooldownFactor: 0.5,
+  /** 重创：受到的一切治疗乘这个数（吸血、击杀回血、脱战回血、穿人回血都算）。 */
+  woundHealFactor: 0.5,
+} as const;
+
+/**
+ * 技能打在哪（判定都按圆心算，再加目标的半径）：
+ *  - line 从脚下朝前的一条长方形；circle 身边一圈；fan 朝前的扇形（左右各 halfAngleDegrees）；
+ *  - rush 自己沿着这条线冲过去，路径上的都打到；self 不直接打人，是给自己加一个状态。
+ */
+export type SkillShape =
+  | { readonly kind: 'line'; readonly length: number; readonly width: number }
+  | { readonly kind: 'circle'; readonly radius: number }
+  | { readonly kind: 'fan'; readonly radius: number; readonly halfAngleDegrees: number }
+  | { readonly kind: 'rush'; readonly length: number; readonly width: number }
+  | { readonly kind: 'self' };
+
+export interface ClassSkillConfig {
+  readonly id: ClassSkillId;
+  readonly name: string;
+  /** 一句话说明（选职业的卡片、技能提示用）。 */
+  readonly text: string;
+  readonly ult: boolean;
+  /** 冷却（秒）；大招不看冷却看战意，填 0。 */
+  readonly cooldownSeconds: number;
+  /** 前摇（秒）：这段时间里亮预警、方向锁死、不普攻、不能冲刺。 */
+  readonly windupSeconds: number;
+  /** 前摇期间移速乘多少（0 = 站定）。 */
+  readonly windupMoveFactor: number;
+  readonly shape: SkillShape;
+  /** 每一下的伤害 = 攻击 × 这个数（self 类的填 0）。 */
+  readonly damageMultiplier: number;
+  /** 这一下的吸血乘多少。 */
+  readonly lifestealFactor: number;
+  /** 打中玩家：重创 / 减速多少秒，减速减掉几成移速（0 = 没有）。 */
+  readonly woundSeconds: number;
+  readonly slowSeconds: number;
+  readonly slowFraction: number;
+  /** 持续型大招：持续多久（秒）、每隔多久打一下（0 = 不打）。 */
+  readonly durationSeconds: number;
+  readonly tickSeconds: number;
+}
+
+/** 空格。冲刺中照旧免疫攻击、不免疫风暴。 */
+export interface ClassDashConfig {
+  readonly name: string;
+  readonly text: string;
+  readonly cooldownSeconds: number;
+  readonly distance: number;
+  readonly durationSeconds: number;
+  /** 能存几次。 */
+  readonly charges: number;
+}
+
+export interface ClassConfig {
+  readonly id: ClassId;
+  readonly name: string;
+  /** 流派名（“暴击流”）、一句话玩法、怕什么、适合谁。 */
+  readonly style: string;
+  readonly tagline: string;
+  readonly weakness: string;
+  readonly fits: string;
+  /** 认领哪种词条：定向掉落、战力加权、流派门槛都看它。 */
+  readonly mainAffix: AffixKind;
+  /** 初始属性：affix 直接加在主词条上（和装备的加在一起算上限）；其余三项是比例，乘在最终属性上。 */
+  readonly base: { readonly affix: number; readonly atk: number; readonly maxHp: number; readonly speed: number };
+  /** 主词条到多少算流派一级 / 二级，和各自给什么。 */
+  readonly tierAt: readonly [number, number];
+  readonly tierText: readonly [string, string];
+  readonly passive: { readonly name: string; readonly text: string };
+  readonly dash: ClassDashConfig;
+  readonly q: ClassSkillConfig;
+  readonly ult: ClassSkillConfig;
+}
+
+export const CLASS_IDS: readonly ClassId[] = ['cleaver', 'bloodpact', 'gale', 'mist'];
+
+/** 四个职业。名字是暂名（2026-12-25），没做过重名检索。数值第一版来自一对一的纸面模型，按全 AI 对局再调。【可调】 */
+export const CLASSES: Readonly<Record<ClassId, ClassConfig>> = {
+  cleaver: {
+    id: 'cleaver', name: '裁锋', style: '暴击流',
+    tagline: '盯住一个人连续砍，第四下必定暴击，再用重斩收掉。',
+    weakness: '打不中、追不上人；重斩会被横着走开', fits: '喜欢抓时机、打爆发的玩家',
+    mainAffix: 'crit', base: { affix: 0.1, atk: 0.05, maxHp: 0, speed: 0 },
+    tierAt: [0.2, 0.3], tierText: ['暴击伤害 1.8 倍变 2 倍', '每次暴击让 Q 的冷却少 0.5 秒'],
+    passive: { name: '破绽', text: '普攻打中同一个目标，每第 4 下必定暴击' },
+    dash: { name: '压步', text: '冲 7 米，1.5 秒内下一次普攻必定暴击', cooldownSeconds: 7, distance: 7, durationSeconds: 0.2, charges: 1 },
+    q: {
+      id: 'verdict', name: '裁决斩', text: '向前重斩一条直线，让对手 5 秒内治疗减半', ult: false, cooldownSeconds: 12, windupSeconds: 0.35, windupMoveFactor: 0,
+      shape: { kind: 'line', length: 6, width: 2.4 }, damageMultiplier: 3, lifestealFactor: 1, woundSeconds: 5, slowSeconds: 0, slowFraction: 0, durationSeconds: 0, tickSeconds: 0,
+    },
+    ult: {
+      id: 'finale', name: '终裁', text: '更长更重的一斩，同样让治疗减半', ult: true, cooldownSeconds: 0, windupSeconds: 0.6, windupMoveFactor: 0,
+      shape: { kind: 'line', length: 9, width: 3 }, damageMultiplier: 5, lifestealFactor: 1, woundSeconds: 5, slowSeconds: 0, slowFraction: 0, durationSeconds: 0, tickSeconds: 0,
+    },
+  },
+  bloodpact: {
+    id: 'bloodpact', name: '血契', style: '吸血流',
+    tagline: '越残血越能吸，站进人堆里打。',
+    weakness: '治疗减半的重创、一口气的爆发', fits: '新手，和喜欢正面硬打的玩家',
+    mainAffix: 'lifesteal', base: { affix: 0.06, atk: 0, maxHp: 0.12, speed: 0 },
+    tierAt: [0.11, 0.16], tierText: ['溢出的治疗变成护盾，最多 7% 生命', '护盾上限变 12%'],
+    passive: { name: '血债', text: '血量低于一半时，吸血变成 1.5 倍' },
+    dash: { name: '血影冲', text: '冲 8 米，每穿过一个敌人回 3% 生命，最多 3 个', cooldownSeconds: 8, distance: 8, durationSeconds: 0.25, charges: 1 },
+    q: {
+      id: 'whirl', name: '钢刃回旋', text: '横扫身边一圈，吸血更多，并减速对手', ult: false, cooldownSeconds: 12, windupSeconds: 0.25, windupMoveFactor: 1,
+      shape: { kind: 'circle', radius: 5 }, damageMultiplier: 2.5, lifestealFactor: 1.6, woundSeconds: 0, slowSeconds: 2, slowFraction: 0.25, durationSeconds: 0, tickSeconds: 0,
+    },
+    ult: {
+      id: 'crimson-tide', name: '赤潮', text: '4 秒内不断割伤身边所有敌人并大量吸血，自己变慢', ult: true, cooldownSeconds: 0, windupSeconds: 0.5, windupMoveFactor: 0.6,
+      shape: { kind: 'circle', radius: 6 }, damageMultiplier: 0.6, lifestealFactor: 1.6, woundSeconds: 0, slowSeconds: 0, slowFraction: 0, durationSeconds: 4, tickSeconds: 0.5,
+    },
+  },
+  gale: {
+    id: 'gale', name: '逐风', style: '速度流',
+    tagline: '不停地跑，跑满三层风势，下一刀又重又躲不掉。',
+    weakness: '减速、狭窄地形、站着不动打', fits: '手快、爱绕圈和拉扯的玩家',
+    mainAffix: 'combo', base: { affix: 0.06, atk: 0, maxHp: 0, speed: 0.08 },
+    tierAt: [0.16, 0.26], tierText: ['风势攒得快 25%', '放完风势还留一层'],
+    passive: { name: '风势', text: '每跑 15 米攒一层，满 3 层后下一次普攻伤害 +60%，不能被闪避' },
+    dash: { name: '迅捷突进', text: '冲 7 米，能存 2 次', cooldownSeconds: 7, distance: 7, durationSeconds: 0.2, charges: 2 },
+    q: {
+      id: 'skim', name: '掠风斩', text: '向前掠 8 米，割伤路上的敌人，打中多攒一层风势', ult: false, cooldownSeconds: 9, windupSeconds: 0.2, windupMoveFactor: 1,
+      shape: { kind: 'rush', length: 8, width: 2.4 }, damageMultiplier: 1.4, lifestealFactor: 1, woundSeconds: 0, slowSeconds: 0, slowFraction: 0, durationSeconds: 0, tickSeconds: 0,
+    },
+    ult: {
+      id: 'long-gale', name: '长风', text: '4 秒内跑得更快，每次普攻必定连击，而且不能被闪避', ult: true, cooldownSeconds: 0, windupSeconds: 0.3, windupMoveFactor: 1,
+      shape: { kind: 'self' }, damageMultiplier: 0, lifestealFactor: 1, woundSeconds: 0, slowSeconds: 0, slowFraction: 0, durationSeconds: 4, tickSeconds: 0,
+    },
+  },
+  mist: {
+    id: 'mist', name: '雾影', style: '闪避流',
+    tagline: '躲开一刀，立刻还一刀更重的。',
+    weakness: '技能不吃闪避；逐风满层的那一刀；一群怪围殴', fits: '愿意看对手动作再出手的玩家',
+    mainAffix: 'dodge', base: { affix: 0.06, atk: 0.05, maxHp: 0, speed: 0 },
+    tierAt: [0.14, 0.22], tierText: ['每次躲开让空格的冷却少 0.5 秒', '反隙从 1.5 倍变 1.7 倍'],
+    passive: { name: '反隙', text: '躲开一次攻击后 3 秒内，下一次普攻 1.5 倍伤害，不能被闪避' },
+    dash: { name: '雾步', text: '冲 8 米，落地后 2 秒内挨的下一次普攻必定落空', cooldownSeconds: 7, distance: 8, durationSeconds: 0.25, charges: 1 },
+    q: {
+      id: 'mist-blade', name: '雾刃', text: '朝前方扇形甩出一片薄刃，并减速对手', ult: false, cooldownSeconds: 11, windupSeconds: 0.25, windupMoveFactor: 0.5,
+      shape: { kind: 'fan', radius: 6, halfAngleDegrees: 45 }, damageMultiplier: 1.8, lifestealFactor: 1, woundSeconds: 0, slowSeconds: 2, slowFraction: 0.3, durationSeconds: 0, tickSeconds: 0,
+    },
+    ult: {
+      id: 'thousand-mist', name: '千雾', text: '2 秒内所有普攻都打不中自己，每次落空都触发反隙', ult: true, cooldownSeconds: 0, windupSeconds: 0.3, windupMoveFactor: 1,
+      shape: { kind: 'self' }, damageMultiplier: 0, lifestealFactor: 1, woundSeconds: 0, slowSeconds: 0, slowFraction: 0, durationSeconds: 2, tickSeconds: 0,
+    },
+  },
+};
+
+/** 职业机制的数值。写成三个数的，下标 = 流派等级 0 / 1 / 2。【可调】 */
+export const CLASS_MECHANICS = {
+  /** 裁锋·破绽：第几下必暴；隔这么久没打中就从头数；暴击倍数；每次暴击 Q 少几秒冷却；压步后几秒内必暴。 */
+  opening: { hits: 4, keepSeconds: 3, critMultiplier: [1.8, 2, 2], qRefundSeconds: [0, 0, 0.5], stepSeconds: 1.5 },
+  /** 血契：血低于几成时吸血乘多少、最高到多少；血影冲每穿一个回几成血、最多几个；护盾上限、脱战几秒开始掉、每秒掉上限的几成。 */
+  blood: { debtHpFraction: 0.5, debtFactor: 1.5, debtCap: 0.3, dashHealFraction: 0.03, dashHealMax: 3, shieldFraction: [0, 0.07, 0.12], shieldKeepSeconds: 4, shieldDecayPerSecond: 0.25, tideSpeedFactor: 0.8 },
+  /** 逐风·风势：跑多少米一层、几层满、满层那一下的倍数、攒得多快、放完留几层；掠风斩打中加几层；掠过去要多少秒；长风移速乘多少。 */
+  gust: { metersPerLayer: 15, layers: 3, damageMultiplier: 1.6, gainFactor: [1, 1.25, 1.25], keepLayers: [0, 0, 1], skimLayers: 1, skimSeconds: 0.25, galeSpeedFactor: 1.25 },
+  /** 雾影·反隙：持续几秒、倍数、每次躲开空格少几秒冷却；雾步后几秒内下一次普攻落空。 */
+  riposte: { seconds: 3, damageMultiplier: [1.5, 1.5, 1.7], dashRefundSeconds: [0, 0.5, 0.5], stepSeconds: 2 },
+} as const;
 
 // ───────────────────────── 装备 ─────────────────────────
 

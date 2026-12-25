@@ -10,7 +10,7 @@
  * 单位：六个战斗属性是 0～1 的小数（显示时 ×100 加百分号，保留一位小数）；时间是秒；屏幕坐标是 0～1。
  */
 
-import type { AffixKind, EquippedRarity, Gear, Item, LootSourceKind, Rarity, Slot, Stats } from '../sim/types.ts';
+import type { AffixKind, ClassId, ClassProc, ClassSkillId, EquippedRarity, Gear, Item, LootSourceKind, Rarity, Slot, Stats, StyleTier } from '../sim/types.ts';
 
 /** 头顶标签：引擎把世界坐标投影成屏幕坐标后发给 HUD，HUD 用 DOM 画名字 / 战力 / 血条。 */
 export interface HudLabel {
@@ -35,6 +35,53 @@ export interface HudLabel {
   stunned: boolean;
   /** 首领是第几代（从 1 起，标签上可以写“烬冠古龙·二代”）；玩家和普通怪不带这个字段（当作 1）。 */
   generation?: number;
+  /** 玩家的职业：名字旁边一直画职业图标（形状区分，不靠颜色）。没有职业 / 怪物不带。 */
+  classId?: ClassId;
+  /** 正在前摇：'q' 普通技能，'ult' 大招（更显眼）。没在放不带。 */
+  casting?: 'q' | 'ult';
+  /** 自己（裁锋）在这个目标身上攒了几下破绽 1～3（下一下是第 4 下 = 必暴）。只给自己正在数的那个目标带，怪物也可能带。 */
+  openings?: number;
+  /** 身上的状态：重创（治疗减半）、减速、千雾（普攻打不中他）、护盾（占最大生命的比例 0～1）。没有就不带。 */
+  wounded?: true;
+  slowed?: true;
+  misted?: true;
+  shield?: number;
+}
+
+/** 自己的职业面板（HudState.self.cls）。没有职业时不带这个字段。名字、说明、图标查 config.ts 的 CLASSES。 */
+export interface HudClassState {
+  id: ClassId;
+  /** 流派等级 0 / 1 / 2，主词条现在的值，下一级要到多少（已经是二级为 null）。 */
+  tier: StyleTier;
+  mainValue: number;
+  nextTierAt: number | null;
+  /** 大招解锁了没有（骑士·初阶）；战意 0～1；满了 = 下一次 Q 是大招。 */
+  ultUnlocked: boolean;
+  fury: number;
+  ultReady: boolean;
+  /** 空格还存着几次 / 最多几次。冷却照旧看 self.skillCd[0]（还要多久才能用）；nextChargeSec = 存着但没满时，下一次还要几秒。 */
+  dashCharges: number;
+  dashMax: number;
+  nextChargeSec: number;
+  /** 正在前摇：哪个技能、进度 0～1；没有为 null。 */
+  casting: { skill: ClassSkillId; ult: boolean; progress: number } | null;
+  /**
+   * 职业机制的计数格（脚下那几格）：裁锋 = 破绽 0～3 / 3，逐风 = 风势 0～3 / 3（value 带小数，画半格）；
+   * 血契 = 血债生效（0 / 1），雾影 = 反隙可用（0 / 1）。ready = 下一次普攻会触发（或血债正在生效）。
+   */
+  pips: { value: number; max: number; ready: boolean };
+  /** 护盾占最大生命的比例 0～1（只有血契会有）。 */
+  shield: number;
+  /** 正在生效的持续状态（自己的大招、压步 / 雾步的窗口），和中的负面状态。secondsLeft 一位小数。 */
+  effects: { kind: 'crimson-tide' | 'long-gale' | 'thousand-mist' | 'step-crit' | 'step-evade' | 'wound' | 'slow'; secondsLeft: number }[];
+}
+
+/**
+ * 选职业界面（HudState.classSelect）。带着这个字段 = 世界停着，等玩家选；选完就不带了。
+ * chosen = 上次选的（第一次为 null），卡片默认停在它上面。四张卡片的内容查 config.ts 的 CLASSES。
+ */
+export interface HudClassSelect {
+  chosen: ClassId | null;
 }
 
 /**
@@ -95,6 +142,8 @@ export interface HudLooting {
   dismantleExp: number;
   /** 两个选择各自按下去以后的完整结果（引擎用真正的结算规则预演出来的，和真按下去得到的一样）。 */
   outcomes?: { replace: HudLootOutcome; dismantle: HudLootOutcome };
+  /** 流派等级：现在、选“替换”以后。两个不一样时窗口要写明（掉级标红，升级标金）。没有职业不带。 */
+  styleTier?: { now: StyleTier; replace: StyleTier };
   /** 这一件处理完之后，够得着的范围里还剩几件（散件 + 各遗物里的件数；不含这一件）。0 = 处理完窗口就关。 */
   remaining: number;
   /** 从按 F 起这次窗口已经处理了几件。 */
@@ -204,6 +253,10 @@ export interface HudState {
     killedBy: string;
     /** 当前生效的自动分解门槛 0～7（0 = 关）：品质低于它的装备按 F 时直接分解。HUD 设置面板显示它。 */
     autoDismantleBelow: number;
+    /** 带本职业主词条的装备不自动分解（设置里的开关）；没有职业不带。 */
+    autoKeepMain?: boolean;
+    /** 职业面板；没有职业不带。 */
+    cls?: HudClassState;
     /** 对比窗口；没开为 null。 */
     looting: HudLooting | null;
     /** “按 F 拾取”提示；不该显示时为 null。 */
@@ -232,6 +285,8 @@ export interface HudState {
   boss: { alive: boolean; generation: number; hpFraction: number; x: number; z: number; secondsToReturn: number };
   /** 王冠决战；没到最后两人为 null，不带这个字段 = null。比赛结束以后停在结束那一刻，要看“还在打吗”用 phase。 */
   showdown?: HudShowdown | null;
+  /** 正在等玩家选职业（世界停着）；没在选不带。 */
+  classSelect?: HudClassSelect;
   labels: HudLabel[];
   /** 自己附近的掉落物标签（最多 8 个）。 */
   lootLabels: HudLootLabel[];
@@ -260,6 +315,9 @@ export interface HudState {
     power: number;
     /** 结束时的阶位层数 0～8。 */
     realmLevel: number;
+    /** 自己的职业和结束时的流派等级；没有职业不带。带着时结算界面显示“换职业”按钮（发 'change-class'）。 */
+    classId?: ClassId;
+    styleTier?: StyleTier;
     survivedSec: number;
   };
 }
@@ -274,7 +332,9 @@ export interface HudState {
  * 两者都带 powerBefore / powerAfter / delta，可以共用同一条横幅并在一秒内合并。
  */
 export type HudEvent =
-  | { type: 'br-event'; matchId: number; kind: 'kill'; killer: string; victim: string; byCircle: boolean; byMonster: boolean; selfInvolved: boolean; aliveLeft: number }
+  | { type: 'br-event'; matchId: number; kind: 'kill'; killer: string; victim: string; byCircle: boolean; byMonster: boolean; selfInvolved: boolean; aliveLeft: number;
+      /** 双方的职业（战报里名字旁边画图标）；没有职业 / 不是玩家不带。 */
+      killerClass?: ClassId; victimClass?: ClassId }
   /**
    * 自己选了“替换”：穿上 item，换下 old（null = 原来没穿）。replaced = 旧装备的品质（-1 = 没有）。
    * powerAfter 可能比 powerBefore 低（玩家自己愿意换）：这时不要播“变强了”，播一条普通提示即可。
@@ -320,7 +380,19 @@ export type HudEvent =
    * opponent = 自己的对手的名字，自己不在决战里为空串。决战期间不再有 'circle' 事件。
    */
   | { type: 'br-event'; matchId: number; kind: 'showdown'; stage: HudShowdown['stage']; seconds: number; names: [string, string]; opponent: string }
-  | { type: 'br-event'; matchId: number; kind: 'skill'; skill: 0 | 1 };
+  /** 自己放了技能：0 = 空格，1 = Q。有职业时带 cast = 放出来的是哪个（大招 ult = true），空格不带 cast 只带 classId。 */
+  | { type: 'br-event'; matchId: number; kind: 'skill'; skill: 0 | 1; classId?: ClassId; cast?: ClassSkillId; ult?: boolean }
+  /** 有人开始前摇（自己的，或者离自己 CAST_ALERT_RANGE 米以内的别的玩家）：放预备音。threat = 这一下朝着自己来，站着不动会被打中。 */
+  | { type: 'br-event'; matchId: number; kind: 'cast'; bySelf: boolean; cast: ClassSkillId; ult: boolean; threat: boolean }
+  /** 自己的职业机制触发了一次（必暴 / 满层风势 / 反隙 / 让一次普攻落空）。 */
+  | { type: 'br-event'; matchId: number; kind: 'class-proc'; proc: ClassProc }
+  /** 自己的大招好了（战意攒满）。 */
+  | { type: 'br-event'; matchId: number; kind: 'ult-ready'; classId: ClassId }
+  /** 自己的流派等级变了：to > from 出横幅“暴击流 一级成型”；to < from 出一条普通提示。 */
+  | { type: 'br-event'; matchId: number; kind: 'style-tier'; classId: ClassId; from: StyleTier; to: StyleTier };
+
+/** 别的玩家离自己这么多米以内放技能才发 'cast'。 */
+export const CAST_ALERT_RANGE = 16;
 
 /**
  * 前端 → 引擎的命令。
@@ -347,7 +419,13 @@ export type HudCommand =
    * 指针在这些区域上时，引擎侧不把“按住左键”当成“朝指针走”——否则点一下“替换”按钮，人就走开把窗口关了。
    * HUD 在 pointerenter / pointerleave 时发；能点的区域消失时（窗口关了）也要补发一条 0。
    */
-  | { type: 'br-command'; kind: 'ui-pointer'; over: 0 | 1 };
+  | { type: 'br-command'; kind: 'ui-pointer'; over: 0 | 1 }
+  /** 选好了职业，开打（只在 classSelect 带着时有效）。'auto' = 按种子随便分一个（无界面验收、AI 代打用）。引擎侧记住它，按 R 再来一局沿用。 */
+  | { type: 'br-command'; kind: 'select-class'; classId: ClassId | 'auto' }
+  /** 结算界面点了“换职业”：开新的一局，停在选职业界面。 */
+  | { type: 'br-command'; kind: 'change-class' }
+  /** 设置：带本职业主词条的装备不自动分解（1 开 0 关）。跨局保留。 */
+  | { type: 'br-command'; kind: 'auto-keep-main'; on: 0 | 1 };
 
 export type HudMessage = HudState | HudEvent;
 

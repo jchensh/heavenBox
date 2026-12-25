@@ -28,6 +28,7 @@ import { isHudCommand, type HudCommand } from '../shared/royale-protocol.ts';
 import { isLightLabMessage, type LightLabMessage } from '../shared/light-lab-message.ts';
 import { isShowcaseMessage } from '../shared/showcase-message.ts';
 import { isTerrainTourMessage } from '../shared/terrain-tour-message.ts';
+import { TICKS_PER_SECOND } from '../sim/config.ts';
 import { bossMonster, lootReach } from '../sim/index.ts';
 import type { SimEvent } from '../sim/types.ts';
 import { ActorView } from './actor-view.ts';
@@ -35,6 +36,7 @@ import { BagView } from './bag-view.ts';
 import { buildCrossingsKit } from './bridge-kit.ts';
 import { createBudgetWatch } from './budget-watch.ts';
 import { CircleView } from './circle-view.ts';
+import { ClassView } from './class-view.ts';
 import { createCloudSea } from './cloud-sea.ts';
 import { createCloudShadow } from './cloud-shadow.ts';
 import { buildEmberScarKit } from './ember-scar.ts';
@@ -83,6 +85,8 @@ export const MESH_ENTITY_BUDGET = 900;
 export const MATERIAL_BUDGET = 60;
 
 export interface RoyaleConfig {
+  /** true = 开职业系统：先停在选职业界面，选完才开打（正式运行由本文件末尾的 definePack 传 true）；不给 = 没有职业，加载完就开打（多数测试）。 */
+  readonly classes?: boolean;
   /** 固定第一局的种子（测试用）；不给就用当前时间。 */
   readonly seed?: number;
   /** 只给测试用：把对局驱动交出去，测试可以直接往这一局的模拟状态里摆掉落物（正式运行不传）。 */
@@ -159,6 +163,9 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       yield () => circle.dispose();
       const fx = new FxView(world, assets, materials, field);
       yield () => fx.dispose();
+      // 职业的预警、技能特效和背饰（见 class-view.ts）。
+      const classView = new ClassView(world, assets, materials, field);
+      yield () => classView.dispose();
       // 古龙喷的火：1 个实体，借公共的半透明发光材质（见 dragon-fire.ts）。
       const fire = new DragonFire(world, assets, materials.glowSoft);
       yield () => fire.dispose();
@@ -179,7 +186,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         meshEntities:
           terrain.entities.length + crossings.entities.length + embers.entities.length + water.entities.length + props.meshEntityCount + landmark.entities.length + clouds.entities.length + actors.meshEntityCount +
           monsters.meshEntityCount + auras.meshEntityCount + loot.meshEntityCount + bags.meshEntityCount + highlight.meshEntityCount +
-          status.meshEntityCount + circle.meshEntityCount + fx.meshEntityCount + fire.meshEntityCount + throneMood.meshEntityCount + models.registry.meshEntityCount,
+          status.meshEntityCount + circle.meshEntityCount + fx.meshEntityCount + classView.meshEntityCount + fire.meshEntityCount + throneMood.meshEntityCount + models.registry.meshEntityCount,
         materials: materialCount(),
       });
       const budgetWatch = createBudgetWatch({ meshEntities: MESH_ENTITY_BUDGET, materials: MATERIAL_BUDGET });
@@ -259,6 +266,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         hudDirty = false;
         lootReady = false;
         fx.reset();
+        classView.beginMatch(state);
         glowLights.reset();
         impacts.reset();
         punch.reset();
@@ -353,6 +361,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         actors.onEvent(event, now);
         monsters.onEvent(event, now);
         fx.onEvent(event, now, driver.state);
+        classView.onEvent(event, now, driver.state);
         glowLights.onEvent(event, now);
         // 时间加速（调试 / 代打）时事件太密，画面会一直抖、动作一直停，不放。
         if (driver.timescale === 1) impacts.onEvent(event, now, driver.state);
@@ -524,6 +533,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           status.update(state, actors.fighters, monsters.monsters, time.elapsed, focus.x, focus.z, viewRange);
           circle.update(state.circle, time.elapsed, focus.x, focus.z);
           fx.update(time.elapsed);
+          classView.update(state, actors.fighters, time.elapsed, (state.tick - 1 + alpha) / TICKS_PER_SECOND + afterEnd);
           landmark.update(time.elapsed, focus.x, focus.z);
           clouds.update(time.elapsed);
           const target = actors.fighters[rig.targetId] ?? actors.fighters[0]!;

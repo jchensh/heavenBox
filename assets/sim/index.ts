@@ -8,7 +8,12 @@ export type {
   AttackFlags,
   BotBrain,
   BotGoal,
+  CastState,
   CircleState,
+  ClassId,
+  ClassProc,
+  ClassSkillId,
+  ClassState,
   CreateMatchOptions,
   EquippedRarity,
   Fighter,
@@ -39,6 +44,7 @@ export type {
   Slot,
   SpawnPoint,
   Stats,
+  StyleTier,
   TargetKind,
 } from './types.ts';
 export { createMatch, stepMatch, NO_INPUT } from './match.ts';
@@ -49,6 +55,7 @@ export { detourAroundWater, pushOutOfWater, waterBetween } from './world-water.t
 export { ringBlend, scorchedAt, screeAt, shoreAt, wetlandAt, worldRing } from './world-zones.ts';
 export { rollItem, baseItem, itemScore } from './items.ts';
 export { computeStats, computePower, previewReplace, isUpgrade, slotIndex, refreshFighterStats, powerAfterReplace, copyStats } from './gear.ts';
+export { assignClasses, classOf, effectiveSpeed, emptyClassState, hasMainAffix, nextCast, skillConfig, skillReaches, styleTier, ultReady, ultUnlocked } from './classes.ts';
 export { realmLevelForExp, realmProgress, grantExp } from './realm.ts';
 export { previewChoice, settleChoice } from './settle.ts';
 export { dropItem, dropMonsterLoot, dropFighterBag } from './loot.ts';

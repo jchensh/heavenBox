@@ -25,6 +25,21 @@ export type EquippedRarity = -1 | Rarity;
 /** 六个战斗属性（= 装备词条的种类）。顺序见 config.ts 的 AFFIX_KINDS。 */
 export type AffixKind = 'crit' | 'combo' | 'dodge' | 'stun' | 'lifesteal' | 'counter';
 
+/**
+ * 职业（config.ts 的 CLASSES）：cleaver 裁锋（暴击）、bloodpact 血契（吸血）、gale 逐风（速度 / 连击）、mist 雾影（闪避）。
+ * Fighter.classId 为 null = 没有职业：规则和没有职业系统时完全一样（旧测试、CLASS_SYSTEM.enabled = false）。
+ */
+export type ClassId = 'cleaver' | 'bloodpact' | 'gale' | 'mist';
+
+/** 职业的 Q 和大招，每个有自己的编号（画面、音效、图标按它查表）。whirl = 现有的钢刃回旋，归血契。 */
+export type ClassSkillId = 'verdict' | 'finale' | 'whirl' | 'crimson-tide' | 'skim' | 'long-gale' | 'mist-blade' | 'thousand-mist';
+
+/** 流派等级：0 = 还没成型，1 / 2 = 主词条过了第一 / 第二道门槛。 */
+export type StyleTier = 0 | 1 | 2;
+
+/** 职业机制触发了哪一种：opening 裁锋的第 4 下必暴（含压步后的必暴）、gust 逐风放出满层风势、riposte 雾影的反隙、evade 雾步 / 千雾让一次普攻落空。 */
+export type ClassProc = 'opening' | 'gust' | 'riposte' | 'evade';
+
 /** 装备上的一条词条。 */
 export interface Affix {
   kind: AffixKind;
@@ -132,11 +147,76 @@ export interface LootingState {
   handled: number;
 }
 
+/** 正在前摇（还没打出来的 Q / 大招）。方向在开始的那一步锁死；放出来的那一步按【当时的位置】和这个方向判定打中谁。 */
+export interface CastState {
+  skill: ClassSkillId;
+  /** true = 这是大招。 */
+  ult: boolean;
+  /** 归一化的方向（世界坐标）。圆形的技能也有，画面用它摆朝向。 */
+  dirX: number;
+  dirZ: number;
+  /** 还剩几步放出来；一共几步（画面和 HUD 算进度：1 − ticks ÷ totalTicks）。 */
+  ticks: number;
+  totalTicks: number;
+}
+
+/**
+ * 职业相关的全部对局状态（纯数据）。没有职业的人也有这一份，全是初始值，任何规则都不会去动它。
+ * 以 Ticks 结尾的都是“还剩多少步”，在每步开头和别的冷却一起减 1。
+ */
+export interface ClassState {
+  /** 流派等级，由 stats 算出（refreshFighterStats 里更新），不用自己维护。 */
+  tier: StyleTier;
+  /** 战意 0～CLASS_SYSTEM.furyMax。满了、而且已经是骑士以上，下一次 Q 就是大招。 */
+  fury: number;
+  /** 正在前摇；null = 没有。 */
+  cast: CastState | null;
+  /** 空格还存着几次（只有逐风上限是 2，其他人是 1）和下一次存好还剩多少步（存满时为 0）。skillCdTicks[0] 仍然是“还要多少步才能用”。 */
+  dashCharges: number;
+  dashRechargeTicks: number;
+  /** 这一次冲刺已经穿过了哪些人 / 怪（血影冲用；玩家记 -1 - id，怪记 id）。 */
+  dashTouched: number[];
+  /** 最近一次放出 Q / 大招是哪个技能、第几步（''/-1 = 没放过）。画面选动作用。 */
+  lastSkill: ClassSkillId | '';
+  lastSkillTick: number;
+  /** 裁锋·破绽：正在数哪个目标、已经打中几下（0～3，下一下是第 4 下时必暴）、最近打中是第几步。 */
+  openingKind: TargetKind;
+  openingId: number;
+  openingHits: number;
+  openingTick: number;
+  /** 裁锋·压步：这么多步内下一次普攻必暴。 */
+  sureCritTicks: number;
+  /** 血契·护盾：还剩多少生命值。 */
+  shield: number;
+  /** 血契·赤潮：还剩多少步。 */
+  tideTicks: number;
+  /** 逐风·风势：0～3（带小数，跑动累加）。 */
+  gust: number;
+  /** 逐风·长风：还剩多少步。 */
+  galeTicks: number;
+  /** 雾影·反隙：这么多步内下一次普攻加伤而且必中。 */
+  riposteTicks: number;
+  /** 雾影·雾步：这么多步内挨的下一次普攻必定落空。 */
+  evadeTicks: number;
+  /** 雾影·千雾：还剩多少步。 */
+  mistTicks: number;
+  /** 中了重创（治疗减半）/ 减速，还剩多少步；slowFraction = 移速减掉的比例（0～1）。任何人都可能中，和自己是什么职业无关。 */
+  woundTicks: number;
+  slowTicks: number;
+  slowFraction: number;
+}
+
 export interface Fighter {
   /** 0～7。0 号默认是真人玩家。 */
   id: number;
   name: string;
   isBot: boolean;
+  /** 职业；null = 没有。整局不变。 */
+  classId: ClassId | null;
+  /** 职业的对局状态。 */
+  cls: ClassState;
+  /** 自动分解时，带本职业主词条的装备留下来看（默认 true；没有职业时不起作用）。 */
+  autoKeepMain: boolean;
   alive: boolean;
   x: number;
   z: number;
@@ -371,6 +451,7 @@ export interface FighterInput {
   moveX: number;
   moveZ: number;
   /** 按下了技能键（这一步触发一次；冷却中、眩晕中、搜刮中会被忽略）。 */
+  /** dash = 空格；whirlwind = Q（字段名是旧的）：有职业时按的是本职业的空格 / Q，战意满了 Q 就是大招。 */
   dash: boolean;
   whirlwind: boolean;
   /**
@@ -385,6 +466,8 @@ export interface FighterInput {
    * 这是“设置”，不是按键：画面层只在玩家改了设置、以及每局第一步时带上它。
    */
   autoDismantleBelow?: number;
+  /** 修改“带本职业主词条的不自动分解”。不给 = 不改。和 autoDismantleBelow 一样是设置，不是按键。 */
+  autoKeepMain?: boolean;
 }
 
 /** 一次伤害结算附带的战斗属性结果（'attack' 事件上的六个字段）。 */
@@ -457,6 +540,18 @@ export type SimEvent =
    * 决战期间不再发 circle-shrink-start / circle-shrink-end。
    */
   | { type: 'showdown'; stage: ShowdownStage; fighterIds: [number, number]; radius: number; toRadius: number; seconds: number }
+  /** 有职业的人开始放 Q / 大招（前摇开始）。seconds = 前摇多久。画面在这时亮出预警，HUD 响一声。 */
+  | { type: 'cast-start'; fighterId: number; skill: ClassSkillId; ult: boolean; x: number; z: number; dirX: number; dirZ: number; seconds: number }
+  /** 放出来了（判定伤害的那一步，排在它打出的 attack 事件前面）。x / z = 出手的位置。 */
+  | { type: 'cast-release'; fighterId: number; skill: ClassSkillId; ult: boolean; x: number; z: number; dirX: number; dirZ: number }
+  /** 前摇被打断了（被晕、死了）：预警收起来。 */
+  | { type: 'cast-cancel'; fighterId: number; skill: ClassSkillId; ult: boolean }
+  /** 职业机制触发了一次（见 ClassProc）。x / z = 目标的位置（evade 时是躲开的人自己的位置）。 */
+  | { type: 'class-proc'; fighterId: number; proc: ClassProc; x: number; z: number }
+  /** 战意攒满了，下一次 Q 是大招。 */
+  | { type: 'ult-ready'; fighterId: number }
+  /** 流派等级变了（换装备以后；from < to = 成型了，from > to = 掉下来了）。 */
+  | { type: 'style-tier'; fighterId: number; from: StyleTier; to: StyleTier }
   | { type: 'match-end'; winnerId: number };
 
 export interface MatchState {
@@ -490,6 +585,13 @@ export interface CreateMatchOptions {
   humanCount?: number;
   /** 真人玩家的名字；缺省用“玩家N”。 */
   humanNames?: readonly string[];
+  /**
+   * 'auto' = 每个人都有职业：真人按 humanClasses，其余的名额按种子分（每个职业最多 CLASS_SYSTEM.perMatch 人）。
+   * 不给或 'none' = 都没有职业，规则和以前完全一样。分职业不消耗对局的随机数，所以同一个种子的地图、出生点、怪物不受影响。
+   */
+  classes?: 'none' | 'auto';
+  /** 真人选的职业（下标 = 玩家 id）；null / 不给 = 也按种子分。 */
+  humanClasses?: readonly (ClassId | null)[];
 }
 
 // ───────────────────────── 只读查询的返回值（模拟层算好，画面层 / HUD 桥直接用） ─────────────────────────
@@ -605,6 +707,18 @@ export interface RealmProgress {
  *       —— 按 f.gear / f.realmLevel 重算 f.stats 和 f.power（原地写）。
  *          hpMode 'add'（默认，升阶位用）：最大生命变多时当前生命加上差值，变少时截到上限；
  *          hpMode 'ratio'（替换装备用）：保持血量百分比不变（残血换头盔不回血）。
+ *
+ * ── assets/sim/classes.ts（职业：都是纯函数，规则、AI、画面、HUD 共用一份判断）──
+ *
+ *   classOf(f) / skillConfig(id)                                 —— 查表
+ *   emptyClassState(classId) / assignClasses(seed, count, picks) —— 开局用
+ *   styleTier(stats, classId)                                    —— 主词条过了几道门槛
+ *   ultUnlocked(f) / ultReady(f) / nextCast(f)                   —— 大招解锁没有 / 满没满 / 现在按 Q 会放哪个
+ *   effectiveSpeed(f)                                            —— 这一步实际的移速（减速、长风、赤潮、前摇都算上）
+ *   skillReaches(cfg, x, z, dirX, dirZ, tx, tz, radius)          —— 这个技能从这里朝这边放，打不打得到那个圆
+ *   hasMainAffix(item, classId)                                  —— 这件装备带不带本职业的主词条
+ *
+ *   computeStats / computePower 多了最后一个可选参数 classId（不给 = 没有职业）。
  *
  * ── assets/sim/realm.ts（新文件：余烬与阶位）──
  *

@@ -46,7 +46,7 @@ export function settleChoice(out: EventSink, f: Fighter, item: Item, choice: 're
  */
 export function previewChoice(f: Fighter, item: Item, choice: 'replace' | 'dismantle'): ChoicePreview {
   // 结算会改的东西都换成替身自己的一份：装备栏、属性（余烬、阶位、战力、生命是数字，抄过来就是独立的）。
-  const double: Fighter = { ...f, gear: [...f.gear] as Gear, stats: copyStats(f.stats) };
+  const double: Fighter = { ...f, gear: [...f.gear] as Gear, stats: copyStats(f.stats), cls: { ...f.cls } };
   const events: SimEvent[] = [];
   settleChoice({ events }, double, item, choice, 'loot', -1);
   return {

@@ -7,10 +7,12 @@
  */
 import { computeBotInput } from './bots.ts';
 import { createCircle, stepCircle } from './circle.ts';
+import { assignClasses, emptyClassState, styleTier } from './classes.ts';
 import { stepFighterCombat } from './combat.ts';
 import {
   AUTO_DISMANTLE_DEFAULT,
   BOT_NAMES,
+  CLASS_SYSTEM,
   DT,
   FIGHTER_COUNT,
   MATCH_HARD_LIMIT_SECONDS,
@@ -81,6 +83,9 @@ export function createMatch(options: CreateMatchOptions): MatchState {
     slots[j] = tmp;
   }
 
+  // 职业用另一份随机数分（assignClasses），不动对局的随机数：有没有职业，同一个种子的出生点和怪都一样。
+  const classes = CLASS_SYSTEM.enabled && options.classes === 'auto' ? assignClasses(seed, FIGHTER_COUNT, options.humanClasses?.slice(0, humanCount)) : null;
+
   const spawnPoints = state.map.spawnPoints;
   for (let id = 0; id < FIGHTER_COUNT; id++) {
     const slot = slots[id]!;
@@ -102,11 +107,17 @@ export function createMatch(options: CreateMatchOptions): MatchState {
       name = options.humanNames?.[id] ?? `玩家${id + 1}`;
     }
     const gear: Fighter['gear'] = [null, null, null, null];
-    const stats = computeStats(gear, 0);
+    const classId = classes === null ? null : classes[id]!;
+    const stats = computeStats(gear, 0, classId);
+    const cls = emptyClassState(classId);
+    cls.tier = styleTier(stats, classId);
     state.fighters.push({
       id,
       name,
       isBot,
+      classId,
+      cls,
+      autoKeepMain: true,
       alive: true,
       x,
       z,
@@ -114,7 +125,7 @@ export function createMatch(options: CreateMatchOptions): MatchState {
       moveSpeed: 0,
       hp: stats.maxHp,
       stats,
-      power: computePower(stats),
+      power: computePower(stats, classId),
       gear,
       exp: 0,
       realmLevel: 0,
