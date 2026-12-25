@@ -11,6 +11,8 @@
  * 第 3 轮（手动搜刮）：没有自动拾取。F / 1 / 2 和 HUD 上的点击都变成 0 号玩家的输入交给模拟（见 match-driver.ts），
  * 这里不判断“能不能捡、换不换”——只负责把输入送进去、把结果画出来。
  *
+ * 职业（config.classes = true）：加载完先停在选职业界面，画面照常画、模拟不走；HUD 发来 select-class 才开打（见 match-driver.ts）。
+ *
  * 镜头是暗黑式的固定俯视（royale-camera.ts）：不锁鼠标、不转镜头，指针永远自由，HUD 按钮随时能点。
  * 规则一条都不在这里：全部在 assets/sim，数值在 assets/sim/config.ts。
  */
@@ -47,6 +49,7 @@ import { FxView } from './fx.ts';
 import { GlowLights } from './glow-lights.ts';
 import { HitCounter } from './hit-counter.ts';
 import { bossChangeEvent, bossKillEvent, buildHudState, buildLabels, selfLootEvent, toHudEvent } from './hud-bridge.ts';
+import { selfClassEvent } from './hud-class.ts';
 import { buildLootLabels } from './hud-loot.ts';
 import { BreathStart, CameraPunch, IMPACT, Impacts, nearness, ScreenPulse } from './impact.ts';
 import { createLandmark } from './landmark.ts';
@@ -58,7 +61,7 @@ import { acquireModelRegistry } from './model-registry.ts';
 import { MatchDriver } from './match-driver.ts';
 import { minimapTerrainMessage } from './minimap-terrain.ts';
 import { MonsterView } from './monster-view.ts';
-import { clearMoveGoal, createLatch, createMoveGoal, latchKeys, setMoveGoal, takeFighterInput, type KeyReader } from './player-input.ts';
+import { clearLatch, clearMoveGoal, createLatch, createMoveGoal, latchKeys, setMoveGoal, takeFighterInput, type KeyReader } from './player-input.ts';
 import { PowerAuraView } from './power-aura.ts';
 import { CAMERA_FOV, CAMERA_YAW_SIM, type CameraShake, chooseCameraTarget, createCameraRig, framedView, resetCamera, shakeOffset, startShake, stepCamera, visibleGroundRadius } from './royale-camera.ts';
 import { COVER_LOOK_NAMES, COVER_STAGE, DRAGON_STAGE, MOTION_STAGE, Showcase, showcaseDistance, type CoverLook } from './showcase.ts';
@@ -117,7 +120,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       const baseSeed = config?.seed ?? Date.now();
       /** 比光影效果时固定的种子（?seed=N）；null = 照常。 */
       let fixedSeed: number | null = null;
-      const driver = new MatchDriver(() => fixedSeed ?? (baseSeed + seedCounter++ * 7919) >>> 0);
+      const driver = new MatchDriver(() => fixedSeed ?? (baseSeed + seedCounter++ * 7919) >>> 0, undefined, config?.classes);
       config?.debugDriver?.(driver);
 
       // ── 场景和画面模块（建的顺序 = 拆的逆序）。
@@ -227,6 +230,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
        * 不这样的话，下一帧还按着的左键会重新设目的地，模拟层把它当成新的移动输入，窗口一闪就关。
        */
       let holdBlocked = false;
+      /** 选职业时按下的左键（点卡片的那一下）还没松开：开打以后也不算“朝指针走”，直到松开。 */
+      let cardPress = false;
       /** 数自己打了每只怪几下（HUD 的“一刀秒”）。 */
       const hits = new HitCounter();
       let wheel = 0;
@@ -320,8 +325,9 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           // 按住左键：把指针位置（画布像素）换成屏幕比例，再沿视线打到主角脚下那个高度的平面上。
           const position = mouse.position;
           mouseDown = typeof mouse.button === 'function' && mouse.button(0);
-          if (!mouseDown) holdBlocked = false;
-          if (!mouseDown || position === undefined) return;
+          if (!mouseDown) holdBlocked = cardPress = false;
+          else if (driver.selecting) cardPress = true;
+          if (!mouseDown || cardPress || position === undefined) return;
           const self = driver.state.fighters[0];
           if (self === undefined || !self.alive || driver.autopilot || driver.state.phase !== 'running') return;
           // 开窗时就按着的这一次“按住”不算移动：松开再点才是走开（关窗）。窗口已经没了（处理完 / 没开成）就照常走。
@@ -351,6 +357,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             state, driver.matchId, CAMERA_YAW_SIM,
             buildLabels(state, { fighters: actors.fighters, monsters: monsters.monsters }, project, rig.targetId, viewRange),
             (reach) => buildLootLabels(state, reach, project, field.sample),
+            driver.classSelect,
           ),
         );
       };
@@ -366,8 +373,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         // 时间加速（调试 / 代打）时事件太密，画面会一直抖、动作一直停，不放。
         if (driver.timescale === 1) impacts.onEvent(event, now, driver.state);
         hits.record(event);
-        // 首领死了 / 新一代出现了：HudState.boss 变了，也马上补发一包。
-        if (selfLootEvent(event) || bossChangeEvent(event)) hudDirty = true;
+        // 首领死了 / 新一代出现了：HudState.boss 变了，也马上补发一包；自己的前摇、大招和流派等级变了同理。
+        if (selfLootEvent(event) || bossChangeEvent(event) || selfClassEvent(event)) hudDirty = true;
         if (port === undefined) return;
         const message = toHudEvent(event, driver.state, driver.matchId, project, field.sample, (id) => hits.take(id));
         if (message !== null) post(message);
@@ -382,6 +389,13 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         queries: [],
         fn: () => {
           let restarted = false;
+          const seedBefore = driver.state.seed;
+          if (driver.selecting) {
+            // 选职业时按的键全部作废（连同确认用的那一下），不然选完第一步人就冲出去了。
+            clearLatch(latch);
+            // 展台和看风景（调试）要世界在走：不等人选，随便分一个。
+            if (showcaseWanted !== null || tourWanted >= 0) pending.push({ type: 'br-command', kind: 'select-class', classId: 'auto' });
+          }
           for (const command of pending.splice(0)) restarted = driver.applyCommand(command) || restarted;
           if (latch.restart) {
             latch.restart = false;
@@ -400,7 +414,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             }
             labWanted = null;
           }
-          if (restarted) enterMatch(true);
+          // 选完职业是同一个种子重开：地图没变，摆设不用重建。lastHud 被清掉了，这一帧末尾就会发出新的一包。
+          if (restarted) enterMatch(driver.state.seed !== seedBefore);
           if (showcaseWanted !== null) {
             // 展台：把展品摆到主角身边，镜头拉到这一档规定的距离，直接跳过去。
             showcase.arrange(driver.state, showcaseWanted.stage, showcaseWanted.spot);
@@ -422,6 +437,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           if (driver.interactPending) clearMoveGoal(goal);
           // 这一步要送出“拾取”而左键还按着：这一次按住从现在起不再设目的地（见 holdBlocked）。
           if ((latch.interact || driver.interactPending) && mouseDown) holdBlocked = true;
+          // 前摇里站定或走得慢，不算“被挡住走不过去”：放完接着走。
+          if (self !== undefined && self.cls.cast !== null) goal.stalledTicks = 0;
           driver.step(takeFighterInput(keyboard(), latch, goal, self?.x ?? 0, self?.z ?? 0), {
             beforeStep: (state) => {
               actors.captureBeforeStep(state);
@@ -484,7 +501,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           props.refresh();
           // 比赛结束后模拟不再走：位置用最后一步的，动作时间改由画面时钟接着往前走。
           const running = state.phase === 'running';
-          const alpha = running ? Math.min(1, Math.max(0, fixed.overstep / fixed.delta)) : 1;
+          const alpha = running && !driver.selecting ? Math.min(1, Math.max(0, fixed.overstep / fixed.delta)) : 1;
           if (running) finishedAt = -1;
           else if (finishedAt < 0) finishedAt = time.elapsed;
           const afterEnd = running ? 0 : time.elapsed - finishedAt;
@@ -518,7 +535,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           const self = state.fighters[0];
           let mark: ReachMark | null = null;
           lootFocus = NO_LOOT_FOCUS;
-          if (self !== undefined && self.alive && running && !driver.autopilot) {
+          if (self !== undefined && self.alive && running && !driver.autopilot && !driver.selecting) {
             if (self.looting !== null) lootFocus = { kind: self.looting.sourceKind, id: self.looting.sourceId };
             else {
               const nearest = lootReach(state, self).nearest;
@@ -584,7 +601,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       const unregister = host.gameProjection?.registerRead({
         id: 'royale.match',
         title: '对局状态',
-        description: '当前这一局的摘要：步数、阶段、存活人数、自己的血量 / 战力 / 位置 / 余烬 / 阶位 / 身上四件的品质 / 是否眩晕 / 自动分解门槛 / 对比窗口里正在看哪一件、圈的半径、镜头跟着谁和镜头距离、是否允许锁定鼠标（固定为否）、是否正在朝指针走、开窗时按着的左键是否暂不算移动、指针是否停在 HUD 能点的区域上、地上的散件和遗物（活着几个、画了几个、遗物上几颗宝石）、按 F 会先处理哪一件和提示圈是否显示、画了几个眩晕 / 搜刮标记、各种特效累计放了几次、比赛结束后过了几秒、怪物总数和这一帧更新了几只、怪物身体池（占了几个实体、这一帧画了几只、有几只因为池子满了没画、这一局每档同一帧最多想画几只、累计没画上多少“怪 × 帧”）、首领（活没活、第几代、有没有画出来、预兆和出场特效各放了几次），以及画面实体和材质的数量、环境套件接上了哪几个、有多少障碍和地面小件由美术模型画、实例实体和占位块各占几个实体。',
+        description: '当前这一局的摘要：是不是停在选职业界面、步数、阶段、存活人数、自己的职业 / 流派等级 / 战意 / 正在前摇的技能、自己的血量 / 战力 / 位置 / 余烬 / 阶位 / 身上四件的品质 / 是否眩晕 / 自动分解门槛 / 对比窗口里正在看哪一件、圈的半径、镜头跟着谁和镜头距离、是否允许锁定鼠标（固定为否）、是否正在朝指针走、开窗时按着的左键是否暂不算移动、指针是否停在 HUD 能点的区域上、地上的散件和遗物（活着几个、画了几个、遗物上几颗宝石）、按 F 会先处理哪一件和提示圈是否显示、画了几个眩晕 / 搜刮标记、各种特效累计放了几次、比赛结束后过了几秒、怪物总数和这一帧更新了几只、怪物身体池（占了几个实体、这一帧画了几只、有几只因为池子满了没画、这一局每档同一帧最多想画几只、累计没画上多少“怪 × 帧”）、首领（活没活、第几代、有没有画出来、预兆和出场特效各放了几次），以及画面实体和材质的数量、环境套件接上了哪几个、有多少障碍和地面小件由美术模型画、实例实体和占位块各占几个实体。',
         read: () => {
           const state = driver.state;
           const self = state.fighters[0]!;
@@ -608,6 +625,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             winnerId: state.winnerId,
             autopilot: driver.autopilot,
             timescale: driver.timescale,
+            classSelect: driver.selecting,
             self: {
               alive: self.alive, hp: self.hp, maxHp: self.stats.maxHp, power: self.power, x: self.x, z: self.z, rank: self.rank,
               exp: self.exp, realmLevel: self.realmLevel,
@@ -615,6 +633,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
               stunned: self.stunTicks > 0,
               autoDismantleBelow: self.autoDismantleBelow,
               looting: self.looting === null ? null : { sourceKind: self.looting.sourceKind, sourceId: self.looting.sourceId, itemUid: self.looting.itemUid, handled: self.looting.handled },
+              classId: self.classId, styleTier: self.cls.tier, fury: self.cls.fury,
+              casting: self.cls.cast === null ? null : { skill: self.cls.cast.skill, ticks: self.cls.cast.ticks },
             },
             autoDismantleSetting: driver.autoDismantleBelow,
             uiPointerOver: driver.uiPointerOver,
@@ -669,6 +689,6 @@ export default definePack({
   packageId: definePackageId('019fb7ce-5a00-7000-8000-000000000000'),
   build: () =>
     ok({
-      'plugin/engine': { kind: 'plugin', module: { specifier: './royale.pack.ts', export: 'royale' } },
+      'plugin/engine': { kind: 'plugin', module: { specifier: './royale.pack.ts', export: 'royale' }, config: { classes: true } },
     }),
 });

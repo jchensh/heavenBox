@@ -5,12 +5,14 @@
  * - selfLootEvent：这个事件是不是让 0 号玩家的对比窗口 / 阶位变了（是的话画面层要立刻补发一包状态，窗口才跟手）；
  * - bossKillEvent：首领被打死时【额外】发的一条全场播报（谁杀的、第几代、下一代还有几秒）；
  * - bossChangeEvent：这个事件是不是让 HudState.boss 变了（首领死了 / 新一代出现了：也要立刻补发一包状态）。
- * 头顶标签的屏幕位置在这里用镜头投影算好，HUD 只管画。搜刮那几块数据的组装在 hud-loot.ts，王冠决战的在 hud-showdown.ts。
+ * 头顶标签的屏幕位置在这里用镜头投影算好，HUD 只管画。搜刮那几块数据的组装在 hud-loot.ts，王冠决战的在 hud-showdown.ts，职业的在 hud-class.ts。
+ * 没有职业时，和职业有关的字段一律不带（包和加职业以前逐字段相同）。
  */
 import { BOSS_TIER, CIRCLE_PHASES, MAP_RADIUS, MONSTER_TIERS, RARE_DROP_ANNOUNCE_RARITY, REALMS, TICKS_PER_SECOND } from '../sim/config.ts';
 import { bossMonster, bossRespawnTicks, lootReach, realmProgress } from '../sim/index.ts';
-import type { MatchState, SimEvent } from '../sim/types.ts';
-import type { HudEvent, HudLabel, HudLootLabel, HudState } from '../shared/royale-protocol.ts';
+import type { Fighter, MatchState, SimEvent } from '../sim/types.ts';
+import type { HudClassSelect, HudEvent, HudLabel, HudLootLabel, HudState } from '../shared/royale-protocol.ts';
+import { buildClassState, classHudEvent, classLabel, openingOf } from './hud-class.ts';
 import { buildLooting, buildLootPrompt, hudAttrs, statDelta } from './hud-loot.ts';
 import { buildHudShowdown, showdownHudEvent } from './hud-showdown.ts';
 import { bestRarity } from './rarity-look.ts';
@@ -60,8 +62,8 @@ const round3 = (v: number) => Math.round(v * 1000) / 1000;
  * 画面里的角色标签，最多 LABEL_LIMIT 个。skipFighterId = 镜头正跟着的人（不给他画标签，他也是“离谁近”的基准）；
  * range = 粗筛距离（米）。
  * 怪物成群（一屏里的怪经常比标签位多），所以按“和玩家多相关”排：
- *   其他玩家（由近到远）→ 自己正在打的怪 → 首领 → 已经受伤的怪 → 其余的怪；同一类里离跟随目标近的在前。
- * 前三类加起来最多 7 + 1 + 首领数，远小于 LABEL_LIMIT，所以正在打的怪和首领只要在画面里就一定发得出去
+ *   其他玩家（由近到远）→ 自己正在打的怪（和裁锋正在数破绽的那只，满血也算）→ 首领 → 已经受伤的怪 → 其余的怪；同一类里离跟随目标近的在前。
+ * 前三类加起来最多 7 + 2 + 首领数，远小于 LABEL_LIMIT，所以正在打的怪和首领只要在画面里就一定发得出去
  * （HUD 那边还会再裁一次，它的规则是“目标和首领一定留”，这里不能先把它们裁掉）。
  * 没有身体的怪（这一档的身体池满了没画出来，drawn = false）不发标签：血条不能飘在一只看不见的怪头上。
  * 这不会裁掉目标和首领——首领不走身体池，正在打的那只在池子里永远排第一（monster-view.ts）。
@@ -70,6 +72,7 @@ export function buildLabels(state: MatchState, anchors: LabelSources, project: P
   const self = state.fighters[0];
   const focus = anchors.fighters[skipFighterId] ?? state.fighters[skipFighterId] ?? self;
   const fx = focus?.x ?? 0, fz = focus?.z ?? 0;
+  const opening = self === undefined ? null : openingOf(state, self);
   interface Ranked {
     readonly label: HudLabel;
     /** 越小越靠前。 */
@@ -78,7 +81,7 @@ export function buildLabels(state: MatchState, anchors: LabelSources, project: P
   const ranked: Ranked[] = [];
   const add = (
     kind: 'fighter' | 'monster', id: number, name: string, anchor: ActorAnchor | undefined, hpFraction: number, power: number,
-    realmLevel: number, looting: boolean, stunned: boolean, boss: boolean, generation?: number,
+    realmLevel: number, looting: boolean, stunned: boolean, boss: boolean, generation?: number, fighter?: Fighter,
   ) => {
     if (anchor === undefined || anchor.drawn === false) return;
     const away = Math.hypot(anchor.x - fx, anchor.z - fz);
@@ -86,21 +89,24 @@ export function buildLabels(state: MatchState, anchors: LabelSources, project: P
     const p = project(anchor.x, anchor.y + anchor.model.height, anchor.z);
     if (!p.onScreen) return;
     const targeted = self !== undefined && self.alive && self.targetKind === kind && self.targetId === id;
+    const openings = opening !== null && opening.kind === kind && opening.id === id ? opening.hits : 0;
     // 每一类占一个 1000 的区间，区间里按距离排。
-    const group = kind === 'fighter' ? 0 : targeted ? 1 : boss ? 2 : hpFraction < 1 ? 3 : 4;
+    const group = kind === 'fighter' ? 0 : targeted || openings > 0 ? 1 : boss ? 2 : hpFraction < 1 ? 3 : 4;
     ranked.push({
       label: {
         kind, id, name, sx: round3(p.sx), sy: round3(p.sy), dist: round1(p.dist), hpFraction: round3(Math.max(0, hpFraction)), power, targeted,
         realmLevel, looting, stunned,
         // 只有首领带“第几代”（其他标签不带这个字段，包的大小不变）。
         ...(generation === undefined ? {} : { generation }),
+        ...(fighter === undefined ? {} : classLabel(fighter)),
+        ...(openings === 0 ? {} : { openings }),
       },
       rank: group * 1000 + away,
     });
   };
   for (const f of state.fighters) {
     if (!f.alive || f.id === skipFighterId) continue;
-    add('fighter', f.id, f.name, anchors.fighters[f.id], f.hp / Math.max(1, f.stats.maxHp), f.power, f.realmLevel, f.looting !== null, f.stunTicks > 0, false);
+    add('fighter', f.id, f.name, anchors.fighters[f.id], f.hp / Math.max(1, f.stats.maxHp), f.power, f.realmLevel, f.looting !== null, f.stunTicks > 0, false, undefined, f);
   }
   for (const m of state.monsters) {
     if (!m.alive) continue;
@@ -139,10 +145,12 @@ function hudBoss(state: MatchState): HudState['boss'] {
  * cameraYaw 要用模拟层的角度约定（0 = 朝 +Z，和 self.yaw 一样）；镜头固定，传 royale-camera.ts 的 CAMERA_YAW_SIM。
  * lootLabels 不给：这一包里没有掉落物标签（没有镜头投影的场合，比如单测）；
  * 要标签就传一个函数，它会拿到这一包里已经算好的 lootReach（省得再扫一遍地上的东西）。
+ * classSelect 给了 = 正停在选职业界面：不发拾取提示和掉落物标签。
  */
 export function buildHudState(
   state: MatchState, matchId: number, cameraYaw: number, labels: HudLabel[],
   lootLabels: (reach: ReturnType<typeof lootReach>) => HudLootLabel[] = () => [],
+  classSelect?: HudClassSelect,
 ): HudState {
   const self = state.fighters[0]!;
   const finished = state.phase === 'finished';
@@ -165,6 +173,7 @@ export function buildHudState(
   const realm = realmProgress(self.exp);
   const circle = state.circle;
   const winner = state.winnerId >= 0 ? state.fighters[state.winnerId] : undefined;
+  const cls = buildClassState(state, self);
   return {
     type: 'br-hud',
     matchId,
@@ -202,10 +211,11 @@ export function buildHudState(
       rank: self.rank,
       killedBy: self.killedBy,
       autoDismantleBelow: self.autoDismantleBelow,
+      ...(cls === null ? {} : { autoKeepMain: self.autoKeepMain, cls }),
       // 比赛结束后模拟不再走，赢家身上的窗口状态会一直留着：结束了就不再发窗口和“按 F”提示，
       // 否则对比窗口会盖在结算画面上，按钮还点不动。
       looting: self.alive && !finished ? buildLooting(state, self, reach) : null,
-      lootPrompt: finished ? null : buildLootPrompt(self, reach),
+      lootPrompt: finished || classSelect !== undefined ? null : buildLootPrompt(self, reach),
     },
     circle: {
       cx: circle.cx,
@@ -220,8 +230,9 @@ export function buildHudState(
     },
     boss: hudBoss(state),
     showdown: buildHudShowdown(state),
+    ...(classSelect === undefined ? {} : { classSelect }),
     labels,
-    lootLabels: lootLabels(reach),
+    lootLabels: classSelect === undefined ? lootLabels(reach) : [],
     // 视野框只在有镜头时才带（见 labelViews）。
     minimap: { fighters, monsters, loot, bags, ...(view === undefined ? {} : { view }) },
     result:
@@ -235,6 +246,7 @@ export function buildHudState(
             monsterKills: self.monsterKills,
             power: self.power,
             realmLevel: self.realmLevel,
+            ...(cls === null ? {} : { classId: cls.id, styleTier: cls.tier }),
             survivedSec: Math.round((self.deathTick >= 0 ? self.deathTick : state.tick) / TICKS_PER_SECOND),
           },
   };
@@ -282,7 +294,7 @@ export function bossKillEvent(event: SimEvent, state: MatchState, matchId: numbe
 /**
  * 一个模拟事件 → 0 或 1 条 HUD 播报。project 用来给飘字定屏幕位置；groundAt 查地面高度；
  * takeHits(怪物 id) = 自己打了这只怪几下（见 hit-counter.ts），不给就按 1 下算。
- * 除了击杀、缩圈和首领出场，只转和 0 号玩家有关的（首领被打死的全场播报见 bossKillEvent）；loot-open / bag-drop / exp-gain 不转（HUD 看 HudState）。
+ * 除了击杀、缩圈、首领出场和附近别人的前摇，只转和 0 号玩家有关的（首领被打死的全场播报见 bossKillEvent）；loot-open / bag-drop / exp-gain / cast-cancel 不转（HUD 看 HudState）。
  */
 export function toHudEvent(
   event: SimEvent,
@@ -295,6 +307,7 @@ export function toHudEvent(
   switch (event.type) {
     case 'fighter-death': {
       const victim = state.fighters[event.fighterId];
+      const killerClass = event.killerKind === 'fighter' ? state.fighters[event.killerId]?.classId : undefined;
       let aliveLeft = 0;
       for (const f of state.fighters) if (f.alive) aliveLeft += 1;
       return {
@@ -305,6 +318,8 @@ export function toHudEvent(
         byMonster: event.killerKind === 'monster',
         selfInvolved: event.fighterId === 0 || (event.killerKind === 'fighter' && event.killerId === 0),
         aliveLeft,
+        ...(killerClass ? { killerClass } : {}),
+        ...(victim?.classId ? { victimClass: victim.classId } : {}),
       };
     }
     case 'loot-replace':
@@ -367,10 +382,19 @@ export function toHudEvent(
       return { type: 'br-event', matchId, kind: 'circle', phase: event.phase, started: false };
     case 'showdown':
       return showdownHudEvent(event, state, matchId);
-    case 'dash':
-      return event.fighterId === 0 ? { type: 'br-event', matchId, kind: 'skill', skill: 0 } : null;
+    case 'dash': {
+      const classId = state.fighters[0]?.classId;
+      return event.fighterId === 0 ? { type: 'br-event', matchId, kind: 'skill', skill: 0, ...(classId ? { classId } : {}) } : null;
+    }
     case 'whirlwind':
-      return event.fighterId === 0 ? { type: 'br-event', matchId, kind: 'skill', skill: 1 } : null;
+      // 有职业的人放 Q / 大招以 cast-release 为准（血契的 Q 两个事件都发，这里不重复播）。
+      return event.fighterId === 0 && !state.fighters[0]?.classId ? { type: 'br-event', matchId, kind: 'skill', skill: 1 } : null;
+    case 'cast-start':
+    case 'cast-release':
+    case 'class-proc':
+    case 'ult-ready':
+    case 'style-tier':
+      return classHudEvent(event, state, matchId);
     default:
       return null;
   }
