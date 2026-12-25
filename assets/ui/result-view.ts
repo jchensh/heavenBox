@@ -111,7 +111,9 @@ export function createResultView(root: ParentNode, onRestart: () => void, onChan
       setStyle(realm, '--fx-q', texts.realmColor);
       setText(time, texts.time);
       const classed = texts.className !== '';
-      classText.parentElement?.classList.toggle('on', classed);
+      const cell = classText.parentElement;
+      cell?.classList.toggle('on', classed);
+      if (cell) setClassIcon(cell, state.result?.classId); // 这一格左边的小头像
       setText(classText, texts.className);
       setText(styleText, texts.style);
       setClassIcon(classText, state.result?.classId);

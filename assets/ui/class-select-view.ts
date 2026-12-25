@@ -1,5 +1,6 @@
 /**
  * 选职业界面：HudState.classSelect 带着时全屏显示（这时世界停着），四张卡片，选好就开打。卡片内容全部从 config.CLASSES 读。
+ *  - 每张卡片上部是这个职业的半身立绘（类名 p-职业；图在 art/，怎么来的见 icons/class-portraits.py）；选中的那张最亮、会轻轻呼吸，其余压暗。
  *  - 鼠标：点一张 = 选中，再点“开战”或双击卡片 = 确认（两下都要点在这次打开以后的同一张上：在结算界面双击“换职业”，
  *    第二下会落到刚打开的卡片上，浏览器照样报双击）。键盘：1～4 / 左右方向键选，回车或空格确认。
  *  - 默认停在上次选的那张（引擎记着的 → 浏览器里存的 → 血契：血厚能吸，最适合新手）。
@@ -44,10 +45,15 @@ function buildCard(host: HTMLElement, id: ClassId, index: number): HTMLElement {
   card.setAttribute('type', 'button');
   card.setAttribute('tabindex', '-1');
 
+  // 立绘垫在最底下，铺满卡片上部、往下淡掉；名字压在它的下沿，字全部在它上面。
+  const art = el('span', `pick-art p-${id}`);
+  art.setAttribute('aria-hidden', 'true');
+  art.append(el('span', 'pick-figure'), el('span', 'pick-motes'));
+
   const head = el('span', 'pick-head');
   const title = el('span', 'pick-title');
   title.append(el('strong', 'pick-name', c.name), el('span', 'pick-style', c.style));
-  head.append(el('span', `pick-emblem c-${id}`), title, el('kbd', 'pick-key', String(index + 1)));
+  head.append(el('span', `pick-emblem c-${id}`), title);
 
   const skills = el('span', 'pick-skills');
   const row = (icon: string, key: string, name: string, text: string) => {
@@ -70,7 +76,7 @@ function buildCard(host: HTMLElement, id: ClassId, index: number): HTMLElement {
   for (const [key, text] of [['初始', baseBonusText(id)], ['怕', c.weakness], ['适合', c.fits]] as const) {
     facts.append(el('span', 'pick-fact-key', key), el('span', 'pick-fact', text));
   }
-  card.append(head, el('span', 'pick-tagline', c.tagline), skills, facts);
+  card.append(art, el('kbd', 'pick-key', String(index + 1)), head, el('span', 'pick-tagline', c.tagline), skills, facts);
   return card;
 }
 
