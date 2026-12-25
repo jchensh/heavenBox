@@ -1,0 +1,478 @@
+/** AI 学会用职业：打不打得过的估算、四个职业各自的空格 / Q / 大招、看见预警会躲（不是每次都躲得掉）、不误伤路人、整局打得完。 */
+import { describe, expect, it } from 'vitest';
+import { botCanKill, killSeconds } from '../bots.ts';
+import { ATTACK_RANGE, BOT_PEACE_SECONDS, CLASS_IDS, CLASS_SYSTEM, CLASSES, FIGHTER_RADIUS, TICKS_PER_SECOND } from '../config.ts';
+import { expectedDamage } from '../damage.ts';
+import { createMatch, NO_INPUT, stepMatch } from '../match.ts';
+import { seedToState } from '../rng.ts';
+import type { ClassId, ClassSkillId, Fighter, MatchState, SimEvent } from '../types.ts';
+import { cast, classArena, dummy, hold, near, of, run } from './class-arena.ts';
+import { arena, findBadNumber } from './helpers.ts';
+
+const ticks = (s: number) => Math.round(s * TICKS_PER_SECOND);
+const REACH = FIGHTER_RADIUS * 2 + ATTACK_RANGE;
+
+/** 开一局要几十毫秒，这里要跑几百个种子：同样的两个职业只开一次，之后复制一份、换个随机数。 */
+const arenas = new Map<string, MatchState>();
+function freshArena(me: ClassId, foe: ClassId, seed: number): MatchState {
+  const key = `${me}-${foe}`;
+  if (!arenas.has(key)) arenas.set(key, classArena([me, foe]));
+  const s = structuredClone(arenas.get(key)!);
+  s.rngState = seedToState(seed);
+  return s;
+}
+
+/** 0 号是 AI，认定了要打 1 号（真人，给什么输入做什么）；不让它重新想，只看它怎么用职业。双方血厚、1 号不还手。 */
+function duel(me: ClassId, dz = 2.4, foe: ClassId = 'gale', seed = 11): { s: MatchState; f: Fighter; o: Fighter } {
+  const s = freshArena(me, foe, seed);
+  s.tick = 3600;
+  const f = s.fighters[0]!;
+  const o = near(s, 1, 0, dz);
+  hold(o);
+  for (const x of [f, o]) x.hp = x.stats.maxHp = 1e5;
+  f.isBot = true;
+  f.goal = 'fight';
+  f.brain.goalId = 1;
+  f.brain.nextThinkTick = Infinity;
+  f.brain.ultIdleTick = f.brain.ultHoldTick = s.tick;
+  return { s, f, o };
+}
+/** 空格交掉了，10 秒以后才好。 */
+function noDash(...list: Fighter[]): void {
+  for (const f of list) {
+    f.cls.dashCharges = 0;
+    f.skillCdTicks[0] = f.cls.dashRechargeTicks = 600;
+  }
+}
+/** 0 号改成打怪：身边站着 n 只盯着它的站桩怪，血很厚。 */
+function farming(me: ClassId, n: number, seed = 11): { s: MatchState; f: Fighter; o: Fighter } {
+  const d = duel(me, 150, 'gale', seed);
+  for (let i = 0; i < n; i++) dummy(d.s, i, (i - (n - 1) / 2) * 0.8, 2.4 + (i % 2) * 0.6).targetFighterId = 0;
+  d.f.goal = 'farm';
+  d.f.brain.goalId = 0;
+  return d;
+}
+/** 战意满、大招解锁。 */
+function charge(f: Fighter): void {
+  f.realmLevel = CLASS_SYSTEM.ultRealmLevel;
+  f.cls.fury = CLASS_SYSTEM.furyMax;
+}
+const skills = (events: readonly SimEvent[], id = 0): ClassSkillId[] => of(events, 'cast-start').filter((e) => e.fighterId === id).map((e) => e.skill);
+const dashes = (events: readonly SimEvent[], id = 0): number => of(events, 'dash').filter((e) => e.fighterId === id).length;
+
+describe('打不打得过（killSeconds）', () => {
+  /** 两个人都在场，属性清零；改动 change 以后，f 砍死 o 要的时间变成原来的几倍。 */
+  function change(me: ClassId, foe: ClassId, edit: (f: Fighter, o: Fighter) => void): number {
+    const s = classArena([me, foe]);
+    const [f, o] = [s.fighters[0]!, s.fighters[1]!];
+    for (const x of [f, o]) x.skillCdTicks[1] = 600;
+    const before = killSeconds(f, o);
+    edit(f, o);
+    return killSeconds(f, o) / before;
+  }
+
+  it('双方都没有职业：就是“血 ÷ 每刀伤害”，六个属性一概不看', () => {
+    const s = arena();
+    const [f, o] = [s.fighters[0]!, s.fighters[1]!];
+    o.stats.def = 40;
+    o.stats.dodge = o.stats.lifesteal = f.stats.crit = 0.3;
+    expect(killSeconds(f, o)).toBe(o.hp / expectedDamage(f.stats.atk, 40));
+  });
+
+  it('自己的暴击、连击越高越快；对手的闪避、吸血、护盾、眩晕越高越慢', () => {
+    for (const k of ['crit', 'combo'] as const) expect(change('cleaver', 'gale', (f) => { f.stats[k] = 0.3; })).toBeLessThan(0.95);
+    for (const k of ['dodge', 'lifesteal', 'stun'] as const) expect(change('cleaver', 'gale', (_, o) => { o.stats[k] = 0.2; })).toBeGreaterThan(1.02);
+    expect(change('cleaver', 'bloodpact', (_, o) => { o.cls.shield = o.stats.maxHp * 0.1; })).toBeGreaterThan(1.02);
+  });
+
+  it('大招好了、Q 好了都算进去；血契中着重创就吸不回来', () => {
+    for (const id of CLASS_IDS) {
+      expect(change(id, 'cleaver', (f) => { f.skillCdTicks[1] = 0; })).toBeLessThan(1);
+      expect(change(id, 'cleaver', charge)).toBeLessThan(0.95);
+    }
+    const steal = (o: Fighter) => { o.stats.lifesteal = 0.2; };
+    const healthy = change('gale', 'bloodpact', (_, o) => steal(o));
+    const wounded = change('gale', 'bloodpact', (_, o) => { steal(o); o.cls.woundTicks = 300; });
+    expect(wounded).toBeLessThan(healthy * 0.95);
+  });
+
+  it('克制关系：闪避挡得住裁锋，挡不住满层风势；裁锋的重创让血契更好杀', () => {
+    const dodge = (_: Fighter, o: Fighter) => { o.stats.dodge = 0.3; };
+    expect(change('gale', 'mist', dodge)).toBeLessThan(change('cleaver', 'mist', dodge));
+    // 把雾影的攻击调到和裁锋打得一样快，再让血契能吸血：裁锋被拖慢得少一些。
+    const time = (me: ClassId, atk: number, steal: number): number => {
+      const s = classArena([me, 'bloodpact']);
+      const [f, o] = [s.fighters[0]!, s.fighters[1]!];
+      for (const x of [f, o]) x.skillCdTicks[1] = 600;
+      f.stats.atk = atk;
+      o.stats.lifesteal = steal;
+      return killSeconds(f, o);
+    };
+    const same = (60 * time('mist', 60, 0)) / time('cleaver', 60, 0);
+    expect(time('mist', same, 0)).toBeCloseTo(time('cleaver', 60, 0), 6);
+    expect(time('cleaver', 60, 0.2)).toBeLessThan(time('mist', same, 0.2) * 0.99);
+  });
+
+  it('只看不改', () => {
+    const s = classArena(['mist', 'bloodpact']);
+    charge(s.fighters[0]!);
+    const before = JSON.stringify(s);
+    killSeconds(s.fighters[0]!, s.fighters[1]!);
+    expect(JSON.stringify(s)).toBe(before);
+  });
+});
+
+describe('打怪的估算（botCanKill）', () => {
+  /** 0 号对着一只怪，返回“刚好打得过”的怪攻击力：越大 = 越敢打。 */
+  function nerve(id: ClassId, edit: (f: Fighter) => void = () => {}): number {
+    const s = classArena([id]);
+    const f = s.fighters[0]!;
+    edit(f);
+    const m = dummy(s, 0, 0, 3, 400);
+    let atk = 1;
+    while (atk < 500 && (m.atk = atk, botCanKill(s, f, m))) atk++;
+    return atk;
+  }
+
+  it('会吸血、会闪避、带护盾的敢打更凶的怪；中了重创就收敛', () => {
+    const plain = nerve('bloodpact');
+    const steal = nerve('bloodpact', (f) => { f.stats.lifesteal = 0.15; });
+    expect(steal).toBeGreaterThan(plain);
+    expect(nerve('bloodpact', (f) => { f.stats.lifesteal = 0.15; f.cls.woundTicks = 300; })).toBeLessThan(steal);
+    expect(nerve('bloodpact', (f) => { f.cls.shield = 200; })).toBeGreaterThan(plain);
+    expect(nerve('cleaver', (f) => { f.stats.dodge = 0.3; })).toBeGreaterThan(nerve('cleaver') * 1.2);
+  });
+});
+
+describe('裁锋', () => {
+  it('对手站着、空格交了：砍完一刀接裁决斩，砍中并上重创', () => {
+    const { s, f, o } = duel('cleaver');
+    noDash(f, o);
+    const events = run(s, 60);
+    expect(skills(events)).toEqual(['verdict']);
+    expect(of(events, 'attack').filter((e) => e.attackerId === 0).map((e) => e.skill).slice(0, 2)).toEqual([false, true]);
+    expect(o.cls.woundTicks).toBeGreaterThan(0);
+  });
+
+  it('对手横着跑、空格还在：多半先忍着；晕住了、自己也在前摇：马上砍', () => {
+    const casts = (edit: (o: Fighter) => void): number => {
+      let n = 0;
+      for (let seed = 1; seed <= 40; seed++) {
+        const { s, f, o } = duel('cleaver', 4, 'gale', seed);
+        noDash(f);
+        hold(f);
+        run(s, 1, { 1: { moveX: 0.5 } });
+        o.x = f.x;
+        f.cls.cast = null;
+        f.skillCdTicks[1] = 0;
+        edit(o);
+        n += skills(run(s, 3, { 1: { moveX: 0.5 } })).length;
+      }
+      return n;
+    };
+    expect(casts(() => {})).toBeLessThan(12);
+    expect(casts((o) => { o.stunTicks = 60; })).toBe(40);
+    expect(casts((o) => { o.cls.cast = { skill: 'long-gale', ult: true, dirX: 0, dirZ: 1, ticks: 18, totalTicks: 18 }; })).toBe(40);
+  });
+
+  it('隔着 8 米：压步贴上去，落地那一刀必暴', () => {
+    const { s, f } = duel('cleaver', 8);
+    const events = run(s, 40);
+    expect(dashes(events)).toBe(1);
+    expect(of(events, 'attack').find((e) => e.attackerId === 0)!.crit).toBe(true);
+    expect(f.skillCdTicks[0]).toBeGreaterThan(0);
+  });
+
+  it('没盯上我的首领就在他身后：不放裁决斩，免得把首领砍醒', () => {
+    const { s, f, o } = duel('cleaver');
+    noDash(f, o);
+    dummy(s, s.monsters.length - 1, 0, 6);
+    expect(skills(run(s, 300))).toEqual([]);
+  });
+});
+
+describe('血契', () => {
+  it('血少、身边有敌人：开赤潮；血多先留着，但人一直在眼前也不会留过几秒', () => {
+    const start = (hp: number, wound = 0): number => {
+      const { s, f } = duel('bloodpact');
+      charge(f);
+      f.hp = f.stats.maxHp * hp;
+      f.cls.woundTicks = wound;
+      const t0 = s.tick;
+      while (skills(run(s, 1)).length === 0) if (s.tick > t0 + ticks(10)) return Infinity;
+      return (s.tick - t0) / TICKS_PER_SECOND;
+    };
+    expect(start(0.4)).toBeLessThan(1);
+    const patient = start(1);
+    expect(patient).toBeGreaterThan(3);
+    expect(patient).toBeLessThan(6);
+    // 中着重创时吸不回来：先等它过去。
+    expect(start(0.4, ticks(2.5))).toBeGreaterThan(2);
+  });
+
+  it('血不满、怪排成一溜：血影冲穿过去回血；满血不浪费', () => {
+    for (const hp of [0.5, 1]) {
+      const { s, f } = farming('bloodpact', 0);
+      for (let i = 0; i < 3; i++) dummy(s, i, 0, 2.4 + i * 1.6).targetFighterId = 0;
+      f.hp = f.stats.maxHp * hp;
+      f.skillCdTicks[1] = 1e6;
+      f.stats.lifesteal = 0;
+      const events = run(s, 30);
+      expect(dashes(events)).toBe(hp < 1 ? 1 : 0);
+      if (hp < 1) expect(f.hp).toBeGreaterThan(f.stats.maxHp * (hp + 0.08));
+    }
+  });
+});
+
+describe('逐风', () => {
+  it('绕着人跑着打：普攻没有断，风势攒得满、打得出来', () => {
+    const { s, f, o } = duel('gale');
+    let still = 0;
+    let far = 0;
+    const events: SimEvent[] = [];
+    for (let i = 0; i < ticks(15); i++) {
+      events.push(...run(s, 1));
+      if (f.moveSpeed < 3) still++;
+      if (i > 60 && Math.hypot(o.x - f.x, o.z - f.z) > REACH) far++;
+    }
+    expect(still).toBeLessThan(ticks(15) * 0.15);
+    expect(far).toBeLessThan(ticks(15) * 0.25);
+    expect(of(events, 'class-proc').filter((e) => e.proc === 'gust').length).toBeGreaterThanOrEqual(2);
+    expect(of(events, 'attack').filter((e) => e.attackerId === 0 && !e.skill).length).toBeGreaterThanOrEqual(12);
+    expect(skills(events)).toContain('skim');
+  });
+
+  it('追人只交一次突进，另一次留着；长风等到贴身了才开', () => {
+    const { s, f, o } = duel('gale', 9);
+    charge(f);
+    const events = run(s, 90, { 1: { moveZ: 1 } });
+    expect(dashes(events)).toBe(1);
+    expect(f.cls.dashCharges).toBe(1);
+    const cast = of(events, 'cast-start')[0]!;
+    expect(cast.skill).toBe('long-gale');
+    expect(Math.hypot(o.x - f.x, o.z - f.z)).toBeLessThan(REACH + 1);
+    // 一次没追上也不接着交第二次；他快死了才值得。
+    for (const hp of [1, 0.2]) {
+      const far = duel('gale', 13);
+      far.f.skillCdTicks[1] = 1e6;
+      far.o.stats.speed = far.f.stats.speed;
+      far.o.hp *= hp;
+      expect(dashes(run(far.s, 90, { 1: { moveZ: 1 } }))).toBe(hp === 1 ? 1 : 2);
+    }
+  });
+
+  it('残血逃跑会用突进，但两次之间隔开 1.2 秒以上', () => {
+    const { s, f, o } = duel('gale', 5);
+    f.brain.nextThinkTick = s.tick + 1;
+    f.goal = 'idle';
+    f.hp = f.stats.maxHp * 0.1;
+    const at: number[] = [];
+    for (let i = 0; i < ticks(4); i++) {
+      run(s, 1);
+      for (const e of s.events) if (e.type === 'dash') at.push(s.tick);
+      // 追兵一直跟在身后 6 米。
+      o.x = f.x;
+      o.z = f.z - 6;
+    }
+    expect(f.goal).toBe('flee');
+    expect(at.length).toBe(2);
+    expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(ticks(1.2));
+  });
+});
+
+describe('雾影', () => {
+  it('对手下一刀要来了：雾步穿过去，那一刀落空，回头打出反隙', () => {
+    const { s, f, o } = duel('mist', 2.4, 'cleaver');
+    f.attackCdTicks = 40;
+    f.skillCdTicks[1] = 1e6;
+    o.attackCdTicks = 14;
+    const events = run(s, ticks(3), { 1: {} });
+    expect(dashes(events)).toBe(1);
+    const procs = of(events, 'class-proc').filter((e) => e.fighterId === 0).map((e) => e.proc);
+    expect(procs.slice(0, 2)).toEqual(['evade', 'riposte']);
+  });
+
+  it('对手正在爆发、或者自己血少：开千雾；平常先留着', () => {
+    const opened = (edit: (f: Fighter, o: Fighter) => void): boolean => {
+      const { s, f, o } = duel('mist', 2.4, 'gale');
+      noDash(f);
+      charge(f);
+      run(s, 2);
+      expect(f.cls.cast).toBe(null);
+      edit(f, o);
+      return skills(run(s, 30)).includes('thousand-mist');
+    };
+    expect(opened(() => {})).toBe(false);
+    expect(opened((_, o) => { o.cls.galeTicks = 200; })).toBe(true);
+    expect(opened((f) => { f.hp = f.stats.maxHp * 0.4; })).toBe(true);
+  });
+});
+
+describe('大招留给谁', () => {
+  it('打小怪：20 秒没碰上人才拿来清一大窝；只有两只就一直留着', () => {
+    for (const id of CLASS_IDS) {
+      const { s, f } = farming(id, 5);
+      charge(f);
+      expect(skills(run(s, ticks(19)))).toEqual([]);
+      expect(skills(run(s, ticks(6)))[0]).toBe(CLASSES[id].ult.id);
+      const few = farming(id, 2);
+      charge(few.f);
+      for (let i = 0; i < 25; i++) {
+        // 每秒回满到“再砍三刀”：只数少，也不肉。
+        for (const m of few.s.monsters) if (m.alive) m.hp = few.f.stats.atk * 3;
+        expect(skills(run(few.s, ticks(1)))).toEqual([]);
+      }
+    }
+  });
+
+  it('打首领：几秒之内就放', () => {
+    for (const id of CLASS_IDS) {
+      const { s, f } = farming(id, 0);
+      charge(f);
+      const boss = dummy(s, s.monsters.length - 1, 0, 3);
+      boss.targetFighterId = 0;
+      f.brain.goalId = boss.id;
+      expect(skills(run(s, ticks(6)))[0]).toBe(CLASSES[id].ult.id);
+    }
+  });
+});
+
+describe('清怪不误伤路人', () => {
+  it('路人站在怪旁边：10 秒里一下技能都没挨到；他走了就放 Q', () => {
+    for (const id of CLASS_IDS) {
+      const { s, f, o } = farming(id, 4);
+      o.x = 20;
+      o.z = 4.4;
+      const hits = of(run(s, ticks(10)), 'attack').filter((e) => e.attackerId === 0 && e.targetKind === 'fighter');
+      expect(hits).toEqual([]);
+      o.z = 150;
+      f.skillCdTicks[1] = 0;
+      expect(skills(run(s, ticks(3)))).toContain(CLASSES[id].q.id);
+    }
+  });
+
+  it('有职业的开局：前 60 秒没有人打人（全 AI，和旁边有挂机的真人）', () => {
+    for (const humanCount of [0, 1]) {
+      for (let seed = 30; seed < 38; seed++) {
+        const s = createMatch({ seed, humanCount, classes: 'auto' });
+        while (s.tick < BOT_PEACE_SECONDS * TICKS_PER_SECOND) {
+          stepMatch(s, [NO_INPUT]);
+          const pvp = s.events.find((e) => e.type === 'attack' && e.attackerKind === 'fighter' && e.targetKind === 'fighter');
+          if (pvp !== undefined) expect.fail(`种子 ${seed} 第 ${s.tick} 步：${JSON.stringify(pvp)}`);
+        }
+      }
+    }
+  }, 60_000);
+});
+
+describe('看见预警会躲', () => {
+  /** 真人 1 号对着 AI 放技能，跑很多个种子：没挨到的比例，和 AI 最早第几步交的空格。 */
+  function dodged(caster: ClassId, ult: boolean, dash: boolean): { rate: number; first: number } {
+    let away = 0;
+    let first = Infinity;
+    const N = 150;
+    for (let seed = 1; seed <= N; seed++) {
+      const { s, f, o } = duel('cleaver', 2.4, caster, seed);
+      hold(f);
+      f.skillCdTicks[1] = 1e6;
+      // 打人时自己也会用压步；这里只看躲。
+      f.cls.openingHits = 3;
+      f.cls.openingKind = 'fighter';
+      f.cls.openingId = 1;
+      f.cls.openingTick = s.tick;
+      if (!dash) noDash(f);
+      if (ult) charge(o);
+      const { q, ult: big } = CLASSES[caster];
+      const windup = ticks((ult ? big : q).windupSeconds);
+      const events: SimEvent[] = [];
+      for (let i = 0; i <= windup; i++) {
+        const now = i === 0 ? cast(s, 1, 0) : run(s, 1);
+        events.push(...now);
+        if (dashes(now) > 0) first = Math.min(first, i);
+      }
+      if (!of(events, 'attack').some((e) => e.attackerId === 1 && e.skill)) away++;
+    }
+    return { rate: away / N, first };
+  }
+
+  it('裁决斩：空格在手能躲掉大约六成，最快也要 0.15 秒才反应过来；空格不在手多半挨打', () => {
+    const { rate, first } = dodged('cleaver', false, true);
+    expect(rate).toBeGreaterThan(0.45);
+    expect(rate).toBeLessThan(0.75);
+    expect(first).toBeGreaterThanOrEqual(ticks(0.15));
+    expect(dodged('cleaver', false, false).rate).toBeLessThan(0.3);
+  });
+
+  it('终裁前摇长：不用空格也走得出去，但照样有三四成反应不过来', () => {
+    const { rate } = dodged('cleaver', true, false);
+    expect(rate).toBeGreaterThan(0.35);
+    expect(rate).toBeLessThan(0.75);
+  });
+
+  it('赤潮：反应过来的跑出圈，等它过去再回来；没反应过来的留在里面', () => {
+    let out = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const { s, f, o } = duel('cleaver', 2.4, 'bloodpact', seed);
+      hold(f);
+      f.skillCdTicks[1] = 1e6;
+      charge(o);
+      cast(s, 1, ticks(2.5));
+      const d = Math.hypot(o.x - f.x, o.z - f.z);
+      if (d > 6.5) {
+        out++;
+        run(s, ticks(3.5));
+        expect(Math.hypot(o.x - f.x, o.z - f.z)).toBeLessThan(REACH);
+      } else expect(d).toBeLessThan(REACH + 1);
+    }
+    expect(out).toBeGreaterThan(24);
+    expect(out).toBeLessThan(48);
+  });
+});
+
+describe('有职业的全 AI 整局', () => {
+  it('打得完、没有坏数；四个职业都真的在用空格、Q、大招，大招很少浪费在小怪身上', () => {
+    const use = Object.fromEntries(CLASS_IDS.map((id) => [id, { dash: 0, q: 0, ult: 0, onMonsters: 0, minutes: 0 }])) as Record<ClassId, { dash: number; q: number; ult: number; onMonsters: number; minutes: number }>;
+    for (const seed of [3, 21, 77, 404, 1009, 5011]) {
+      const s = createMatch({ seed, humanCount: 0, classes: 'auto' });
+      const boss = s.monsters.length - 1;
+      while (s.phase === 'running' && s.tick < 54_060) {
+        stepMatch(s, []);
+        for (const e of s.events) {
+          if (e.type === 'dash') use[s.fighters[e.fighterId]!.classId!].dash++;
+          if (e.type !== 'cast-release') continue;
+          const f = s.fighters[e.fighterId]!;
+          const u = use[f.classId!];
+          if (!e.ult) u.q++;
+          else {
+            u.ult++;
+            // 清怪时放的：没有要打的人，手上的目标也不是首领。
+            if (f.goal === 'farm' && f.brain.goalId !== boss && f.targetId !== boss) u.onMonsters++;
+          }
+        }
+      }
+      expect(s.phase).toBe('finished');
+      expect(findBadNumber(s)).toBe('');
+      for (const f of s.fighters) use[f.classId!].minutes += (f.alive ? s.tick : f.deathTick) / 3600;
+    }
+    let ults = 0;
+    let wasted = 0;
+    for (const id of CLASS_IDS) {
+      const u = use[id];
+      expect(u.dash / u.minutes).toBeGreaterThan(2);
+      expect(u.q / u.minutes).toBeGreaterThan(1);
+      expect(u.ult).toBeGreaterThan(5);
+      ults += u.ult;
+      wasted += u.onMonsters;
+    }
+    expect(wasted / ults).toBeLessThan(0.35);
+  }, 60_000);
+
+  it('同一个种子跑两遍，结果逐项相同', () => {
+    const play = (): string => {
+      const s = createMatch({ seed: 9, humanCount: 0, classes: 'auto' });
+      while (s.tick < ticks(240)) stepMatch(s, []);
+      return JSON.stringify(s.fighters) + s.rngState;
+    };
+    expect(play()).toBe(play());
+  }, 30_000);
+});

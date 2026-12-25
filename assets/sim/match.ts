@@ -170,6 +170,11 @@ export function createMatch(options: CreateMatchOptions): MatchState {
         routeX: x,
         routeZ: z,
         routeTick: 0,
+        dodgeKey: -1,
+        dodgeTick: -1,
+        ultIdleTick: 0,
+        ultHoldTick: 0,
+        orbit: id % 2 === 0 ? 1 : -1,
       },
     });
   }
