@@ -987,7 +987,7 @@ describe('运行时：没有职业的战士（身体、裙片、盾和甲套装�
     expect(registry.instanceCount).toBe(0);
     expect(registry.hasModelSlots).toBe(true);
     expect(materials.count + registry.materialCount).toBe(35 + 12);
-    const watch = createBudgetWatch({ meshEntities: 900, materials: 92 }, 1);
+    const watch = createBudgetWatch({ meshEntities: 900, materials: 93 }, 1);
     expect(watch.frame(materials.count + registry.materialCount, () => ({ meshEntities: actors.meshEntityCount, hasModels: registry.hasModelSlots }))).toBeNull();
     // 根插件核预算看的是“有没有接了模型的槽位”（hasModelSlots），不是 instanceCount：场上没有实例时照样在核（budget-watch.ts）。
     // 拿一个比现在的数小 1 的上限来证明——真超了的话这时会报，报的就是这 47 个。

@@ -163,12 +163,15 @@ export function beads(x: number, y: number, z: number, count: number, seed: numb
   };
 }
 
-/** 血影冲：沿路一条干血拖痕，跟着人往前抹，再从头开始干掉。 */
+/** 血影冲：沿路一条干血拖痕，跟着人往前抹（撞上石头、岸边停住就只抹到那里），再从头开始干掉。 */
 export function bloodDash(x: number, z: number, dirX: number, dirZ: number): Act {
   const { distance, durationSeconds } = CLASSES.bloodpact.dash;
-  return (c, layer, age) => {
-    if (layer === 'ground') {
-      const head = clamp01(age / durationSeconds), tail = smooth01((age - 0.18) / 0.5);
+  let head = 0;
+  return (c, layer, age, body) => {
+    // 只在冲的那一会儿跟人：冲完他接着往前走，痕迹不能跟着变长。
+    if (age < durationSeconds + 0.1) head = Math.max(head, Math.min(clamp01(age / durationSeconds), clamp01(((body.x - x) * dirX + (body.z - z) * dirZ) / distance)));
+    if (layer === 'ground' && head > 0.02) {
+      const tail = smooth01((age - 0.18) / 0.5) * head;
       c.lane(CELLS.wind, x, z, dirX, dirZ, 0, distance * head, 0.62, 16, 1, 0.17, (u, out) => {
         const at = u * head;
         out.half = 0.62 * smooth01(u * 5) * (0.6 + 0.4 * at);

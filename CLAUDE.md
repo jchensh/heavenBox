@@ -84,7 +84,7 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
 几条跨层的约定（改职业、怪物、首领、模型之前先看）：
 
 - **职业系统**（2026-12-25；什么时候发生什么，全文在 `assets/sim/CONTRACT-CLASSES.md`）：
-  - **`Fighter.classId === null` = 和加职业以前逐项相同**：`class-off.test.ts` 用三个种子的整局结果守着，标准答案是从旧版录的，**不要重录**，变红就是职业的改动漏到了没有职业的局里。只有 `createMatch({ classes: 'auto' })` 才发职业；正式游戏在 `royale.pack.ts` 末尾用 `config: { classes: true }` 打开，测试默认不开（所以下面两条预算的数都是没有职业的局量的，职业多占多少看 `class-telegraph.test.ts` 和 `showcase-class.test.ts`）。总开关是 `CLASS_SYSTEM.enabled`。
+  - **`Fighter.classId === null` = 和加职业以前逐项相同**：`class-off.test.ts` 用三个种子的整局结果守着，标准答案是从旧版录的，**不要重录**，变红就是职业的改动漏到了没有职业的局里。只有 `createMatch({ classes: 'auto' })` 才发职业；正式游戏在 `royale.pack.ts` 末尾用 `config: { classes: true }` 打开，测试默认不开（所以多数预算测试量的是没有职业的局；真实对局、人人有职业的账在 `class-dress-session.test.ts`）。总开关是 `CLASS_SYSTEM.enabled`。
   - **代码在哪**：数值在 `config.ts` 的 `CLASS_SYSTEM` / `CLASSES` / `CLASS_MECHANICS`；查表、判断、几何在 `classes.ts`（纯函数；规则、AI、画面和发给 HUD 的数据都用它）；会改状态的规则在 `class-rules.ts`，由 `match.ts` / `movement.ts` / `combat.ts` / `strike.ts` / `damage.ts` 在固定的位置调用；AI 怎么用职业在 `bots.ts` 的 `playClass`，参数在文件开头，只影响 AI。
   - **技能打不打得到只有一份判定**：`skillReaches`。规则、AI 躲避、提醒玩家“这一下朝你来”（`hud-class.ts`）都调它，画面的预警照同一份 `SkillShape` 画（`class-telegraph.test.ts` 随机取点对照）。不要在别的层另写一份几何。
   - **前摇和放出的先后**：按 Q 的那一步锁死方向、写 `cls.cast`、发 `cast-start`，Q 的冷却从这时算；倒数到 0 的那一步先发 `cast-release`（血契的 Q 接着照发旧的 `whirlwind`），再发它打出的 `attack`，按**当时的位置 + 锁死的方向**判定，大招的战意这时才清零。被晕或死了发 `cast-cancel`（死的时候排在 `fighter-death` 前面）。一步里每个人的次序：赤潮的跳 → 选目标 → 前摇到点就放 → 按了 Q 就开始前摇 → 普攻。

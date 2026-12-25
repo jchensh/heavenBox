@@ -7,10 +7,12 @@ import { CLASS_IDS, CLASSES, TICKS_PER_SECOND } from '../../sim/config.ts';
 import { skillConfig } from '../../sim/classes.ts';
 import { createMatch } from '../../sim/match.ts';
 import type { ClassId, ClassSkillId, Fighter, SimEvent } from '../../sim/types.ts';
-import { TIDE_OUTRO, whirl } from '../class-ult-bloodpact.ts';
+import { bloodDash, tide, TIDE_OUTRO, tideOutro, tideWindup, whirl } from '../class-ult-bloodpact.ts';
 import { CANVAS_QUADS, UltCanvas } from '../class-ult-canvas.ts';
 import { CRACK_SECONDS, finale, verdict } from '../class-ult-cleaver.ts';
 import type { Act, Body } from '../class-ult-common.ts';
+import { castStroke } from '../class-ult-edge.ts';
+import { skim } from '../class-ult-gale.ts';
 import { DECOYS, mistBlades } from '../class-ult-mist.ts';
 import { setUltSheetSource } from '../class-ult-sheet.ts';
 import { ClassUlts, CRACKS, ULT_FULL, ULT_REACH, type UltAnchor } from '../class-ult.ts';
@@ -81,13 +83,27 @@ function bare(field = createHeightField() as ConstructorParameters<typeof UltCan
     assets.dispose();
   });
   const body: Body = { id: 1, x: 0, y: canvas.ground(0, 0), z: 0, yaw: 0, scale: 1, moveX: 0, moveZ: 1, speed: 0, attackAge: 99, own: false };
-  const draw = (act: Act, layer: 'ground' | 'air', age: number) => {
+  /** 这一帧铺的方片（血涡、雾团：四个角在图上是全透明的，要按“圆心 + 半径”量），和它们用掉的格子数。 */
+  const discs: { x: number; z: number; radius: number }[] = [];
+  const real = canvas.disc.bind(canvas), flat = new Set<number>();
+  canvas.disc = (...a: Parameters<UltCanvas['disc']>): void => {
+    const from = canvas.quads;
+    discs.push({ x: a[1], z: a[2], radius: a[3] });
+    real(...a);
+    for (let i = from; i < canvas.quads; i += 1) flat.add(i);
+  };
+  const paint = (fill: () => void) => {
+    discs.length = 0;
+    flat.clear();
     canvas.begin(body.x, body.z);
-    act(canvas, layer, age, body);
+    fill();
     canvas.end();
     return corners(canvas).filter((p) => p.alpha > 0.03);
   };
-  return { canvas, body, draw };
+  const draw = (act: Act, layer: 'ground' | 'air', age: number) => paint(() => void act(canvas, layer, age, body));
+  /** 方片以外的点。 */
+  const lines = () => corners(canvas).filter((p, i) => p.alpha > 0.03 && !flat.has(Math.floor(i / 4)));
+  return { canvas, body, draw, paint, discs, lines };
 }
 
 describe('范围不骗人', () => {
@@ -107,6 +123,78 @@ describe('范围不骗人', () => {
     }
     const reach = shape.kind === 'line' ? shape.length : (shape as { radius: number }).radius;
     expect(far).toBeGreaterThan(reach * 0.85);
+  });
+
+  it('赤潮：血涡、浪和边线都不超出 6 米；持续的 4 秒里，亮边线一直贴着判定范围的边——站在外面就是安全的', () => {
+    const { canvas, body, paint, discs, lines } = bare(), { shape, durationSeconds } = CLASSES.bloodpact.ult, { radius } = shape as { radius: number };
+    /** 量一帧：返回最靠外的亮线在几米。 */
+    const measure = (fill: () => void, slack: number): number => {
+      paint(fill);
+      for (const d of discs) expect(Math.hypot(d.x, d.z) + d.radius).toBeLessThan(radius + 0.01);
+      const points = lines().map((p) => ({ r: Math.hypot(p.x, p.z), ...p }));
+      for (const p of points) expect(p.r).toBeLessThan(radius + slack);
+      return Math.max(0, ...points.filter((p) => p.bright > 0.8 && p.alpha > 0.3).map((p) => p.r));
+    };
+    for (let age = 1 / 60; age < durationSeconds; age += 1 / 60) {
+      const bright = measure(() => tide(canvas, 'ground', body, age, durationSeconds - age), 0.02);
+      if (age > 0.25 && age < durationSeconds - 0.95) expect(bright, `第 ${age.toFixed(2)} 秒`).toBeGreaterThan(radius * 0.96);
+    }
+    for (let k = 0; k <= 1; k += 1 / 30) {
+      measure(() => tideWindup(canvas, 'ground', 0, 0, k), 0.06);
+      measure(() => void tideOutro(canvas, 'ground', k * TIDE_OUTRO, body), 0.02);
+    }
+  });
+
+  it('雾刃：落雾都在扇形的角度里；掠风斩：刀带跟着人铺，不超出路线的长和宽', () => {
+    const { body, draw, discs } = bare(), fan = CLASSES.mist.q.shape as { halfAngleDegrees: number }, rush = CLASSES.gale.q.shape as { length: number; width: number };
+    const blades = mistBlades(0, 0, 0, 1);
+    let widest = 0;
+    for (let age = 0; age < 2; age += 1 / 60) {
+      draw(blades, 'ground', age);
+      for (const d of discs) widest = Math.max(widest, Math.abs(Math.atan2(d.x, d.z)) * (180 / Math.PI));
+    }
+    expect(widest).toBeGreaterThan(fan.halfAngleDegrees * 0.4);
+    expect(widest).toBeLessThan(fan.halfAngleDegrees + 0.1);
+    const act = skim(0, 0, 0, 1);
+    let far = 0;
+    for (let age = 0; age < 0.7; age += 1 / 60) {
+      body.z = Math.min(1, age / 0.2) * rush.length;
+      // 画布的点是相对人站的地方。
+      for (const p of draw(act, 'ground', age)) {
+        expect(Math.abs(p.x)).toBeLessThan(rush.width / 2);
+        far = Math.max(far, p.z + body.z);
+      }
+    }
+    expect(far).toBeGreaterThan(rush.length * 0.9);
+    expect(far).toBeLessThan(rush.length + 0.1);
+  });
+
+  it('预警边线上的职业笔触：自己放的、别人放的，都画在预警范围里面', () => {
+    const { canvas, paint } = bare();
+    for (const id of CLASS_IDS) for (const skill of [CLASSES[id].q.id, CLASSES[id].ult.id]) for (const threat of [false, true]) {
+      const { shape } = skillConfig(skill), points = paint(() => castStroke(canvas, skill, 0, 0, 0, 1, 0.8, threat));
+      for (const p of points) {
+        if (shape.kind === 'line') expect(Math.max(p.z - shape.length, Math.abs(p.x) - shape.width / 2, -p.z), skill).toBeLessThan(0.02);
+        if (shape.kind === 'circle' || shape.kind === 'fan') expect(Math.hypot(p.x, p.z), skill).toBeLessThan(shape.radius + 0.02);
+        if (shape.kind === 'fan') expect(Math.abs(Math.atan2(p.x, p.z)) * (180 / Math.PI), skill).toBeLessThan(shape.halfAngleDegrees + 0.2);
+      }
+      if (skill === 'verdict' || skill === 'whirl' || skill === 'mist-blade') expect(points.length, skill).toBeGreaterThan(0);
+    }
+  });
+
+  it('血影冲的血痕只抹到人真的冲到的地方：撞上石头停在 1 米，痕迹也停在 1 米；冲满了就铺满，冲完再走也不变长', () => {
+    const { distance, durationSeconds } = CLASSES.bloodpact.dash;
+    for (const [stop, least, most] of [[1, 0.5, 1.2], [99, distance * 0.93, distance + 0.1]] as const) {
+      const { body, draw } = bare(), act = bloodDash(0, 0, 0, 1);
+      let far = 0;
+      for (let age = 0; age < 0.75; age += 1 / 60) {
+        body.z = Math.min(stop, (age / durationSeconds) * distance);
+        for (const p of draw(act, 'ground', age)) far = Math.max(far, p.z + body.z);
+      }
+      expect(far).toBeGreaterThan(least);
+      // 冲完那 0.1 秒里还算在冲：人还能带出去一点。
+      expect(far).toBeLessThan(most);
+    }
   });
 
   it('终裁的剑影砸倒的那一刻，正好盖满 9 × 3 米的判定范围', () => {
@@ -129,6 +217,59 @@ describe('范围不骗人', () => {
         expect(Math.max(0, ...far)).toBeLessThan(most * Math.SQRT2);
       });
     }
+  });
+});
+
+describe('放出来就有画面', () => {
+  const ALL = CLASS_IDS.flatMap((id) => [CLASSES[id].q.id, CLASSES[id].ult.id]);
+  it.each(ALL)('%s：放出来那个人的画布亮起来，有方向的朝着放的方向，演完自己收', async (skill) => {
+    const { ults, state, send, run } = await stage([ofClass(skill)]), f = state.fighters[1]!, dir = { x: 0.6, z: 0.8 }, { shape, durationSeconds } = skillConfig(skill);
+    // 掠风斩的刀带按人实际走到哪来画：放的时候让他沿着方向冲出去。
+    const rush = shape.kind === 'rush' ? shape.length : 0, start = { x: f.x, z: f.z };
+    send({ ...cast(state, f, skill), x: f.x, z: f.z, dirX: dir.x, dirZ: dir.z } as SimEvent);
+    let lit = 0, ahead = 0, weight = 0, step = 0;
+    run(0.45, () => {
+      const seen = corners(ults.canvasOf(1)!).filter((p) => p.alpha > 0.1);
+      lit += seen.length;
+      for (const p of seen) {
+        weight += p.alpha;
+        ahead += p.alpha * ((p.x + f.x - start.x) * dir.x + (p.z + f.z - start.z) * dir.z);
+      }
+    }, () => {
+      step += 1;
+      const gone = rush * Math.min(1, step / 12);
+      Object.assign(f, { x: start.x + dir.x * gone, z: start.z + dir.z * gone });
+    });
+    expect(lit).toBeGreaterThan(100);
+    if (shape.kind === 'line' || shape.kind === 'fan' || shape.kind === 'rush') expect(ahead / weight).toBeGreaterThan(1.5);
+    expect(state.fighters.filter((o) => o !== f && ults.canvasOf(o.id)!.shown)).toEqual([]);
+    run(durationSeconds + CRACK_SECONDS + 1);
+    expect(ults.shown).toBe(0);
+  });
+
+  it('冲刺的痕迹：血契、雾影各有一道，裁锋、逐风没有（通用的冲刺尘土归 fx.ts）；血契的从起点沿冲刺方向铺出去', async () => {
+    const { ults, state, send, run } = await stage(), { distance, durationSeconds } = CLASSES.bloodpact.dash;
+    for (const f of state.fighters.slice(0, 4)) {
+      const before = ults.emitted;
+      Object.assign(f, { dashDx: 0.6, dashDz: 0.8 });
+      send({ type: 'dash', fighterId: f.id, x: f.x, z: f.z });
+      expect(ults.emitted - before, f.classId!).toBe(f.classId === 'bloodpact' || f.classId === 'mist' ? 1 : 0);
+    }
+    const f = state.fighters.find((o) => o.classId === 'bloodpact')!, start = { x: f.x, z: f.z };
+    let step = 0, far = 0, side = 0;
+    run(durationSeconds + 0.05, () => {
+      for (const p of corners(ults.canvasOf(f.id)!).filter((q) => q.alpha > 0.1)) {
+        const x = p.x + f.x - start.x, z = p.z + f.z - start.z;
+        far = Math.max(far, x * 0.6 + z * 0.8);
+        side = Math.max(side, Math.abs(x * 0.8 - z * 0.6));
+      }
+    }, () => {
+      step += 1;
+      const gone = distance * Math.min(1, step / 60 / durationSeconds);
+      Object.assign(f, { x: start.x + 0.6 * gone, z: start.z + 0.8 * gone });
+    });
+    expect(far).toBeGreaterThan(distance * 0.9);
+    expect(side).toBeLessThan(1);
   });
 });
 
