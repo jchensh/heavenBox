@@ -4,7 +4,7 @@
  * 冲刺的位移在 movement.ts；冲刺期间（dashTicks > 0）免疫普攻/技能/怪物伤害，但不免凋零风暴。
  * 搜刮中（looting !== null）和眩晕中（stunTicks > 0）的人不选目标、不普攻、不放钢刃回旋。
  */
-import { beginCast, inLongGale, isCastBusy, stepCast, stepTide } from './class-rules.ts';
+import { beginCast, inLongGale, isCastBusy, isMyFoe, stepCast, stepTide } from './class-rules.ts';
 import {
   ATTACK_INTERVAL_SECONDS,
   ATTACK_RANGE,
@@ -42,8 +42,9 @@ function isHostileTarget(f: Fighter, o: Fighter, tick: number, showdown: boolean
   if (!f.isBot) {
     if (showdown) return true;
     if (wasHitBy(f, o, tick)) return true;
-    // o 最近挨的那一下是我打的，而且不是我那次技能扫到的。
-    return wasHitBy(o, f, tick) && o.lastAttackerTick !== f.lastWhirlwindTick && o.lastAttackerTick !== f.cls.tideHitTick;
+    if (f.classId !== null) return isMyFoe(f, o, tick);
+    // 没有职业的人照老规矩：o 最近挨的那一下是我打的，而且不是我那次钢刃回旋扫到的。
+    return wasHitBy(o, f, tick) && o.lastAttackerTick !== f.lastWhirlwindTick;
   }
   if (f.goal === 'fight' && f.brain.goalId === o.id) return true;
   return f.lastAttackerHits >= BOT_PROVOKE_HITS && wasHitBy(f, o, tick);
@@ -53,7 +54,8 @@ function isHostileTarget(f: Fighter, o: Fighter, tick: number, showdown: boolean
  * 自动选普攻目标，写进 f.targetKind / f.targetId（规矩见 config.ts 的 FIGHTER_HOSTILE_SECONDS）：
  *  1. 攻击范围内有“该优先打”的玩家（刚打过我的 / AI 决定要打的）→ 打他（优先保持原目标，否则打最近的）
  *  2. 否则范围内有怪 → 打怪（同样优先保持原目标）；这时旁边站着的其他玩家不会被自动攻击
- *  3. 范围内没有怪、只有别的玩家 → 真人站定时会打最近的那个（走到别人身边停下 = 想打他）；跑动中不会，AI 也不会
+ *  3. 范围内没有怪、只有别的玩家 → 真人站定时会打最近的那个（走到别人身边停下 = 想打他）；跑动中不会，AI 也不会；
+ *     技能刚放出来的那一步也不会：前摇把人定住了，不等于他自己想站定
  *  4. 都没有 → 无目标
  * 王冠决战里 AI 不去招惹没盯上自己的怪（怪物都在让路，见 SHOWDOWN.monstersStandDown，砍它一刀它就会还手）。
  */
@@ -126,7 +128,7 @@ export function selectTarget(state: MatchState, f: Fighter): void {
   if (best >= 0) {
     f.targetKind = 'monster';
     f.targetId = best;
-  } else if (bystander >= 0 && !f.isBot && f.moveSpeed === 0) {
+  } else if (bystander >= 0 && !f.isBot && f.moveSpeed === 0 && f.cls.lastSkillTick !== tick) {
     f.targetKind = 'fighter';
     f.targetId = bystander;
   } else {
@@ -186,6 +188,8 @@ function autoAttack(state: MatchState, f: Fighter): void {
     if (o.dashTicks > 0) return;
     if (f.moveSpeed === 0) f.yaw = Math.atan2(o.x - f.x, o.z - f.z);
     f.attackCdTicks = ATTACK_COOLDOWN_TICKS;
+    f.cls.foeId = o.id;
+    f.cls.foeTick = state.tick;
     fighterHitsFighter(state, f, o, HIT_BASIC);
     if (state.phase !== 'running' || !f.alive || !o.alive) return;
     if (rollCombo(state, f)) fighterHitsFighter(state, f, o, HIT_COMBO);

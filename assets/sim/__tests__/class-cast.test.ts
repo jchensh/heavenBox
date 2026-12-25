@@ -4,7 +4,7 @@ import { isSkimming } from '../class-rules.ts';
 import { effectiveSpeed } from '../classes.ts';
 import { CLASS_MECHANICS, CLASS_SYSTEM, CLASSES, FIGHTER_RADIUS, PVP_HIT_MAX_HP_FRACTION, TICKS_PER_SECOND } from '../config.ts';
 import { fighterHitsFighter, HIT_BASIC } from '../strike.ts';
-import type { Fighter, MatchState } from '../types.ts';
+import type { ClassId, Fighter, MatchState } from '../types.ts';
 import { worldTerrain } from '../world-terrain.ts';
 import { cast, classArena, dummy, hold, kinds, near, of, run } from './class-arena.ts';
 import { makeItem, placeLoot } from './helpers.ts';
@@ -326,6 +326,50 @@ describe('赤潮', () => {
     const basics = of(cast(s, 0, 300, { moveX: 0 }), 'attack').filter((e) => !e.skill && e.attackerId === 0);
     expect(basics.length).toBeGreaterThan(3);
     expect(basics.every((e) => e.targetKind === 'monster')).toBe(true);
+  });
+});
+
+describe('放技能不打断自动普攻', () => {
+  /** 0 号追着一个只逃不还手的 1 号跑，旁边还有一只怪；放一次技能，数后面两秒里普攻都打了谁。 */
+  const chase = (id: ClassId, ult: boolean): string[] => {
+    const s = classArena([id, 'mist']);
+    const [f, o] = [s.fighters[0]!, near(s, 1, 0, 2.2)];
+    for (const x of [f, o]) x.stats.maxHp = x.hp = 1e6;
+    hold(o);
+    f.targetKind = 'fighter';
+    f.targetId = 1;
+    // 先站定砍一刀，再一起跑起来。
+    run(s, 2);
+    expect(f.cls.foeId).toBe(1);
+    const both = { 0: { moveZ: 1 }, 1: { moveZ: 1 } };
+    if (ult) charge(f);
+    f.skillCdTicks[1] = 0;
+    const out = [...run(s, 1, { 0: { moveZ: 1, whirlwind: true }, 1: { moveZ: 1 } })];
+    for (let i = 0; i < 120; i++) {
+      // 两个人的距离固定住，怪也一直跟在旁边：只看选谁，不看追不追得上。
+      o.x = f.x;
+      o.z = f.z + 2.2;
+      dummy(s, 0, f.x - 20 + 2.2, f.z);
+      out.push(...run(s, 1, both));
+    }
+    expect(of(out, 'attack').some((e) => e.skill && e.attackerId === 0 && e.targetKind === 'fighter')).toBe(id !== 'gale' && id !== 'mist' ? true : !ult);
+    return of(out, 'attack').filter((e) => !e.skill && e.attackerId === 0).map((e) => `${e.targetKind}${e.targetId}`);
+  };
+  it.each([['cleaver', false], ['cleaver', true], ['bloodpact', false], ['bloodpact', true], ['gale', false], ['mist', false]] as const)('%s 边追边打时放技能（大招 = %s），后面的普攻还是砍他，不会转去砍怪', (id, ult) => {
+    const swings = chase(id, ult);
+    expect(swings.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(swings)).toEqual(new Set(['fighter1']));
+  });
+
+  it('跑动中放站定的重斩，放出来那一步不会顺手砍没招惹过的路人', () => {
+    const s = classArena(['cleaver', 'mist']);
+    const f = s.fighters[0]!;
+    // 路人不还手，不然就成了“他先打我”。
+    hold(near(s, 1, 2, 0));
+    f.yaw = 0;
+    const out = cast(s, 0, 40, { moveZ: 1 });
+    expect(of(out, 'cast-release')).toHaveLength(1);
+    expect(of(out, 'attack').filter((e) => !e.skill && e.attackerId === 0)).toHaveLength(0);
   });
 });
 

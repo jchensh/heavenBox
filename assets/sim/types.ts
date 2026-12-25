@@ -204,8 +204,11 @@ export interface ClassState {
   woundTicks: number;
   slowTicks: number;
   slowFraction: number;
-  /** 血契·赤潮：最近一次跳是第几步（-1 = 没有）。和 lastWhirlwindTick 一起用来认出“技能顺带扫到的人”，自动选目标不追他。 */
+  /** 血契·赤潮：最近一次跳是第几步（-1 = 没有）。规则自己不看，给画面和统计认“这一下是赤潮的跳”。 */
   tideHitTick: number;
+  /** 我最近一次用普攻（含连击）出手打的是哪个玩家（-1 = 没有）、第几步：真人的自动普攻靠它认“我正在打谁”，技能顺带扫到的人不算。 */
+  foeId: number;
+  foeTick: number;
 }
 
 export interface Fighter {

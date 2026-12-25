@@ -261,6 +261,25 @@ describe('逐风', () => {
     expect(s.fighters[0]!.cls.gust).toBeLessThan(0.1);
   });
 
+  it('顶着怪、顶着人原地跑也不攒；被别人推着走不攒', () => {
+    const s = classArena(['gale', 'mist']);
+    const f = s.fighters[0]!;
+    hold(f);
+    dummy(s, 0, 1.6, 0);
+    run(s, 60, { 0: { moveX: 1 } });
+    const before = f.cls.gust;
+    run(s, 300, { 0: { moveX: 1 } });
+    expect(f.cls.gust - before).toBeLessThan(0.1);
+    // 站着不动，被旁边的人一路推着走。
+    const t = classArena(['gale', 'mist']);
+    const g = t.fighters[0]!;
+    hold(g, near(t, 1, -1, 0));
+    const from = g.x;
+    run(t, 120, { 1: { moveX: 1 } });
+    expect(g.x - from).toBeGreaterThan(2);
+    expect(g.cls.gust).toBe(0);
+  });
+
   it('满层的下一次普攻 1.6 倍、躲不掉；放完清零，二级留一层；落空（千雾）不算用掉；连击和技能不会用掉', () => {
     for (const tier of [0, 1, 2] as StyleTier[]) {
       const { s, f, o } = duel('gale', 'mist');

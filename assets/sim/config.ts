@@ -325,7 +325,7 @@ export const CLASSES: Readonly<Record<ClassId, ClassConfig>> = {
     tagline: '越残血越能吸，站进人堆里打。',
     weakness: '治疗减半的重创、一口气的爆发', fits: '新手，和喜欢正面硬打的玩家',
     mainAffix: 'lifesteal', base: { affix: 0.06, atk: 0, maxHp: 0.12, speed: 0 },
-    tierAt: [0.11, 0.16], tierText: ['溢出的治疗变成护盾，最多 7% 生命', '护盾上限变 12%'],
+    tierAt: [0.11, 0.16], tierText: ['溢出的吸血变成护盾，最多 7% 生命', '护盾上限变 12%'],
     passive: { name: '血债', text: '血量低于一半时，吸血变成 1.5 倍' },
     dash: { name: '血影冲', text: '冲 8 米，每穿过一个敌人回 3% 生命，最多 3 个', cooldownSeconds: 8, distance: 8, durationSeconds: 0.25, charges: 1 },
     q: {
