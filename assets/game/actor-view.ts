@@ -28,6 +28,9 @@ import { SKILL_DASH, TICKS_PER_SECOND } from '../sim/config.ts';
 import type { Fighter, MatchState, SimEvent } from '../sim/types.ts';
 import { buildHumanoid, type ActorModel, type PartDef } from './actor-models.ts';
 import { BLOB_SHADOW_LIFT, blobShadowKit, groundTilt } from './blob-shadow.ts';
+import type { BackMount } from './class-mount.ts';
+import { skillFacts, whirlTick } from './class-motion.ts';
+import { whirlTwist } from './clip-map.ts';
 import { clearHold, createHold, flashEnd, heldAge, heldStep, type Hold, requestHold } from './impact.ts';
 import { FIGHTER_COLORS, type MaterialHandle, type RoyaleMaterials } from './materials.ts';
 import { hex, MeshKit } from './mesh-kit.ts';
@@ -101,6 +104,11 @@ interface Puppet {
   popAt: number;
   /** 这一次“鼓一下”的强度（1 = 普通；跨大阶位更大）。 */
   popPower: number;
+  /** 这一帧的画面离“规则这一步走完”还差多少步（0～1）。 */
+  lag: number;
+  /** 职业的背饰挂在哪（class-view.ts 用）：有美术模型时是它背后的骨骼，没有就是根（rootBack）。 */
+  back: BackMount;
+  readonly rootBack: BackMount;
   /** 蹲下（搜刮）和摇晃（眩晕）的程度 0～1，平滑过渡。 */
   crouch: number;
   daze: number;
@@ -114,6 +122,8 @@ const FLINCH_SECONDS = 0.12;
 const IDLE_HZ = 1.6;
 /** 脚下软阴影圆片的半径（米）。 */
 const SHADOW_RADIUS = 0.5;
+/** 占位木偶的背饰挂点：离地多高、在身后多远（米）。 */
+const ROOT_BACK = [0, 1.36, -0.16] as const;
 /** 写实比例下躯干的挤压拉伸只保留这么一点（第 4 轮是 1 = 卡通的弹性；现在只剩呼吸和发力时很轻的起伏）。 */
 const STRETCH_KEEP = 0.25;
 
@@ -310,10 +320,11 @@ export class ActorView {
     // 根实体 + 软阴影；部件由 spawnParts 建（并记自己的数）。
     this.entityCount += 2;
     this.meshEntityCount += 1;
+    const rootBack: BackMount = { parent: root, pos: ROOT_BACK, quat: [0, 0, 0, 1], scale: 1 };
     const puppet: Puppet = {
       model: source.model, meshes: source.meshes, root, parts, retired: false, index, shadow, shown: false, prevX: 0, prevZ: 0, yaw: 0, stride: 0,
       flashUntil: 0, flashing: false, gear: source.model.parts.map(() => 0), tint: source.model.parts.map(() => -9), partScale: source.model.parts.map(() => 1), bumpAt: source.model.parts.map(() => -9),
-      hitAt: -9, hold: createHold(), x: 0, y: 0, z: 0, popAt: -9, popPower: 1, crouch: 0, daze: 0, fresh: true,
+      hitAt: -9, hold: createHold(), x: 0, y: 0, z: 0, popAt: -9, popPower: 1, lag: 0, back: rootBack, rootBack, crouch: 0, daze: 0, fresh: true,
     };
     this.spawnParts(puppet, fighterId);
     return puppet;
@@ -438,12 +449,14 @@ export class ActorView {
   private updateFighter(f: Fighter, p: Puppet, alpha: number, frame: number, now: number, simTime: number): void {
     // 动作这一帧该走多少秒：“顿”住时是 0（位置不受影响，照样按规则插值）。
     const dt = heldStep(p.hold, now, frame);
+    p.lag = 1 - alpha;
     const deadFor = this.place(p, f, alpha, dt, simTime);
     // 有美术模型时由它来画这个战士：占位木偶退役（部件实体删掉，只留根和软阴影）；没有时这几行什么也不做。
     // “变强了”鼓一下的倍数也交给它（占位木偶是在下面写根实体的缩放；模型有自己的根实体）。
     const modelled = this.heroModels.drive(f, p, dt, now, simTime, this.frozen, powerPopScale(now - p.popAt, p.popPower));
     if (modelled && !p.retired) this.retirePuppet(p);
     else if (!modelled && p.retired) this.restorePuppet(p, f.id);
+    p.back = (modelled ? this.heroModels.backOf(f.id) : null) ?? p.rootBack;
     if (deadFor === -2) return;
     if (p.retired) {
       // 身体归美术模型那一层管，这里只剩软阴影要摆。
@@ -489,14 +502,17 @@ export class ActorView {
     const run = this.frozen ? 0 : Math.min(1, f.moveSpeed / 6);
     const step = Math.sin(p.stride);
     const swing = step * run * 0.75;
-    const attackAge = heldAge(p.hold, now, f.lastAttackTick < 0 ? 9 : simTime - f.lastAttackTick / TICKS_PER_SECOND);
-    const whirlAge = heldAge(p.hold, now, f.lastWhirlwindTick < 0 ? 9 : simTime - f.lastWhirlwindTick / TICKS_PER_SECOND);
+    const skill = skillFacts(f, p.lag, simTime, p.hold, now, this.frozen), whirlwind = whirlTick(f);
+    // 职业技能的前摇：借普攻的预备姿势，剑举着不动，放出来再劈。
+    const winding = skill !== null && skill.windup >= 0 && skill.id !== 'whirl';
+    const attackAge = winding ? 0 : heldAge(p.hold, now, f.lastAttackTick < 0 ? 9 : simTime - f.lastAttackTick / TICKS_PER_SECOND);
+    const whirlAge = heldAge(p.hold, now, whirlwind < 0 ? 9 : simTime - whirlwind / TICKS_PER_SECOND);
     const dashing = f.dashTicks > 0 && !this.frozen ? 1 : 0;
     const whirl = whirlAge >= 0 && whirlAge < 0.5 ? 1 : 0;
     const striking = attackAge >= 0 && attackAge < STRIKE_SECONDS;
 
     // 根：位置 + 朝向；钢刃回旋时整个人转两圈；死亡时先鼓一下，再向后倒下、缩没。
-    let yaw = p.yaw;
+    let yaw = p.yaw + (deadFor < 0 ? whirlTwist(skill) : 0);
     let tilt = 0;
     let sink = 0;
     if (whirl) yaw += smooth(whirlAge / 0.5) * Math.PI * 4;

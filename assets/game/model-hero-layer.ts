@@ -7,6 +7,7 @@
  *  - 从规则状态选动画（站 / 跑 / 砍 / 受击 / 倒地 / 突进 / 回旋斩 / 搜刮 / 眩晕，缺片段时的退路见 clip-map.ts）；
  *    边跑边砍 / 边跑边挨打时腿继续跑、上半身播攻击 / 受击（清单里的 overlay，见 model-instance.ts 的遮罩）；
  *    攻击片段从“出手那一刻”（规则层结算伤害的同一拍）开始播，所以片段的命中帧必须在最开头（docs/asset-list.md 3.2）；
+ *    职业技能有前摇：前摇里播到命中帧为止，放出来那一刻正好打下去（clip-map.ts 的 skillAction）；
  *  - 队伍色：team_cloth 材质（裙片、盾）染成这个战士的队伍色，8 个人 8 种颜色，玩家自己（0 号）也染；
  *  - 装备：四个部位各按品质显示对应那一套的节点（没穿就全藏；该用的那一套文件里还没有就退到低一套），金属 / 镶边按品质染色，烬冠档慢慢轮换颜色；
  *  - 染色怎么落到画面上（登记处的 tintPlan 定）：队伍色、装备金属色、不发光的镶边色（第 0 档）写在网格副本的顶点色里——
@@ -24,7 +25,9 @@ import { Visibility, VisibilityStateValue } from '@forgeax/engine/render';
 import { TICKS_PER_SECOND } from '../sim/config.ts';
 import type { AssetHandle } from '@forgeax/engine/types';
 import type { Fighter } from '../sim/types.ts';
-import { oneShotSeconds, pickAnimState } from './clip-map.ts';
+import { type BackMount, restMount } from './class-mount.ts';
+import { skillFacts, whirlTick } from './class-motion.ts';
+import { type AnimState, oneShotSeconds, pickAnimState, SKILL_STATES, whirlTwist } from './clip-map.ts';
 import { FIGHTER_COUNT, RAINBOW_RARITY } from '../sim/config.ts';
 import type { ModelInstance, NodeMesh } from './model-instance.ts';
 import { acquireModelRegistry, type ModelRegistryLease } from './model-registry.ts';
@@ -34,6 +37,8 @@ import { gearRarity, wornRarity } from './rarity-look.ts';
 import { bodyScale, brighten, SELF_ID, standsOut } from './self-look.ts';
 
 const SLOT: ModelSlotId = 'character.hero';
+/** 背后的挂点骨骼（docs/asset-list.md 3.2）。 */
+const BACK_SOCKET = 'socket_back';
 /** 倒地动作播完后再躺多久才消失（秒）。 */
 export const HERO_DEATH_LINGER = 1.0;
 
@@ -73,6 +78,8 @@ export interface HeroPuppetLike {
   /** 闪白到什么时候（画面时间，秒）；正在“顿”的那一下（impact.ts）。不给 = 没有。 */
   readonly flashUntil?: number;
   readonly hold?: Hold;
+  /** 画面离“规则这一步走完”还差多少步（0～1）。不给 = 0。 */
+  readonly lag?: number;
 }
 
 const NO_HOLD = createHold();
@@ -101,6 +108,10 @@ interface Hero {
   readonly borrowed: Borrow[][];
   attackTick: number;
   attackCount: number;
+  /** 哪些状态可以只播上半身：清单里写的，再加三种职业技能（边跑边放时腿继续跑）；模型不能叠加时是空的。 */
+  readonly overlay: readonly AnimState[];
+  /** 背饰挂在哪根骨骼上；这个模型没有 socket_back 为 null。 */
+  readonly back: BackMount | null;
 }
 
 const smooth = (t: number): number => {
@@ -126,6 +137,11 @@ export class HeroModelLayer {
 
   instanceOf(fighterId: number): ModelInstance | null {
     return this.heroes.get(fighterId)?.instance ?? null;
+  }
+
+  /** 这个战士的背饰该挂在哪根骨骼上；没在用美术模型、或模型没有这个挂点返回 null。 */
+  backOf(fighterId: number): BackMount | null {
+    return this.heroes.get(fighterId)?.back ?? null;
   }
 
   /**
@@ -156,10 +172,13 @@ export class HeroModelLayer {
     if (hero === undefined) {
       const instance = registry.create(SLOT);
       if (instance === null) return false;
+      const socket = instance.nodes.get(BACK_SOCKET);
       hero = {
         instance, root: null, placeholderShown: null,
         team: tintCompare ? f.id - (f.id % 2) : f.id, materialOnly: tintCompare && f.id % 2 === 1, self: standsOut(f.id) && !tintCompare, gearNodes: new Set(slot.gear === null ? [] : gearNodeNames(slot.gear)),
         node: GEAR_SLOT_KEYS.map(() => null), tint: GEAR_SLOT_KEYS.map(() => -9), borrowed: GEAR_SLOT_KEYS.map(() => []), attackTick: -1, attackCount: 0,
+        overlay: instance.overlayStates.length > 0 ? [...instance.overlayStates, ...SKILL_STATES] : [],
+        back: socket === undefined ? null : restMount(this.world, socket, instance.root),
       };
       this.heroes.set(f.id, hero);
       // 第一个战士模型建出来时，把这个槽位会用到的染色网格排进预建的队（8 种队伍色 + 四件装备各 0～6 档；烬冠是在 1～6 档之间轮换，没有第 7 档）。
@@ -221,7 +240,8 @@ export class HeroModelLayer {
     const hold = p.hold ?? NO_HOLD;
     const shownDeadFor = heldAge(hold, now, deadFor);
     const attackAge = heldAge(hold, now, f.lastAttackTick < 0 ? 9 : simTime - f.lastAttackTick / TICKS_PER_SECOND);
-    const whirlAge = heldAge(hold, now, f.lastWhirlwindTick < 0 ? 9 : simTime - f.lastWhirlwindTick / TICKS_PER_SECOND);
+    const whirlwind = whirlTick(f), skill = skillFacts(f, p.lag ?? 0, simTime, hold, now, frozen);
+    const whirlAge = heldAge(hold, now, whirlwind < 0 ? 9 : simTime - whirlwind / TICKS_PER_SECOND);
     if (f.lastAttackTick !== hero.attackTick) {
       hero.attackTick = f.lastAttackTick;
       hero.attackCount += 1;
@@ -229,21 +249,21 @@ export class HeroModelLayer {
     const live = deadFor < 0 && !frozen;
     const moveSpeed = frozen ? 0 : f.moveSpeed;
     const choice = pickAnimState(
-      { deadFor: shownDeadFor, stunned: live && f.stunTicks > 0, looting: live && f.looting !== null, whirlAge, attackAge, hitAge: heldAge(hold, now, now - p.hitAt), dashing: live && f.dashTicks > 0, moveSpeed },
+      { deadFor: shownDeadFor, stunned: live && f.stunTicks > 0, looting: live && f.looting !== null, whirlAge, attackAge, hitAge: heldAge(hold, now, now - p.hitAt), dashing: live && f.dashTicks > 0, moveSpeed, skill },
       table,
     );
     // 放大的人步子也大：腿按放大后的步幅算快慢，脚才不打滑。
     const size = bodyScale(f.id);
-    let spin = 0;
+    let spin = deadFor < 0 ? whirlTwist(skill) : 0;
     let tilt = 0;
     if (instance.driver !== null) {
-      const result = instance.driver.step(choice, dt, Math.min(1.8, Math.max(0.5, moveSpeed / (slot.runSpeed * size))), hero.attackCount, instance.overlayStates);
+      const result = instance.driver.step(choice, dt, Math.min(1.8, Math.max(0.5, moveSpeed / (slot.runSpeed * size))), hero.attackCount, hero.overlay);
       instance.applyAnimation();
       // 文件里没有对应片段时的退路：回旋斩由代码转两圈，倒地由代码向后放倒。
-      if (result.codeSpin) spin = smooth(whirlAge / 0.5) * Math.PI * 4;
+      if (result.codeSpin) spin += smooth(whirlAge / 0.5) * Math.PI * 4;
       if (result.codeTilt) tilt = -smooth(shownDeadFor / 0.4) * 1.5;
     } else {
-      if (choice.state === 'whirlwind') spin = smooth(whirlAge / 0.5) * Math.PI * 4;
+      if (choice.state === 'whirlwind') spin += smooth(whirlAge / 0.5) * Math.PI * 4;
       if (choice.state === 'death') tilt = -smooth(shownDeadFor / 0.4) * 1.5;
     }
     instance.setShown(true);

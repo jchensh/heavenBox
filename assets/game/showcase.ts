@@ -14,6 +14,7 @@ import { worldTerrain } from '../sim/world-terrain.ts';
 import { worldRing } from '../sim/world-zones.ts';
 import type { Fighter, Gear, Item, MatchState, Monster, Obstacle, Rarity, SimEvent } from '../sim/types.ts';
 import { DEFAULT_DISTANCE } from './royale-camera.ts';
+import { CLASS_DISTANCE, ClassStage } from './showcase-class.ts';
 import { DRAGON_DISTANCE, DRAGON_SECONDS, dragonBeat, dragonStageName, MOTION_DISTANCE, MOTION_LANES, MOTION_SECONDS, motionBeat, motionStageName } from './showcase-motion.ts';
 import {
   archCoverSpots, clearStation, COVER_ARCH_SPOT, COVER_RINGS, pickOpenField, pickPlainsView, pickRuinView, PLAINS_VIEW_DISTANCE, RUIN_VIEW_DISTANCE, RUIN_VIEW_RECIPES, ruinViewStation,
@@ -73,6 +74,8 @@ export const PLAINS_VIEW_STAGE = 13;
 export const MOTION_STAGE = 14;
 /** 古龙动作：全套动作对着主角演一遍，最后下一代从天而降（时间表也在 showcase-motion.ts）。 */
 export const DRAGON_STAGE = 15;
+/** 职业：技能的预警和特效、机制提示、背饰（六个站位和时间表见 showcase-class.ts）。 */
+export const CLASS_STAGE = 16;
 /** 这三档里角色怎么站：主角和两个角色站成一小排，当大小的参照就够了，多了挡画面。默认往右排（要看的东西在左边和北边）。 */
 const KIT_VIEW_FIGHTERS: readonly (readonly [number, number])[] = [[0, 0], [2.3, -0.6], [4.6, -0.3]];
 /** 怪物动作那一档在哪个环带（&spot=0～3：古林 / 原野 / 废堡 / 王座），离地图中心多远（米）。王座那一处在首领场地里，首领留在画面最上边。 */
@@ -106,6 +109,7 @@ export function showcaseDistance(stage: number): number {
   if (stage === PLAINS_VIEW_STAGE) return PLAINS_VIEW_DISTANCE;
   if (stage === MOTION_STAGE) return MOTION_DISTANCE;
   if (stage === DRAGON_STAGE) return DRAGON_DISTANCE;
+  if (stage === CLASS_STAGE) return CLASS_DISTANCE;
   return 26;
 }
 
@@ -213,6 +217,8 @@ export class Showcase {
   private lanes: Lane[] = [];
   private roundTick = -1;
   private motionName = '';
+  /** 职业那一档的台面；别的档为 null。 */
+  private classes: ClassStage | null = null;
   /** 古龙动作那一档：下一代还有几秒从天而降、落在哪（交给 MonsterView.arrivalOverride）；别的档恒为 null。 */
   arrival: { readonly seconds: number; readonly x: number; readonly z: number } | null = null;
 
@@ -226,6 +232,7 @@ export class Showcase {
     this.pins = [];
     this.boss = null;
     this.lanes = [];
+    this.classes = null;
   }
 
   /** 屏幕坐标 → 世界坐标（镜头看向 +Z：屏幕右 = 世界 -X）。 */
@@ -333,6 +340,25 @@ export class Showcase {
     this.stepMotion(state.tick);
   }
 
+  /** 职业：在原野上找块空地，人和怪由 ClassStage 摆；空地上原来住着的怪撤掉。 */
+  private arrangeClasses(state: MatchState, spot: number): void {
+    const at = pickOpenField(state.map.obstacles, MOTION_RINGS[1]!, (p) => ringOf(state)(p.x, p.z) === 1 && openGround(state, p, 15));
+    const stage = new ClassStage(at, spot, state, (f, rarity) => this.dress(state, f, rarity));
+    this.classes = stage;
+    for (const m of state.monsters) if (!stage.props.includes(m) && Math.hypot(m.homeX - at.x, m.homeZ - at.z) < MOTION_CLEAR) m.alive = false;
+    this.pinMonstersAtHome(state);
+    this.pins = this.pins.filter((p) => !stage.props.includes(p.body as Monster));
+    this.pin(state.tick);
+    this.stepClasses(state);
+  }
+
+  private stepClasses(state: MatchState): SimEvent[] {
+    const events = this.classes?.step(state) ?? [], name = this.classes?.name ?? '';
+    if (name !== this.motionName) console.info(`[showcase] 职业：${name}（第 ${state.tick} 步）`);
+    this.motionName = name;
+    return events;
+  }
+
   /** 古龙动作：古龙在王座的老家，主角站在它南边；附近的怪撤掉。 */
   private arrangeDragon(state: MatchState): void {
     this.cx = 0;
@@ -431,6 +457,7 @@ export class Showcase {
     this.pins = [];
     this.boss = null;
     this.lanes = [];
+    this.classes = null;
     this.arrival = null;
     if (stage === DRAGON_STAGE) {
       this.arrangeDragon(state);
@@ -442,6 +469,10 @@ export class Showcase {
     }
     if (stage === MOTION_STAGE) {
       this.arrangeMotion(state, spot);
+      return;
+    }
+    if (stage === CLASS_STAGE) {
+      this.arrangeClasses(state, spot);
       return;
     }
     if (stage > COVER_STAGE) {
@@ -566,6 +597,7 @@ export class Showcase {
     // 树后面和看环境套件的几档不放特效：要看的是景。
     if (this.stage === MOTION_STAGE) return this.stepMotion(state.tick);
     if (this.stage === DRAGON_STAGE) return this.stepDragon(state);
+    if (this.stage === CLASS_STAGE) return this.stepClasses(state);
     if (this.stage === 0 || this.stage >= COVER_STAGE) return [];
     if (this.stage === FX_STAGE) return state.tick % FX_STAGE_PERIOD === 0 ? this.allFx(state) : [];
     if (state.tick % FX_PERIOD !== 0) return [];
