@@ -7,7 +7,7 @@
  * 只有模型和约定不一样时才来这里改（比如导出时脸朝反了 → yawDeg: 180；做大了一倍 → scale: 0.5；
  * 动画叫别的名字 → clips 里写上）。
  */
-import type { GearRule, ModelManifest, TintRule } from '../game/model-slots.ts';
+import type { ClassDressRule, GearRule, ModelManifest, TintRule } from '../game/model-slots.ts';
 
 /** 三套装备造型：品质 0～2 用甲套（a），3～5 用乙套（b），6～7 用丙套（c）。 */
 const GEAR_SETS: GearRule = {
@@ -22,6 +22,24 @@ const HERO_TINTS: readonly TintRule[] = [
   { material: 'gear_metal', by: 'rarity-metal' },
   { material: 'gear_trim', by: 'rarity-trim' },
 ];
+
+/**
+ * 四个职业的装束（第 4 版战士文件里的 sign_ / weapon_ / helmet_ / armor_ 四种节点，每个职业一套；靴子共用 boots_a）。
+ * 文件里还没有这些节点时（第 3 版）什么都不变。某个职业的设计要留着左臂的盾，就把它写进 keepShield。
+ */
+const CLASS_DRESS: ClassDressRule = {
+  ids: ['cleaver', 'bloodpact', 'gale', 'mist'],
+  sign: 'sign_{class}',
+  gear: { weapon: 'weapon_{class}', helmet: 'helmet_{class}', armor: 'armor_{class}' },
+  always: ['weapon'],
+  tints: [
+    { material: 'gear_metal_{class}', by: 'rarity-metal' },
+    { material: 'gear_trim_{class}', by: 'rarity-trim' },
+  ],
+  shield: 'shield',
+  keepShield: [],
+};
+
 export const MODEL_MANIFEST: ModelManifest = {
   version: 1,
   debug: {
@@ -82,6 +100,7 @@ export const MODEL_MANIFEST: ModelManifest = {
       runSpeed: 4.3,
       tints: HERO_TINTS,
       gear: GEAR_SETS,
+      classes: CLASS_DRESS,
       // 边跑边砍 / 边跑边挨打：腿继续跑，spine 往上（躯干、头、两臂和挂在上面的剑 / 盾 / 头盔）播攻击 / 受击。
       overlay: { root: 'spine', states: ['attack', 'hit'] },
     },

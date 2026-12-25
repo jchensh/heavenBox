@@ -42,6 +42,8 @@ export interface LookRecords {
 }
 
 const HERO = 'characters/hero_warrior.glb';
+/** 改前样本是用这一版战士录的，样本永远不重录：正式文件换了新版（比如把盾拆成单独的节点），这里照旧用它。 */
+const HERO_RECORDED = '_test/hero_warrior_v3.glb';
 const GEAR_NODES = ['weapon_a', 'helmet_a', 'armor_a', 'boots_a'] as const;
 const DT = 1 / 60;
 /** 烬冠档的颜色每秒换 4 次、一共 6 种：隔 0.25 秒取 6 个时刻正好各轮到一次。 */
@@ -254,7 +256,7 @@ export function recordEffectLooks(): LookRecords {
 export async function recordHeroLooks(): Promise<LookRecords> {
   const { world, assets, liveAssets } = assetWorld();
   await createWorldContext(world, [renderComponentsPlugin(), scenePlugin(), animationPlugin()]);
-  const lease = acquireModelRegistry(world, assets, { source: createGlbMemorySource(assets, { [HERO]: new Uint8Array(readFileSync(`assets/models/${HERO}`)) }) });
+  const lease = acquireModelRegistry(world, assets, { source: createGlbMemorySource(assets, { [HERO]: new Uint8Array(readFileSync(`assets/models/${HERO_RECORDED}`)) }) });
   const materials = createMaterials(assets);
   const actors = new ActorView(world, assets, materials, createHeightField());
   const { looks, materials: seen, note } = collector(world, assets);

@@ -15,6 +15,7 @@ import { acquireModelRegistry, setModelRegistryOverride, type ModelRegistry, typ
 import { MONSTER_TIER_SLOTS } from '../model-slots.ts';
 import { assetWorld } from './asset-world.ts';
 import { CHARACTER_SLOTS } from './character-slots.ts';
+import { HERO_FILE, importedWithHero } from './class-dress-fixture.ts';
 import { importedWithOnlyEnvKits } from './env-probe-tools.ts';
 import { memoryFadeSource } from './fade-fixtures.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
@@ -72,13 +73,15 @@ function failHeroAt(inner: ModelSource, nth: number, kitsGate: Promise<void>): M
 /**
  * 装一局：真的清单 + 七个角色模型 + 只有 kits 这几套正式环境套件到了货（[] = “环境套件之前”的对照局）。等到全部加载、换装、占位装饰块重画完。
  * heroFailsAt = 让战士模型的第几个实例建不出来（不写 = 都正常）：这时等到槽位失效为止。
+ * hero = 战士换用这份字节（带四个职业装束的那一份，见 class-dress-fixture.ts）；不写 = 正式文件。
  */
-export async function installReal(kits: readonly EnvSlotId[], heroFailsAt = 0): Promise<Harness> {
+export async function installReal(kits: readonly EnvSlotId[], heroFailsAt = 0, hero: Uint8Array | null = null): Promise<Harness> {
   const files = Object.fromEntries([...CHARACTERS, ...kits.map((slot) => MODEL_MANIFEST.slots[slot].file)].map((file) => [file, modelBytes(file)]));
+  if (hero !== null) files[HERO_FILE] = hero;
   let openKits = (): void => {};
   const kitsGate = new Promise<void>((resolve) => (openKits = resolve));
   setModelRegistryOverride({
-    imported: importedWithOnlyEnvKits(kits),
+    imported: hero === null ? importedWithOnlyEnvKits(kits) : importedWithHero(hero, importedWithOnlyEnvKits(kits)),
     source: (assets) => {
       const source = createGlbMemorySource(assets, files);
       return heroFailsAt > 0 ? failHeroAt(source, heroFailsAt, kitsGate) : source;

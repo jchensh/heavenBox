@@ -7,7 +7,7 @@
  *       └ 引擎实例化出来的模型（节点、骨骼、网格，全是普通实体）
  *
  * 能做的事：摆位置、显示 / 隐藏、按名字显示 / 隐藏某个节点（换装；装备节点都是蒙皮网格，包括武器）、给某个材质换成染过色的那一份、
- * 把某个节点的网格换成带顶点色的副本（队伍色 / 装备金属色，见 model-vertex-tint.ts）、
+ * 把某个节点的网格换成带顶点色的副本（队伍色 / 装备金属色，见 model-vertex-tint.ts）、把用不上的节点整个收起来（别的职业的装束）、
  * 把 clip-map.ts 算出来的“每个片段的时间和权重”写给引擎的动画播放器。
  * 这里不决定“该播什么、该穿什么”，那是各个画面模块（model-hero-layer.ts 等）的事。
  */
@@ -47,6 +47,14 @@ interface MeshNode {
   meshOverride: AssetHandle<'mesh'> | null;
   /** 正在闪白时盖在最上面的那份提亮的网格（null = 没在闪）。和上面那一份分开记：闪的时候照样能换装，闪完露出来的就是现在该穿的。 */
   flash: AssetHandle<'mesh'> | null;
+  /** 收起来了（见 stowNodes）：网格、材质、蒙皮都摘掉了，拿出来时照 skin 装回去；null = 正用着。 */
+  stowed: { readonly skin: SkinData | null } | null;
+}
+
+interface SkinData {
+  readonly skeleton: AssetHandle<'skeleton'>;
+  readonly joints: readonly EntityHandle[];
+  readonly affinePoint: boolean;
 }
 
 /** 一个节点上的网格和它的材质位（给“只借用网格”的用法：地上的散件、环境套件）。 */
@@ -79,9 +87,8 @@ export class ModelInstance {
   /** 节点名 → 实体（重名时取先遇到的那个）。 */
   readonly nodes = new Map<string, EntityHandle>();
   readonly driver: ClipDriver | null;
-  /** 这个实例一共有多少实体 / 其中带网格的有多少（预算统计用）。 */
+  /** 这个实例一共有多少实体（预算统计用；其中带网格的见 meshEntityCount）。 */
   readonly entityCount: number;
-  readonly meshEntityCount: number;
   /** 建的时候没做成的事（比如动画没绑上），给人看的。 */
   readonly issues: string[] = [];
   private readonly meshNodes: MeshNode[] = [];
@@ -139,7 +146,7 @@ export class ModelInstance {
         const mesh = (world.get(entity, MeshFilter).unwrap() as { assetHandle: AssetHandle<'mesh'> }).assetHandle;
         const read = assets.read(mesh, ['materialSlots'] as never) as { ok: boolean; value?: { materialSlots?: readonly { slotName?: string }[] } };
         const slots = read.ok ? (read.value?.materialSlots ?? []).map((s) => s.slotName ?? '') : [];
-        this.meshNodes.push({ entity, name: label, mesh, slots, overrides: slots.map(() => null), meshOverride: null, flash: null });
+        this.meshNodes.push({ entity, name: label, mesh, slots, overrides: slots.map(() => null), meshOverride: null, flash: null, stowed: null });
         if (!world.hasComponent(entity, ShadowParticipation)) {
           world.addComponent(entity, { component: ShadowParticipation, data: { cast: slot.castShadow, receive: true } }).unwrap();
         }
@@ -147,7 +154,6 @@ export class ModelInstance {
       model.finish?.(world, this.nodes);
       this.checkSkinnedMaterials();
       this.entityCount = 2 + subtree.length;
-      this.meshEntityCount = this.meshNodes.length;
 
       let driver: ClipDriver | null = null;
       if (model.clips.length > 0) {
@@ -168,8 +174,48 @@ export class ModelInstance {
     }
   }
 
+  /** 文件里有没有这个节点（收起来的也算有）。 */
   hasNode(name: string): boolean {
     return this.nodes.has(name);
+  }
+
+  /** 现在带网格的实体有多少（预算统计用）：藏着的装备也算，收起来的不算。 */
+  get meshEntityCount(): number {
+    return this.meshNodes.reduce((n, m) => n + (m.stowed === null ? 1 : 0), 0);
+  }
+
+  /**
+   * 把用不上的网格节点收起来：unused 说了算，不在里面的拿出来。拿出来的是刚建好时的样子（自带的网格和材质、显示着），染色要重新做。
+   *
+   * 为什么不是藏着就行：藏着的实体引擎虽然不画，但照样在场景数据里占一行，它的网格、材质和贴图也照样搬给显卡，还占“带网格的实体”预算。
+   * 战士文件里有四个职业的装束，一个人只穿一套，全留着的话 8 个人要多一百多个。收起来 = 摘掉网格、材质、蒙皮三个组件，只剩一个空节点。
+   * 收之前，挂在上面的借来的染色材质要先还掉（和换装一样，由调用方管）。
+   */
+  stowNodes(unused: ReadonlySet<string>): void {
+    if (this.disposed) return;
+    const world = this.world;
+    for (const m of this.meshNodes) {
+      if (unused.has(m.name) === (m.stowed !== null)) continue;
+      if (m.stowed === null) {
+        const skin = world.hasComponent(m.entity, Skin) ? world.get(m.entity, Skin).unwrap() : null;
+        // 骨骼列表要抄一份：组件摘掉以后原来那块内存就归引擎了。
+        m.stowed = { skin: skin === null ? null : { skeleton: skin.skeleton, joints: [...skin.joints] as EntityHandle[], affinePoint: skin.affinePoint } };
+        m.overrides.fill(null);
+        m.meshOverride = null;
+        m.flash = null;
+        this.setNodeVisible(m.name, false);
+        world.removeComponent(m.entity, MeshRenderer).unwrap();
+        world.removeComponent(m.entity, MeshFilter).unwrap();
+        if (skin !== null) world.removeComponent(m.entity, Skin).unwrap();
+      } else {
+        const { skin } = m.stowed;
+        m.stowed = null;
+        if (skin !== null) world.addComponent(m.entity, { component: Skin, data: { ...skin, joints: [...skin.joints] } }).unwrap();
+        world.addComponent(m.entity, { component: MeshFilter, data: { assetHandle: m.mesh } }).unwrap();
+        world.addComponent(m.entity, { component: MeshRenderer, data: { materials: [] } }).unwrap();
+        this.setNodeVisible(m.name, true);
+      }
+    }
   }
 
   /**
@@ -289,7 +335,7 @@ export class ModelInstance {
     if (this.disposed) return 0;
     let changed = 0;
     for (const m of this.meshNodes) {
-      if (node !== undefined && m.name !== node) continue;
+      if (m.stowed !== null || (node !== undefined && m.name !== node)) continue;
       const index = m.slots.indexOf(material);
       if (index < 0 || m.overrides[index] === handle) continue;
       m.overrides[index] = handle;
@@ -333,13 +379,13 @@ export class ModelInstance {
 
   /**
    * 把名叫 node 的节点的网格换成 mesh（带顶点色的副本，见 model-registry.ts 的 tintedMesh）；传 null = 换回模型自带的网格。
-   * 蒙皮不受影响：骨架绑在实体上，不跟网格走；副本的蒙皮数据和原网格逐值相同。返回 false = 没有这个网格节点。
+   * 蒙皮不受影响：骨架绑在实体上，不跟网格走；副本的蒙皮数据和原网格逐值相同。返回 false = 没有这个网格节点（或者它收起来了）。
    */
   setNodeMesh(node: string, mesh: AssetHandle<'mesh'> | null): boolean {
     if (this.disposed) return false;
     let found = false;
     for (const m of this.meshNodes) {
-      if (m.name !== node) continue;
+      if (m.name !== node || m.stowed !== null) continue;
       found = true;
       if (m.meshOverride === mesh) continue;
       m.meshOverride = mesh;
@@ -351,7 +397,7 @@ export class ModelInstance {
 
   /**
    * 闪白：pick 给出每个显示着的节点该换上哪份提亮的网格（返回 null = 这个节点不闪）；传 null = 闪完，换回现在该穿的那一份。
-   * 只在开始和结束时各写一次；材质不动，所以借来的染色材质不用还、也不会还错。
+   * 只在开始和结束时各写一次；材质不动，所以借来的染色材质不用还、也不会还错。藏着的节点不闪（收起来的也是藏着的）。
    */
   setFlash(pick: ((node: string, source: NodeMesh) => AssetHandle<'mesh'> | null) | null): void {
     if (this.disposed || (pick !== null) === this.flashing) return;
@@ -369,9 +415,9 @@ export class ModelInstance {
     return this.flashing;
   }
 
-  /** 用到名叫 material 的材质的网格节点（按名字；染队伍色时用它找“哪些节点上有队伍布”）。 */
+  /** 用到名叫 material 的材质的网格节点（按名字，不含收起来的；染队伍色时用它找“哪些节点上有队伍布”）。 */
   nodesWithMaterial(material: string): string[] {
-    return this.meshNodes.filter((m) => m.slots.includes(material)).map((m) => m.name);
+    return this.meshNodes.filter((m) => m.stowed === null && m.slots.includes(material)).map((m) => m.name);
   }
 
   /** 一个节点上模型自带的网格和它的材质位（借给别的实体用，或者拿去做带顶点色的副本；不是现在换上的那份副本）。 */
@@ -380,9 +426,9 @@ export class ModelInstance {
     return m === undefined ? null : { mesh: m.mesh, slots: m.slots };
   }
 
-  /** 带网格的节点名（调试 / 测试用）。 */
+  /** 现在带网格的节点名（不含收起来的）。 */
   meshNodeNames(): string[] {
-    return this.meshNodes.map((m) => m.name);
+    return this.meshNodes.filter((m) => m.stowed === null).map((m) => m.name);
   }
 
   /**

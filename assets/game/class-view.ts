@@ -5,6 +5,7 @@
  * 这一半全部照着规则状态画，不靠事件记账：预警 = 这个人 cls.cast 里有东西，圈 = 对应的 …Ticks 还没走完。
  * 所以被晕、死亡、换局、时间加速都不用单独处理，也不会有哪一次忘了收。
  * 每人固定三块：一块预警、一块圈、一件背饰，8 个人 24 个实体；一个有职业的人都没有时一个也不建。材质全是公共的，没有新建。
+ * 背饰只是替身：战士模型里有这个职业的标志件（sign_…）时就不画，两样不会同时出现。
  * 只读模拟状态，不写规则。根插件 royale.pack.ts 只和 ClassView 打交道。
  */
 import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
@@ -22,8 +23,8 @@ import type { FxAnchor } from './fx.ts';
 import type { RoyaleMaterials } from './materials.ts';
 import { bodyScale, SELF_ID, SELF_LOOK, standsOut } from './self-look.ts';
 
-/** 每个角色这一帧画在哪（下标 = 玩家 id，y 是脚底）。back = 背饰挂在哪（actor-view.ts 每帧给）。 */
-export type ClassAnchor = FxAnchor & { readonly yaw: number; readonly shown: boolean; readonly back?: BackMount };
+/** 每个角色这一帧画在哪（下标 = 玩家 id，y 是脚底）。back = 背饰挂在哪（actor-view.ts 每帧给）；null = 模型自带职业标志件，不画背饰。 */
+export type ClassAnchor = FxAnchor & { readonly yaw: number; readonly shown: boolean; readonly back?: BackMount | null };
 
 interface Back {
   readonly entity: EntityHandle;

@@ -87,7 +87,8 @@ describe('真实现状的预算：战士、六种怪和四套正式环境套件'
 
     // ── 按清单全部交付时还会再来的材质：散件 9（自带 2 + 会发光的镶边 7 档，常驻）、遗物 2（docs/asset-list.md 第 7 节）——正好用满，一个不剩。
     // 2026-12-23 以前这里还有断崖套件的 1 个：岩坎改成程序拼的（用公共材质），那个名额给了水面，断崖套件不再排队。
-    expect(materialsWorst + 9 + 2).toBe(MATERIAL_BUDGET);
+    // 上限里另外 32 个是给四个职业的装束的（自带 8、会发光的镶边 24），那本账在 class-dress-session.test.ts。
+    expect(materialsWorst + 9 + 2).toBe(MATERIAL_BUDGET - 32);
 
     // ── 环境上限：28 个算在 44 里，还剩 16 个给关着的节点；774 + 44 + 76 = 894 ≤ 900。
     expect(ENV_ENTITY_CAP - KIT_ENTITIES).toBe(16);

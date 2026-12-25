@@ -7,6 +7,7 @@
  * assets/models/imported.generated.ts 里就有了这个文件的资产编号——两边都齐了，这个槽位才算“有模型”，
  * 否则继续用程序生成的占位模型（resolveSlot 返回 null）。
  */
+import type { ClassId } from '../sim/types.ts';
 import type { AnimState } from './clip-map.ts';
 import { envRuleNodes, isEnvSlot } from './env-rules.ts';
 
@@ -67,6 +68,26 @@ export interface GearRule {
 }
 
 /**
+ * 按职业换装（只有战士用）：有职业的人穿自己职业的那一套，靠剪影认得出是谁。
+ * 下面几个名字里的 {class} 会换成职业 id（如 sign_{class} → sign_cleaver）。
+ * 文件里缺哪个节点，就只有那一处照“没有职业”的办法画（装备退回甲乙丙套，标志件退回代码拼的背饰），不会整个人出错。
+ */
+export interface ClassDressRule {
+  readonly ids: readonly ClassId[];
+  /** 标志件（斗篷、兜帽……）：一直显示。只染队伍色；它上面的皮革和旧钢颜色画在贴图里，不按品质染。 */
+  readonly sign: string;
+  /** 顶替甲乙丙套的部位。没写的部位（靴子）四个职业共用原来的。 */
+  readonly gear: Readonly<Partial<Record<GearSlotKey, string>>>;
+  /** 上面这些部位里，没装备也显示的（武器）：不染品质色，就是贴图原本的旧铁色。 */
+  readonly always: readonly GearSlotKey[];
+  /** 职业自己的材质怎么染（材质名同样用 {class}）；文件里有这个职业时才加进槽位的染色规则。 */
+  readonly tints: readonly TintRule[];
+  /** 左臂的盾：有职业的人不显示，列在 keepShield 里的职业除外；没有职业的人照旧显示。 */
+  readonly shield: string;
+  readonly keepShield: readonly ClassId[];
+}
+
+/**
  * 上半身叠加：边跑边砍 / 边跑边挨打时，腿继续播 run，root 这根骨骼和它下面的全部骨骼播 attack / hit。
  * 不写 = 不叠加（攻击和受击都是整身动作，移动中出手时腿会停在片段的站姿上滑一小段）。
  */
@@ -100,6 +121,8 @@ export interface ModelSlotDef {
   readonly tints?: readonly TintRule[];
   /** 装备件的显示规则（战士和地上的散件用）。 */
   readonly gear?: GearRule;
+  /** 按职业换装（见 ClassDressRule；只有战士写）。 */
+  readonly classes?: ClassDressRule;
   /** 上半身叠加（见 OverlayRule）。 */
   readonly overlay?: OverlayRule;
   /** 同时最多摆多少个（怪物用：超过的继续用占位模型）。 */
@@ -171,6 +194,7 @@ export interface ResolvedSlot {
   readonly nodes: readonly string[];
   readonly tints: readonly TintRule[];
   readonly gear: GearRule | null;
+  readonly classes: ClassDressRule | null;
   readonly overlay: OverlayRule | null;
   readonly maxInstances: number;
   /** null = 沿用占位造型的高度。 */
@@ -207,6 +231,84 @@ export function gearNodeFor(rule: GearRule, slot: GearSlotKey, rarity: number, h
   return null;
 }
 
+// ── 按职业换装 ─────────────────────────
+
+/** 把 {class} 换成职业 id。 */
+export const classNodeName = (template: string, id: ClassId): string => template.replaceAll('{class}', id);
+
+/** 一个职业在文件里该有的全部节点：标志件 + 顶替的部位。 */
+export function classNodeNames(rule: ClassDressRule, id: ClassId): string[] {
+  return [rule.sign, ...Object.values(rule.gear)].map((template) => classNodeName(template, id));
+}
+
+type Dressed = Pick<ResolvedSlot, 'gear' | 'classes'>;
+type HasNode = (name: string) => boolean;
+
+/** 某个部位顶替甲乙丙套的职业节点；没有职业、这个部位不换、或文件里没有，都是 null。 */
+function classGearNode({ classes }: Dressed, id: ClassId | null, slot: GearSlotKey, hasNode: HasNode): string | null {
+  const template = classes?.gear[slot];
+  if (id === null || template === undefined) return null;
+  const name = classNodeName(template, id);
+  return hasNode(name) ? name : null;
+}
+
+/** 某个职业的人，某个部位在某一档品质下该显示哪个节点（rarity < 0 = 没穿）；不显示为 null。 */
+export function dressNodeFor(slot: Dressed, id: ClassId | null, key: GearSlotKey, rarity: number, hasNode: HasNode): string | null {
+  const own = classGearNode(slot, id, key, hasNode);
+  if (own !== null) return rarity >= 0 || slot.classes!.always.includes(key) ? own : null;
+  return slot.gear === null ? null : gearNodeFor(slot.gear, key, rarity, hasNode);
+}
+
+/** 一个人的衣柜：哪些节点跟他有关。 */
+export interface Wardrobe {
+  /** 用不上的：别的职业的、被自己职业那一套顶替掉的甲乙丙套、不带的盾。 */
+  readonly unused: ReadonlySet<string>;
+  /** 穿了才显示的。 */
+  readonly worn: ReadonlySet<string>;
+  /** 自己职业的标志件；没有职业、或文件里没有为 null。 */
+  readonly sign: string | null;
+}
+
+export function wardrobeOf(slot: Dressed, id: ClassId | null, hasNode: HasNode): Wardrobe {
+  const unused = new Set<string>(), worn = new Set<string>(), { gear, classes } = slot;
+  for (const key of GEAR_SLOT_KEYS) {
+    const own = classGearNode(slot, id, key, hasNode);
+    if (gear !== null) for (const set of gear.sets) (own === null ? worn : unused).add(gearNodeName(gear, key, set));
+    if (own !== null && !classes!.always.includes(key)) worn.add(own);
+  }
+  if (classes === null) return { unused, worn, sign: null };
+  for (const other of classes.ids) if (other !== id) for (const name of classNodeNames(classes, other)) unused.add(name);
+  if (id !== null && !classes.keepShield.includes(id)) unused.add(classes.shield);
+  const sign = id === null ? null : classNodeName(classes.sign, id);
+  return { unused, worn, sign: sign !== null && hasNode(sign) ? sign : null };
+}
+
+/** 这个节点用哪几条染色规则：标志件只认队伍色，别的节点用全部。 */
+export function nodeTints({ tints, classes }: Pick<ResolvedSlot, 'tints' | 'classes'>, node: string): readonly TintRule[] {
+  return classes !== null && classes.ids.some((id) => classNodeName(classes.sign, id) === node) ? tints.filter((rule) => rule.by === 'team') : tints;
+}
+
+/** 文件里到货了哪几个职业（有一个节点就算）：它们的染色规则，和缺的东西。 */
+function resolveClasses(rule: ClassDressRule, nodes: ReadonlySet<string>, materials: Readonly<Record<string, string>>): { tints: TintRule[]; issues: string[] } {
+  const tints: TintRule[] = [], issues: string[] = [];
+  const here = rule.ids.filter((id) => classNodeNames(rule, id).some((name) => nodes.has(name)));
+  if (here.length === 0) return { tints, issues: ['缺职业装束（四个职业的节点一个都没有：先用甲套和代码拼的背饰）'] };
+  for (const id of rule.ids) {
+    if (!here.includes(id)) {
+      issues.push(`缺职业 ${id} 的装束`);
+      continue;
+    }
+    for (const name of classNodeNames(rule, id)) if (!nodes.has(name)) issues.push(`缺职业节点 ${name}`);
+    for (const { material, by } of rule.tints) {
+      const name = classNodeName(material, id);
+      if (materials[name] === undefined) issues.push(`缺材质 ${name}（这一块不会染色）`);
+      else tints.push({ material: name, by });
+    }
+  }
+  if (!nodes.has(rule.shield)) issues.push(`缺节点 ${rule.shield}（盾没有单独拆出来，有职业的人也会带着它）`);
+  return { tints, issues };
+}
+
 /** 这个槽位现在该用哪个文件（调试开关打开时，战士槽位换成测试模型；列在 debug.envProbe 里的环境套件槽位换成它的试验套件）。 */
 export function slotFile(id: ModelSlotId, manifest: ModelManifest): string {
   if (id === 'character.hero' && manifest.debug.probeAsHero) return manifest.debug.probeFile;
@@ -241,6 +343,8 @@ export function resolveSlot(id: ModelSlotId, manifest: ModelManifest, imported: 
     if (def.gear.sets.length !== def.gear.setFromRarity.length) issues.push('gear.sets 和 gear.setFromRarity 长度不一样');
     for (const name of gearNodeNames(def.gear)) if (!nodes.has(name)) issues.push(`缺装备节点 ${name}`);
   }
+  const dress = def.classes === undefined ? null : resolveClasses(def.classes, nodes, model.materials);
+  issues.push(...(dress?.issues ?? []));
   if (def.overlay !== undefined && model.nodes.length > 0 && !nodes.has(def.overlay.root)) issues.push(`缺骨骼 ${def.overlay.root}（上半身叠加不生效，攻击 / 受击按整身播）`);
   for (const [state, names] of Object.entries(def.clips ?? {})) {
     for (const name of names ?? []) if (model.clips[name] === undefined) issues.push(`${state} 指定的动画 ${name} 不在文件里`);
@@ -259,8 +363,9 @@ export function resolveSlot(id: ModelSlotId, manifest: ModelManifest, imported: 
     clips: model.clips,
     materials: model.materials,
     nodes: model.nodes,
-    tints: def.tints ?? [],
+    tints: [...(def.tints ?? []), ...(dress?.tints ?? [])],
     gear: def.gear ?? null,
+    classes: def.classes ?? null,
     overlay: def.overlay ?? null,
     maxInstances: def.maxInstances ?? 64,
     labelHeight: def.labelHeight ?? null,

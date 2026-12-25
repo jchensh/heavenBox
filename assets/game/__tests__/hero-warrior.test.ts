@@ -285,11 +285,11 @@ describe('文件本身', () => {
 });
 
 describe('清单和索引', () => {
-  it('战士槽位用上了这个文件；三种染色材质、甲套的 4 个装备节点、挂点骨骼、上半身叠加的根骨骼都在——缺的只剩乙套、丙套的 8 个装备节点', () => {
+  it('战士槽位用上了这个文件；三种染色材质、甲套的 4 个装备节点、挂点骨骼、上半身叠加的根骨骼都在——缺的只剩乙套、丙套的 8 个装备节点，和四个职业的装束', () => {
     const row = slotReport(MODEL_MANIFEST, IMPORTED_MODELS).find((r) => r.id === 'character.hero')!;
     expect(row).toMatchObject({ use: 'model', file: HERO, reason: '文件已导入' });
     // 没有“缺材质”、没有“缺骨骼”。乙套 / 丙套还没做：品质 3 以上的装备先显示甲套（见下面“装备”那几个测试）。
-    expect(row.issues).toEqual(['weapon', 'helmet', 'armor', 'boots'].flatMap((slot) => ['b', 'c'].map((set) => `缺装备节点 ${slot}_${set}`)));
+    expect(row.issues).toEqual(['weapon', 'helmet', 'armor', 'boots'].flatMap((slot) => ['b', 'c'].map((set) => `缺装备节点 ${slot}_${set}`)).concat('缺职业装束（四个职业的节点一个都没有：先用甲套和代码拼的背饰）'));
     const slot = resolveSlot('character.hero', MODEL_MANIFEST, IMPORTED_MODELS)!;
     expect(slot.overlay).toEqual({ root: 'spine', states: ['attack', 'hit'] });
     expect(slot.nodes).toContain('spine');

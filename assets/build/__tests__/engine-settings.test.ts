@@ -20,6 +20,10 @@ const ENGINE_DEFAULT = 256 * MIB;
  *（上一次数的是 145 MiB，那时少四个怪的网格，也没把换上套件以后补画的那些占位块算进来。）
  */
 const NOT_TEXTURES = 180 * MIB;
+/** 四个职业的装束：每个职业底色 / 法线 / ORM 各一张 1024 见方。战士文件里已经有它们时是 0（已经算在文件的贴图里了）。 */
+const CLASS_TEXTURES = 'gear_metal_cleaver' in IMPORTED_MODELS['characters/hero_warrior.glb']!.materials ? 0 : 4 * 3 * 1024 * 1024 * 4;
+/** 8 个人各一套职业的网格：标志件 2200 + 武器 900 + 头盔 900 + 铠甲 2500 个三角面（规格上限），带顶点色的蒙皮网格每个三角面约 0.9 个顶点 × 88 字节 + 索引，按 100 字节算。 */
+const CLASS_MESHES = 8 * (2200 + 900 + 900 + 2500) * 100;
 
 interface GlbJson {
   images?: { bufferView: number; mimeType: string }[];
@@ -50,6 +54,8 @@ describe('引擎启动设置：一次最多搬多少数据', () => {
     expect(textures).toBeGreaterThan(ENGINE_DEFAULT);
     // 这一条红了 = 又加了模型或者把贴图做大了：先想想能不能把贴图做小（2048 降到 1024 就只剩四分之一），实在不行再上调上限。
     expect(textures + NOT_TEXTURES).toBeLessThanOrEqual(RENDER_TRANSFER_LIMIT_BYTES);
+    // 四个职业的装束到货以后也放得下。
+    expect(textures + CLASS_TEXTURES + CLASS_MESHES + NOT_TEXTURES).toBeLessThanOrEqual(RENDER_TRANSFER_LIMIT_BYTES);
   });
 
   it('构建插件把它递给了引擎；引擎认这份设置，除了这一项和“体积雾、环境遮蔽各降一档”，别的都是默认值', () => {
