@@ -16,6 +16,8 @@ import { tintMeshBySlot } from '../mesh-tint.ts';
 
 const HERO = 'assets/models/characters/hero_warrior.glb';
 const PROBE = 'assets/models/_test/pipeline_probe.glb';
+/** 四个职业各自的 4 个网格（第 4 版，2026-12-25）。 */
+const CLASS_MESHES = ['cleaver', 'bloodpact', 'gale', 'mist'].flatMap((id) => ['sign', 'weapon', 'helmet', 'armor'].map((part) => `${part}_${id}`));
 
 type Channels = Record<string, Float32Array | Uint16Array | Uint8Array | Uint32Array | undefined>;
 const channelsOf = (mesh: MeshAsset): Channels => meshAttributeChannels(mesh) as unknown as Channels;
@@ -71,9 +73,9 @@ function verticesBySlot(mesh: MeshAsset): Set<number>[] {
 }
 
 describe('按材质位写顶点色（tintMeshBySlot）', () => {
-  it('正式的战士文件：6 个蒙皮网格都能做带色副本——位置、法线、贴图坐标、切线、骨骼号、权重、索引、分段、材质位逐值不变，只多出顶点色；原网格没被改', async () => {
+  it('正式的战士文件：23 个蒙皮网格（公共 7 + 四个职业各 4）都能做带色副本——位置、法线、贴图坐标、切线、骨骼号、权重、索引、分段、材质位逐值不变，只多出顶点色；原网格没被改', async () => {
     const meshes = await loadMeshes(HERO);
-    expect([...meshes.keys()].sort()).toEqual(['armor_a', 'body', 'boots_a', 'helmet_a', 'team', 'weapon_a']);
+    expect([...meshes.keys()].sort()).toEqual(['armor_a', 'body', 'boots_a', 'helmet_a', 'shield', 'team', 'weapon_a', ...CLASS_MESHES].sort());
     for (const [name, mesh] of meshes) {
       const before = channelsOf(mesh);
       expect(before['color'], name).toBeUndefined();
@@ -92,9 +94,10 @@ describe('按材质位写顶点色（tintMeshBySlot）', () => {
 
   it('两个材质位各上各的颜色（金属 / 镶边）：属于哪个材质位的顶点就是哪个颜色，透明度都是 1；null = 那个材质位不染（白）', async () => {
     const meshes = await loadMeshes(HERO);
-    for (const name of ['weapon_a', 'helmet_a', 'armor_a', 'boots_a']) {
-      const mesh = meshes.get(name)!;
-      expect(mesh.materialSlots!.map((s) => s.slotName)).toEqual(['gear_metal', 'gear_trim']);
+    for (const name of ['weapon_a', 'helmet_a', 'armor_a', 'boots_a', ...CLASS_MESHES]) {
+      const mesh = meshes.get(name)!, [part, set] = name.split('_') as [string, string], tail = set === 'a' ? '' : `_${set}`;
+      // 标志件是“队伍布 + 职业的金属”，别的装备都是“金属 + 镶边”。
+      expect(mesh.materialSlots!.map((s) => s.slotName)).toEqual(part === 'sign' ? ['team_cloth', `gear_metal${tail}`] : [`gear_metal${tail}`, `gear_trim${tail}`]);
       const slots = verticesBySlot(mesh);
       // 美术导出的两个材质位不共用顶点。
       for (const vertex of slots[0]!) expect(slots[1]!.has(vertex)).toBe(false);

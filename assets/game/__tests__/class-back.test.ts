@@ -1,12 +1,12 @@
 /**
  * 背饰（class-back.ts / class-mount.ts，由 class-view.ts 挂上去）：挂在战士背后的骨骼上、摆得正、跟着主角放大、跟着人一起消失；
  * 模型没有或用不了时挂在占位木偶的根上；四件的剪影在平时的镜头里差得够开。原创性和好不好看要真人看。
+ * 用的是没有职业标志件的第 3 版战士（有标志件就不画背饰，那一头在 class-dress.test.ts）。
  */
 import { animationPlugin } from '@forgeax/engine/animation';
 import { createWorldContext } from '@forgeax/engine/ecs';
 import { MeshRenderer, renderComponentsPlugin } from '@forgeax/engine/render';
 import { ChildOf, scenePlugin, Transform } from '@forgeax/engine/scene';
-import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CLASS_IDS, CLASSES, TICKS_PER_SECOND } from '../../sim/config.ts';
 import { createMatch } from '../../sim/match.ts';
@@ -22,9 +22,9 @@ import { SELF_LOOK } from '../self-look.ts';
 import { createHeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
 import { giveClass } from './class-fixtures.ts';
+import { HERO_FILE, heroV3, importedWithHero } from './class-dress-fixture.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
 
-const HERO = 'characters/hero_warrior.glb';
 const DT = 1 / 60;
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -35,8 +35,8 @@ afterEach(() => {
 async function setup(withModel: boolean) {
   const { world, assets, liveAssets } = assetWorld();
   await createWorldContext(world, [renderComponentsPlugin(), scenePlugin(), animationPlugin()]);
-  const files: Record<string, Uint8Array> = withModel ? { [HERO]: new Uint8Array(readFileSync(`assets/models/${HERO}`)) } : {};
-  const lease = acquireModelRegistry(world, assets, { source: createGlbMemorySource(assets, files) });
+  const bytes = heroV3();
+  const lease = acquireModelRegistry(world, assets, { imported: importedWithHero(bytes), source: createGlbMemorySource(assets, withModel ? { [HERO_FILE]: bytes } : {}) });
   const materials = createMaterials(assets), field = createHeightField();
   const actors = new ActorView(world, assets, materials, field), view = new ClassView(world, assets, materials, field);
   const state = createMatch({ seed: 7 });

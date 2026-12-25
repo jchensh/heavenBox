@@ -1,9 +1,10 @@
 /**
  * 整机测试（真的根插件，没有渲染器）：**真实现状**的两条硬预算——战士、六种怪，加上古林、原野、废堡、王座四套正式环境套件。
  * 三本账的分工（每一对数是“开局 / 最坏”）：
- *  - hero-session.test.ts：“环境套件之前”，材质 29 / 36、实体约 677 / 774（ENV_ENTITY_CAP 那条等式的起点）；
- *  - forest-session.test.ts：只接古林，材质 32 / 39、实体最坏 780；
- *  - 这里：四套全接，材质 = 29 + 套件自带的 9 + 淡化材质 4 → 开局 42、最坏 49（上限 60）；实体 = 之前的 + 28 个实例实体 − 2 个占位地标 − 空掉的占位块 → 这张地图最坏 774 + 28 − 2 − 5 = 795（上限 900）。
+ *  - hero-session.test.ts：“环境套件之前”，材质 37 / 44、实体约 685 / 782（ENV_ENTITY_CAP 那条等式的起点）；
+ *  - forest-session.test.ts：只接古林，材质 40 / 47、实体最坏 788；
+ *  - 这里：四套全接，材质 = 37 + 套件自带的 9 + 淡化材质 4 → 开局 50、最坏 57（上限 92）；实体 = 之前的 + 28 个实例实体 − 2 个占位地标 − 空掉的占位块 → 这张地图最坏 782 + 28 − 2 − 5 = 803（上限 900）。
+ *    （2026-12-25 战士第 4 版以前是 42 / 49、795：战士文件多了四个职业的 8 个材质，盾拆成单独的节点每人多 1 个实体。这里的人都没有职业；每个职业 2 个人的那本账在 class-dress-session.test.ts。）
  *    （2026-12-23 换上世界地形以前是 41 / 48、791：水面多 1 个材质，桥和岩坎、焦土裂纹、水面多 3 个实体，这张地图多空出 1 个占位块。）
  *    实体的“开局”随近处有几只怪变（上面几个数都是近处 10 只时量的），所以测试里钉的是等式和“最坏”（六种怪的模型池全满）。
  * 淡化材质 4 个：树（和王座的残拱）挡住人时变半透明，每个有这种摆设的套件各 1 个——古林的橡树、原野的桦树、废堡的霜松、王座的残拱（FADE_RULES）。
@@ -53,7 +54,7 @@ afterEach(() => {
 });
 
 describe('真实现状的预算：战士、六种怪和四套正式环境套件', () => {
-  it('开局：材质 42（29 + 9 + 4）、最坏 49；实体 = 之前的 + 28 − 2 − 5；最坏 795 / 900（任何地图不超过 800）；重开一局不涨；环境上限那条等式照旧成立', async () => {
+  it('开局：材质 50（37 + 9 + 4）、最坏 57；实体 = 之前的 + 28 − 2 − 5；最坏 803 / 900（任何地图不超过 808）；重开一局不涨；环境上限那条等式照旧成立', async () => {
     // 真的索引里入了库的正式环境套件正好是这四套——少一套，下面的数就不是“真实现状”。
     expect(Object.keys(IMPORTED_MODELS).filter((file) => file.startsWith(ENV_KIT_DIR)).sort()).toEqual(['env/forest_kit.glb', 'env/plains_kit.glb', 'env/ruins_kit.glb', 'env/throne_landmark.glb']);
     const plain = await installReal([]), h = await installReal(KITS);
@@ -74,24 +75,25 @@ describe('真实现状的预算：战士、六种怪和四套正式环境套件'
     expect(registry.baseMaterialCount).toBe(CHARACTER_MATERIALS + KIT_MATERIALS);
     expect([registry.vertexTintFallbacks, registry.vertexTintBlocked, registry.tintMaterialCount]).toEqual([0, [], 0]);
     const materialsWorst = read.materials + RARITY_TINTS_MAX + BOSS_HEAT_MAX;
-    expect([materialsWorst, MATERIALS_WORST]).toEqual([49, 49]);
+    expect([materialsWorst, MATERIALS_WORST]).toEqual([57, 57]);
     expect(materialsWorst).toBeLessThanOrEqual(MATERIAL_BUDGET);
 
     // ── 带网格的实体，逐项对上。
     expect(others(read)).toBe(others(base) - LANDMARK_FREED);
     expect(read.meshEntities).toBe(base.meshEntities + KIT_ENTITIES - LANDMARK_FREED - FREED_BLOCKS);
     expect(entitiesWorstAt(base)).toBe(ENTITIES_WORST_BEFORE_ENV);
-    expect([entitiesWorstAt(read), WORST_HERE]).toEqual([795, 795]);
-    expect(WORST_ANY_MAP).toBe(800);
+    expect([entitiesWorstAt(read), WORST_HERE]).toEqual([803, 803]);
+    expect(WORST_ANY_MAP).toBe(808);
     expect(WORST_ANY_MAP).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
 
     // ── 按清单全部交付时还会再来的材质：散件 9（自带 2 + 会发光的镶边 7 档，常驻）、遗物 2（docs/asset-list.md 第 7 节）——正好用满，一个不剩。
     // 2026-12-23 以前这里还有断崖套件的 1 个：岩坎改成程序拼的（用公共材质），那个名额给了水面，断崖套件不再排队。
-    expect(materialsWorst + 9 + 2).toBe(MATERIAL_BUDGET);
+    // 上限里另外 24 个是四个职业各自会发光的镶边（4 × 6 档），那本账在 class-dress-session.test.ts。
+    expect(materialsWorst + 9 + 2).toBe(MATERIAL_BUDGET - 24);
 
-    // ── 环境上限：28 个算在 44 里，还剩 16 个给关着的节点；774 + 44 + 76 = 894 ≤ 900。
+    // ── 环境上限：28 个算在 44 里，还剩 16 个给关着的节点；782 + 44 + 28 = 854 ≤ 900。
     expect(ENV_ENTITY_CAP - KIT_ENTITIES).toBe(16);
-    expect(ENTITIES_WORST_BEFORE_ENV + ENV_ENTITY_CAP + ENTITIES_RESERVED_AFTER_ENV).toBe(894);
+    expect(ENTITIES_WORST_BEFORE_ENV + ENV_ENTITY_CAP + ENTITIES_RESERVED_AFTER_ENV).toBe(854);
     console.log(`[预算·真实现状：角色七个 + 环境四套] 开局：带网格的实体 ${read.meshEntities} / ${MESH_ENTITY_BUDGET}（没有环境套件时 ${base.meshEntities}；最坏 ${entitiesWorstAt(read)}），材质 ${read.materials} / ${MATERIAL_BUDGET}（最坏 ${materialsWorst}）`);
 
     await restartTogether(plain, h);
@@ -102,7 +104,7 @@ describe('真实现状的预算：战士、六种怪和四套正式环境套件'
     expect(entitiesWorstAt(again)).toBeLessThanOrEqual(WORST_ANY_MAP);
   });
 
-  it('最坏情况（实测）：7 档品质都有人穿着、首领烧着热度——材质 49 / 60；实体最坏还是开局那个数；重开后回到开局的数', async () => {
+  it('最坏情况（实测）：7 档品质都有人穿着、首领烧着热度——材质 57 / 92；实体最坏还是开局那个数；重开后回到开局的数', async () => {
     const h = await installReal(KITS), registry = registryOf(h), start = h.read();
     h.front!.postMessage({ type: 'br-debug', kind: 'showcase', stage: 4 });
     await h.frame(3);
@@ -126,7 +128,7 @@ describe('真实现状的预算：战士、六种怪和四套正式环境套件'
     expect([h.read().materials, registry.borrowedMaterialCount]).toEqual([start.materials, 0]);
   });
 
-  it('战士模型建不出来（第 1 个 / 第 4 个实例出错，整个槽位失效）：占位木偶的 17 个材质都在，模型自带的 4 个还掉——材质 55、首领烧着热度时 56 / 60，不报超预算；重开一局不涨', async () => {
+  it('战士模型建不出来（第 1 个 / 第 4 个实例出错，整个槽位失效）：占位木偶的 17 个材质都在，模型自带的 12 个还掉——材质 55、首领烧着热度时 56 / 92，不报超预算；重开一局不涨', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     for (const nth of [1, 4]) {
       const h = await installReal(KITS, nth), registry = registryOf(h);
@@ -153,7 +155,7 @@ describe('真实现状的预算：战士、六种怪和四套正式环境套件'
     warn.mockRestore();
   });
 
-  it('AI 接管 + 16 倍速打完一整局：不报错；材质不超过 49、实体最坏全程就是 795', async () => {
+  it('AI 接管 + 16 倍速打完一整局：不报错；材质不超过 57、实体最坏全程就是 803', async () => {
     const h = await installReal(KITS), registry = registryOf(h), start = h.read();
     h.send({ type: 'br-command', kind: 'autopilot', value: 1 });
     h.send({ type: 'br-command', kind: 'timescale', value: 16 });

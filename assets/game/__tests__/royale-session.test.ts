@@ -67,7 +67,7 @@ describe('根插件（无渲染器）', () => {
     const read = h.read();
     // 两条预算是帧率的保险：这里把数字钉住，谁想调大都得先改这一行、说清楚理由。
     expect(MESH_ENTITY_BUDGET).toBe(900);
-    expect(MATERIAL_BUDGET).toBe(60);
+    expect(MATERIAL_BUDGET).toBe(92);
     // 怪物数量读这一局的模拟状态（不写死）：五档普通怪 + 首领一共一千五百多只，比整个实体预算多得多，但不超过规则层声明的总数上限。
     expect(read.monsters).toBeGreaterThan(MESH_ENTITY_BUDGET);
     expect(read.monsters).toBe(MONSTER_TIERS.reduce((sum, tier) => sum + tier.count, 0));

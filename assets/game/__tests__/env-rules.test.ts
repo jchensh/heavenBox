@@ -145,14 +145,15 @@ describe('环境套件的规则表', () => {
     expect(LANDMARK_MIN_SHRINK).toBe(0.55);
   });
 
-  it('实体的账：一种节点至多一个实体，全部节点（连关着的）不超过上限；最坏 774 + 上限 + 后面还要到货的 76 ≤ 900', () => {
+  it('实体的账：一种节点至多一个实体，全部节点（连关着的）不超过上限；最坏 782 + 上限 + 后面还要到货的 28 ≤ 900', () => {
     expect(ENV_NODES.length).toBeLessThanOrEqual(ENV_ENTITY_CAP);
     // 规格一共 40 个节点：就算以后全部登记进来也在上限以内。
     expect(Object.values(SPEC_NODES).flat().length).toBeLessThanOrEqual(ENV_ENTITY_CAP);
-    // 774 这个数（2026-12-23 世界地形以前是 769）不是在这里量的：hero-session.test.ts 用等式把它和整机实测绑在一起（开局算出来正好是它，整局、展台的峰值也是它）。
+    // 782 这个数（2026-12-25 战士第 4 版以前是 774）不是在这里量的：hero-session.test.ts 用等式把它和整机实测绑在一起（开局算出来正好是它，整局、展台的峰值也是它）。
     // 这一行只是让“有人改了常量”在这个文件里也看得见。
-    expect(ENTITIES_WORST_BEFORE_ENV).toBe(774);
-    expect(ENTITIES_RESERVED_AFTER_ENV).toBe(64 + 12);
+    expect(ENTITIES_WORST_BEFORE_ENV).toBe(782);
+    // 靴子的乙、丙套 8 人 × 2 + 散件 12（武器、头盔、铠甲的乙丙套不留了：人人有职业，穿的是自己职业的那一套）。
+    expect(ENTITIES_RESERVED_AFTER_ENV).toBe(8 * 2 + 12);
     expect(ENTITIES_WORST_BEFORE_ENV + ENV_ENTITY_CAP + ENTITIES_RESERVED_AFTER_ENV).toBeLessThanOrEqual(MESH_ENTITY_BUDGET);
     expect(MESH_ENTITY_BUDGET).toBe(900);
   });

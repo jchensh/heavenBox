@@ -42,7 +42,24 @@
         "helmet_a",
         "team",
         "weapon_a",
-        "hero_warrior_rig"
+        "hero_warrior_rig",
+        "shield",
+        "sign_cleaver",
+        "weapon_cleaver",
+        "helmet_cleaver",
+        "armor_cleaver",
+        "sign_bloodpact",
+        "weapon_bloodpact",
+        "helmet_bloodpact",
+        "armor_bloodpact",
+        "sign_gale",
+        "weapon_gale",
+        "helmet_gale",
+        "armor_gale",
+        "sign_mist",
+        "weapon_mist",
+        "helmet_mist",
+        "armor_mist"
       ],
       "unsupportedExtensions": []
     }
@@ -291,6 +308,686 @@
       },
       "semantic": "mesh-material-slot-defaults",
       "sourceKey": "mesh:weapon_a"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:shield"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:sign_cleaver"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:weapon_cleaver"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:helmet_cleaver"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:armor_cleaver"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:sign_bloodpact"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:weapon_bloodpact"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:helmet_bloodpact"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:armor_bloodpact"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:sign_gale"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:weapon_gale"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:helmet_gale"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:armor_gale"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:sign_mist"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:weapon_mist"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:helmet_mist"
+    },
+    {
+      "payloadSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "materialSlotDefaultOverrides": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "materialSlots": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultMaterialGuid": {
+                  "type": "string"
+                },
+                "slotName": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKey": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slotName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "semantic": "mesh-material-slot-defaults",
+      "sourceKey": "mesh:armor_mist"
     }
   ],
   "sourceOverrides": {
@@ -305,6 +1002,62 @@
           "defaultMaterialGuid": "01a27e8e-4043-73e5-921a-1fc1ded439e4",
           "slotName": "gear_trim",
           "sourceKey": "material:gear_trim"
+        }
+      ]
+    },
+    "mesh:armor_bloodpact": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433ad78caf51",
+          "slotName": "gear_metal_bloodpact",
+          "sourceKey": "material:gear_metal_bloodpact"
+        },
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433b32d3ee0e",
+          "slotName": "gear_trim_bloodpact",
+          "sourceKey": "material:gear_trim_bloodpact"
+        }
+      ]
+    },
+    "mesh:armor_cleaver": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433809de4b20",
+          "slotName": "gear_metal_cleaver",
+          "sourceKey": "material:gear_metal_cleaver"
+        },
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-4339a031e2c4",
+          "slotName": "gear_trim_cleaver",
+          "sourceKey": "material:gear_trim_cleaver"
+        }
+      ]
+    },
+    "mesh:armor_gale": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433cb377ebf6",
+          "slotName": "gear_metal_gale",
+          "sourceKey": "material:gear_metal_gale"
+        },
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433db9c96da9",
+          "slotName": "gear_trim_gale",
+          "sourceKey": "material:gear_trim_gale"
+        }
+      ]
+    },
+    "mesh:armor_mist": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433e69aec4db",
+          "slotName": "gear_metal_mist",
+          "sourceKey": "material:gear_metal_mist"
+        },
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433f94723e11",
+          "slotName": "gear_trim_mist",
+          "sourceKey": "material:gear_trim_mist"
         }
       ]
     },
@@ -345,6 +1098,127 @@
         }
       ]
     },
+    "mesh:helmet_bloodpact": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433ad78caf51",
+          "slotName": "gear_metal_bloodpact",
+          "sourceKey": "material:gear_metal_bloodpact"
+        },
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433b32d3ee0e",
+          "slotName": "gear_trim_bloodpact",
+          "sourceKey": "material:gear_trim_bloodpact"
+        }
+      ]
+    },
+    "mesh:helmet_cleaver": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433809de4b20",
+          "slotName": "gear_metal_cleaver",
+          "sourceKey": "material:gear_metal_cleaver"
+        },
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-4339a031e2c4",
+          "slotName": "gear_trim_cleaver",
+          "sourceKey": "material:gear_trim_cleaver"
+        }
+      ]
+    },
+    "mesh:helmet_gale": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433cb377ebf6",
+          "slotName": "gear_metal_gale",
+          "sourceKey": "material:gear_metal_gale"
+        },
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433db9c96da9",
+          "slotName": "gear_trim_gale",
+          "sourceKey": "material:gear_trim_gale"
+        }
+      ]
+    },
+    "mesh:helmet_mist": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433e69aec4db",
+          "slotName": "gear_metal_mist",
+          "sourceKey": "material:gear_metal_mist"
+        },
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433f94723e11",
+          "slotName": "gear_trim_mist",
+          "sourceKey": "material:gear_trim_mist"
+        }
+      ]
+    },
+    "mesh:shield": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a27e8e-4043-73e5-921a-1fc31c82e5c6",
+          "slotName": "team_cloth",
+          "sourceKey": "material:team_cloth"
+        }
+      ]
+    },
+    "mesh:sign_bloodpact": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a27e8e-4043-73e5-921a-1fc31c82e5c6",
+          "slotName": "team_cloth",
+          "sourceKey": "material:team_cloth"
+        },
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433ad78caf51",
+          "slotName": "gear_metal_bloodpact",
+          "sourceKey": "material:gear_metal_bloodpact"
+        }
+      ]
+    },
+    "mesh:sign_cleaver": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a27e8e-4043-73e5-921a-1fc31c82e5c6",
+          "slotName": "team_cloth",
+          "sourceKey": "material:team_cloth"
+        },
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433809de4b20",
+          "slotName": "gear_metal_cleaver",
+          "sourceKey": "material:gear_metal_cleaver"
+        }
+      ]
+    },
+    "mesh:sign_gale": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a27e8e-4043-73e5-921a-1fc31c82e5c6",
+          "slotName": "team_cloth",
+          "sourceKey": "material:team_cloth"
+        },
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433cb377ebf6",
+          "slotName": "gear_metal_gale",
+          "sourceKey": "material:gear_metal_gale"
+        }
+      ]
+    },
+    "mesh:sign_mist": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a27e8e-4043-73e5-921a-1fc31c82e5c6",
+          "slotName": "team_cloth",
+          "sourceKey": "material:team_cloth"
+        },
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433e69aec4db",
+          "slotName": "gear_metal_mist",
+          "sourceKey": "material:gear_metal_mist"
+        }
+      ]
+    },
     "mesh:team": {
       "materialSlots": [
         {
@@ -365,6 +1239,62 @@
           "defaultMaterialGuid": "01a27e8e-4043-73e5-921a-1fc1ded439e4",
           "slotName": "gear_trim",
           "sourceKey": "material:gear_trim"
+        }
+      ]
+    },
+    "mesh:weapon_bloodpact": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433ad78caf51",
+          "slotName": "gear_metal_bloodpact",
+          "sourceKey": "material:gear_metal_bloodpact"
+        },
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433b32d3ee0e",
+          "slotName": "gear_trim_bloodpact",
+          "sourceKey": "material:gear_trim_bloodpact"
+        }
+      ]
+    },
+    "mesh:weapon_cleaver": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433809de4b20",
+          "slotName": "gear_metal_cleaver",
+          "sourceKey": "material:gear_metal_cleaver"
+        },
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-4339a031e2c4",
+          "slotName": "gear_trim_cleaver",
+          "sourceKey": "material:gear_trim_cleaver"
+        }
+      ]
+    },
+    "mesh:weapon_gale": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433cb377ebf6",
+          "slotName": "gear_metal_gale",
+          "sourceKey": "material:gear_metal_gale"
+        },
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433db9c96da9",
+          "slotName": "gear_trim_gale",
+          "sourceKey": "material:gear_trim_gale"
+        }
+      ]
+    },
+    "mesh:weapon_mist": {
+      "materialSlots": [
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433e69aec4db",
+          "slotName": "gear_metal_mist",
+          "sourceKey": "material:gear_metal_mist"
+        },
+        {
+          "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433f94723e11",
+          "slotName": "gear_trim_mist",
+          "sourceKey": "material:gear_trim_mist"
         }
       ]
     }
@@ -413,6 +1343,125 @@
       "sourceKey": "mesh:weapon_a"
     },
     {
+      "guid": "01a2ad7f-2299-7f49-a5a2-4327368c378b",
+      "kind": "mesh",
+      "name": "shield",
+      "sourceIndex": 6,
+      "sourceKey": "mesh:shield"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-43283cf079a7",
+      "kind": "mesh",
+      "name": "sign_cleaver",
+      "sourceIndex": 7,
+      "sourceKey": "mesh:sign_cleaver"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-43293fced634",
+      "kind": "mesh",
+      "name": "weapon_cleaver",
+      "sourceIndex": 8,
+      "sourceKey": "mesh:weapon_cleaver"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-432a5e82c8b8",
+      "kind": "mesh",
+      "name": "helmet_cleaver",
+      "sourceIndex": 9,
+      "sourceKey": "mesh:helmet_cleaver"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-432b987e59fd",
+      "kind": "mesh",
+      "name": "armor_cleaver",
+      "sourceIndex": 10,
+      "sourceKey": "mesh:armor_cleaver"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-432c73b0151f",
+      "kind": "mesh",
+      "name": "sign_bloodpact",
+      "sourceIndex": 11,
+      "sourceKey": "mesh:sign_bloodpact"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-432d113e5f4c",
+      "kind": "mesh",
+      "name": "weapon_bloodpact",
+      "sourceIndex": 12,
+      "sourceKey": "mesh:weapon_bloodpact"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-432e75d01d05",
+      "kind": "mesh",
+      "name": "helmet_bloodpact",
+      "sourceIndex": 13,
+      "sourceKey": "mesh:helmet_bloodpact"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-432f32ae21f9",
+      "kind": "mesh",
+      "name": "armor_bloodpact",
+      "sourceIndex": 14,
+      "sourceKey": "mesh:armor_bloodpact"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-4330efc081bc",
+      "kind": "mesh",
+      "name": "sign_gale",
+      "sourceIndex": 15,
+      "sourceKey": "mesh:sign_gale"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-4331bd60fb0e",
+      "kind": "mesh",
+      "name": "weapon_gale",
+      "sourceIndex": 16,
+      "sourceKey": "mesh:weapon_gale"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-433281eec73e",
+      "kind": "mesh",
+      "name": "helmet_gale",
+      "sourceIndex": 17,
+      "sourceKey": "mesh:helmet_gale"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-4333c8ecc7a7",
+      "kind": "mesh",
+      "name": "armor_gale",
+      "sourceIndex": 18,
+      "sourceKey": "mesh:armor_gale"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-4334f575dfc2",
+      "kind": "mesh",
+      "name": "sign_mist",
+      "sourceIndex": 19,
+      "sourceKey": "mesh:sign_mist"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-43353f7764d0",
+      "kind": "mesh",
+      "name": "weapon_mist",
+      "sourceIndex": 20,
+      "sourceKey": "mesh:weapon_mist"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-43369dd7b7d6",
+      "kind": "mesh",
+      "name": "helmet_mist",
+      "sourceIndex": 21,
+      "sourceKey": "mesh:helmet_mist"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-43371d68a1dd",
+      "kind": "mesh",
+      "name": "armor_mist",
+      "sourceIndex": 22,
+      "sourceKey": "mesh:armor_mist"
+    },
+    {
       "guid": "01a27dac-ffab-7d47-9eec-201906955681",
       "kind": "material",
       "name": "gear_metal",
@@ -439,6 +1488,62 @@
       "name": "team_cloth",
       "sourceIndex": 3,
       "sourceKey": "material:team_cloth"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-433809de4b20",
+      "kind": "material",
+      "name": "gear_metal_cleaver",
+      "sourceIndex": 4,
+      "sourceKey": "material:gear_metal_cleaver"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-4339a031e2c4",
+      "kind": "material",
+      "name": "gear_trim_cleaver",
+      "sourceIndex": 5,
+      "sourceKey": "material:gear_trim_cleaver"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-433ad78caf51",
+      "kind": "material",
+      "name": "gear_metal_bloodpact",
+      "sourceIndex": 6,
+      "sourceKey": "material:gear_metal_bloodpact"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-433b32d3ee0e",
+      "kind": "material",
+      "name": "gear_trim_bloodpact",
+      "sourceIndex": 7,
+      "sourceKey": "material:gear_trim_bloodpact"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-433cb377ebf6",
+      "kind": "material",
+      "name": "gear_metal_gale",
+      "sourceIndex": 8,
+      "sourceKey": "material:gear_metal_gale"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-433db9c96da9",
+      "kind": "material",
+      "name": "gear_trim_gale",
+      "sourceIndex": 9,
+      "sourceKey": "material:gear_trim_gale"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-433e69aec4db",
+      "kind": "material",
+      "name": "gear_metal_mist",
+      "sourceIndex": 10,
+      "sourceKey": "material:gear_metal_mist"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-433f94723e11",
+      "kind": "material",
+      "name": "gear_trim_mist",
+      "sourceIndex": 11,
+      "sourceKey": "material:gear_trim_mist"
     },
     {
       "guid": "01a27dac-ffab-7d47-9eec-201aa86c5088",
@@ -509,6 +1614,90 @@
       "name": "hero_team_basecolor",
       "sourceIndex": 8,
       "sourceKey": "texture:hero_team_basecolor"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-434051933f58",
+      "kind": "texture",
+      "name": "hero_cleaver_basecolor",
+      "sourceIndex": 9,
+      "sourceKey": "texture:hero_cleaver_basecolor"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-4341b61f3d20",
+      "kind": "texture",
+      "name": "hero_cleaver_normal",
+      "sourceIndex": 10,
+      "sourceKey": "texture:hero_cleaver_normal"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-43427edc3c58",
+      "kind": "texture",
+      "name": "hero_cleaver_orm",
+      "sourceIndex": 11,
+      "sourceKey": "texture:hero_cleaver_orm"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-4343d3c15c05",
+      "kind": "texture",
+      "name": "hero_bloodpact_basecolor",
+      "sourceIndex": 12,
+      "sourceKey": "texture:hero_bloodpact_basecolor"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-4344345827e4",
+      "kind": "texture",
+      "name": "hero_bloodpact_normal",
+      "sourceIndex": 13,
+      "sourceKey": "texture:hero_bloodpact_normal"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-43456b105f6b",
+      "kind": "texture",
+      "name": "hero_bloodpact_orm",
+      "sourceIndex": 14,
+      "sourceKey": "texture:hero_bloodpact_orm"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-43462703e97e",
+      "kind": "texture",
+      "name": "hero_gale_basecolor",
+      "sourceIndex": 15,
+      "sourceKey": "texture:hero_gale_basecolor"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-43473fa63a5f",
+      "kind": "texture",
+      "name": "hero_gale_normal",
+      "sourceIndex": 16,
+      "sourceKey": "texture:hero_gale_normal"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-43489449bf52",
+      "kind": "texture",
+      "name": "hero_gale_orm",
+      "sourceIndex": 17,
+      "sourceKey": "texture:hero_gale_orm"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-43497f41719f",
+      "kind": "texture",
+      "name": "hero_mist_basecolor",
+      "sourceIndex": 18,
+      "sourceKey": "texture:hero_mist_basecolor"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-434acfd6ec74",
+      "kind": "texture",
+      "name": "hero_mist_normal",
+      "sourceIndex": 19,
+      "sourceKey": "texture:hero_mist_normal"
+    },
+    {
+      "guid": "01a2ad7f-2299-7f49-a5a2-434b0f2dfc37",
+      "kind": "texture",
+      "name": "hero_mist_orm",
+      "sourceIndex": 20,
+      "sourceKey": "texture:hero_mist_orm"
     },
     {
       "guid": "01a27dac-ffab-7d47-9eec-201d6c95f8ce",

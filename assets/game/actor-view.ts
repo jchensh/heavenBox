@@ -106,8 +106,8 @@ interface Puppet {
   popPower: number;
   /** 这一帧的画面离“规则这一步走完”还差多少步（0～1）。 */
   lag: number;
-  /** 职业的背饰挂在哪（class-view.ts 用）：有美术模型时是它背后的骨骼，没有就是根（rootBack）。 */
-  back: BackMount;
+  /** 职业的背饰挂在哪（class-view.ts 用）：有美术模型时是它背后的骨骼，没有就是根（rootBack）；模型自带职业标志件时是 null（不用画背饰）。 */
+  back: BackMount | null;
   readonly rootBack: BackMount;
   /** 蹲下（搜刮）和摇晃（眩晕）的程度 0～1，平滑过渡。 */
   crouch: number;
@@ -456,7 +456,7 @@ export class ActorView {
     const modelled = this.heroModels.drive(f, p, dt, now, simTime, this.frozen, powerPopScale(now - p.popAt, p.popPower));
     if (modelled && !p.retired) this.retirePuppet(p);
     else if (!modelled && p.retired) this.restorePuppet(p, f.id);
-    p.back = (modelled ? this.heroModels.backOf(f.id) : null) ?? p.rootBack;
+    p.back = modelled && this.heroModels.signed(f.id) ? null : ((modelled ? this.heroModels.backOf(f.id) : null) ?? p.rootBack);
     if (deadFor === -2) return;
     if (p.retired) {
       // 身体归美术模型那一层管，这里只剩软阴影要摆。

@@ -25,7 +25,7 @@ import { FIGHTER_COLORS, GEAR_RARITY_MIX, RARITY_LINEAR, STEEL, WEAPON_GLOW } fr
 import { hex, mix, type Rgb } from './mesh-kit.ts';
 import type { SlotTint } from './mesh-tint.ts';
 import { ModelInstance, type LoadedModel, type NodeMesh } from './model-instance.ts';
-import { MODEL_SLOT_IDS, resolveSlot, type ImportedIndex, type ModelManifest, type ModelSlotId, type ResolvedSlot, type TintRule, type TintSource } from './model-slots.ts';
+import { MODEL_SLOT_IDS, nodeTints, resolveSlot, type ImportedIndex, type ModelManifest, type ModelSlotId, type ResolvedSlot, type TintRule, type TintSource } from './model-slots.ts';
 import { flashPlan, VertexTintBook, type NodeTintPlan, type TintBlock, type TintedMeshJob } from './model-vertex-tint.ts';
 
 type MaterialHandle = AssetHandle<'material'>;
@@ -167,8 +167,8 @@ export class ModelRegistry {
   private readonly tints = new Map<string, TintEntry>();
   /** 顶点色染色的账本（带颜色的网格副本）。 */
   private readonly vertexTints: VertexTintBook;
-  /** 已经排过预建的槽位（每个槽位只排一次）。 */
-  private readonly prebuilt = new Set<ModelSlotId>();
+  /** 已经排过预建的（槽位 | 给谁排的），每样只排一次。 */
+  private readonly prebuilt = new Set<string>();
   private readonly releaseComponents: () => void;
   private disposed = false;
   /** 全部槽位都有了结果（ready / failed / placeholder）时完成。测试用它等加载。 */
@@ -508,52 +508,49 @@ export class ModelRegistry {
   }
 
   /**
-   * 把这个槽位会用到的染色网格排进预建的队（每个槽位只排一次；instance 只用来按节点取网格）。
-   * teams = 队伍色要几种（战士 8）；rarities = 品质色要哪几档（战士身上是 0～6：烬冠在 1～6 之间轮换；地上的散件是 0～7）。
-   * also = 同一种染法还要再备一份别的样子（主角提亮的那一份，见 self-look.ts）；返回 null = 不用。
+   * 把这个模型实例会用到的染色网格排进预建的队（只看它现在带着网格的节点：别的职业的装束收起来了，不排）。
+   * who = 给谁排的，同一个 who 只排一次；不写 = 整个槽位只排一次。几个人要的是同一份时只建一份。
+   * team = 队伍色只要这一队的；rarities = 品质色要哪几档（战士身上是 0～6：烬冠在 1～6 之间轮换；地上的散件是 0～7）。
+   * also = 同一种染法还要再备一份别的样子（主角提亮的那一份，见 self-look.ts）。
    * 排进去的由 pumpTintPrebuild 每帧建一两份；排队期间有人先要用，tintedMesh 会当场建，不用等。返回排了几份。
    */
-  prebuildTintedMeshes(id: ModelSlotId, instance: ModelInstance, options: { readonly teams?: number; readonly rarities?: readonly number[]; readonly also?: (plan: NodeTintPlan, team: number) => NodeTintPlan | null }): number {
-    const rules = this.slots.get(id)?.resolved?.tints ?? [];
-    if (this.disposed || rules.length === 0 || this.prebuilt.has(id)) return 0;
-    this.prebuilt.add(id);
+  prebuildTintedMeshes(id: ModelSlotId, instance: ModelInstance, options: { readonly who?: string; readonly team?: number; readonly rarities?: readonly number[]; readonly also?: ((plan: NodeTintPlan, node: string) => NodeTintPlan) | undefined }): number {
+    const slot = this.slots.get(id)?.resolved ?? null, who = `${id}|${options.who ?? ''}`;
+    if (this.disposed || slot === null || slot.tints.length === 0 || this.prebuilt.has(who)) return 0;
+    this.prebuilt.add(who);
     const jobs: TintedMeshJob[] = [];
     for (const node of instance.meshNodeNames()) {
       const source = instance.nodeMesh(node);
       if (source === null) continue;
+      const rules = nodeTints(slot, node);
       const byTeam = source.slots.some((name) => rules.some((r) => r.material === name && r.by === 'team'));
       const byRarity = source.slots.some((name) => rules.some((r) => r.material === name && r.by !== 'team'));
       // 同一个节点上又有队伍色又有品质色的（现在没有这样的模型）组合太多，不预建，用到时现建。
       if (byTeam === byRarity) continue;
-      const teams = byTeam ? Array.from({ length: options.teams ?? 0 }, (_, i) => i) : [0];
-      const rarities = byRarity ? (options.rarities ?? []) : [-1];
-      for (const team of teams) {
-        for (const rarity of rarities) {
-          const plan = this.vertexTints.plan(id, rules, source.slots, team, rarity);
-          if (!plan.colored) continue;
-          jobs.push({ id, node, source, variant: plan.variant, tints: plan.tints });
-          const more = options.also?.(plan, team) ?? null;
-          if (more !== null) jobs.push({ id, node, source, variant: more.variant, tints: more.tints });
-        }
+      for (const rarity of byRarity ? (options.rarities ?? []) : [-1]) {
+        const plan = this.vertexTints.plan(id, rules, source.slots, options.team ?? 0, rarity);
+        if (!plan.colored) continue;
+        for (const p of options.also === undefined ? [plan] : [plan, options.also(plan, node)]) jobs.push({ id, node, source, variant: p.variant, tints: p.tints });
       }
     }
     this.vertexTints.enqueue(jobs);
     return jobs.length;
   }
 
-  /** 挨打闪白：一个节点（slots = 它的材质位）提亮成什么样（交给 tintedMesh，规矩和染色网格一样）。 */
-  flashPlan(id: ModelSlotId, slots: readonly string[]): NodeTintPlan {
-    return flashPlan(id, this.slots.get(id)?.resolved?.tints ?? [], slots);
+  /** 挨打闪白：一个节点（slots = 它的材质位）提亮成什么样（交给 tintedMesh，规矩和染色网格一样）。node = 节点名，战士要给：标志件的金属不按品质染，闪法也不同。 */
+  flashPlan(id: ModelSlotId, slots: readonly string[], node = ''): NodeTintPlan {
+    const slot = this.slots.get(id)?.resolved ?? null;
+    return flashPlan(id, slot === null ? [] : nodeTints(slot, node), slots);
   }
 
-  /** 把闪白用的网格排进预建的队，免得第一次挨打时现建。also = 再备一份别的样子（主角更亮的那一份）。 */
-  prebuildFlash(id: ModelSlotId, instance: ModelInstance, also?: (plan: NodeTintPlan) => NodeTintPlan): void {
+  /** 把这个实例闪白用的网格排进预建的队，免得第一次挨打时现建。also = 再备一份别的样子（主角更亮的那一份）。 */
+  prebuildFlash(id: ModelSlotId, instance: ModelInstance, also?: (plan: NodeTintPlan, node: string) => NodeTintPlan): void {
     const jobs: TintedMeshJob[] = [];
     for (const node of instance.meshNodeNames()) {
       const source = instance.nodeMesh(node);
       if (source === null) continue;
-      const plan = flashPlan(id, this.slots.get(id)?.resolved?.tints ?? [], source.slots);
-      for (const p of also === undefined ? [plan] : [plan, also(plan)]) jobs.push({ id, node, source, variant: p.variant, tints: p.tints });
+      const plan = this.flashPlan(id, source.slots, node);
+      for (const p of also === undefined ? [plan] : [plan, also(plan, node)]) jobs.push({ id, node, source, variant: p.variant, tints: p.tints });
     }
     this.vertexTints.enqueue(jobs, false);
   }
