@@ -226,6 +226,8 @@ const SFX_GAP_MS: Readonly<Partial<Record<SfxName, number>>> = {
 };
 /** 回旋的命中声晚这么多秒响：这段时间里又打中的都并进同一声，只把它加重（耳朵听不出这点延迟）。 */
 export const WHIRL_MERGE_SECONDS = 0.04;
+/** 限幅器建好以后要这么多秒才稳（见 createSfx 的 unlock）；这之前要放的声音往后挪到这一刻。 */
+export const OUTPUT_SETTLE_SECONDS = 0.08;
 /** 同时在响的音效上限；普通打击的上限更低，给击杀、升级、首领这些重要的声音留位置。暴击和挨重击也算重要的，最挤时不能被丢掉。 */
 export const SFX_MAX_ACTIVE = 14;
 export const SFX_MAX_ACTIVE_HITS = 7;
@@ -294,6 +296,8 @@ export function createSfx(target: GestureTarget | undefined, now: () => number =
   if (!target || !Ctor) return { play() {}, dispose() {} };
   let ctx: AudioContext | null = null;
   let output: AudioNode | null = null;
+  /** 限幅器是什么时候建好的（音频时钟，秒）。 */
+  let outputAt = 0;
   let noise: AudioBuffer | null = null;
   let disposed = false;
   const last = new Map<SfxName, number>();
@@ -306,16 +310,22 @@ export function createSfx(target: GestureTarget | undefined, now: () => number =
     if (disposed) return;
     try {
       ctx ??= new Ctor();
+      // 限幅器要早点建好：Chrome 刚建好的压缩器头 0.1 秒会把声音压掉十几分贝，等第一声来了再建，每次进页面的第一声就特别轻。
+      if (output === null) {
+        output = createOutput(ctx);
+        outputAt = ctx.currentTime;
+      }
       if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
     } catch {
       ctx = null;
+      output = null;
     }
   };
   for (const g of gestures) target.addEventListener(g, unlock, { capture: true, passive: true });
 
   return {
     play(name, strength = 1) {
-      if (!ctx || ctx.state !== 'running') return;
+      if (!ctx || !output || ctx.state !== 'running') return;
       if (!(strength >= MIN_STRENGTH)) return;
       const t0 = ctx.currentTime;
       if (name === 'whirl-hit' && whirl !== null && t0 < whirl.start) {
@@ -329,13 +339,13 @@ export function createSfx(target: GestureTarget | undefined, now: () => number =
       if (endings.length >= (HIT_SOUNDS.has(name) ? SFX_MAX_ACTIVE_HITS : SFX_MAX_ACTIVE)) return;
       last.set(name, t);
 
-      output ??= createOutput(ctx);
       const group = ctx.createGain();
       group.gain.value = Math.min(MAX_STRENGTH, strength);
       group.connect(output);
-      let begin = t0;
+      // 第一下按键就要出声（直接回车开打）：等限幅器稳下来再响，晚这一点听不出来。
+      let begin = Math.max(t0, outputAt + OUTPUT_SETTLE_SECONDS);
       if (name === 'whirl-hit') {
-        begin = t0 + WHIRL_MERGE_SECONDS;
+        begin += WHIRL_MERGE_SECONDS;
         group.gain.value = whirlStrength(1);
         whirl = { gain: group.gain, start: begin, count: 1 };
       }

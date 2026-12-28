@@ -1,6 +1,6 @@
 /** 合成音效：没点过页面不出声、限幅、同时发声上限、回旋合并成一声、按远近变轻。用假的 AudioContext，只记参数。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createSfx, SFX_MAX_ACTIVE, SFX_MAX_ACTIVE_HITS, SFX_NOISES, SFX_TONES, whirlStrength, WHIRL_MERGE_SECONDS, type SfxName } from '../sfx.ts';
+import { createSfx, OUTPUT_SETTLE_SECONDS, SFX_MAX_ACTIVE, SFX_MAX_ACTIVE_HITS, SFX_NOISES, SFX_TONES, whirlStrength, WHIRL_MERGE_SECONDS, type SfxName } from '../sfx.ts';
 import { FakeWindow } from './fake-dom.ts';
 
 class Param {
@@ -44,12 +44,16 @@ const names = Object.keys(SFX_TONES) as SfxName[];
 const layers = (name: SfxName) => [...SFX_TONES[name], ...(SFX_NOISES[name] ?? [])];
 const seconds = (name: SfxName) => Math.max(...layers(name).map((l) => (l.at ?? 0) + l.dur));
 
+/** 解锁后先过 0.2 秒：限幅器早稳了，声音说放就放（第一下就要出声的情形单独有一条）。 */
 function setup(unlock = true) {
   const win = new FakeWindow();
   const clock = { t: 0 };
   const sfx = createSfx(win as never, () => clock.t);
-  if (unlock) win.dispatch('pointerdown');
   const wait = (ms: number) => { clock.t += ms; last.currentTime += ms / 1000; };
+  if (unlock) {
+    win.dispatch('pointerdown');
+    wait(200);
+  }
   return { win, sfx, wait };
 }
 /** 一个声源往外走，经过的第一个“整组音量”节点（音量包络的下一站）。 */
@@ -84,7 +88,7 @@ describe('播放', () => {
     const { win, sfx, wait } = setup(false);
     sfx.play('hit');
     win.dispatch('keydown');
-    expect(last.nodes).toHaveLength(0);
+    expect(last.sources).toHaveLength(0);
     for (const name of names) {
       const before = last.sources.length;
       sfx.play(name);
@@ -95,6 +99,19 @@ describe('播放', () => {
     expect(last.nodes.filter((n) => n.kind === 'limiter')).toHaveLength(1);
     sfx.dispose();
     expect(win.listenerCount).toBe(0);
+  });
+  it('进页面第一下按键就要出声：限幅器解锁时就建好，第一声等它稳下来再响；过一会儿再放就不用等', () => {
+    const first = setup(false);
+    first.win.dispatch('keydown');
+    expect(last.nodes.filter((n) => n.kind === 'limiter')).toHaveLength(1);
+    first.sfx.play('class-pick');
+    expect(last.sources[0]!.startAt).toBeCloseTo(OUTPUT_SETTLE_SECONDS);
+    first.wait(20);
+    first.sfx.play('whirl-hit');
+    expect(last.sources.at(-1)!.startAt).toBeCloseTo(OUTPUT_SETTLE_SECONDS + WHIRL_MERGE_SECONDS);
+    const later = setup();
+    later.sfx.play('class-pick');
+    expect(last.sources[0]!.startAt).toBeCloseTo(0.2);
   });
   it('古龙的声音按远近变轻，太远就不放', () => {
     const { sfx, wait } = setup();
@@ -108,10 +125,11 @@ describe('播放', () => {
   });
   it('回旋：几十毫秒内打中的并成一声，越多越重但封顶；下一圈重新算', () => {
     const { sfx, wait } = setup();
+    const t0 = last.currentTime;
     for (let i = 0; i < 4; i++) { sfx.play('whirl-hit'); wait(5); }
     const one = layers('whirl-hit').length;
     expect(last.sources).toHaveLength(one);
-    expect(last.sources[0]!.startAt).toBeCloseTo(WHIRL_MERGE_SECONDS);
+    expect(last.sources[0]!.startAt).toBeCloseTo(t0 + WHIRL_MERGE_SECONDS);
     expect(groupOf(last.sources[0]!).gain.value).toBeCloseTo(whirlStrength(4));
     expect(whirlStrength(1)).toBeLessThan(whirlStrength(4));
     expect(whirlStrength(30)).toBe(1.3);
