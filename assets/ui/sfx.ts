@@ -1,6 +1,7 @@
 /**
  * 很轻量的合成音效（Web Audio，不用任何音频文件）：命中、暴击、受伤、换上装备、升段、连杀、击杀、缩圈警报、技能、首领降临、古龙的重招、四个职业的 12 个技能和机制。
  * 每种音效 = 几个滑音（SFX_TONES）+ 可选的几段噪声（SFX_NOISES，负责“脆”“风声”“碎石”）。
+ * 唯一一个持续的声音是赤潮的低鸣（SFX_HUM + hum()）：响多久看比赛状态，不是定死的长度。
  * 所有声音都过同一个限幅器再出去，同时发声的数量也有上限：混战里只会显得满，不会爆音。
  * 浏览器不允许页面一打开就出声，所以 AudioContext 要等玩家第一次按键 / 点击后才创建；在那之前的音效直接丢弃。
  */
@@ -147,7 +148,7 @@ export const SFX_TONES: Readonly<Record<SfxName, readonly Tone[]>> = {
     { from: 260, to: 70, dur: 0.18, type: 'triangle', gain: 0.16 },
     { from: 70, to: 40, dur: 0.4, type: 'triangle', gain: 0.12, at: 0.14 },
   ],
-  // 赤潮：开场一记重的，然后压着嗓子低鸣（持续 4 秒，只响开头这一声，每跳用普通命中声）。
+  // 赤潮：开场一记重的，然后压着嗓子低吼，后面接 SFX_HUM 的持续低鸣（每跳用普通命中声）。
   'crimson-tide': [
     { from: 130, to: 44, dur: 0.35, type: 'sine', gain: 0.32 },
     { from: 82, to: 62, dur: 1.1, type: 'sawtooth', gain: 0.07, attack: 0.15, hold: 0.45 },
@@ -222,6 +223,17 @@ export const SFX_NOISES: Readonly<Partial<Record<SfxName, readonly Noise[]>>> = 
   'class-pick': [{ filter: 'highpass', from: 2800, to: 2800, dur: 0.05, gain: 0.1 }],
 };
 
+/** 赤潮的低鸣：两个差 4 赫兹的锯齿音打架，一直“嗡”着，音高接在 'crimson-tide' 那声低吼滑到的地方。比每一跳的命中声再轻一点，不盖过打击。 */
+export const SFX_HUM: readonly Pick<Tone, 'from' | 'type' | 'gain'>[] = [
+  { from: 62, type: 'sawtooth', gain: 0.03 },
+  { from: 66, type: 'sawtooth', gain: 0.027 },
+];
+/** 低鸣这么久没人续就自己收（秒）。状态包每秒 15 个，比赛在走就不会断；切到后台、页面卡住时状态包停了，它也跟着停，不会一个人响下去。 */
+export const HUM_KEEP_SECONDS = 0.3;
+/** 低鸣起来、收掉的快慢（秒，指数趋近的时间常数）：收掉约 0.15 秒就听不见了。 */
+const HUM_RISE = 0.12;
+const HUM_FALL = 0.04;
+
 /** 同一种音效两次之间至少隔这么久（毫秒），避免一堆命中声叠成噪音。 */
 export const SFX_MIN_GAP_MS = 55;
 /** 个别音效要隔得更久：连着来时重音会糊成一片。 */
@@ -249,6 +261,8 @@ export function whirlStrength(count: number): number {
 export interface Sfx {
   /** strength：这一声的音量倍数（默认 1），古龙的声音按远近传 0～1。 */
   play(name: SfxName, strength?: number): void;
+  /** 赤潮的低鸣：赤潮期间每收到一包状态就 hum(true) 续一次，结束、倒下、重开时 hum(false) 立刻收。只关心 play 的测试可以不写。 */
+  hum?(on: boolean): void;
   dispose(): void;
 }
 
@@ -311,6 +325,8 @@ export function createSfx(target: GestureTarget | undefined, now: () => number =
   let endings: number[] = [];
   /** 还没开始响的那一声回旋命中：再打中就只加重它。 */
   let whirl: { gain: AudioParam; start: number; count: number } | null = null;
+  /** 正在响的低鸣；end = 声源停下的时刻，过了就得重新建。 */
+  let hum: { gain: AudioParam; oscs: OscillatorNode[]; end: number } | null = null;
   const gestures = ['keydown', 'pointerdown', 'touchend'];
   const unlock = () => {
     if (disposed) return;
@@ -387,6 +403,42 @@ export function createSfx(target: GestureTarget | undefined, now: () => number =
         end = Math.max(end, start + layer.dur);
       }
       endings.push(end);
+    },
+    hum(on) {
+      if (!ctx || !output || ctx.state !== 'running') return;
+      const t0 = ctx.currentTime;
+      if (hum !== null && t0 >= hum.end) hum = null;
+      if (!on) {
+        if (hum === null) return;
+        hum.gain.cancelScheduledValues(t0);
+        hum.gain.setTargetAtTime(0, t0, HUM_FALL);
+        for (const osc of hum.oscs) osc.stop(t0 + HUM_FALL * 8);
+        hum = null;
+        return;
+      }
+      if (hum === null) {
+        const group = ctx.createGain();
+        group.gain.setValueAtTime(0, t0);
+        group.connect(output);
+        const oscs: OscillatorNode[] = [];
+        for (const tone of SFX_HUM) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = tone.type;
+          osc.frequency.value = tone.from;
+          gain.gain.value = tone.gain;
+          osc.connect(gain).connect(group);
+          osc.start(t0);
+          oscs.push(osc);
+        }
+        hum = { gain: group.gain, oscs, end: 0 };
+      } else hum.gain.cancelScheduledValues(t0);
+      // 续一次：先（继续）响着，同时排好“没人再续就收掉”。
+      const fadeAt = t0 + HUM_KEEP_SECONDS;
+      hum.gain.setTargetAtTime(1, t0, HUM_RISE);
+      hum.gain.setTargetAtTime(0, fadeAt, HUM_FALL);
+      hum.end = fadeAt + HUM_FALL * 8;
+      for (const osc of hum.oscs) osc.stop(hum.end);
     },
     dispose() {
       disposed = true;

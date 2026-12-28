@@ -20,13 +20,15 @@ function setup(stored: Record<string, string> = {}) {
   const dom = createFakeHudRoot();
   const port = new FakePort();
   const played: [SfxName, number | undefined][] = [];
+  /** 赤潮低鸣的开关，只记变化。 */
+  const hums: boolean[] = [];
   const clock = { t: 0 };
   const storage = { data: { ...stored }, getItem: (k: string) => storage.data[k] ?? null, setItem: (k: string, v: string) => { storage.data[k] = v; } };
-  installHud(dom.root, port as unknown as MessagePort, { keyTarget: new FakeWindow(), now: () => clock.t, storage, sfx: { play: (n, s) => played.push([n, s]), dispose() {} } });
+  installHud(dom.root, port as unknown as MessagePort, { keyTarget: new FakeWindow(), now: () => clock.t, storage, sfx: { play: (n, s) => played.push([n, s]), hum: (on) => { if (on !== (hums.at(-1) ?? false)) hums.push(on); }, dispose() {} } });
   const has = (name: string, cls: string) => dom.parts[name]!.classList.contains(cls);
   const text = (name: string) => dom.parts[name]!.textContent;
   const style = (name: string, prop: string) => dom.parts[name]!.style.getPropertyValue(prop);
-  return { parts: dom.parts, port, played, clock, storage, has, text, style };
+  return { parts: dom.parts, port, played, hums, clock, storage, has, text, style };
 }
 const ev = (e: Record<string, unknown>) => ({ type: 'br-event', matchId: 1, ...e }) as HudEvent;
 
@@ -451,6 +453,26 @@ describe('声音', () => {
     port.deliver(makeState());
     port.deliver(dodge(false));
     expect(played).toHaveLength(1);
+  });
+  it('赤潮期间一直低鸣；赤潮过了、人倒下、比赛结束、重开一局都收', () => {
+    const { port, hums } = setup();
+    const cls = makeClass({ id: 'bloodpact', effects: [{ kind: 'crimson-tide', secondsLeft: 3 }] });
+    const on = () => port.deliver(makeState({ self: { cls } }));
+    port.deliver(makeState({ self: { cls: makeClass({ id: 'bloodpact' }) } }));
+    expect(hums).toEqual([]);
+    const ends = [
+      () => port.deliver(makeState({ self: { cls: makeClass({ id: 'bloodpact' }) } })),
+      () => port.deliver(makeState({ self: { cls, alive: false } })),
+      () => port.deliver(makeState({ self: { cls }, phase: 'finished' })),
+      // 新的一局第一条来的是事件而不是状态包，也要立刻停。
+      () => port.deliver({ ...ev({ kind: 'circle', phase: 1, started: false }), matchId: 2 }),
+    ];
+    for (const [i, end] of ends.entries()) {
+      on();
+      on();
+      end();
+      expect(hums, String(i)).toEqual(Array.from({ length: (i + 1) * 2 }, (_, k) => k % 2 === 0));
+    }
   });
 });
 

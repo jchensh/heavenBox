@@ -1,6 +1,6 @@
 /** 合成音效：没点过页面不出声、限幅、同时发声上限、回旋合并成一声、按远近变轻。用假的 AudioContext，只记参数。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createSfx, OUTPUT_SETTLE_SECONDS, SFX_MAX_ACTIVE, SFX_MAX_ACTIVE_HITS, SFX_NOISES, SFX_TONES, whirlStrength, WHIRL_MERGE_SECONDS, type SfxName } from '../sfx.ts';
+import { createSfx, HUM_KEEP_SECONDS, OUTPUT_SETTLE_SECONDS, SFX_HUM, SFX_MAX_ACTIVE, SFX_MAX_ACTIVE_HITS, SFX_NOISES, SFX_TONES, whirlStrength, WHIRL_MERGE_SECONDS, type SfxName } from '../sfx.ts';
 import { FakeWindow } from './fake-dom.ts';
 
 class Param {
@@ -8,6 +8,8 @@ class Param {
   readonly points: [number, number][] = [];
   setValueAtTime(v: number, t: number) { this.points.push([v, t]); }
   exponentialRampToValueAtTime(v: number, t: number) { this.points.push([v, t]); }
+  setTargetAtTime(v: number, t: number) { this.points.push([v, t]); }
+  cancelScheduledValues(t: number) { this.points.splice(0, this.points.length, ...this.points.filter(([, at]) => at < t)); }
 }
 class Node {
   kind: string;
@@ -139,6 +141,42 @@ describe('播放', () => {
     expect(last.sources).toHaveLength(one * 2);
     sfx.play('finale');
     expect(last.sources).toHaveLength(one * 2);
+  });
+  it('赤潮的低鸣：一直续就一直是同一声，说停就停；没人续（切后台）自己收；停了还能再起', () => {
+    const { sfx, wait } = setup();
+    const hums = SFX_HUM.length;
+    sfx.hum!(false);
+    expect(last.sources).toHaveLength(0);
+    for (let i = 0; i < 60; i++) { sfx.hum!(true); wait(1000 / 15); }
+    expect(last.sources).toHaveLength(hums);
+    const group = () => groupOf(last.sources.at(-1)!);
+    expect(group().to!.to!.kind).toBe('limiter');
+    // 最后一次续在 66 毫秒前：声源还排在 0.3 秒多以后才停。
+    expect(last.sources[0]!.stopAt).toBeGreaterThan(last.currentTime + 0.3);
+    sfx.hum!(false);
+    expect(group().gain.points.at(-1)).toEqual([0, last.currentTime]);
+    for (const n of last.sources) expect(n.stopAt - last.currentTime).toBeLessThan(0.4);
+    // 又开一次；这回没人续：到点往 0 收，声源也停。
+    wait(20);
+    sfx.hum!(true);
+    expect(last.sources).toHaveLength(hums * 2);
+    const [level, at] = group().gain.points.at(-1)!;
+    expect(level).toBe(0);
+    expect(at - last.currentTime).toBeCloseTo(HUM_KEEP_SECONDS);
+    expect(last.sources.at(-1)!.stopAt - last.currentTime).toBeLessThan(HUM_KEEP_SECONDS + 0.4);
+    wait(5000);
+    sfx.hum!(true);
+    expect(last.sources).toHaveLength(hums * 3);
+  });
+  it('低鸣不占“同时在响”的名额', () => {
+    const { sfx } = setup();
+    sfx.hum!(true);
+    const long: SfxName[] = ['dragon-roar', 'dragon-breath', 'boss', 'win', 'circle', 'tierup'];
+    expect(long).toHaveLength(SFX_MAX_ACTIVE_HITS - 1);
+    for (const name of long) sfx.play(name);
+    const n = last.sources.length;
+    sfx.play('hit');
+    expect(last.sources).toHaveLength(n + 1);
   });
   it('古龙的声音按远近变轻，太远就不放', () => {
     const { sfx, wait } = setup();

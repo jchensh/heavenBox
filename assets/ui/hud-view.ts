@@ -321,6 +321,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     el.vignette.classList.toggle('low', level === 'low' && self.alive && state.result === null);
     if (hpBox && prevHpFraction - frac >= BIG_HIT_FRACTION) replayAnimation(hpBox, 'ha', 'hb');
     prevHpFraction = frac;
+    // 赤潮持续低鸣：每包状态续一次，人倒下、比赛结束、赤潮结束就收；没有状态包来（切后台）它自己会收，见 sfx.ts。
+    sfx?.hum?.(self.alive && state.phase === 'running' && state.result === null && hasTide(cls));
     statusBox?.classList.toggle('stunned', self.alive && self.stunned);
     classStatus.update(cls, frac);
     foot.update(self, labelsLayer.clientWidth, labelsLayer.clientHeight, self.alive && state.result === null);
@@ -552,6 +554,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
       bannerHoldUntil = -Infinity;
       styleBannerAt = -Infinity;
       castAt = -Infinity;
+      sfx?.hum?.(false);
       skills.reset();
       prevHpFraction = 1;
       foot.clear();
