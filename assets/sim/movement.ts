@@ -8,7 +8,7 @@
  */
 import { gainGust, isCastBusy, isSkimming, startDash, stepBloodDash } from './class-rules.ts';
 import { effectiveSpeed } from './classes.ts';
-import { DT, FIGHTER_RADIUS, MAP_RADIUS, TICKS_PER_SECOND } from './config.ts';
+import { CLASS_PUSH_OUT_STEP, DT, FIGHTER_RADIUS, MAP_RADIUS, TICKS_PER_SECOND } from './config.ts';
 import { isMonsterGridFresh, monsterGridMaxRadius, monsterQuery, queryMonstersNear } from './monster-grid.ts';
 import type { Fighter, FighterInput, GameMap, MatchState, Monster, Obstacle } from './types.ts';
 import { pushOutOfWater } from './world-water.ts';
@@ -284,10 +284,21 @@ function pushOutOfMonsters(state: MatchState, a: Fighter): boolean {
   return moved;
 }
 
+/** 从 (x, z) 被怪推到了现在的位置：这一步只算 CLASS_PUSH_OUT_STEP 米，方向不变，剩下的下一步接着推。 */
+function limitPush(a: Fighter, x: number, z: number): void {
+  const dx = a.x - x;
+  const dz = a.z - z;
+  const d2 = dx * dx + dz * dz;
+  if (d2 <= CLASS_PUSH_OUT_STEP * CLASS_PUSH_OUT_STEP) return;
+  const k = CLASS_PUSH_OUT_STEP / Math.sqrt(d2);
+  a.x = x + dx * k;
+  a.z = z + dz * k;
+}
+
 /**
  * 单位之间互相挤开：
  *  - 玩家和玩家：各让一半
- *  - 玩家和怪物：玩家让（怪物块头大，推不动）
+ *  - 玩家和怪物：玩家让（怪物块头大，推不动）；有职业的人陷得深时分几步挤出来（见 CLASS_PUSH_OUT_STEP）
  * 冲刺中（和掠风斩位移中）的玩家可以从别人身上穿过去。挤完后再做一次障碍物/地图边界修正。
  */
 export function resolveUnitCollisions(state: MatchState): void {
@@ -322,7 +333,12 @@ export function resolveUnitCollisions(state: MatchState): void {
       clampToMap(b, FIGHTER_RADIUS);
       moved = true;
     }
-    if (pushOutOfMonsters(state, a)) moved = true;
+    const px = a.x;
+    const pz = a.z;
+    if (pushOutOfMonsters(state, a)) {
+      if (a.classId !== null) limitPush(a, px, pz);
+      moved = true;
+    }
     if (moved) {
       resolveObstacles(state.map, a, FIGHTER_RADIUS);
       clampToMap(a, FIGHTER_RADIUS);

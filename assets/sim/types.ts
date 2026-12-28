@@ -323,6 +323,12 @@ export interface BotBrain {
   ultHoldTick: number;
   /** 逐风绕着目标往哪边跑：1 / -1。 */
   orbit: number;
+  /** 上一次换目标是第几步：刚换过就先不换（急事除外）。 */
+  keepTick: number;
+  /** 逃跑：正往哪个方向跑（单位向量），从第几步起是这个方向。 */
+  fleeX: number;
+  fleeZ: number;
+  fleeTick: number;
 }
 
 /** 怪物档位：1～5 是普通怪（越大越强、越靠中心），6（config.ts 的 BOSS_TIER）是首领。 */

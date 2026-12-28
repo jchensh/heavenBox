@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { healFighter, shieldCap } from '../class-rules.ts';
 import { effectiveSpeed } from '../classes.ts';
-import { BOSS_TIER, CLASS_MECHANICS, CLASS_SYSTEM, CLASSES, KILL_HEAL_PERCENT, MONSTER_KILL_HEAL_PERCENT, REGEN_DELAY_SECONDS, REGEN_PERCENT_PER_SECOND, TICKS_PER_SECOND } from '../config.ts';
+import { BOSS_TIER, CLASS_MECHANICS, CLASS_PUSH_OUT_STEP, CLASS_SYSTEM, CLASSES, FIGHTER_RADIUS, KILL_HEAL_PERCENT, MONSTER_KILL_HEAL_PERCENT, REGEN_DELAY_SECONDS, REGEN_PERCENT_PER_SECOND, TICKS_PER_SECOND } from '../config.ts';
 import { fighterHitsFighter, fighterHitsMonster, HIT_BASIC, HIT_CLEAVE, HIT_COMBO, HIT_COUNTER, HIT_SKILL, type HitKind, monsterHitsFighter } from '../strike.ts';
 import type { Fighter, MatchState, Monster, SimEvent, StyleTier } from '../types.ts';
 import { cast, classArena, dummy, hold, kinds, near, of, run } from './class-arena.ts';
@@ -33,6 +33,54 @@ function duel(a: Parameters<typeof classArena>[0][number], b: Parameters<typeof 
   o.stats.maxHp = o.hp = 1e7;
   return { s, f, o };
 }
+
+describe('冲刺停在怪身体里', () => {
+  /** 0 号陷在首领身体里（偏一点点，往 +X 推），每步挪了多远；直到贴着边不再动。 */
+  function squeeze(offset: number, classless = false): number[] {
+    const s = classArena(['cleaver']);
+    const f = s.fighters[0]!;
+    if (classless) f.classId = null;
+    hold(f);
+    const boss = dummy(s, s.monsters.length - 1, 0, 0);
+    f.x = boss.x + offset;
+    f.z = boss.z;
+    const steps: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      const { x, z } = f;
+      run(s, 1);
+      steps.push(Math.hypot(f.x - x, f.z - z));
+    }
+    expect(Math.hypot(f.x - boss.x, f.z - boss.z)).toBeCloseTo(boss.radius + FIGHTER_RADIUS, 6);
+    return steps;
+  }
+
+  it('每步最多挤出 0.5 米，几步之内挤完；没陷多深的照旧一步到位', () => {
+    for (const offset of [0, 0.1, 1]) {
+      const steps = squeeze(offset);
+      expect(Math.max(...steps)).toBeLessThanOrEqual(CLASS_PUSH_OUT_STEP + 1e-9);
+      expect(steps.filter((d) => d > 1e-9).length).toBeLessThanOrEqual(6);
+    }
+    expect(squeeze(2.4).filter((d) => d > 1e-9).length).toBe(1);
+  });
+
+  it('同时压着两只怪，一步里加起来也不超过 0.5 米', () => {
+    const s = classArena(['gale']);
+    const f = s.fighters[0]!;
+    hold(f);
+    dummy(s, 0, -0.3, 0).radius = 1.4;
+    dummy(s, 1, -0.6, 0.2).radius = 1.4;
+    for (let i = 0; i < 10; i++) {
+      const { x, z } = f;
+      run(s, 1);
+      expect(Math.hypot(f.x - x, f.z - z)).toBeLessThanOrEqual(CLASS_PUSH_OUT_STEP + 1e-9);
+    }
+    for (const m of [s.monsters[0]!, s.monsters[1]!]) expect(Math.hypot(f.x - m.x, f.z - m.z)).toBeGreaterThan(m.radius + FIGHTER_RADIUS - 1e-6);
+  });
+
+  it('没有职业的人照旧一步弹到边上', () => {
+    expect(squeeze(0.1, true).filter((d) => d > 1e-9)).toHaveLength(1);
+  });
+});
 
 describe('裁锋', () => {
   it('打中同一个目标，每第 4 下必暴并清零；连击也算一下，顺劈、反击、技能不算', () => {

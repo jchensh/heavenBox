@@ -385,6 +385,12 @@ export const CLASS_MECHANICS = {
   riposte: { seconds: 3, damageMultiplier: [1.5, 1.5, 1.7], dashRefundSeconds: [0, 0.5, 0.5], stepSeconds: 2 },
 } as const;
 
+/**
+ * 有职业的人冲刺多，常常正好停在怪的身体里：每一步最多往外挤这么多米，剩下的下一步接着挤，
+ * 免得一帧里弹出去一大截（最深的首领约 6 步、0.1 秒挤完）。没有职业的人照旧一步推到边上。
+ */
+export const CLASS_PUSH_OUT_STEP = 0.5;
+
 // ───────────────────────── 装备 ─────────────────────────
 
 export const SLOTS = ['weapon', 'helmet', 'armor', 'boots'] as const;
