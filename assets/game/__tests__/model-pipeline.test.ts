@@ -146,9 +146,9 @@ describe('清单和索引', () => {
     expect(hero.tints.map((t) => t.by)).toEqual(['team', 'rarity-metal', 'rarity-trim']);
     const real = resolveSlot('character.hero', MODEL_MANIFEST, IMPORTED_MODELS)!;
     expect([real.file, real.scale, real.overlay?.root]).toEqual(['characters/hero_warrior.glb', 1, 'spine']);
-    // 公共的三条一样；正式文件（第 4 版）多了四个职业各自的金属和镶边，测试小人没有职业的装束。
+    // 公共的三条一样；正式文件（第 5 版）多了四个职业各自的金属和镶边、雾影斗篷自己的那块布，测试小人没有职业的装束。
     expect(real.tints.slice(0, 3)).toEqual(hero.tints);
-    expect(real.tints).toHaveLength(3 + 4 * 2);
+    expect(real.tints).toHaveLength(3 + 4 * 2 + 1);
     expect(real.gear).toEqual(hero.gear);
     // 只剩一处迁就：正式文件的 run 还是慢跑的步幅（runSpeed 4.3，怎么量的见 hero-warrior.test.ts“跑步的步幅”），不能套到按 7 米 / 秒做的测试小人身上——
     // 调试开关打开时换成 debug.probeSlot 里的约定值（上面量到的 7）。关掉开关看到的才是清单里给正式文件写的那一份。
@@ -1474,8 +1474,8 @@ describe('运行时：地上的散件借模型的网格', () => {
     loot.update(state.loot, 5, 5, 1);
     expect(loot.shown).toBe(32);
     expect(loot.gearKit.applied).toBe(32);
-    // 文件自带 12 个材质（战士第 4 版；真的散件文件按规格是 2 个：gear_metal / gear_trim）；镶边染色第 1～7 档各 1 个，常驻；金属一个都不建。
-    expect(registry.baseMaterialCount).toBe(12);
+    // 文件自带 13 个材质（战士第 5 版；真的散件文件按规格是 2 个：gear_metal / gear_trim）；镶边染色第 1～7 档各 1 个，常驻；金属一个都不建。
+    expect(registry.baseMaterialCount).toBe(13);
     expect([registry.tintMaterialCount, registry.borrowedMaterialCount, registry.vertexTintFallbacks]).toEqual([7, 0, 0]);
     for (let r = 0; r < 8; r += 1) {
       expect(registry.peekTint('prop.loot_gear', 'gear_metal', 'rarity-metal', r)).toBeNull();

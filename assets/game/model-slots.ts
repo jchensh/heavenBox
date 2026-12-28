@@ -76,6 +76,8 @@ export interface ClassDressRule {
   readonly ids: readonly ClassId[];
   /** 标志件（斗篷、兜帽……）：一直显示。只染队伍色；它上面的皮革和旧钢颜色画在贴图里，不按品质染。 */
   readonly sign: string;
+  /** 标志件的布不用公共的队伍布、自带一块的职业：职业 → 材质名。一样染队伍色；文件里没有这个材质就当没写（那份文件的标志件用的还是公共的布）。 */
+  readonly cloth?: Readonly<Partial<Record<ClassId, string>>>;
   /** 顶替甲乙丙套的部位。没写的部位（靴子）四个职业共用原来的。 */
   readonly gear: Readonly<Partial<Record<GearSlotKey, string>>>;
   /** 上面这些部位里，没装备也显示的（武器）：不染品质色，压成旧铁色（model-vertex-tint.ts 的 BARE_IRON）。 */
@@ -301,6 +303,8 @@ function resolveClasses(rule: ClassDressRule, nodes: ReadonlySet<string>, materi
       continue;
     }
     for (const name of classNodeNames(rule, id)) if (!nodes.has(name)) issues.push(`缺职业节点 ${name}`);
+    const cloth = rule.cloth?.[id];
+    if (cloth !== undefined && materials[cloth] !== undefined) tints.push({ material: cloth, by: 'team' });
     for (const { material, by } of rule.tints) {
       const name = classNodeName(material, id);
       if (materials[name] === undefined) issues.push(`缺材质 ${name}（这一块不会染色）`);

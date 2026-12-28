@@ -59,7 +59,13 @@
         "sign_mist",
         "weapon_mist",
         "helmet_mist",
-        "armor_mist"
+        "armor_mist",
+        "ribbon_l1",
+        "ribbon_l2",
+        "ribbon_l3",
+        "ribbon_r1",
+        "ribbon_r2",
+        "ribbon_r3"
       ],
       "unsupportedExtensions": []
     }
@@ -1208,14 +1214,19 @@
     "mesh:sign_mist": {
       "materialSlots": [
         {
-          "defaultMaterialGuid": "01a27e8e-4043-73e5-921a-1fc31c82e5c6",
           "slotName": "team_cloth",
-          "sourceKey": "material:team_cloth"
+          "sourceKey": "material:team_cloth",
+          "tombstone": true
         },
         {
           "defaultMaterialGuid": "01a2ad7f-2299-7f49-a5a2-433e69aec4db",
           "slotName": "gear_metal_mist",
           "sourceKey": "material:gear_metal_mist"
+        },
+        {
+          "defaultMaterialGuid": "01a2ba82-0f7d-7f2b-b5ed-601567123027",
+          "slotName": "team_cloth_mist",
+          "sourceKey": "material:team_cloth_mist"
         }
       ]
     },
@@ -1546,6 +1557,13 @@
       "sourceKey": "material:gear_trim_mist"
     },
     {
+      "guid": "01a2ba82-0f7d-7f2b-b5ed-601567123027",
+      "kind": "material",
+      "name": "team_cloth_mist",
+      "sourceIndex": 12,
+      "sourceKey": "material:team_cloth_mist"
+    },
+    {
       "guid": "01a27dac-ffab-7d47-9eec-201aa86c5088",
       "kind": "scene",
       "name": "Scene",
@@ -1698,6 +1716,27 @@
       "name": "hero_mist_orm",
       "sourceIndex": 20,
       "sourceKey": "texture:hero_mist_orm"
+    },
+    {
+      "guid": "01a2ba82-0f7e-7dbf-80d2-34c8f95ca72c",
+      "kind": "texture",
+      "name": "hero_cloth_mist_basecolor",
+      "sourceIndex": 21,
+      "sourceKey": "texture:hero_cloth_mist_basecolor"
+    },
+    {
+      "guid": "01a2ba82-0f7e-7dbf-80d2-34c92159c029",
+      "kind": "texture",
+      "name": "hero_cloth_mist_normal",
+      "sourceIndex": 22,
+      "sourceKey": "texture:hero_cloth_mist_normal"
+    },
+    {
+      "guid": "01a2ba82-0f7e-7dbf-80d2-34ca5b0baa0c",
+      "kind": "texture",
+      "name": "hero_cloth_mist_orm",
+      "sourceIndex": 23,
+      "sourceKey": "texture:hero_cloth_mist_orm"
     },
     {
       "guid": "01a27dac-ffab-7d47-9eec-201d6c95f8ce",

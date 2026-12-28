@@ -96,8 +96,8 @@ describe('按材质位写顶点色（tintMeshBySlot）', () => {
     const meshes = await loadMeshes(HERO);
     for (const name of ['weapon_a', 'helmet_a', 'armor_a', 'boots_a', ...CLASS_MESHES]) {
       const mesh = meshes.get(name)!, [part, set] = name.split('_') as [string, string], tail = set === 'a' ? '' : `_${set}`;
-      // 标志件是“队伍布 + 职业的金属”，别的装备都是“金属 + 镶边”。
-      expect(mesh.materialSlots!.map((s) => s.slotName)).toEqual(part === 'sign' ? ['team_cloth', `gear_metal${tail}`] : [`gear_metal${tail}`, `gear_trim${tail}`]);
+      // 标志件是“队伍布（雾影用自己那一块）+ 职业的金属”，别的装备都是“金属 + 镶边”。
+      expect(mesh.materialSlots!.map((s) => s.slotName)).toEqual(part === 'sign' ? [set === 'mist' ? 'team_cloth_mist' : 'team_cloth', `gear_metal${tail}`] : [`gear_metal${tail}`, `gear_trim${tail}`]);
       const slots = verticesBySlot(mesh);
       // 美术导出的两个材质位不共用顶点。
       for (const vertex of slots[0]!) expect(slots[1]!.has(vertex)).toBe(false);
