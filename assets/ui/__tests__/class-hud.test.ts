@@ -122,6 +122,30 @@ describe('技能格', () => {
     port.deliver(at(null));
     expect([has('skill-1', 'casting'), style('skill-1-cast', 'transform'), text('skill-1-cd'), has('foot-cells', 'on')]).toEqual([false, '', '12', true]);
   });
+  it('搜刮窗口开着时空格和 Q 按了没用：两个技能格罩灰，脚下的灯也灭；眩晕时一样；关了窗口、醒了就还原', () => {
+    const { port, parts, has } = setup();
+    const status = parts.power!.parentElement!.parentElement!;
+    const at = (self: object) => port.deliver(makeState({ self: { cls: makeClass(), screen: { sx: 0.5, sy: 0.5 }, ...self } }));
+    const look = () => [status.classList.contains('looting'), status.classList.contains('stunned'), has('foot', 'off')];
+    at({});
+    expect(look()).toEqual([false, false, false]);
+    at({ looting: makeLooting() });
+    expect(look()).toEqual([true, false, true]);
+    at({});
+    expect(look()).toEqual([false, false, false]);
+    at({ stunned: true });
+    expect(look()).toEqual([false, true, true]);
+    at({ alive: false, looting: makeLooting() });
+    expect(look().slice(0, 2)).toEqual([false, false]);
+    // 样式认这几个类名；脚下的灯好没好照旧由 ready 说，罩灰只是盖过去。
+    const css = readFileSync(new URL('../hud.ui.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.status\.stunned \.skill, \.status\.looting \.skill \{ filter: grayscale\(1\)/);
+    // 大招好了时整颗是亮金的：罩灰以后不能剩下一个发光的白盘。
+    expect(css).toMatch(/\.status\.stunned \.skill\.ult::before, \.status\.looting \.skill\.ult::before \{ display: none; \}/);
+    expect(css).toMatch(/\.foot\.off \.foot-pip\.ready \{ background: #3a3d44;/);
+    // “骑士解锁”是对局里唯一说明大招为什么还不能用的字：不能用次要字的暗灰，压在草地上看不清。
+    expect(css).toMatch(/\.skill\.locked \.skill-note \{ color: var\(--fx-bone\); \}/);
+  });
   it('ult-ready：响一声、Q 那一格闪一下', () => {
     const { port, has, played } = setup();
     port.deliver(makeState({ self: { cls: makeClass({ fury: 1, ultReady: true }) } }));

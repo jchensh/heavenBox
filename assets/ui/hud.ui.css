@@ -349,6 +349,8 @@ kbd {
 .foot-pip { position: absolute; top: 0; left: calc(var(--fx-u) * -60); width: calc(var(--fx-u) * 8); height: calc(var(--fx-u) * 8); transform: rotate(45deg); background: #3a3d44; box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000; }
 .foot-bar + .foot-pip { left: calc(var(--fx-u) * 52); }
 .foot-pip.ready { background: #ffb04a; box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000, 0 0 calc(var(--fx-u) * 9) calc(var(--fx-u) * 2) #ff7a1e; }
+/* 眩晕、对比窗口开着：好了也按不出来，两盏灯都灭 */
+.foot.off .foot-pip.ready { background: #3a3d44; box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000; }
 
 /* 职业机制的计数格：冷的 = 攒着，烧亮 = 下一刀就触发（血债：正在生效）；前摇时换成一条走满就放出来的细条 */
 .foot-cells { position: absolute; left: calc(var(--fx-u) * -42); top: calc(var(--fx-u) * 14); width: calc(var(--fx-u) * 84); display: none; gap: calc(var(--fx-u) * 5); }
@@ -953,8 +955,12 @@ kbd {
 .skill.ult .skill-icon { filter: brightness(0.22); }
 .skill.ult .skill-name { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 20)); font-weight: 700; letter-spacing: 0.1em; color: #ffe08a; }
 .skill.ult kbd { background: linear-gradient(180deg, #fff2c4, #f0b73a); }
-/* 眩晕：两个技能都用不了，整个罩灰 */
-.status.stunned .skill { filter: grayscale(1); }
+/* 眩晕、对比窗口开着：两个技能都用不了，整个罩灰 */
+.status.stunned .skill, .status.looting .skill { filter: grayscale(1); }
+/* 大招好了的那颗是整颗亮金，只去掉颜色会变成一个亮白的圆盘，反而更像能用：换成暗铁色、收掉外面那圈光（引擎的校验一个元素只认一个滤镜，不能再叠一层压暗） */
+.status.stunned .skill.ult .skill-face, .status.looting .skill.ult .skill-face { background: radial-gradient(circle at 50% 42%, #7d7d7d, #3b3b3b); }
+.status.stunned .skill.ult .skill-arc, .status.looting .skill.ult .skill-arc { background: #6b6e76; }
+.status.stunned .skill.ult::before, .status.looting .skill.ult::before { display: none; }
 .skill.ready-a { animation: ready-a 0.4s ease-out; }
 .skill.ready-b { animation: ready-b 0.4s ease-out; }
 /* 刚好的一瞬间：一圈白热的光，马上淡掉 */
