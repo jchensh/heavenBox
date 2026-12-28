@@ -42,9 +42,17 @@ export function treeFadeMaterial(textures: Readonly<Record<FadeTextureName, Fade
       // 开洞的形状（含义见着色器）；真正的数值每个套件的材质建好时写进去，来自 fade-cut.ts 的 FADE_SHAPE。
       vec4('fadeShape', [1, 1, 0, 0.3]),
       f32('fadeRise', 0.5),
+      // 树冠的加工（含义见着色器）；默认全关，哪个套件开、开多少在 assets/game/canopy-look.ts。
+      vec4('canopy', [0, 0, 0, 1]),
+      vec4('canopyTone', [1, 1, 0, 0]),
+      // 枝叶卡片的叶色和图案。图案默认拿一张现成的白图顶着（换贴图要求“原来就有一张”），真正的图案游戏里现画现换。
+      vec4('leafColor', [0.2, 0.3, 0.08, 0.9]),
+      vec4('tintCool', [0.84, 1.05, 0.86, 0]),
+      vec4('tintWarm', [1.2, 1, 0.7, 0]),
+      { name: 'sprayTexture', type: 'texture' as const },
       ...FADE_TEXTURE_NAMES.map((name) => ({ name, type: 'texture' as const })),
     ],
-    values: { ...textures },
+    values: { ...textures, sprayTexture: textures.metallicRoughnessTexture },
   });
 }
 

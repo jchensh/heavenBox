@@ -9,7 +9,7 @@
 //
 // 开洞的公式和 assets/game/fade-cut.ts 里的 cutBy / keepAt 是同一套（测试用那一份在 CPU 上核对“人有没有露出来”），改一处必须改两处。
 #define_import_path royale::tree_fade_surface
-#import forgeax_material::parameters::{material, baseColorTexture, baseColorTexture_sampler, metallicRoughnessTexture, metallicRoughnessTexture_sampler, normalTexture, normalTexture_sampler}
+#import forgeax_material::parameters::{material, baseColorTexture, baseColorTexture_sampler, metallicRoughnessTexture, metallicRoughnessTexture_sampler, normalTexture, normalTexture_sampler, sprayTexture, sprayTexture_sampler}
 #import forgeax_material::surface_v1::{SurfaceData, SurfaceInput}
 #import forgeax_material::alpha_hash::{alphaHashTemporalSample, alphaHashInterleavedGradient}
 #import forgeax_view::common::{view}
@@ -41,6 +41,17 @@ fn evaluate_surface(input : SurfaceInput) -> SurfaceData {
   let base = textureSampleBias(baseColorTexture, baseColorTexture_sampler, input.uv0, bias);
   let orm = textureSampleBias(metallicRoughnessTexture, metallicRoughnessTexture_sampler, input.uv0, bias);
   let tangentNormal = decodeTangentSpaceNormalRg(textureSampleBias(normalTexture, normalTexture_sampler, input.uv0, bias).rg);
+  // 枝叶图案（红 = 明暗，绿 = 有没有东西）。只有枝叶卡片用得上，但取样必须放在分支外面。
+  let spray = textureSampleBias(sprayTexture, sprayTexture_sampler, input.uv0, bias).rg;
+  // 一个像素盖住图案上多少个点：越远越大。
+  let foot = 0.5 * (length(dpdx(input.uv0)) + length(dpdy(input.uv0))) * 1024.0;
+  // 枝叶卡片的记号：顶点色的透明度是 0.5（tools/oak-cards.py 写的）；别的网格没有顶点色，读出来是 1。
+  let card = input.vertexColor.a < 0.75;
+  // 每棵树一个随机数（按这棵树栽在哪算）。
+  let origin = input.positionWS - input.objectToWorld * input.positionOS;
+  let pick = fract(sin(dot(floor(origin.xz * 2.0 + vec2<f32>(0.5)), vec2<f32>(12.9898, 78.233))) * 43758.5453);
+  // 两头的偏色在 canopy-look.ts（tintCool / tintWarm），每棵树在两头之间取一个。
+  let tint = mix(vec3<f32>(1.0), mix(material.tintCool.rgb, material.tintWarm.rgb, pick), material.canopyTone.z);
 
   var out = SurfaceData();
   out.baseColor = material.baseColor.rgb * base.rgb * input.vertexColor.rgb;
@@ -49,7 +60,38 @@ fn evaluate_surface(input : SurfaceInput) -> SurfaceData {
   out.roughness = clamp(material.roughness * orm.g, 0.04, 1.0);
   out.occlusion = clamp(1.0 + (orm.r - 1.0) * material.occlusionStrength, 0.0, 1.0);
 
+  // 树冠的三样加工（数值来自 assets/game/canopy-look.ts；canopy.x = 0 就是全关，和以前逐像素相同）：
+  //   canopy = (强度, 树冠从多高开始, 树冠中心多高, 树冠半径)，单位是模型自己的米；canopyTone = (靠树心多暗, 枝梢多亮, 每棵树颜色差多少, 没用)。
+  if (material.canopy.x > 0.0 && !card) {
+    // 这个像素算不算树冠：按离地高度分，树干和板根不动。
+    let leaf = material.canopy.x * smoothstep(material.canopy.y - 0.4, material.canopy.y + 0.4, input.positionOS.y);
+    let rel = input.positionOS - vec3<f32>(0.0, material.canopy.z, 0.0);
+    // 1. 受光方向往“从树心朝外”靠：一片片叶子不再各亮各的，整棵树像一个柔和的团。
+    let outward = normalize(input.objectToWorld * (rel + vec3<f32>(0.0, 0.35 * material.canopy.w, 0.0)));
+    out.normalWS = normalize(mix(out.normalWS, outward, 0.75 * leaf));
+    // 2. 靠树心暗、枝梢亮。
+    let reach = smoothstep(0.3, 1.0, clamp(length(rel) / material.canopy.w, 0.0, 1.0));
+    out.baseColor *= mix(1.0, mix(material.canopyTone.x, material.canopyTone.y, reach), leaf);
+    // 3. 每棵树偏青绿或偏黄褐。
+    out.baseColor *= mix(vec3<f32>(1.0), tint, leaf);
+  }
+
   var opacity = base.a * material.baseColor.a;
+  if (card) {
+    // 枝叶卡片：不看套件的贴图，只看枝叶图案。颜色 = 叶色 × 图案的明暗 × 顶点色（枝根暗枝梢亮）× 这棵树的偏色。
+    // 拉远后叶片比像素还小，深浅再大就成了闪烁的噪点，收到中间调。
+    let tone = mix(spray.x, 0.66, 0.35 * smoothstep(6.0, 26.0, foot));
+    let bark = vec3<f32>(0.10, 0.075, 0.05);
+    let leafColor = material.leafColor.rgb * mix(0.42, 1.0, smoothstep(0.3, 1.0, tone)) * tint;
+    out.baseColor = mix(bark, leafColor, smoothstep(0.18, 0.36, tone)) * input.vertexColor.rgb;
+    // 法线是“从树冠中心朝外”（模型里写好的），亮的叶子再往上抬一点。正反面一个样。
+    out.normalWS = normalize(input.vertexNormalWS + vec3<f32>(0.0, (tone - 0.5) * 0.7, 0.0));
+    out.metallic = 0.0;
+    out.roughness = material.leafColor.a;
+    out.occlusion = 1.0;
+    // 越远一个像素盖住的叶子越多，覆盖率被平均变低，门槛跟着降，树冠才不会越远越秃。
+    opacity = select(0.0, 1.0, spray.y >= mix(0.5, 0.3, smoothstep(1.0, 20.0, foot)));
+  }
   // 画面像素的编号，只有主画面（和它的深度预画）会填；画影子、反射探头时它是 0，这时一律不开洞——影子始终是整棵树的。
   let pixel = alphaHashTemporalSample.xy;
   if (pixel.x + pixel.y > 0.0) {

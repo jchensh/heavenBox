@@ -13,6 +13,8 @@ import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import { FADE_FOCUS_NAMES, FADE_GATE_NAMES, FADE_TEXTURE_NAMES } from '../materials/tree-fade-names.ts';
 import { TREE_FADE_MATERIAL_GUID } from '../materials/tree-fade-material.ts';
 import type { KitNodes } from './env-kit-nodes.ts';
+import { canopyValues } from './canopy-look.ts';
+import { buildSprayTexture, SPRAY_SAMPLER } from './leaf-spray-texture.ts';
 import { fadeRule, type EnvSlotId } from './env-rules.ts';
 import { FADE_SHAPE, type FadePoint } from './fade-cut.ts';
 import type { MaterialHandle } from './materials.ts';
@@ -166,12 +168,15 @@ export class FadeMaterials {
     const copy = this.assets.copy(this.root);
     if (!copy.ok) return refuse(`淡化材质复制不出来（${copy.error.code}）`);
     const { textures, ...factors } = look;
+    const canopy = canopyValues(kit.slot);
     const dressed = this.assets.update(copy.value, {
       values: {
         ...textures, ...factors,
         ...(rule.metallic === undefined ? {} : { metallic: rule.metallic }),
         fadeShape: [FADE_SHAPE.soft, FADE_SHAPE.minOpacity, FADE_SHAPE.aheadStart, FADE_SHAPE.aheadEnd],
         fadeRise: FADE_SHAPE.rise,
+        ...canopy,
+        ...(Object.keys(canopy).length === 0 ? {} : { sprayTexture: this.sprayBinding() }),
         // 此刻正开着的洞也带上：write 只在数值变了时才写，新来的这一份不带的话会漏掉。
         ...this.values,
       },
@@ -183,6 +188,13 @@ export class FadeMaterials {
     this.drop(kit.slot);
     this.kits.set(kit.slot, copy.value);
     return copy.value;
+  }
+
+  /** 枝叶图案：第一次有套件要用时现画一张，拆除时归还。 */
+  private spray: { texture: unknown; sampler: unknown } | null = null;
+  private sprayBinding(): { texture: unknown; sampler: unknown } {
+    this.spray ??= { texture: this.assets.createOwned(buildSprayTexture()).unwrap(), sampler: this.assets.create(SPRAY_SAMPLER).unwrap() };
+    return this.spray;
   }
 
   /** 这一轮到货的都配完了：把构建好的那一个还掉（以后又有套件到货时再加载一次，它就在本地，很快）。 */
@@ -233,5 +245,10 @@ export class FadeMaterials {
     if (this.root !== null) this.assets.release(this.root);
     this.root = null;
     for (const slot of [...this.kits.keys()]) this.drop(slot);
+    if (this.spray !== null) {
+      this.assets.release(this.spray.texture as never);
+      this.assets.release(this.spray.sampler as never);
+      this.spray = null;
+    }
   }
 }
