@@ -257,3 +257,21 @@
 - Actual: 在 API 索引和 render-pipeline / material 两个 skill 里没找到；水面原点在地图正中时，镜头南边的影子和光圈会先画、再被水盖掉
 - Evidence: `assets/game/water-view.ts` 的 `WATER_ORIGIN_Z`
 - Status: workaround — 实体原点挪到地图北边两公里外，网格顶点反着挪回来，画面位置不变，排序时永远最远、最先画
+
+### 2026-12-28 — 前端不知道引擎的加载画面什么时候撤掉
+
+- Scope: Engine（前端 Host）
+- Reproduction: 前端插件挂上以后立刻播一段开场动画或视频
+- Expected: `GameHost` 有“加载画面已撤掉 / 第一帧已经露出来”的事件或状态
+- Actual: 没找到；界面比加载画面早就绪十秒左右，动画在加载画面底下就播完了，玩家看不到开头
+- Evidence: `assets/ui/loading-curtain.ts`（盯着 `#forgeax-loading` 的 `aria-hidden`，这是引擎页面的内部元素，升级引擎后可能要改）；`assets/ui/__tests__/class-pv.test.ts`
+- Status: workaround — 找不到那个元素时当作已经撤了，只是会演早，不会不演
+
+### 2026-12-28 — 界面资源里的视频发出来是“未知文件”类型
+
+- Scope: Engine（构建 / 预览）
+- Reproduction: 在 `*.ui.html.meta.json` 的 `importSettings.resources` 里登记一段 `.webm`，运行时用界面实例的 `resourceUrl()` 取地址
+- Expected: 服务器按 `video/webm` 发
+- Actual: 正式构建把它存成 `….webm.bin`，预览服务器按 `application/octet-stream` 发（分段请求是支持的）
+- Evidence: `assets/ui/class-pv-source.ts`（整段取下来，自己标成 `video/webm` 再放，不靠浏览器猜类型）
+- Status: workaround

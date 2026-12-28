@@ -32,6 +32,7 @@ import type { ClassId } from '../sim/types.ts';
 import { createAttrsView, ATTR_PARTS } from './attrs-view.ts';
 import { clampAutoDismantle, loadAutoDismantle, saveAutoDismantle, type StorageLike } from './auto-dismantle-setting.ts';
 import { skillNames, styleTierText } from './class-format.ts';
+import type { ClassPvSource } from './class-pv.ts';
 import { createClassSelectView, PICK_PARTS } from './class-select-view.ts';
 import { loadKeepMain, saveKeepMain } from './class-setting.ts';
 import { CLASS_STATUS_PARTS, createClassStatusView } from './class-status-view.ts';
@@ -51,6 +52,7 @@ import { createKillPopView } from './kill-pop-view.ts';
 import { isStreakMilestone } from './kill-streak.ts';
 import { createKillfeedView } from './killfeed.ts';
 import { createLabelsView } from './labels-view.ts';
+import type { Curtain } from './loading-curtain.ts';
 import { createLootLabelsView } from './loot-labels-view.ts';
 import { createLootPanelView, LOOT_PARTS } from './loot-panel-view.ts';
 import { createLootPromptView, PROMPT_PARTS } from './loot-prompt-view.ts';
@@ -132,6 +134,10 @@ export interface HudEnv {
   requestFrame?: (callback: () => void) => unknown;
   /** 浏览器的 localStorage（记住自动分解的设置和上次选的职业）；不给或读写失败就只在这次打开页面期间有效。 */
   storage?: StorageLike | null;
+  /** 选职业卡片里 PV 短片的来源；不给就一直是静态立绘。 */
+  pvSource?: ClassPvSource;
+  /** 引擎的加载画面；不给就当已经撤了。 */
+  curtain?: Curtain;
   /** 系统有没有设“减少动态效果”；不给就问浏览器。 */
   reducedMotion?: () => boolean;
 }
@@ -219,7 +225,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
   const picker = createClassSelectView(part, (id) => {
     sfx?.play('class-pick');
     pickClass(id);
-  }, pointer, env.keyTarget, env.storage);
+  }, pointer, env.keyTarget, env.storage, env.pvSource, env.curtain);
   /** 这次打开已经替玩家选过了（引擎还没来得及开打时不重复发）。 */
   let presetSent = false;
 

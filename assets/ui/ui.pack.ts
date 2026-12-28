@@ -18,7 +18,9 @@ import { ok } from '@forgeax/engine/types';
 import { mountUi, uiAssetContribution } from '@forgeax/engine/ui';
 import type { StorageLike } from './auto-dismantle-setting.ts';
 import { followScreenPixels } from './canvas-sharpness.ts';
+import { createClassPvSource } from './class-pv-source.ts';
 import { installHud } from './hud-view.ts';
+import { watchCurtain } from './loading-curtain.ts';
 import { createSfx } from './sfx.ts';
 
 /** HUD 在 uiRoot 里的层级（数字越大越靠上）。 */
@@ -86,6 +88,8 @@ export const ui: Plugin.Object<{ readonly hud: string }> = {
         sfx,
         requestFrame: typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame.bind(win) : undefined,
         storage: safeStorage(win),
+        pvSource: createClassPvSource((reference) => instance.resourceUrl(reference)),
+        curtain: watchCurtain((root as { ownerDocument?: Document | null }).ownerDocument),
       });
       yield () => hud.dispose();
     }, 'tiangong-royale/ui');

@@ -9,6 +9,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { classifyUiAuthoring } from '@forgeax/engine/ui/authoring';
 import { describe, expect, it } from 'vitest';
 import { CLASS_IDS } from '../../sim/config.ts';
+import { pvFile } from '../class-pv-source.ts';
 import { HUD_PARTS } from '../hud-view.ts';
 
 const read = (name: string) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
@@ -17,7 +18,7 @@ const css = read('hud.ui.css');
 const meta = JSON.parse(read('hud.ui.html.meta.json')) as {
   source: string;
   importer: string;
-  importSettings?: { browserExtensions?: string[] };
+  importSettings?: { browserExtensions?: string[]; resources?: string[] };
   subAssets: { guid: string; kind: string }[];
 };
 
@@ -58,14 +59,34 @@ describe('HUD UI 源文件', () => {
     for (const m of css.matchAll(/(?<![\w-])--([a-z][\w-]*)/g)) expect(m[1]).toMatch(/^fx-/);
   });
 
-  it('图片：只用 art/ 里的 WebP；引用到的都在，在的都有人用；加起来不超过 1.5 MB', () => {
+  it('图片：只用 art/ 里的 WebP；引用到的都在，在的都有人用；加起来不超过 1.5 MB（选职业的短片另算，见下一条）', () => {
     const dir = new URL('../art/', import.meta.url);
     const used = new Set([...`${css}\n${html}`.matchAll(/(?:url\("|src=")([^"]+)"/g)].map((m) => m[1]!));
     for (const path of used) expect(path).toMatch(/^art\/[a-z0-9-]+\.(webp|woff2)$/);
-    const files = readdirSync(dir).filter((f) => !f.endsWith('.md'));
+    const files = readdirSync(dir).filter((f) => !f.endsWith('.md') && !f.endsWith('.webm'));
     expect([...used].map((path) => path.slice(4)).sort()).toEqual(files.sort());
     const bytes = files.reduce((sum, f) => sum + statSync(new URL(f, dir)).size, 0);
     expect(bytes).toBeLessThan(1.5 * 1024 * 1024);
+  });
+
+  it('选职业的短片：四个职业各一段，在 meta 里登记过才会进游戏包；VP9、没有声音；单段和合计都有上限', () => {
+    // 单独一本账：图片是开局就要全部下载的，越小越好；短片只在选职业界面开着时才取，取一段放一段，开打就扔掉，
+    // 所以给得宽一些，但仍要封顶，免得第一次打开时要等。单段 1.5 MB、合计 5 MB：20 兆的网一段不到一秒。
+    const dir = new URL('../art/', import.meta.url);
+    const files = readdirSync(dir).filter((f) => f.endsWith('.webm')).map((f) => `art/${f}`);
+    expect(files.sort()).toEqual(CLASS_IDS.map(pvFile).sort());
+    expect(meta.importSettings?.resources).toEqual(CLASS_IDS.map(pvFile));
+    let total = 0;
+    for (const path of files) {
+      const data = readFileSync(new URL(`../${path}`, import.meta.url));
+      total += data.length;
+      expect(data.length, path).toBeLessThanOrEqual(1.5 * 1024 * 1024);
+      const head = data.toString('latin1', 0, 4096);
+      expect(data.readUInt32BE(0), path).toBe(0x1a45dfa3); // WebM 的文件头
+      expect(head, path).toContain('V_VP9');
+      expect(head, path).not.toMatch(/A_(OPUS|VORBIS|AAC)/);
+    }
+    expect(total).toBeLessThanOrEqual(5 * 1024 * 1024);
   });
 
   it('字号都有 12 像素的下限（小窗口也看得清）；尺寸跟着窗口缩放', () => {
@@ -289,6 +310,26 @@ describe('HUD UI 源文件', () => {
     expect(still).toMatch(/\.pick-card\.on \.pick-motes \{ display: none; \}/);
   });
 
+  it('选职业的短片：盖在立绘上、没画面时看不见、放起来立绘让开；只有正在演的那张最亮；减少动态效果时不显示、不入场', () => {
+    const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
+    expect(rule('.pick-video')).toMatch(/position: absolute;.*opacity: 0;.*mask-image: linear-gradient\(180deg, #000 60%.*rgb\(0 0 0 \/ 0%\) 99%\)/);
+    expect(rule('.pick-art.live .pick-video')).toMatch(/opacity: 1/);
+    expect(rule('.pick-art.live .pick-figure, .pick-art.live .pick-motes')).toMatch(/opacity: 0/);
+    const bright = (selector: string) => Number(rule(selector).match(/opacity: ([\d.]+)/)?.[1] ?? Number.NaN);
+    expect(bright('.pick-art')).toBeLessThan(bright('.pick-card.on .pick-art'));
+    expect(bright('.pick-card.on .pick-art')).toBeLessThan(bright('.pick-card.look .pick-art'));
+    // 后写的盖过先写的：又选中又在演的那张要按“在演”算
+    expect(css.indexOf('.pick-card.look .pick-art {')).toBeGreaterThan(css.indexOf('.pick-card.on .pick-art {'));
+    for (const id of CLASS_IDS) expect(rule(`.pick-cards.at-${id}`), id).toMatch(/--fx-aura: rgb/);
+    // 加载画面还盖着时，每一段入场动画都停在开头
+    const enters = [...css.matchAll(/(?:^|\n)\.pick\.on ([^{\n]+) \{ animation: /g)].flatMap((m) => m[1]!.split(', ').map((x) => x.replace(/^\.pick\.on /, '')));
+    expect(enters.length).toBeGreaterThanOrEqual(5);
+    for (const x of enters) expect(css.match(/\n([^\n{]+) \{ animation-play-state: paused; \}/)![1]!.split(', '), x).toContain(`.pick.wait ${x}`);
+    const still = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
+    expect(still).toMatch(/\.pick-video \{ display: none; \}/);
+    expect(still).toMatch(/\.pick\.on \.pick-card, [^{]*\{ animation: none; \}/);
+  });
+
   it('文案：操作说明、装备格、技能按键提示；模板自带的英文说明已删掉', () => {
     for (const text of ['移动', '按住<kbd>鼠标左键</kbd>朝光标移动', '突进', '回旋斩', '钢刃回旋', '靠近敌人自动攻击', '滚轮', '生命', '新兵', '武器', '头盔', '铠甲', '靴子', '迅捷突进', '<kbd>空格</kbd>', '<kbd>Q</kbd>', '战力', '存活',
       '按 <kbd>F</kbd> 搜刮', '<kbd>1</kbd> 替换', '<kbd>2</kbd> 分解', '移动即关闭', '暴击', '连击', '闪避', '眩晕', '吸血', '反击', '扈从·初阶', '自动分解']) {
@@ -300,7 +341,7 @@ describe('HUD UI 源文件', () => {
   });
 
   it('meta：保留 importSettings，指向 hud.ui.html，GUID 和 Pack 里引用的一致', async () => {
-    expect(meta.importSettings).toEqual({});
+    expect(Object.keys(meta.importSettings ?? {})).toEqual(['resources']);
     expect(meta.source).toBe('hud.ui.html');
     expect(meta.importer).toBe('ui');
     expect(meta.subAssets).toHaveLength(1);

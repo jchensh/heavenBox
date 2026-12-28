@@ -158,9 +158,53 @@ export class FakeElement {
   }
 }
 
+/** 假的 <video>：不解码，只记住放没放、地址还在不在。什么时候算“真的放出画面了”由测试发 'playing' 事件说了算。 */
+export class FakeVideo extends FakeElement {
+  /** 造出来过的全部视频（测试自己清空）。 */
+  static readonly all: FakeVideo[] = [];
+  /** 浏览器认不认 WebM / VP9。 */
+  static supported = true;
+  /** play() 要不要被拦下（自动播放策略）。 */
+  static blocked = false;
+  src = '';
+  currentTime = 0;
+  paused = true;
+  muted = false;
+  loop = false;
+  playsInline = false;
+  plays = 0;
+  error: { message: string } | null = null;
+
+  constructor() {
+    super('video');
+    FakeVideo.all.push(this);
+  }
+  canPlayType(type: string) {
+    return FakeVideo.supported && type.includes('vp9') ? 'probably' : '';
+  }
+  play(): Promise<void> {
+    if (FakeVideo.blocked) return Promise.reject(Object.assign(new Error('自动播放被拦'), { name: 'NotAllowedError' }));
+    this.plays++;
+    this.paused = false;
+    return Promise.resolve();
+  }
+  pause() {
+    this.paused = true;
+  }
+  load() {}
+  removeAttribute(name: string) {
+    if (name === 'src') this.src = '';
+    this.attrs.delete(name);
+  }
+  /** 还占着解码器：有地址就算。 */
+  get alive() {
+    return this.src !== '';
+  }
+}
+
 export const fakeDocument = {
   createElement(tag: string): FakeElement {
-    return new FakeElement(tag);
+    return tag === 'video' ? new FakeVideo() : new FakeElement(tag);
   },
 };
 

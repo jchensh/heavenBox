@@ -75,6 +75,15 @@ describe('选职业：打开和收起', () => {
       expect(art.allText.trim()).toBe('');
     });
   });
+  it('卡片背后的光跟着选中的那张走：位置和颜色都换', () => {
+    const { parts, ask, key } = setup();
+    ask('cleaver');
+    const list = parts['pick-cards']!;
+    const at = () => [list.style.getPropertyValue('--fx-at'), CLASS_IDS.filter((id) => list.classList.contains(`at-${id}`))];
+    expect(at()).toEqual(['0', ['cleaver']]);
+    key('Digit4');
+    expect(at()).toEqual(['3', ['mist']]);
+  });
   it('默认停在：引擎记着的 → 浏览器存的 → 血契', () => {
     const a = setup();
     a.ask();
