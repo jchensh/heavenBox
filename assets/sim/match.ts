@@ -175,6 +175,10 @@ export function createMatch(options: CreateMatchOptions): MatchState {
         ultIdleTick: 0,
         ultHoldTick: 0,
         orbit: id % 2 === 0 ? 1 : -1,
+        keepTick: 0,
+        fleeX: 0,
+        fleeZ: 0,
+        fleeTick: 0,
       },
     });
   }

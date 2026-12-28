@@ -90,6 +90,7 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
   - **前摇和放出的先后**：按 Q 的那一步锁死方向、写 `cls.cast`、发 `cast-start`，Q 的冷却从这时算；倒数到 0 的那一步先发 `cast-release`（血契的 Q 接着照发旧的 `whirlwind`），再发它打出的 `attack`，按**当时的位置 + 锁死的方向**判定，大招的战意这时才清零。被晕或死了发 `cast-cancel`（死的时候排在 `fighter-death` 前面）。一步里每个人的次序：赤潮的跳 → 选目标 → 前摇到点就放 → 按了 Q 就开始前摇 → 普攻。
   - **改数值必须同时改卡片文案**：说明文字和数写在同一张 `CLASSES` 表里，`class-text.test.ts` 把每句话里的数字和配置逐个比，漏改就红；新写一句带数字的话要去那里登记。
   - **真人的自动普攻认“正在打谁”看 `cls.foeId` / `foeTick`**（只有普攻出手才换人，5 秒内算数；技能打中正在打的人会续时间，顺带扫到的路人不算）。不要改回看“他最近挨了谁的打”：那样追着人打时一放技能普攻就断，清怪时扫到路人又会丢下怪去追他。
+  - **AI 换目标有惯性**（`bots.ts` 的 `GOAL_KEEP_TICKS` / `FLEE_KEEP_TICKS`，只对有职业的人）：刚换过目标 0.75 秒内不再换，逃跑的大拐弯至少隔 1 秒，否则会在原地一左一右地抽。要逃、出圈、转移、决战、人到跟前、被人打都是急事，立刻换。往 `think` 里加新的目标时想清楚它算不算急事。来回掉头每人每分钟应在 4 次以下（`class-bots.test.ts`）。
   - **选职业的流程**：`match-driver.ts` 第一局停在 `selecting`（对局建好了、能画、时间不走），HUD 见到 `HudState.classSelect` 就开界面、发 `select-class`，引擎用**同一个种子**重建对局再开打；按 R 沿用上次的职业，`change-class` 才再停下来选。网址 `?class=cleaver|bloodpact|gale|mist|auto` 直接选好（玩家点过“换职业”以后不再替他选）；`auto=1`、`showcase`、`tour` 每次都自动选；平时停在选职业界面。
   - **战力认职业**：`computeStats` / `computePower` 的最后一个参数是 `classId`，漏传就按没有职业算。AI 换装、对比窗口推荐哪个按钮都看这个数。
   - **打击反馈的归档**（制作人 2026-12-25）：四个 Q 和机制加强是第二档，大招放出来那一下最重，赤潮后面的跳和普攻一样轻，空格不顿（`impact.ts` 的 `skillWeight`）。

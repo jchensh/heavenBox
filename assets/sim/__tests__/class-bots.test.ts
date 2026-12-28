@@ -340,6 +340,109 @@ describe('大招留给谁', () => {
   });
 });
 
+describe('换目标、逃跑不来回掉头', () => {
+  /** 0 号是 AI，正在打 0 号怪，刚刚才换到这个目标；1 号是远处的真人。圈半径 300。 */
+  function busy(): { s: MatchState; f: Fighter; o: Fighter } {
+    const { s, f, o } = farming('cleaver', 1);
+    s.tick = 6000;
+    f.brain.keepTick = s.tick;
+    f.brain.nextThinkTick = s.tick + 1;
+    s.monsters[0]!.atk = 1;
+    s.monsters[0]!.hp = s.monsters[0]!.maxHp = 200;
+    return { s, f, o };
+  }
+
+  it('刚换过目标，又冒出一个差不多的：先不换，0.75 秒以后才换', () => {
+    const { s, f, o } = busy();
+    o.hp = o.stats.maxHp = 200;
+    o.z = 12;
+    f.stats.speed = 0;
+    s.monsters[0]!.hp = s.monsters[0]!.maxHp = 1e5;
+    run(s, 40);
+    expect(f.goal).toBe('farm');
+    run(s, 20);
+    expect(f.goal).toBe('fight');
+  });
+
+  it('急事不等：残血被怪盯着、强敌靠近、出了圈、决战、人到了跟前、被人打，下一次想就换', () => {
+    const next = (edit: (s: MatchState, f: Fighter, o: Fighter) => void): string => {
+      const { s, f, o } = busy();
+      edit(s, f, o);
+      run(s, 1);
+      return f.goal;
+    };
+    expect(next(() => {})).toBe('farm');
+    expect(next((_, f) => { f.hp = f.stats.maxHp * 0.2; })).toBe('flee');
+    expect(next((_, f, o) => { o.z = 10; o.stats.atk = 5000; f.hp = f.stats.maxHp = 1000; })).toBe('flee');
+    expect(next((s) => { s.circle.radius = s.circle.toRadius = 10; s.circle.cx = 60; })).toBe('rotate');
+    expect(next((s) => { for (const x of s.fighters) if (x.id > 1) x.alive = false; })).toBe('rotate');
+    const weak = (o: Fighter, z: number) => { o.hp = o.stats.maxHp = 200; o.z = z; };
+    expect(next((_, _f, o) => weak(o, 5))).toBe('fight');
+    expect(next((_, _f, o) => weak(o, 12))).toBe('farm');
+    expect(next((s, f, o) => { weak(o, 12); f.lastAttackerId = 1; f.lastAttackerTick = s.tick; f.lastAttackerHits = 5; })).toBe('fight');
+  });
+
+  it('整局里来回掉头很少见（以前每人每分钟十四五次）', () => {
+    const turn = (a: number, b: number): number => Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a)));
+    let flips = 0;
+    let minutes = 0;
+    for (const seed of [2, 5]) {
+      const s = createMatch({ seed, humanCount: 0, classes: 'auto' });
+      /** 每个人最近 0.8 秒每一步往哪走（没在走 = NaN）。 */
+      const tracks = s.fighters.map((): number[] => []);
+      while (s.phase === 'running') {
+        const from = s.fighters.map((f) => [f.x, f.z] as const);
+        stepMatch(s, []);
+        for (const f of s.fighters) {
+          if (!f.alive) continue;
+          minutes += 1 / 3600;
+          const dx = f.x - from[f.id]![0];
+          const dz = f.z - from[f.id]![1];
+          const h = tracks[f.id]!;
+          const now = Math.hypot(dx, dz) * TICKS_PER_SECOND > 1 ? Math.atan2(dx, dz) : NaN;
+          const last = h[h.length - 1] ?? NaN;
+          // 这一步掉了头，而 0.8 秒以内本来就是朝这边走的 = 来回。
+          if (turn(last, now) > 2.1) {
+            let j = h.length - 1;
+            while (j >= 0 && turn(h[j]!, now) > 2.1) j--;
+            if (j >= 0 && turn(h[j]!, now) <= Math.PI / 3) flips++;
+          }
+          h.push(now);
+          if (h.length > 48) h.shift();
+        }
+      }
+    }
+    expect(flips / minutes).toBeLessThan(4);
+  }, 60_000);
+
+  it('逃跑：被两个人夹着、他们左右晃，不会每次想都掉头', () => {
+    const { s, f, o } = duel('cleaver', 9, 'cleaver');
+    const p = near(s, 2, 0, -9);
+    for (const x of [o, p]) {
+      x.stats.atk = 5000;
+      hold(x);
+    }
+    f.hp = f.stats.maxHp = 1000;
+    f.goal = 'idle';
+    f.brain.goalId = -1;
+    f.brain.nextThinkTick = s.tick + 1;
+    f.skillCdTicks[0] = 1e6;
+    let turns = 0;
+    let [hx, hz] = [0, 0];
+    for (let i = 0; i < 24; i++) {
+      const side = i % 2 === 0 ? 1 : -1;
+      Object.assign(o, { x: f.x + side, z: f.z + 9 });
+      Object.assign(p, { x: f.x + side, z: f.z - 9 });
+      run(s, 10);
+      expect(f.goal).toBe('flee');
+      const [gx, gz] = [f.brain.goalX - f.x, f.brain.goalZ - f.z];
+      if (hx * gx + hz * gz < 0) turns++;
+      [hx, hz] = [gx, gz];
+    }
+    expect(turns).toBeLessThanOrEqual(4);
+  });
+});
+
 describe('放完大招喘口气', () => {
   it('大招放出来以后至少 21 步才起手 Q（不然收招动作当场被切掉）；之后照放不误', () => {
     for (const id of CLASS_IDS) {
