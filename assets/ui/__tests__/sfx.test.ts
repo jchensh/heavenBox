@@ -153,6 +153,12 @@ describe('播放', () => {
     expect(group().to!.to!.kind).toBe('limiter');
     // 最后一次续在 66 毫秒前：声源还排在 0.3 秒多以后才停。
     expect(last.sources[0]!.stopAt).toBeGreaterThan(last.currentTime + 0.3);
+    // 每续一次都清掉上一次排好的收尾：往 0 收的只剩最后一次续的那个（开头那个 0 是起点）。留着旧的，声音会一直断断续续。
+    const [start, ...later] = group().gain.points;
+    expect(start![0]).toBe(0);
+    const fades = later.filter(([level]) => level === 0);
+    expect(fades).toHaveLength(1);
+    expect(fades[0]![1]).toBeCloseTo(last.currentTime - 1 / 15 + HUM_KEEP_SECONDS);
     sfx.hum!(false);
     expect(group().gain.points.at(-1)).toEqual([0, last.currentTime]);
     for (const n of last.sources) expect(n.stopAt - last.currentTime).toBeLessThan(0.4);
