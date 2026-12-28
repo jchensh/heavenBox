@@ -63,6 +63,7 @@ beforeEach(() => vi.stubGlobal('AudioContext', FakeAudio));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('音效表', () => {
+  const total = (name: SfxName) => layers(name).reduce((sum, l) => sum + l.gain, 0);
   it('单独一声的各层加起来不超过满幅；每层的渐强 + 保持都短于总时长', () => {
     for (const name of names) {
       expect(layers(name).filter((l) => !l.at).reduce((sum, l) => sum + l.gain, 0), name).toBeLessThanOrEqual(0.9);
@@ -70,12 +71,23 @@ describe('音效表', () => {
     }
   });
   it('轻重分得开：普通命中最轻；暴击有低频也有高频尾；重击只有低频；击杀带低音', () => {
-    const total = (name: SfxName) => layers(name).reduce((sum, l) => sum + l.gain, 0);
     expect(total('hit')).toBeLessThan(total('crit') / 3);
     expect(Math.min(...SFX_TONES.crit.map((l) => l.to))).toBeLessThan(60);
     expect(SFX_NOISES.crit![0]!.from).toBeGreaterThan(2000);
     expect(Math.max(...layers('hurt-heavy').map((l) => l.from))).toBeLessThan(500);
     expect(Math.min(...SFX_TONES.kill.map((l) => l.to))).toBeLessThan(60);
+  });
+  it('血契的 Q 比没有职业时的回旋重一倍多，但轻过大招', () => {
+    expect(total('blood-whirl')).toBeGreaterThan(total('whirlwind') * 2);
+    expect(total('blood-whirl')).toBeLessThan(total('crimson-tide'));
+  });
+  it('Q 的预备音盖住大半段前摇：0.1 秒以后才开始收，总长 0.25 秒', () => {
+    const [windup] = SFX_TONES.windup;
+    expect((windup!.attack ?? 0) + (windup!.hold ?? 0)).toBeGreaterThan(0.1);
+    expect(windup!.dur).toBeGreaterThanOrEqual(0.25);
+  });
+  it('挨重击有一层 200～420 赫兹的，小喇叭也放得出来', () => {
+    expect(SFX_TONES['hurt-heavy'].some((l) => l.from > 300 && l.to >= 200 && l.gain >= 0.1)).toBe(true);
   });
   it('古龙：怒吼约 0.9 秒，喷火约 1 秒', () => {
     expect(seconds('dragon-roar')).toBeCloseTo(0.9);

@@ -8,9 +8,9 @@ import type { ClassId, ClassProc, ClassSkillId } from '../sim/types.ts';
 
 export type SfxName = 'hit' | 'crit' | 'whirl-hit' | 'hurt' | 'hurt-heavy' | 'upgrade' | 'tierup' | 'streak' | 'kill' | 'slay' | 'circle' | 'dash' | 'whirlwind' | 'win' | 'boss'
   | 'dragon-slam' | 'dragon-land' | 'dragon-roar' | 'dragon-breath'
-  // 职业：三个新的空格（逐风沿用 dash）、七个新的 Q / 大招（血契的 Q 沿用 whirlwind）
+  // 职业：三个新的空格（逐风沿用 dash）、八个 Q / 大招（血契的 Q 是加厚的 whirlwind；没有职业时的回旋还用原来那个）
   | 'press-step' | 'blood-dash' | 'mist-step'
-  | 'verdict' | 'finale' | 'crimson-tide' | 'skim' | 'long-gale' | 'mist-blade' | 'thousand-mist'
+  | 'verdict' | 'finale' | 'blood-whirl' | 'crimson-tide' | 'skim' | 'long-gale' | 'mist-blade' | 'thousand-mist'
   // 前摇预备音（threat = 朝着自己来的，有警示感）、四种机制触发、大招攒满、流派成型、选好职业
   | 'windup' | 'windup-ult' | 'threat' | 'threat-ult'
   | 'opening' | 'gust' | 'riposte' | 'evade' | 'ult-ready' | 'style-up' | 'class-pick';
@@ -18,7 +18,7 @@ export type SfxName = 'hit' | 'crit' | 'whirl-hit' | 'hurt' | 'hurt-heavy' | 'up
 /** 职业的技能和机制各放哪个声音。 */
 export const CLASS_DASH_SFX: Readonly<Record<ClassId, SfxName>> = { cleaver: 'press-step', bloodpact: 'blood-dash', gale: 'dash', mist: 'mist-step' };
 export const CLASS_CAST_SFX: Readonly<Record<ClassSkillId, SfxName>> = {
-  verdict: 'verdict', finale: 'finale', whirl: 'whirlwind', 'crimson-tide': 'crimson-tide', skim: 'skim', 'long-gale': 'long-gale', 'mist-blade': 'mist-blade', 'thousand-mist': 'thousand-mist',
+  verdict: 'verdict', finale: 'finale', whirl: 'blood-whirl', 'crimson-tide': 'crimson-tide', skim: 'skim', 'long-gale': 'long-gale', 'mist-blade': 'mist-blade', 'thousand-mist': 'thousand-mist',
 };
 export const CLASS_PROC_SFX: Readonly<Record<ClassProc, SfxName>> = { opening: 'opening', gust: 'gust', riposte: 'riposte', evade: 'evade' };
 
@@ -56,10 +56,11 @@ export const SFX_TONES: Readonly<Record<SfxName, readonly Tone[]>> = {
   // 钢刃回旋打中人：一圈只响一声，打中越多越重（见 WHIRL_MERGE_SECONDS）。
   'whirl-hit': [{ from: 150, to: 55, dur: 0.15, type: 'triangle', gain: 0.22 }],
   hurt: [{ from: 190, to: 70, dur: 0.14, type: 'sawtooth', gain: 0.14 }],
-  // 挨了重击：只有低频，闷。
+  // 挨了重击：只有低频，闷。三角波那层是给放不出低音的小音箱听的（没有它，小喇叭上挨重击比普通受伤还轻）。
   'hurt-heavy': [
     { from: 120, to: 42, dur: 0.26, type: 'sine', gain: 0.32 },
     { from: 130, to: 50, dur: 0.15, type: 'sawtooth', gain: 0.08 },
+    { from: 420, to: 200, dur: 0.16, type: 'triangle', gain: 0.12 },
   ],
   // 换上更好的装备：三连上行音，比普通提示更“亮”。
   upgrade: [
@@ -129,6 +130,8 @@ export const SFX_TONES: Readonly<Record<SfxName, readonly Tone[]>> = {
   // ── Q：第二档，和回旋差不多重。 ──
   // 裁决斩：重物劈下来。
   verdict: [{ from: 210, to: 48, dur: 0.24, type: 'sine', gain: 0.28 }, { from: 880, to: 300, dur: 0.07, type: 'square', gain: 0.05 }],
+  // 钢刃回旋：抡开一圈，往上卷；光靠锯齿音太轻，刀风在噪声层。
+  'blood-whirl': [{ from: 160, to: 620, dur: 0.3, type: 'sawtooth', gain: 0.14 }],
   // 掠风斩：贴着地刷过去的一下，亮。
   skim: [{ from: 980, to: 320, dur: 0.18, type: 'triangle', gain: 0.1 }],
   // 雾刃：三片薄刃前后脚甩出去。
@@ -155,7 +158,8 @@ export const SFX_TONES: Readonly<Record<SfxName, readonly Tone[]>> = {
   // 千雾：吸进去的一口气，然后空了。
   'thousand-mist': [{ from: 440, to: 220, dur: 0.6, type: 'sine', gain: 0.1, attack: 0.12 }, { from: 663, to: 331, dur: 0.6, type: 'sine', gain: 0.06, attack: 0.12 }, { from: 110, to: 55, dur: 0.22, type: 'sine', gain: 0.22 }],
   // ── 前摇：拉弓一样往上提；朝着自己来的换成两下急的高音，一听就知道要躲。 ──
-  windup: [{ from: 220, to: 420, dur: 0.18, type: 'triangle', gain: 0.07, attack: 0.05 }],
+  // Q 的前摇 0.2～0.35 秒，这一声响约 0.19 秒，盖住大半段；再响或再长就压过放出来那一声了。
+  windup: [{ from: 220, to: 420, dur: 0.25, type: 'triangle', gain: 0.05, attack: 0.05, hold: 0.06 }],
   'windup-ult': [{ from: 140, to: 420, dur: 0.38, type: 'sawtooth', gain: 0.06, attack: 0.12 }, { from: 70, to: 105, dur: 0.38, type: 'sine', gain: 0.14, attack: 0.12 }],
   threat: [{ from: 1180, to: 1180, dur: 0.07, type: 'square', gain: 0.075 }, { from: 1180, to: 1180, dur: 0.08, type: 'square', gain: 0.075, at: 0.1 }],
   'threat-ult': [
@@ -208,6 +212,7 @@ export const SFX_NOISES: Readonly<Partial<Record<SfxName, readonly Noise[]>>> = 
   verdict: [{ filter: 'lowpass', from: 1600, to: 180, dur: 0.18, gain: 0.2 }],
   finale: [{ filter: 'lowpass', from: 1300, to: 100, dur: 0.45, gain: 0.26 }],
   'crimson-tide': [{ filter: 'lowpass', from: 520, to: 180, dur: 0.6, gain: 0.16, attack: 0.05 }],
+  'blood-whirl': [{ filter: 'bandpass', from: 700, to: 2200, dur: 0.3, gain: 0.18, attack: 0.04 }],
   skim: [{ filter: 'bandpass', from: 2600, to: 800, dur: 0.22, gain: 0.18 }],
   'long-gale': [{ filter: 'bandpass', from: 400, to: 1800, dur: 0.7, gain: 0.22, attack: 0.15, hold: 0.15 }],
   'mist-blade': [{ filter: 'highpass', from: 2200, to: 3400, dur: 0.16, gain: 0.1 }],
