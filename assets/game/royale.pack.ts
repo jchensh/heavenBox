@@ -56,6 +56,8 @@ import { acquireModelRegistry } from './model-registry.ts';
 import { MatchDriver } from './match-driver.ts';
 import { minimapTerrainMessage } from './minimap-terrain.ts';
 import { MonsterView } from './monster-view.ts';
+import { collectAssistTargets, type AssistTarget } from './move-assist.ts';
+import { createMoveControl, resetMoveControl } from './move-feel.ts';
 import { clearMoveGoal, createLatch, createMoveGoal, latchKeys, setMoveGoal, takeFighterInput, type KeyReader } from './player-input.ts';
 import { PowerAuraView } from './power-aura.ts';
 import { CAMERA_FOV, CAMERA_YAW_SIM, type CameraShake, chooseCameraTarget, createCameraRig, framedView, resetCamera, shakeOffset, startShake, stepCamera, visibleGroundRadius } from './royale-camera.ts';
@@ -213,6 +215,9 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       const latch = createLatch();
       /** “朝指针走”的目的地（按住 / 点一下左键设定）。 */
       const goal = createMoveGoal();
+      /** 键盘移动的手感（档位跟着对局驱动走，见 move-feel.ts）和这一步可以对准的东西（每步重填，不新建数组）。 */
+      const moveControl = createMoveControl(driver.moveFeel);
+      const assistTargets: AssistTarget[] = [];
       /** 这一帧鼠标左键是不是按着（不管指针在哪）。 */
       let mouseDown = false;
       /**
@@ -266,6 +271,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         shake.at = -9;
         hits.reset();
         clearMoveGoal(goal);
+        resetMoveControl(moveControl);
         holdBlocked = false;
         rig.targetId = 0;
         resetCamera(rig);
@@ -305,7 +311,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         fn: () => {
           if (!world.hasResource(INPUT_SNAPSHOT_RESOURCE_KEY)) return;
           const input = world.getResource<InputSnapshot>(INPUT_SNAPSHOT_RESOURCE_KEY);
-          latchKeys(input.keyboard, latch);
+          latchKeys(input.keyboard, latch, moveControl);
           const mouse = input.mouse as InputSnapshot['mouse'] | undefined;
           if (mouse === undefined) return;
           wheel += mouse.wheelDelta;
@@ -413,7 +419,9 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           if (driver.interactPending) clearMoveGoal(goal);
           // 这一步要送出“拾取”而左键还按着：这一次按住从现在起不再设目的地（见 holdBlocked）。
           if ((latch.interact || driver.interactPending) && mouseDown) holdBlocked = true;
-          driver.step(takeFighterInput(keyboard(), latch, goal, self?.x ?? 0, self?.z ?? 0), {
+          moveControl.feel = driver.moveFeel;
+          if (moveControl.feel === 2) collectAssistTargets(driver.state, 0, assistTargets);
+          driver.step(takeFighterInput(keyboard(), latch, goal, self?.x ?? 0, self?.z ?? 0, moveControl, assistTargets), {
             beforeStep: (state) => {
               actors.captureBeforeStep(state);
               monsters.captureBeforeStep(state);
@@ -621,6 +629,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             cameraLook: [rig.look[0], rig.look[1], rig.look[2]],
             pointerLockAllowed: false,
             moveGoal: goal.active ? { x: goal.x, z: goal.z } : null,
+            moveFeel: driver.moveFeel,
             mouseHoldBlocked: holdBlocked,
             selfAuraTier: auras.tierOf(0),
             monsters: state.monsters.length,

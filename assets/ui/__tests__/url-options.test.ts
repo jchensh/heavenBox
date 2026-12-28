@@ -3,8 +3,8 @@ import { parseUrlOptions } from '../url-options.ts';
 
 describe('网址调试参数', () => {
   it('默认都关', () => {
-    expect(parseUrlOptions('')).toEqual({ auto: false, speed: null });
-    expect(parseUrlOptions('?foo=1')).toEqual({ auto: false, speed: null });
+    expect(parseUrlOptions('')).toEqual({ auto: false, speed: null, move: null });
+    expect(parseUrlOptions('?foo=1')).toEqual({ auto: false, speed: null, move: null });
   });
   it('auto 只认 1', () => {
     expect(parseUrlOptions('?auto=1').auto).toBe(true);
@@ -18,6 +18,14 @@ describe('网址调试参数', () => {
     expect(parseUrlOptions('?speed=2.5').speed).toBe(2.5);
     expect(parseUrlOptions('?speed=abc').speed).toBeNull();
     expect(parseUrlOptions('?speed=').speed).toBeNull();
-    expect(parseUrlOptions('?auto=1&speed=4')).toEqual({ auto: true, speed: 4 });
+    expect(parseUrlOptions('?auto=1&speed=4')).toEqual({ auto: true, speed: 4, move: null });
+  });
+  it('move 只认 0 / 1 / 2', () => {
+    expect(parseUrlOptions('?move=0').move).toBe(0);
+    expect(parseUrlOptions('?move=1').move).toBe(1);
+    expect(parseUrlOptions('?move=2').move).toBe(2);
+    expect(parseUrlOptions('?move=3').move).toBeNull();
+    expect(parseUrlOptions('?move=abc').move).toBeNull();
+    expect(parseUrlOptions('?move=').move).toBeNull();
   });
 });

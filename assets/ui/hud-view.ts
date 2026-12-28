@@ -482,6 +482,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
         lightLab = null;
         if (options.auto) send({ type: 'br-command', kind: 'autopilot', value: 1 });
         if (options.speed !== null) send({ type: 'br-command', kind: 'timescale', value: options.speed });
+        if (options.move !== null) send({ type: 'br-command', kind: 'move-feel', value: options.move });
         sendAutoDismantle();
         if (minimap?.wantsTerrain === true) port.postMessage({ type: 'br-minimap', kind: 'request' } satisfies MinimapTerrainRequest);
         if (showcaseStage > 0) port.postMessage({ type: 'br-debug', kind: 'showcase', stage: showcaseStage, spot: showcaseSpot } satisfies ShowcaseMessage);

@@ -342,6 +342,8 @@ export type HudCommand =
   | { type: 'br-command'; kind: 'loot-choice'; choice: 'replace' | 'dismantle'; itemUid: number }
   /** 在设置里改了自动分解门槛：below = 0～7（0 = 关；n = 品质低于 n 的直接分解）。引擎侧记住它，新开一局也沿用。 */
   | { type: 'br-command'; kind: 'auto-dismantle'; below: number }
+  /** 试玩对比：键盘移动的手感档位（0 经典 / 1 顺滑 / 2 顺滑＋对准，见 assets/game/move-feel.ts）。引擎侧记住它，新开一局也沿用。 */
+  | { type: 'br-command'; kind: 'move-feel'; value: number }
   /**
    * 鼠标指针进入（1）/ 离开（0）HUD 上“能点的区域”（对比窗口、设置面板、拾取提示、再来一局按钮）。
    * 指针在这些区域上时，引擎侧不把“按住左键”当成“朝指针走”——否则点一下“替换”按钮，人就走开把窗口关了。

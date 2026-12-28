@@ -16,6 +16,7 @@ import { AUTO_DISMANTLE_DEFAULT, AUTO_DISMANTLE_MAX } from '../sim/config.ts';
 import { createMatch, NO_INPUT, stepMatch } from '../sim/match.ts';
 import type { FighterInput, MatchState, SimEvent } from '../sim/types.ts';
 import type { HudCommand } from '../shared/royale-protocol.ts';
+import { clampMoveFeel, MOVE_FEEL_DEFAULT, type MoveFeel } from './move-feel.ts';
 
 export const MAX_TIMESCALE = 16;
 
@@ -46,6 +47,8 @@ export class MatchDriver {
   timescale = 1;
   /** 玩家设置的自动分解门槛（0 = 关）。跨局保留。 */
   autoDismantleBelow: number = AUTO_DISMANTLE_DEFAULT;
+  /** 键盘移动的手感档位（见 move-feel.ts）。跨局保留。 */
+  moveFeel: MoveFeel = MOVE_FEEL_DEFAULT;
   /** 鼠标指针正停在 HUD 上“能点的区域”：这时按住左键不算“朝指针走”。每开一局复位。 */
   uiPointerOver = false;
   /** HUD 点了“按 F 拾取”，还没并进输入。 */
@@ -124,6 +127,11 @@ export class MatchDriver {
         if (below === null) return false;
         this.autoDismantleBelow = below;
         this.settingDirty = true;
+        return false;
+      }
+      case 'move-feel': {
+        const feel = clampMoveFeel(command.value);
+        if (feel !== null) this.moveFeel = feel;
         return false;
       }
       case 'ui-pointer':
