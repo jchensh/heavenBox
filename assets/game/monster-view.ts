@@ -36,7 +36,7 @@ import { angleDelta, eulerQuat } from './actor-view.ts';
 import { BLOB_SHADOW_LIFT, blobShadowKit, groundTilt } from './blob-shadow.ts';
 import { createHold, flashEnd, heldAge, heldStep, hitLag, type Hold, requestHold } from './impact.ts';
 import type { MaterialHandle, RoyaleMaterials } from './materials.ts';
-import { MonsterModelLayer, type BossBreath, type BossCue, type BossModelLook } from './model-monster-layer.ts';
+import { BODY_WARM_FRAMES, FLASH_WARM_FRAMES, MonsterModelLayer, WARM_DEPTH, WARM_SCALE, type BossBreath, type BossCue, type BossModelLook } from './model-monster-layer.ts';
 import { buildBoss } from './monster-boss.ts';
 import { buildMergedMonsterModels, mergeModel, type MonsterModel } from './monster-models.ts';
 import { inGroundView } from './royale-camera.ts';
@@ -197,6 +197,8 @@ export class MonsterView {
   private match: MatchState | null = null;
   /** 带网格的实体数量（给预算检查用）：只和身体池大小有关，不随怪物总数涨。 */
   meshEntityCount = 0;
+  /** 占位身体的闪白还要预热几帧（见 warmUp）。 */
+  private warmLeft = BODY_WARM_FRAMES + FLASH_WARM_FRAMES;
   /** 上一帧画了几只怪（占位身体，不含美术模型画的）。 */
   lastShown = 0;
   /** 上一帧有几只怪在画面里、但因为那一档的池子满了没画（正常应该是 0；给测试和调试看池子够不够）。 */
@@ -417,9 +419,18 @@ export class MonsterView {
     if (p !== undefined) requestHold(p.hold, now, seconds, delay);
   }
 
-  /** 每帧在 update 之前调：把闪白用到的着色器和网格在 (x, y, z) 的地底下先画一遍（见 model-monster-layer.ts）。 */
-  warmFlash(x: number, y: number, z: number): void {
-    this.tierModels.warmFlash(x, y, z);
+  /** 每帧在 update 之前调：把每种怪平时的样子和闪白的样子在 (x, y, z) 的地底下先画一遍，免得第一次露面时整个画面定住（见 model-monster-layer.ts 的 BODY_WARM_FRAMES）。 */
+  warmUp(x: number, y: number, z: number): void {
+    this.tierModels.warmUp(x, y, z);
+    // 占位身体挨打闪白用的是另一个材质（怪太多、模型名额用满时才会见到），也先画一遍。
+    // 只是借池子里最后才会轮到的那个空闲身体露个面，不从池子里拿走：真有怪要用它，updateOne 会照常摆位置、换材质。
+    if (this.warmLeft <= 0) return;
+    const body = this.pools[0]?.free[0];
+    if (body === undefined) return;
+    this.warmLeft -= 1;
+    this.show(body, this.warmLeft > 0);
+    this.flash(body, this.warmLeft > 0);
+    this.world.set(body.root, Transform, { pos: this.warmLeft > 0 ? [x, y - WARM_DEPTH, z] : [0, -500, 0], scale: [WARM_SCALE, WARM_SCALE, WARM_SCALE] }).unwrap();
   }
 
   /**

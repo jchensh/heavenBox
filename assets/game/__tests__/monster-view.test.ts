@@ -11,6 +11,7 @@ import { BOSS_TIER, MONSTER_TIERS, NORMAL_MONSTER_TIER_COUNT, TICKS_PER_SECOND }
 import { createMatch } from '../../sim/match.ts';
 import { buildMonsterModels } from '../actor-models.ts';
 import { createMaterials } from '../materials.ts';
+import { BODY_WARM_FRAMES, FLASH_WARM_FRAMES, WARM_DEPTH } from '../model-monster-layer.ts';
 import { buildMergedMonsterModels } from '../monster-models.ts';
 import {
   BOSS_LOOK_LEVELS, BOSS_SCALE_MAX, BOSS_SCALE_STEP, BOSS_SPAWN_POP_SECONDS, bossLookLevel, bossScale,
@@ -343,6 +344,29 @@ describe('怪物画面：五档普通怪', () => {
       expect(view.bodyOf(m.id)!.glow).toBeNull();
       expect(view.bodyOf(m.id)!.shadow).toBeNull();
     }
+  });
+
+  it('预热：借一个空闲身体在镜头脚下的地底画一会儿闪白的样子，然后藏好、换回原来的材质；池子正好用满时不抢真怪的身体', () => {
+    const { world, view, state, lineUp, bodies, checkPool } = setup(), frames = BODY_WARM_FRAMES + FLASH_WARM_FRAMES;
+    const out = (): MonsterBody[] => bodies().filter((b) => world.get(b.root, Visibility).unwrap().state !== VisibilityStateValue.hidden);
+    const plain = world.get(bodies()[0]!.root, MeshRenderer).unwrap().materials[0]!;
+    view.warmUp(3, 10, 4);
+    expect(out().length).toBe(1);
+    const body = out()[0]!;
+    expect([...world.get(body.root, Transform).unwrap().pos]).toEqual([3, 10 - WARM_DEPTH, 4]);
+    expect(world.get(body.root, MeshRenderer).unwrap().materials[0]!).not.toBe(plain);
+    // 预热到一半，这一档的怪把池子占满：每只都有自己的身体，借的那个也交出去、换回平时的材质。
+    const size = MONSTER_BODY_POOL[0]!, line = lineUp(1, size, 4000, 4000, 0.5);
+    view.update(state, 1, DT, 1, 4000, 4000, 0, 200);
+    for (const m of line) expect(view.monsters[m.id]!.drawn).toBe(true);
+    view.warmUp(3, 10, 4);
+    expect(checkPool()).toBeGreaterThanOrEqual(size);
+    expect(world.get(body.root, MeshRenderer).unwrap().materials[0]!).toBe(plain);
+    // 怪走光了：接着预热完，最后一个露面的也没有，也不留闪白的材质。
+    view.update(state, 1, DT, 2, -5000, -5000, 0, 200);
+    for (let i = 0; i < frames + 5; i += 1) view.warmUp(3, 10, 4);
+    expect(out()).toEqual([]);
+    expect(checkPool()).toBe(0);
   });
 
   it('池子满了没画上的怪 drawn = false（标签和眩晕星看它），画上的是 true；出了画面 / 死透的也是 false', () => {

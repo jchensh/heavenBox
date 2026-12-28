@@ -42,12 +42,17 @@ export const MONSTER_DEATH_LINGER = 0.6;
 /** 池子满了时，新来的怪要比占着模型的那只近这么多米才换（不留余量的话，两只离得差不多的怪会每帧来回抢）。 */
 export const MODEL_SWAP_MARGIN = 5;
 /**
- * 闪白预热：每种怪拿一个备用的模型，缩到很小、换上提亮的网格，在镜头正下方的地底下画这么多帧。
- * 着色器是后台编译的，没编好之前引擎不画这个东西——不预热的话，第一次挨打时怪会消失几帧。
+ * 预热：每种怪拿一个备用的模型，缩到很小，在镜头正下方的地底下先画 BODY_WARM_FRAMES 帧平时的样子，再画 FLASH_WARM_FRAMES 帧挨打闪白的样子。
+ * 两样的网格不同，要各编一套着色器。引擎画一帧之前，画面里只要有一样东西的着色器或贴图没好，就把整帧扣住不画（游戏和血条照走）：
+ *  - 不预热平时的样子：第一次走近兽人、禁卫、古龙时，整个画面定住 0.3～1.2 秒，机器忙时更久（制作人 2026-12-28 报的“往中心走画面卡住、血条和人分离”；
+ *    棘妖和狼一开局就在画面里，所以只有越往里的怪越明显）；
+ *  - 不预热闪白的样子：第一次挨打时卡一下。
+ * 以后加新的怪、新的材质、新的光影，只要它不是一开局就在画面里，都要这样先露一次面；体积热雾的在 throne-mood.ts。
  */
+export const BODY_WARM_FRAMES = 120;
 export const FLASH_WARM_FRAMES = 60;
-const FLASH_WARM_SCALE = 0.02;
-const FLASH_WARM_DEPTH = 4;
+export const WARM_SCALE = 0.02;
+export const WARM_DEPTH = 4;
 
 /**
  * 首领这一代的外观（monster-view.ts 按 Monster.generation 算好传进来；普通怪不传）。
@@ -173,7 +178,7 @@ export class MonsterModelLayer {
   /** 首领这一帧有没有在喷火（dragon-fire.ts 读）；和这一帧发生的几件事（royale.pack.ts 每帧取走）。 */
   breath: BossBreath | null = null;
   private cues: BossCue[] = [];
-  /** 闪白预热用着的模型（每种怪一个，还要画几帧）；画完还给池子，记录留着免得重来。 */
+  /** 预热用着的模型（每种怪一个，还要画几帧）；画完还给池子，记录留着免得重来。 */
   private readonly warming = new Map<ModelSlotId, { readonly entry: Entry; left: number }>();
 
   constructor(
@@ -246,8 +251,8 @@ export class MonsterModelLayer {
     return this.lease.registry.tintedMesh(slotId, node, source, variant, tints);
   }
 
-  /** 每帧调一次，(x, y, z) = 镜头正在看的地面。见 FLASH_WARM_FRAMES；六种怪都画完以后什么也不做。 */
-  warmFlash(x: number, y: number, z: number): void {
+  /** 每帧调一次，(x, y, z) = 镜头正在看的地面。见 BODY_WARM_FRAMES；六种怪都画完以后什么也不做。 */
+  warmUp(x: number, y: number, z: number): void {
     const registry = this.lease.registry;
     for (const slotId of MONSTER_TIER_SLOTS) {
       if (!registry.ready(slotId)) continue;
@@ -258,13 +263,13 @@ export class MonsterModelLayer {
         const entry = pool.free.pop() ?? this.grow(pool, registry.resolved(slotId)!.maxInstances);
         if (entry === undefined) continue;
         registry.prebuildFlash(slotId, entry.instance);
-        warm = { entry, left: FLASH_WARM_FRAMES };
+        warm = { entry, left: BODY_WARM_FRAMES + FLASH_WARM_FRAMES };
         this.warming.set(slotId, warm);
       }
       if (warm.left <= 0) continue;
       const { instance } = warm.entry;
-      // 网格还在排队预建：等建好再画。
-      if (!instance.isShown && registry.tintPrebuildPending > 0) continue;
+      // 轮到画闪白的样子，提亮的网格还在排队预建：先接着画平时的样子，等它建好。
+      if (warm.left === FLASH_WARM_FRAMES + 1 && registry.tintPrebuildPending > 0) continue;
       warm.left -= 1;
       if (warm.left <= 0) {
         this.park(this.poolOf(slotId), warm.entry);
@@ -275,9 +280,9 @@ export class MonsterModelLayer {
         instance.driver?.step({ state: 'idle', age: -1, base: 'idle' }, 0);
         instance.applyAnimation();
       }
-      instance.setFlash((node, source) => this.flashMesh(slotId, node, source));
+      if (warm.left <= FLASH_WARM_FRAMES) instance.setFlash((node, source) => this.flashMesh(slotId, node, source));
       instance.setShown(true);
-      instance.place(x, y - FLASH_WARM_DEPTH, z, 0, 0, FLASH_WARM_SCALE);
+      instance.place(x, y - WARM_DEPTH, z, 0, 0, WARM_SCALE);
     }
   }
 
