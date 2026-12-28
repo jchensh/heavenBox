@@ -1,12 +1,14 @@
 /**
  * 选职业界面：HudState.classSelect 带着时全屏显示（这时世界停着），四张卡片，选好就开打。卡片内容全部从 config.CLASSES 读。
- *  - 每张卡片上部是这个职业的半身立绘（类名 p-职业；图在 art/，怎么来的见 icons/class-portraits.py）；选中的那张最亮、会轻轻呼吸，其余压暗。
+ *  - 每张卡片上部是这个职业的半身立绘（类名 p-职业；图在 art/，怎么来的见 icons/class-portraits.py），上面盖着他的 PV 短片（class-pv.ts）。
+ *    同一时刻只有一张在演（类名 look）：平时是选中的那张；鼠标移到别的卡片上就先演那张，移开又回到选中的。其余停在立绘上、压暗。
  *  - 鼠标：点一张 = 选中，再点“开战”或双击卡片 = 确认（两下都要点在这次打开以后的同一张上：在结算界面双击“换职业”，
  *    第二下会落到刚打开的卡片或“开战”上，浏览器照样报双击；“开战”因此只认连点里的第一下）。键盘：1～4 / 左右方向键选，回车或空格确认。
  *  - 默认停在上次选的那张（引擎记着的 → 浏览器里存的 → 血契：血厚能吸，最适合新手）。
  *  - 整个界面拦住鼠标，开着时告诉引擎“指针在界面上”；点完按钮失焦（同 result-view.ts，焦点留在界面里引擎收不到键盘）。
  *  - HUD 平时不听键盘；只有这个界面开着时才在 keyTarget 上临时听，关掉就解除。它用到的键都拦下来不给游戏；
  *    确认用的那个键要拦到松手为止：按着不放会连发，漏进游戏就是第一下突进。
+ *  - 引擎的加载画面还盖着时（第一次打开），入场动画和短片先不动，等它撤掉再开始（类名 wait，见 loading-curtain.ts）；选和确认不受影响。
  *  - 一次打开只确认一次；确认以后停在“准备开战”，等引擎把 classSelect 拿掉再收起。
  */
 import { CLASS_IDS, CLASSES } from '../sim/config.ts';
@@ -14,8 +16,10 @@ import type { ClassId } from '../sim/types.ts';
 import type { HudClassSelect } from '../shared/royale-protocol.ts';
 import type { StorageLike } from './auto-dismantle-setting.ts';
 import { baseBonusText, dashIconClass, skillIconClass, ultUnlockText } from './class-format.ts';
+import { createClassPv, type ClassPvSource } from './class-pv.ts';
 import { loadClass, saveClass } from './class-setting.ts';
-import { blurButton, makeEl, setText } from './dom-util.ts';
+import { blurButton, makeEl, setStyle, setText } from './dom-util.ts';
+import type { Curtain } from './loading-curtain.ts';
 import type { UiPointerTracker } from './ui-pointer.ts';
 
 export const PICK_PARTS = ['pick', 'pick-cards', 'pick-start'] as const;
@@ -86,6 +90,8 @@ export function createClassSelectView(
   pointer: UiPointerTracker,
   keys: KeySource | undefined,
   storage: StorageLike | null | undefined,
+  pvSource?: ClassPvSource,
+  curtain?: Curtain,
 ): ClassSelectView {
   const panel = part('pick');
   const list = part('pick-cards');
@@ -99,18 +105,44 @@ export function createClassSelectView(
   let held: string | null = null;
   let listening = false;
 
+  const pv = createClassPv((id) => cards[CLASS_IDS.indexOf(id)]!.children[0] as HTMLElement, pvSource);
+  /** 鼠标刚进了哪张卡片、还没真的动过。 */
+  let entered: ClassId | null = null;
+  /** 正在演哪张。 */
+  let looking: ClassId = FIRST_CLASS;
+  /** 还在等加载画面撤掉时 = “不等了”。 */
+  let stopWaiting: (() => void) | null = null;
+
+  /** 换成这一张来演。 */
+  const look = (id: ClassId) => {
+    CLASS_IDS.forEach((other, i) => cards[i]!.classList.toggle('look', other === id));
+    looking = id;
+    if (stopWaiting === null) pv.play(id);
+    else pv.cue(id);
+  };
+  const reveal = () => {
+    stopWaiting = null;
+    panel.classList.remove('wait');
+    pv.play(looking);
+  };
   const select = (id: ClassId) => {
     if (sent) return;
     selected = id;
+    look(id);
     CLASS_IDS.forEach((other, i) => {
       cards[i]!.classList.toggle('on', other === id);
       cards[i]!.setAttribute('aria-pressed', other === id ? 'true' : 'false');
+      // 卡片背后那团光滑到选中的这张后面
+      list.classList.toggle(`at-${other}`, other === id);
     });
+    setStyle(list, '--fx-at', String(CLASS_IDS.indexOf(id)));
     setText(start, `用${CLASSES[id].name}开战`);
   };
   const confirm = () => {
     if (!open || sent) return;
     sent = true;
+    look(selected);
+    pv.hold();
     panel.classList.add('sent');
     setText(start, '准备开战…');
     saveClass(storage, selected);
@@ -126,8 +158,28 @@ export function createClassSelectView(
     el.addEventListener(type, handler);
     offs.push(() => el.removeEventListener(type, handler));
   };
+  const hover = (el: HTMLElement, type: string, fn: (e: MouseEvent) => void) => {
+    const handler = (e: Event) => {
+      if (open && !sent) fn(e as MouseEvent);
+    };
+    el.addEventListener(type, handler);
+    offs.push(() => el.removeEventListener(type, handler));
+  };
   const cards = CLASS_IDS.map((id, i) => {
     const card = buildCard(list, id, i);
+    // 进来以后真的动了一下才算：界面在鼠标底下打开、或者用键盘换职业时鼠标正停在别的卡片上，都不该抢戏。
+    hover(card, 'mouseenter', () => {
+      entered = id;
+    });
+    hover(card, 'mousemove', (e) => {
+      if (entered !== id || (e.movementX === 0 && e.movementY === 0)) return;
+      entered = null;
+      look(id);
+    });
+    hover(card, 'mouseleave', () => {
+      entered = null;
+      look(selected);
+    });
     on(card, 'click', () => {
       clicks[i]! += 1;
       select(id);
@@ -194,12 +246,22 @@ export function createClassSelectView(
       panel.classList.remove('sent');
       panel.classList.toggle('on', open);
       panel.hidden = !open;
+      entered = null;
+      stopWaiting?.();
+      stopWaiting = null;
+      panel.classList.remove('wait');
       if (next !== null) {
+        pv.open();
+        if (curtain?.down) {
+          panel.classList.add('wait');
+          stopWaiting = curtain.onUp(reveal);
+        }
         select(next.chosen ?? loadClass(storage) ?? FIRST_CLASS);
         held = null;
         listen(true);
         pointer.enter('pick');
       } else {
+        pv.close();
         if (held === null) listen(false);
         pointer.leave('pick');
       }
@@ -209,6 +271,9 @@ export function createClassSelectView(
     },
     dispose() {
       open = false;
+      stopWaiting?.();
+      stopWaiting = null;
+      pv.close();
       listen(false);
       pointer.leave('pick');
       for (const off of offs) off();

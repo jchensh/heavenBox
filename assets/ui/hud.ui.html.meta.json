@@ -3,7 +3,14 @@
   "kind": "external-asset-package",
   "importer": "ui",
   "source": "hud.ui.html",
-  "importSettings": {},
+  "importSettings": {
+    "resources": [
+      "art/pv-cleaver.webm",
+      "art/pv-bloodpact.webm",
+      "art/pv-gale.webm",
+      "art/pv-mist.webm"
+    ]
+  },
   "subAssets": [
     {
       "guid": "019fb7ce-3600-7000-8000-000000000001",
