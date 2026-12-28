@@ -9,7 +9,7 @@ import { createMatch } from '../../sim/match.ts';
 import type { ClassId, ClassSkillId, Fighter, SimEvent } from '../../sim/types.ts';
 import { bloodDash, tide, TIDE_OUTRO, tideOutro, tideWindup, whirl } from '../class-ult-bloodpact.ts';
 import { CANVAS_QUADS, UltCanvas } from '../class-ult-canvas.ts';
-import { CRACK_SECONDS, finale, verdict } from '../class-ult-cleaver.ts';
+import { CRACK_SECONDS, finale, finaleWindup, verdict } from '../class-ult-cleaver.ts';
 import type { Act, Body } from '../class-ult-common.ts';
 import { castStroke } from '../class-ult-edge.ts';
 import { skim } from '../class-ult-gale.ts';
@@ -198,10 +198,24 @@ describe('范围不骗人', () => {
     }
   });
 
-  it('终裁的剑影砸倒的那一刻，正好盖满 9 × 3 米的判定范围', () => {
-    const { draw } = bare(), { length, width } = CLASSES.cleaver.ult.shape as { length: number; width: number }, act = finale(0, 0, 0, 1);
-    const standing = draw(act, 'air', 0.001), lying = draw(act, 'air', 0.0801).filter((p) => p.alpha > 0.5);
-    expect(Math.max(...standing.map((p) => p.y))).toBeGreaterThan(4);
+  it('终裁的剑影在前摇最后 0.08 秒砸倒：放出来结算的那一刻正好平躺、盖满 9 × 3 米的判定范围；砸之前立着停一口气，停 0.15 秒以上', () => {
+    const { canvas, draw, paint } = bare(), { shape, windupSeconds } = CLASSES.cleaver.ult, { length, width } = shape as { length: number; width: number }, act = finale(0, 0, 0, 1);
+    const wind = (left: number) => paint(() => finaleWindup(canvas, 'air', 0, 0, 0, 1, 1 - left / windupSeconds)), top = (points: readonly { y: number }[]): number => Math.max(...points.map((p) => p.y));
+    // 前摇里：最后 0.08 秒以前剑立着；停的那一会儿高度不变。
+    const still = [0.23, 0.2, 0.15, 0.1, 0.085].map((left) => top(wind(left)));
+    expect(Math.min(...still)).toBeGreaterThan(4);
+    expect(Math.max(...still) - Math.min(...still)).toBeLessThan(0.15);
+    // 剑尖伸到前面几米：0.08 秒以前还没动，之后越来越快地往前倒。
+    const ahead = [0.085, 0.06, 0.04, 0.02, 0].map((left) => Math.max(...wind(left).filter((p) => p.alpha > 0.6).map((p) => p.z)));
+    expect(ahead[0]).toBeLessThan(1);
+    for (let i = 1; i < ahead.length; i += 1) expect(ahead[i]!).toBeGreaterThan(ahead[i - 1]!);
+    // 走完那一刻和放出来的第一帧：都已经躺平，剑一样长一样宽。
+    for (const points of [wind(0), draw(act, 'air', 0)]) {
+      const flat = points.filter((p) => p.alpha > 0.5);
+      expect(top(flat)).toBeLessThan(0.5);
+      expect(Math.max(...flat.map((p) => p.z))).toBeCloseTo(length, 1);
+    }
+    const lying = draw(act, 'air', 0).filter((p) => p.alpha > 0.5);
     expect(Math.max(...lying.map((p) => p.z))).toBeCloseTo(length, 1);
     expect(Math.max(...lying.map((p) => p.x))).toBeCloseTo(width / 2, 1);
     expect(Math.min(...lying.map((p) => p.x))).toBeCloseTo(-width / 2, 1);
