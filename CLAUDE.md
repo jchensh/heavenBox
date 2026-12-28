@@ -80,7 +80,7 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
 
 三层，单向依赖：**sim（规则）→ game（画面）→ ui（HUD）**。
 
-- `assets/sim/`：纯 TypeScript，**不引入引擎**，完全确定（固定步长 1/60 秒、种子随机数，不用 `Math.random` / `Date`）。同样的种子和输入必须得到同样的结果，这是测试和以后联机的基础（只在同一个 JS 引擎版本里成立：Node 和 Chrome 的 sin、cos、atan2、exp、log 最后一位小数不同，从生成地图起就有细微差别，所以离线脚本挑出来的种子在网页里不一定重现；要找给网页用的种子，就在无界面 Chrome 里跑规则。以后每台机器各算各的那种联机，要先把这几个函数换成自己写的固定算法）。入口 `createMatch(options)` / `stepMatch(state, inputs)`（`match.ts`），每步产生的事件在 `state.events`。
+- `assets/sim/`：纯 TypeScript，**不引入引擎**，完全确定（固定步长 1/60 秒、种子随机数，不用 `Math.random` / `Date`）。同样的种子和输入必须得到同样的结果，这是测试和以后联机的基础（只在同一个 JS 引擎版本里成立：Node 和 Chrome 的数学函数最后一位小数可能不同，规则层用到的是 sin、cos、atan2、pow（含 `**`），从生成地图起就有细微差别，所以离线脚本挑出来的种子在网页里不一定重现；要找给网页用的种子，就在无界面 Chrome 里跑规则。以后每台机器各算各的那种联机，要先把这几个函数换成自己写的固定算法）。入口 `createMatch(options)` / `stepMatch(state, inputs)`（`match.ts`），每步产生的事件在 `state.events`。
 - `assets/game/` 及其他引擎侧 Pack：表现层。每个 FixedUpdate 调一次 `stepMatch`，读模拟状态去摆实体、管镜头和输入、播特效；**不在这里写规则**。只能引入 `@forgeax/engine` 或 `@forgeax/engine/<facade>`。
 - `assets/ui/`：前端 HUD（DOM，挂在 Host 的 `uiRoot` 下的影子 DOM 里）。只通过 `GameHost.port` 收发消息，不直接读模拟状态。现行皮肤是“余烬铸铁”（制作人 2026-12-22 定，规格见 `docs/art-direction.md` 第 10 节）：图放 `assets/ui/art/`，只用 WebP / WOFF2，总共不超过 1.5 MB（选职业的四段 PV 短片 `pv-*.webm` 另算：单段 1.5 MB、合计 5 MB，要登记在 `hud.ui.html.meta.json` 的 `importSettings.resources`，由 `class-pv.ts` 播放和释放，见 `docs/art-direction.md` 10.6）；尺寸一律写 `calc(var(--fx-u) * N)`；铁框是九块小图拼的，不要用 CSS 的 `border-image`（引擎的界面校验不认）。
 

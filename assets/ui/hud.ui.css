@@ -1010,7 +1010,7 @@ kbd {
   align-items: center;
   justify-content: center;
   background: radial-gradient(ellipse at 50% 42%, rgb(16 17 20 / 80%), rgb(4 4 5 / 94%) 72%);
-  /* 自己倒下以后先停 1 秒再盖上来，看得见是怎么倒的（镜头也特意在那里停 1 秒）；这 1 秒里整块是 visibility: hidden，按钮点不到。R 键由引擎读，不受影响 */
+  /* 自己倒下以后先停 1 秒再盖上来，看得见是怎么倒的（镜头也在那里停到它盖满，见 royale-camera.ts 的 SPECTATE_DELAY_TICKS）；这 1 秒里整块是 visibility: hidden，按钮点不到。R 键由引擎读，不受影响 */
   animation: result-in 0.3s ease-out 1s backwards;
 }
 .result.off { display: none; }
