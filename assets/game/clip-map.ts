@@ -176,7 +176,7 @@ export function whirlTwist(skill: SkillFacts | null): number {
 export const WHIRL_SPIN_SECONDS = 0.25;
 /**
  * 放出来 seconds 秒时，整个人比面朝的方向多转了多少弧度：从蓄力拧着的角度开始，松开的同时转满一整圈（方位角变大，和横扫挥的方向一致），转完停在 2π。
- * 刀光（class-ult-bloodpact.ts）的刀头也用这个函数，所以斧子和刀光永远在同一个方向。seconds 要用真实经过的时间，不扣“顿”，不然人会落在刀光后面。
+ * 刀光（class-ult-bloodpact.ts）的刀头也用这个函数，转圈时面朝的方向又停着不变（actor-view.ts 的 updateFighter），所以放完接着跑动，斧子和刀光也在同一个方向。seconds 要用真实经过的时间，不扣“顿”，不然人会落在刀光后面。
  */
 export const whirlTurn = (seconds: number): number => (seconds < 0 ? 0 : whirlTwist({ id: 'whirl', windup: -1, age: seconds }) + Math.PI * 2 * Math.min(1, seconds / WHIRL_SPIN_SECONDS));
 

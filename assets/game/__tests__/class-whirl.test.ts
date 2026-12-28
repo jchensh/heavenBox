@@ -116,6 +116,49 @@ describe('钢刃回旋（真模型）', () => {
     console.log(`[回旋] 斧刃和刀光最多差 ${degrees(most).toFixed(0)} 度，一共转了 ${degrees(turned).toFixed(0)} 度，头最低在胯上面 ${Math.min(...heads).toFixed(2)} 米`);
   });
 
+  it('放完立刻朝别处走：转圈的时候斧刃照样跟着刀光，人正好转满一圈；转完才平滑转到走的方向', async () => {
+    for (const off of [90, 135, 180, -135]) {
+      const { actors, blood, state, frame, axe, crescent, cast } = await stage();
+      cast();
+      const p = actors.fighters[BLOOD]!, facing = p.yaw, act = whirl(0, 0, facing), want = 0.4 + (off * Math.PI) / 180;
+      let last = axe(), turned = 0, most = 0;
+      for (let k = 1; k <= 14; k += 1) {
+        state.tick += 1;
+        // 规则在放出来的下一步就把朝向改成走路的方向。
+        blood.yaw = want;
+        frame();
+        const at = axe();
+        turned += near(at - last);
+        last = at;
+        most = Math.max(most, Math.abs(near(at - crescent(act, k * DT))));
+      }
+      expect(degrees(most), `朝 ${off} 度走`).toBeLessThan(25);
+      // 14 帧走完 0.233 秒：松开蓄力的 60 度 + 将近一整圈，和站着放一样多。
+      expect(degrees(turned), `朝 ${off} 度走`).toBeGreaterThan(380);
+      expect(degrees(turned), `朝 ${off} 度走`).toBeLessThan(425);
+      // 转完了：半秒内转到走的方向，一帧不超过平时转身的快慢（每帧追上差距的四分之一）。
+      let before = p.yaw;
+      for (let k = 0; k < 30; k += 1) {
+        state.tick += 1;
+        frame();
+        expect(Math.abs(near(p.yaw - before))).toBeLessThan(Math.PI / 4);
+        before = p.yaw;
+      }
+      expect(Math.abs(degrees(near(p.yaw - want)))).toBeLessThan(2);
+    }
+  });
+
+  it('只有血契的回旋不跟着走路转身：没有职业的老回旋照旧边转边朝走的方向', async () => {
+    const { actors, state, frame } = await stage(), plain = state.fighters[PLAIN]!;
+    plain.lastWhirlwindTick = state.tick;
+    plain.yaw = 0.4 + Math.PI / 2;
+    for (let k = 0; k < 6; k += 1) {
+      state.tick += 1;
+      frame();
+    }
+    expect(near(actors.fighters[PLAIN]!.yaw - 0.4)).toBeGreaterThan(1);
+  });
+
   it('转完接着收招：斧刃一帧挪不出 60 度（转圈时每帧 24 度以上，横扫的收招每帧约 15 度），收完站稳', async () => {
     const { state, frame, axe, cast, model } = await stage();
     cast();

@@ -30,7 +30,7 @@ import { buildHumanoid, type ActorModel, type PartDef } from './actor-models.ts'
 import { BLOB_SHADOW_LIFT, blobShadowKit, groundTilt } from './blob-shadow.ts';
 import type { BackMount } from './class-mount.ts';
 import { skillFacts, whirlTick } from './class-motion.ts';
-import { whirlTwist } from './clip-map.ts';
+import { WHIRL_SPIN_SECONDS, whirlTwist } from './clip-map.ts';
 import { clearHold, createHold, flashEnd, heldAge, heldStep, hitLag, type Hold, requestHold } from './impact.ts';
 import { FIGHTER_COLORS, type MaterialHandle, type RoyaleMaterials } from './materials.ts';
 import { hex, MeshKit } from './mesh-kit.ts';
@@ -457,7 +457,10 @@ export class ActorView {
     // 动作这一帧该走多少秒：“顿”住时是 0（位置不受影响，照样按规则插值）。
     const dt = heldStep(p.hold, now, frame);
     p.lag = 1 - alpha;
-    const deadFor = this.place(p, f, alpha, dt, simTime);
+    const facing = p.yaw, deadFor = this.place(p, f, alpha, dt, simTime);
+    // 血契的钢刃回旋：转圈的那 0.25 秒里，面朝的方向停在放出来那一刻，转完再平滑转到走的方向。规则在下一步就把朝向改成走路的方向了，
+    // 跟着改的话斧刃会甩开刀光（刀光的方向在放出来时就定了，朝反方向跑时差到 176 度）。
+    if (f.classId !== null && f.cls.lastSkill === 'whirl' && simTime - f.lastWhirlwindTick / TICKS_PER_SECOND < WHIRL_SPIN_SECONDS) p.yaw = facing;
     // 有美术模型时由它来画这个战士：占位木偶退役（部件实体删掉，只留根和软阴影）；没有时这几行什么也不做。
     // “变强了”鼓一下的倍数也交给它（占位木偶是在下面写根实体的缩放；模型有自己的根实体）。
     const modelled = this.heroModels.drive(f, p, dt, now, simTime, this.frozen, powerPopScale(now - p.popAt, p.popPower));
