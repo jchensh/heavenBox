@@ -512,7 +512,7 @@ kbd {
   --fx-c: calc(var(--fx-u) * 24);
   position: absolute;
   left: calc(var(--fx-u) * 18);
-  bottom: max(214px, calc(var(--fx-u) * 236));
+  bottom: max(calc(var(--fx-u) * 236), calc(101px + var(--fx-u) * 133));
   z-index: 3;
   display: none;
   flex-direction: column;
@@ -660,8 +660,8 @@ kbd {
   position: absolute;
   left: calc(var(--fx-u) * 14);
   top: calc(var(--fx-u) * 66);
-  /* 左下角那一块的高度；小窗口里字号到了下限，那一块不会再变矮，所以有个像素下限 */
-  bottom: max(214px, calc(var(--fx-u) * 232));
+  /* 左下角那一块的高度；小窗口里字号到了下限，字的那几行不会再变矮，所以下限里像素和 u 各占一部分 */
+  bottom: max(calc(var(--fx-u) * 232), calc(101px + var(--fx-u) * 133));
   z-index: 5;
   width: calc(var(--fx-u) * 396);
   max-width: 34%;

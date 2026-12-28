@@ -221,6 +221,11 @@ describe('HUD UI 源文件', () => {
       expect(px + u * unit, `缩放 ${unit}`).toBeGreaterThan(height);
       expect(px + u * unit, `缩放 ${unit}`).toBeLessThan(height + 8);
     }
+    // 宽一点的窗口排两行：少一行的高度，说明框和对比窗口平时的下限也按同一笔账算。
+    for (const rule of ['.loot-wrap', '.hint']) {
+      const [, two, k] = css.match(new RegExp(`\\n\\${rule} \\{[^}]*bottom: max\\([^;]*, calc\\((\\d+)px \\+ var\\(--fx-u\\) \\* (\\d+)\\)\\);`))!.map(Number) as [number, number, number];
+      expect([px - two, k], rule).toEqual([Math.round(text * 1.4), u]);
+    }
     // 同样特异性靠先后赢：这一段必须写在它要盖过的几条后面。
     for (const rule of ['.stats {', '.loot-wrap {', '.hint {']) expect(css.indexOf('@media (max-width: 1476px) {')).toBeGreaterThan(css.indexOf(`\n${rule}`));
   });
