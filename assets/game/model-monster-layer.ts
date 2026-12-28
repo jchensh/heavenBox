@@ -51,8 +51,8 @@ export const MODEL_SWAP_MARGIN = 5;
  */
 export const BODY_WARM_FRAMES = 120;
 export const FLASH_WARM_FRAMES = 60;
-const WARM_SCALE = 0.02;
-const WARM_DEPTH = 4;
+export const WARM_SCALE = 0.02;
+export const WARM_DEPTH = 4;
 
 /**
  * 首领这一代的外观（monster-view.ts 按 Monster.generation 算好传进来；普通怪不传）。
