@@ -1414,6 +1414,13 @@ kbd {
   100% { opacity: 0; transform: translate(0, -6px); }
 }
 
+/* ---------- 不宽的窗口：字号到了 12 像素的下限不再缩，技能圆盘却继续往左靠，十项属性排五列就伸到空格圆盘底下去了。
+   改排四列；左下角因此高出一行，它上方的说明框和对比窗口把底抬到同样高（像素是字的部分，u 是图的部分） ---------- */
+@media (max-width: 1476px) {
+  .stats { grid-template-columns: repeat(4, auto); }
+  .loot-wrap, .hint { bottom: calc(118px + var(--fx-u) * 133); }
+}
+
 /* ---------- 窄窗口：血槽挪到右边，给左下角的装备格让地方；再窄就收掉次要信息 ---------- */
 @media (max-width: 1120px) {
   .vital { left: auto; right: 6px; transform: none; }
@@ -1430,8 +1437,9 @@ kbd {
 }
 /* 对比窗口属性行很多、又多出“失去 暴击流一级”那一行时：收掉最后一行提示，矮窗口里连说明也收掉，免得压到上下两边 */
 .loot.tight .loot-hint { display: none; }
-@media (max-height: 800px) {
+@media (max-height: 800px), (max-width: 1476px) and (max-height: 860px) {
   .loot.tight .loot-style-detail { display: none; }
+  .loot.tight .loot-row { line-height: 1.45; }
 }
 @media (prefers-reduced-motion: reduce) {
   .q-rainbow, .vignette.on::after, .vignette.low::before, .label.danger .label-tag, .label.casting .label-cast, .skill.ult::before, .plate.soon .storm-time, .warn.on, .hp.low, .foot.low .foot-fill, .prompt kbd, .result.won h1 { animation: none; }

@@ -209,6 +209,22 @@ describe('HUD UI 源文件', () => {
     expect(z('.streak')).toBeLessThan(z('.result'));
   });
 
+  it('窄窗口（宽不到 1476）：属性排四列，不伸到空格圆盘底下；左下角因此高出一行，说明框和对比窗口的底跟着抬', () => {
+    const block = css.match(/@media \(max-width: 1476px\) \{([\s\S]*?)\n\}/)![1]!;
+    expect(block).toMatch(/\.stats \{ grid-template-columns: repeat\(4, auto\); \}/);
+    const [, px, u] = block.match(/\.loot-wrap, \.hint \{ bottom: calc\((\d+)px \+ var\(--fx-u\) \* (\d+)\); \}/)!.map(Number) as [number, number, number];
+    // 左下角那一块有多高：固定像素的部分（字号到了 12 像素下限）+ 跟着窗口缩放的部分，照样式里的数从下往上加。
+    const text = 12;
+    const fixed = 20 + text * 1.3 + 3 * text * 1.4 + text * 1.2 + text * 1.1;
+    for (const unit of [0.8, 0.854, 0.9225]) {
+      const height = fixed + unit * (2 + 2 + 78 - 1 + 2 + 50);
+      expect(px + u * unit, `缩放 ${unit}`).toBeGreaterThan(height);
+      expect(px + u * unit, `缩放 ${unit}`).toBeLessThan(height + 8);
+    }
+    // 同样特异性靠先后赢：这一段必须写在它要盖过的几条后面。
+    for (const rule of ['.stats {', '.loot-wrap {', '.hint {']) expect(css.indexOf('@media (max-width: 1476px) {')).toBeGreaterThan(css.indexOf(`\n${rule}`));
+  });
+
   it('结算：自己倒下 1 秒以后才盖上来，那 1 秒里按钮点不到；赢了不等', () => {
     const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/\./g, '\\.')} \\{([^}]*)\\}`))?.[1] ?? '';
     // backwards = 还没开始淡入的那 1 秒里就用第一帧的样子：透明，而且藏着（只透明的话按钮照样能点，打架时按着鼠标会误点重开）。
