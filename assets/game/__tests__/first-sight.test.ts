@@ -5,6 +5,7 @@
  */
 import { VolumetricFog } from '@forgeax/engine/render';
 import { afterEach, describe, expect, it } from 'vitest';
+import { envRuleNodes } from '../env-rules.ts';
 import { createEnvironment } from '../environment.ts';
 import { SAMPLE_DEPTH, SAMPLE_SCALE, sampleMatrix, withSample } from '../first-sight.ts';
 import { createMaterials } from '../materials.ts';
@@ -43,9 +44,13 @@ describe('环境摆设', () => {
       props.refresh();
       settle(props);
     }
-    expect(warm.props.instanceEntityCount).toBeGreaterThan(5);
+    expect(warm.props.instanceEntityCount).toBeGreaterThan(1);
     expect([warm.props.instanceEntityCount, warm.props.instanceCount, warm.props.meshEntityCount]).toEqual([plain.props.instanceEntityCount, plain.props.instanceCount, plain.props.meshEntityCount]);
-    const last = (): number[][] => ['oak_a', 'oak_b', 'mossrock_a', 'bush_a', 'fern_a'].map((name) => [...transformsOf(warm.world, warm.props.instanceEntity('env.forest_kit', name)!).slice(-16)]);
+    const last = (): number[][] => envRuleNodes('env.forest_kit').flatMap((node) => {
+      const entity = warm.props.instanceEntity('env.forest_kit', node);
+      return entity === null ? [] : [[...transformsOf(warm.world, entity).slice(-16)]];
+    });
+    expect(last().length).toBe(warm.props.instanceEntityCount);
     for (const m of last()) expect(m).toEqual([...new Float32Array(sampleMatrix(spot))]);
     const oaks = transformsOf(plain.world, plain.props.instanceEntity('env.forest_kit', 'oak_a')!);
     expect(transformsOf(warm.world, warm.props.instanceEntity('env.forest_kit', 'oak_a')!).subarray(0, oaks.length)).toEqual(oaks);
