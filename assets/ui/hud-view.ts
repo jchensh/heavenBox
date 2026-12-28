@@ -108,8 +108,12 @@ export const SHOWDOWN_BANNER_HOLD_MS = 2500;
  * 不让的话玩家看不到成型给了什么。只让这一种：别的横幅照旧能顶掉它，它也照旧顶不掉首领 / 决战的横幅。
  */
 export const STYLE_BANNER_KEEP_MS = 2500;
+/** 自己放出 Q / 大招以后这么久以内的技能伤害算那一招打的（毫秒）：放出来和打中在同一步，赤潮的跳隔 500 毫秒，不会认错。 */
+const CAST_HIT_MS = 60;
 /** 顶部横幅的样子：plain = 象牙白，gold = 金色（好事），boss = 龙焰色、停留更久（首领的消息）。 */
 export type BannerTone = 'plain' | 'gold' | 'boss';
+
+const hasTide = (cls: HudState['self']['cls']): boolean => cls?.effects.some((e) => e.kind === 'crimson-tide') === true;
 
 interface KeyTarget {
   addEventListener(type: string, listener: (event: never) => void, options?: unknown): void;
@@ -263,6 +267,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
   let seenPulse = 0;
   let prevHpFraction = 1;
   let wonPlayedFor = -1;
+  /** 自己上一次放出 Q / 大招的时刻：用来分清这一下伤害是刚放的那一招，还是赤潮每半秒的一跳。 */
+  let castAt = -Infinity;
 
   /** 这个时刻之前，不带 holdMs 的横幅不显示（首领横幅正亮着）。 */
   let bannerHoldUntil = -Infinity;
@@ -315,6 +321,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     el.vignette.classList.toggle('low', level === 'low' && self.alive && state.result === null);
     if (hpBox && prevHpFraction - frac >= BIG_HIT_FRACTION) replayAnimation(hpBox, 'ha', 'hb');
     prevHpFraction = frac;
+    // 赤潮持续低鸣：每包状态续一次，人倒下、比赛结束、赤潮结束就收；没有状态包来（切后台）它自己会收，见 sfx.ts。
+    sfx?.hum?.(self.alive && state.phase === 'running' && state.result === null && hasTide(cls));
     statusBox?.classList.toggle('stunned', self.alive && self.stunned);
     // 对比窗口开着时空格和 Q 按了没用（要先移动、把窗口关掉）：和眩晕一样罩灰。
     statusBox?.classList.toggle('looting', self.alive && (self.looting ?? null) !== null);
@@ -389,11 +397,16 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     switch (event.kind) {
       case 'damage':
         damage.show(event, store.hud?.self.maxHp);
-        // 被闪掉的那一下没有打中：只飘“闪避”，不响命中 / 受伤的声音。
-        if (event.dodged) break;
+        // 被闪掉的那一下没有打中：只飘“闪避”，不响命中 / 受伤的声音。雾影例外：躲开一次就有反隙，不管靠的是
+        // 雾步 / 千雾还是闪避属性都响一声（前两种后面还跟着一条 class-proc，会被 sfx.ts 的间隔并成一声）。
+        if (event.dodged) {
+          if (!event.dealtBySelf && store.hud?.self.cls?.id === 'mist') sfx?.play('evade');
+          break;
+        }
         if (event.dealtBySelf) {
           // 技能一下打中好几个：只用 'whirl-hit' 这一声，由 sfx.ts 按数量加重；赤潮每半秒一跳，用最轻的那一声。
-          const tide = store.hud?.self.cls?.effects.some((e) => e.kind === 'crimson-tide') === true;
+          // 赤潮期间自己又放了 Q：放出来的播报就在这一步的伤害前面，刚响过就还是 'whirl-hit'。
+          const tide = hasTide(store.hud?.self.cls) && now() - castAt > CAST_HIT_MS;
           sfx?.play(event.skill ? (tide ? 'hit' : 'whirl-hit') : event.crit ? 'crit' : 'hit');
         } else {
           const fraction = damageFraction(event.amount, store.hud?.self.maxHp);
@@ -482,6 +495,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
         break;
       }
       case 'skill':
+        if (event.skill === 1) castAt = now();
         if (event.skill === 0) sfx?.play(event.classId === undefined ? 'dash' : CLASS_DASH_SFX[event.classId]);
         else sfx?.play(event.cast === undefined ? 'whirlwind' : CLASS_CAST_SFX[event.cast]);
         break;
@@ -489,6 +503,10 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
         // 前摇：自己的和朝自己来的要听清；别人放给别人的只当背景。
         if (event.threat && !event.bySelf) sfx?.play(event.ult ? 'threat-ult' : 'threat');
         else sfx?.play(event.ult ? 'windup-ult' : 'windup', event.bySelf ? 1 : 0.4);
+        break;
+      case 'other-cast':
+        // 附近别人放出来的：同一个声音，贴身 0.7 倍、16 米 0.35 倍，永远比自己放的轻。
+        sfx?.play(CLASS_CAST_SFX[event.cast], 0.35 + 0.35 * event.near);
         break;
       case 'class-proc':
         sfx?.play(CLASS_PROC_SFX[event.proc]);
@@ -537,6 +555,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
       wonPlayedFor = -1;
       bannerHoldUntil = -Infinity;
       styleBannerAt = -Infinity;
+      castAt = -Infinity;
+      sfx?.hum?.(false);
       skills.reset();
       prevHpFraction = 1;
       foot.clear();

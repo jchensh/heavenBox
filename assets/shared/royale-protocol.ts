@@ -389,9 +389,11 @@ export type HudEvent =
   /** 自己的大招好了（战意攒满）。 */
   | { type: 'br-event'; matchId: number; kind: 'ult-ready'; classId: ClassId }
   /** 自己的流派等级变了：to > from 出横幅“暴击流 一级成型”；to < from 出一条普通提示。 */
-  | { type: 'br-event'; matchId: number; kind: 'style-tier'; classId: ClassId; from: StyleTier; to: StyleTier };
+  | { type: 'br-event'; matchId: number; kind: 'style-tier'; classId: ClassId; from: StyleTier; to: StyleTier }
+  /** 离自己 CAST_ALERT_RANGE 米以内的别的玩家把 Q / 大招放出来了：放那一招的声音，比自己放的轻。near = 1（贴身）→ 0（16 米）。当场打死自己的那一下也发，倒下以后的不发。 */
+  | { type: 'br-event'; matchId: number; kind: 'other-cast'; cast: ClassSkillId; ult: boolean; near: number };
 
-/** 别的玩家离自己这么多米以内放技能才发 'cast'。 */
+/** 别的玩家离自己这么多米以内放技能才发 'cast' 和 'other-cast'。 */
 export const CAST_ALERT_RANGE = 16;
 
 /**

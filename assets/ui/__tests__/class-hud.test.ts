@@ -22,13 +22,15 @@ function setup(stored: Record<string, string> = {}) {
   const dom = createFakeHudRoot();
   const port = new FakePort();
   const played: [SfxName, number | undefined][] = [];
+  /** 赤潮低鸣的开关，只记变化。 */
+  const hums: boolean[] = [];
   const clock = { t: 0 };
   const storage = { data: { ...stored }, getItem: (k: string) => storage.data[k] ?? null, setItem: (k: string, v: string) => { storage.data[k] = v; } };
-  installHud(dom.root, port as unknown as MessagePort, { keyTarget: new FakeWindow(), now: () => clock.t, storage, sfx: { play: (n, s) => played.push([n, s]), dispose() {} } });
+  installHud(dom.root, port as unknown as MessagePort, { keyTarget: new FakeWindow(), now: () => clock.t, storage, sfx: { play: (n, s) => played.push([n, s]), hum: (on) => { if (on !== (hums.at(-1) ?? false)) hums.push(on); }, dispose() {} } });
   const has = (name: string, cls: string) => dom.parts[name]!.classList.contains(cls);
   const text = (name: string) => dom.parts[name]!.textContent;
   const style = (name: string, prop: string) => dom.parts[name]!.style.getPropertyValue(prop);
-  return { parts: dom.parts, port, played, clock, storage, has, text, style };
+  return { parts: dom.parts, port, played, hums, clock, storage, has, text, style };
 }
 const ev = (e: Record<string, unknown>) => ({ type: 'br-event', matchId: 1, ...e }) as HudEvent;
 
@@ -479,6 +481,67 @@ describe('声音', () => {
     port.deliver(makeState({ self: { cls: makeClass({ id: 'bloodpact', effects: [{ kind: 'crimson-tide', secondsLeft: 3 }] }) } }));
     port.deliver(hit);
     expect(played.map(([n]) => n)).toEqual(['whirl-hit', 'hit']);
+  });
+  it('赤潮期间又放回旋打中人：响回旋的命中声；下一跳又回到最轻的', () => {
+    const { port, played, clock } = setup();
+    const hit = ev({ kind: 'damage', amount: 30, dealtBySelf: true, sx: 0.5, sy: 0.5, skill: true, crit: false, dodged: false, combo: false, counter: false, stun: false, heal: 0 });
+    clock.t = 5000;
+    port.deliver(makeState({ self: { cls: makeClass({ id: 'bloodpact', effects: [{ kind: 'crimson-tide', secondsLeft: 3 }] }) } }));
+    port.deliver(ev({ kind: 'skill', skill: 1, classId: 'bloodpact', cast: 'whirl', ult: false }));
+    port.deliver(hit);
+    port.deliver(hit);
+    clock.t += 300;
+    port.deliver(hit);
+    // 空格不算放技能。
+    port.deliver(ev({ kind: 'skill', skill: 0, classId: 'bloodpact' }));
+    port.deliver(hit);
+    expect(played.map(([n]) => n)).toEqual(['blood-whirl', 'whirl-hit', 'whirl-hit', 'hit', 'blood-dash', 'hit']);
+  });
+  it('附近别人放出来的：同一个声音，越近越响，但比自己放的轻', () => {
+    const { port, played } = setup();
+    port.deliver(makeState({ self: { cls: makeClass() } }));
+    for (const near of [1, 0.5, 0]) port.deliver(ev({ kind: 'other-cast', cast: 'finale', ult: true, near }));
+    port.deliver(ev({ kind: 'other-cast', cast: 'whirl', ult: false, near: 1 }));
+    expect(played.map(([n]) => n)).toEqual(['finale', 'finale', 'finale', 'blood-whirl']);
+    const [close, mid, far] = played.map(([, s]) => s!);
+    expect(close).toBeCloseTo(0.7);
+    expect(mid).toBeLessThan(close!);
+    expect(far).toBeLessThan(mid!);
+    expect(far).toBeGreaterThan(0.2);
+  });
+  it('雾影躲开一下就响闪避声，不管靠的是哪种闪避；打别人被闪、别的职业躲开都不响', () => {
+    const { port, played } = setup();
+    const dodge = (dealtBySelf: boolean) => ev({ kind: 'damage', amount: 0, dealtBySelf, sx: 0.5, sy: 0.5, skill: false, crit: false, dodged: true, combo: false, counter: false, stun: false, heal: 0 });
+    port.deliver(makeState({ self: { cls: makeClass({ id: 'mist' }) } }));
+    port.deliver(dodge(true));
+    expect(played).toEqual([]);
+    port.deliver(dodge(false));
+    expect(played).toEqual([['evade', undefined]]);
+    port.deliver(makeState({ self: { cls: makeClass({ id: 'gale' }) } }));
+    port.deliver(dodge(false));
+    port.deliver(makeState());
+    port.deliver(dodge(false));
+    expect(played).toHaveLength(1);
+  });
+  it('赤潮期间一直低鸣；赤潮过了、人倒下、比赛结束、重开一局都收', () => {
+    const { port, hums } = setup();
+    const cls = makeClass({ id: 'bloodpact', effects: [{ kind: 'crimson-tide', secondsLeft: 3 }] });
+    const on = () => port.deliver(makeState({ self: { cls } }));
+    port.deliver(makeState({ self: { cls: makeClass({ id: 'bloodpact' }) } }));
+    expect(hums).toEqual([]);
+    const ends = [
+      () => port.deliver(makeState({ self: { cls: makeClass({ id: 'bloodpact' }) } })),
+      () => port.deliver(makeState({ self: { cls, alive: false } })),
+      () => port.deliver(makeState({ self: { cls }, phase: 'finished' })),
+      // 新的一局第一条来的是事件而不是状态包，也要立刻停。
+      () => port.deliver({ ...ev({ kind: 'circle', phase: 1, started: false }), matchId: 2 }),
+    ];
+    for (const [i, end] of ends.entries()) {
+      on();
+      on();
+      end();
+      expect(hums, String(i)).toEqual(Array.from({ length: (i + 1) * 2 }, (_, k) => k % 2 === 0));
+    }
   });
 });
 

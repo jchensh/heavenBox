@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { CLASS_IDS, CLASS_MECHANICS, CLASS_SYSTEM, CLASSES, TICKS_PER_SECOND } from '../../sim/config.ts';
-import { createMatch, refreshFighterStats, slotIndex } from '../../sim/index.ts';
+import { createMatch, refreshFighterStats, slotIndex, stepMatch } from '../../sim/index.ts';
 import type { ClassId, ClassSkillId, Fighter, Item, Loot, MatchState, SimEvent } from '../../sim/types.ts';
 import { CAST_ALERT_RANGE, type HudState } from '../../shared/royale-protocol.ts';
 import { buildHudState, buildLabels, LABEL_LIMIT, toHudEvent } from '../hud-bridge.ts';
@@ -255,9 +255,39 @@ describe('播报', () => {
     const q: SimEvent[] = [cast('cast-release', 0, 'whirl', false, 0, 0), { type: 'whirlwind', fighterId: 0, x: 0, z: 0 }];
     expect(q.map((e) => eventOf(e, state)).filter((e) => e !== null)).toEqual([{ type: 'br-event', matchId: 1, kind: 'skill', skill: 1, classId: 'bloodpact', cast: 'whirl', ult: false }]);
     expect(eventOf(cast('cast-release', 0, 'crimson-tide', true, 0, 0), state)).toMatchObject({ kind: 'skill', skill: 1, cast: 'crimson-tide', ult: true });
-    // 别人放的不播“自己放了技能”。
-    expect(eventOf(cast('cast-release', 2, 'whirl', false, 0, 0), state)).toBeNull();
     expect(eventOf({ type: 'whirlwind', fighterId: 2, x: 0, z: 0 }, state)).toBeNull();
+  });
+
+  it('别人放出来的：不算“自己放了技能”，16 米内发 other-cast，越近 near 越大；远了、自己早就倒下了、自己没有职业都不发', () => {
+    const { state, self } = match('bloodpact');
+    const release = (away: number, ult = false) => eventOf(cast('cast-release', 2, ult ? 'finale' : 'whirl', ult, self.x, self.z - away), state);
+    expect(release(4)).toEqual({ type: 'br-event', matchId: 1, kind: 'other-cast', cast: 'whirl', ult: false, near: 0.75 });
+    expect(release(0, true)).toMatchObject({ kind: 'other-cast', cast: 'finale', ult: true, near: 1 });
+    expect(release(CAST_ALERT_RANGE - 0.1)).toMatchObject({ kind: 'other-cast', near: 0.006 });
+    expect(release(CAST_ALERT_RANGE + 0.1)).toBeNull();
+    // 就在这一步倒下的（多半正是被这一下打死的）照发；早一步就倒下了的不发。
+    self.alive = false;
+    self.deathTick = state.tick;
+    expect(release(4)).toMatchObject({ kind: 'other-cast', near: 0.75 });
+    state.tick += 1;
+    expect(release(4)).toBeNull();
+    self.alive = true;
+    self.classId = null;
+    expect(release(4)).toBeNull();
+  });
+
+  it('别人的大招当场打死我：走真规则，那一步也发 other-cast', () => {
+    const { state, self } = match('bloodpact');
+    // 事件是整步跑完才发的：轮到这条 cast-release 时，自己已经倒下了。
+    const foe = state.fighters.find((f) => f.id !== 0 && f.classId === 'cleaver')!;
+    Object.assign(foe, { x: self.x, z: self.z - 2 });
+    foe.cls.cast = { skill: 'finale', ult: true, dirX: 0, dirZ: 1, ticks: 1, totalTicks: 60 };
+    self.hp = 1;
+    stepMatch(state, []);
+    expect(self.alive).toBe(false);
+    expect(self.killedBy).toBe(foe.name);
+    const sent = state.events.map((e) => eventOf(e, state)).filter((e) => e?.kind === 'other-cast');
+    expect(sent).toEqual([expect.objectContaining({ cast: 'finale', ult: true })]);
   });
 
   it('前摇：自己的一定发（不算威胁）；别人的 16 米内才发，朝着自己、够得着才算威胁', () => {

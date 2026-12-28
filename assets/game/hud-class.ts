@@ -101,7 +101,7 @@ export function selfClassEvent(event: SimEvent): boolean {
 
 type ClassEvent = Extract<SimEvent, { type: 'cast-start' | 'cast-release' | 'class-proc' | 'ult-ready' | 'style-tier' }>;
 
-/** 职业事件 → HUD 播报：前摇的预备音连附近别人的也发，其余只发 0 号的。 */
+/** 职业事件 → HUD 播报：前摇的预备音、放出来的那一声连附近别人的也发，其余只发 0 号的。 */
 export function classHudEvent(event: ClassEvent, state: MatchState, matchId: number): HudEvent | null {
   const self = state.fighters[0]!;
   const bySelf = event.fighterId === 0;
@@ -111,7 +111,14 @@ export function classHudEvent(event: ClassEvent, state: MatchState, matchId: num
     return { type: 'br-event', matchId, kind: 'cast', bySelf, cast: event.skill, ult: event.ult, threat };
   }
   const classId = self.classId;
-  if (!bySelf || classId === null) return null;
+  if (classId === null) return null;
+  if (!bySelf) {
+    // 事件是整步规则跑完才发的：被这一下当场打死时自己已经倒下了，这一声照发；早就倒下的才不发。
+    if (event.type !== 'cast-release' || (!self.alive && self.deathTick !== state.tick)) return null;
+    const distance = Math.hypot(event.x - self.x, event.z - self.z);
+    if (distance > CAST_ALERT_RANGE) return null;
+    return { type: 'br-event', matchId, kind: 'other-cast', cast: event.skill, ult: event.ult, near: round3(1 - distance / CAST_ALERT_RANGE) };
+  }
   switch (event.type) {
     case 'cast-release':
       return { type: 'br-event', matchId, kind: 'skill', skill: 1, classId, cast: event.skill, ult: event.ult };
