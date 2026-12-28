@@ -230,6 +230,26 @@ describe('HUD UI 源文件', () => {
     for (const rule of ['.stats {', '.loot-wrap {', '.hint {']) expect(css.indexOf('@media (max-width: 1476px) {')).toBeGreaterThan(css.indexOf(`\n${rule}`));
   });
 
+  it('最长的对比窗口：矮窗口、以及左下角多一行的中等窗口里，收掉流派说明、行距收紧，不顶到上面的设置按钮', () => {
+    // 1280×720、1366×768 归第一个条件；1440×810 这种（不宽、又不够高）归第二个。
+    const block = css.match(/@media \(max-height: 800px\), \(max-width: 1476px\) and \(max-height: 860px\) \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    expect(block).toMatch(/\.loot\.tight \.loot-style-detail \{ display: none; \}/);
+    expect(block).toMatch(/\.loot\.tight \.loot-row \{ line-height: 1\.45; \}/);
+    // 行距确实比平时紧，而且写在平时那条后面。
+    const normal = css.match(/\n\.loot-row \{[^}]*line-height: ([\d.]+)/);
+    expect(Number(normal?.[1])).toBeGreaterThan(1.45);
+    expect(css.indexOf('.loot.tight .loot-row {')).toBeGreaterThan(normal!.index!);
+  });
+
+  it('大招好了的那颗金盘罩灰时换成暗铁色：只去掉颜色会变成发亮的白盘', () => {
+    const face = css.match(/\.status\.stunned \.skill\.ult \.skill-face, \.status\.looting \.skill\.ult \.skill-face \{ background: radial-gradient\(circle at 50% 42%, (#[0-9a-f]{6}), (#[0-9a-f]{6})\); \}/);
+    expect(face).not.toBeNull();
+    // 两头都不能比中灰亮。
+    for (const color of face!.slice(1)) expect(Number.parseInt(color.slice(1, 3), 16), color).toBeLessThan(0x80);
+    expect(css).toMatch(/\.status\.stunned \.skill\.ult \.skill-arc, \.status\.looting \.skill\.ult \.skill-arc \{ background: #6b6e76; \}/);
+    expect(face!.index!).toBeGreaterThan(css.indexOf('\n.skill.ult .skill-face {'));
+  });
+
   it('结算：自己倒下 1 秒以后才盖上来，那 1 秒里按钮点不到；赢了不等', () => {
     const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/\./g, '\\.')} \\{([^}]*)\\}`))?.[1] ?? '';
     // backwards = 还没开始淡入的那 1 秒里就用第一帧的样子：透明，而且藏着（只透明的话按钮照样能点，打架时按着鼠标会误点重开）。

@@ -198,6 +198,35 @@ describe('手快时先留住按键（只对有职业的人）', () => {
     for (const gap of [6, 15, 20]) expect(names(play(classArena(['cleaver']), { 0: ['KeyQ'], [gap]: ['Space'] }).log), String(gap)).toEqual(['verdict', '冲']);
   });
 
+  it('掠风斩滑着时留住的空格，规则层最早肯收的那一步就交：不会多等一步', () => {
+    // 不经过输入层，直接在第 t 步交一个空格，找规则层最早肯收的是哪一步。
+    const accepted = (t: number) => {
+      const s = classArena(['gale']);
+      for (let i = 0; i <= t; i += 1) {
+        stepMatch(s, [inp({ moveX: -1, whirlwind: i === 0, dash: i === t }), ...Array.from({ length: 7 }, () => inp())]);
+      }
+      return (s.events as SimEvent[]).some((e) => e.type === 'dash' && e.fighterId === 0);
+    };
+    let first = 1;
+    while (!accepted(first)) first += 1;
+    expect(first).toBeGreaterThan(20);
+    for (const gap of [first - 10, first - 1]) {
+      expect(play(classArena(['gale']), { 0: ['KeyQ'], [gap]: ['Space'] }).log, `第 ${gap} 步按`).toEqual(['skim@0', `冲@${first}`]);
+    }
+  });
+
+  it('空格的冷却这一步刚好转完，同时按下空格和 Q：照样先冲，落地放 Q', () => {
+    const s = classArena(['cleaver']);
+    s.fighters[0]!.skillCdTicks[0] = 1;
+    expect(names(play(s, { 0: ['Space', 'KeyQ'] }).log)).toEqual(['冲', 'verdict']);
+  });
+
+  it('Q 留着的时候又按了一下：从新的这一下重新数 0.3 秒', () => {
+    // 逐风连冲两次一共 20 多步，第 2 步按的 Q 等不到落地就过期；第 10 步又按一下就接得上。
+    expect(names(play(classArena(['gale']), { 0: ['Space'], 2: ['KeyQ'], 3: ['Space'] }).log)).toEqual(['冲', '冲']);
+    expect(names(play(classArena(['gale']), { 0: ['Space'], 2: ['KeyQ'], 3: ['Space'], 10: ['KeyQ'] }).log)).toEqual(['冲', '冲', 'skim']);
+  });
+
   it('战意满着连点两下 Q：只放大招，后面不会自己再跟一个普通 Q', () => {
     for (const id of CLASS_IDS) {
       for (const gap of [3, 6, 12]) {
