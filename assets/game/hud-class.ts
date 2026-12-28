@@ -113,7 +113,8 @@ export function classHudEvent(event: ClassEvent, state: MatchState, matchId: num
   const classId = self.classId;
   if (classId === null) return null;
   if (!bySelf) {
-    if (event.type !== 'cast-release' || !self.alive) return null;
+    // 事件是整步规则跑完才发的：被这一下当场打死时自己已经倒下了，这一声照发；早就倒下的才不发。
+    if (event.type !== 'cast-release' || (!self.alive && self.deathTick !== state.tick)) return null;
     const distance = Math.hypot(event.x - self.x, event.z - self.z);
     if (distance > CAST_ALERT_RANGE) return null;
     return { type: 'br-event', matchId, kind: 'other-cast', cast: event.skill, ult: event.ult, near: round3(1 - distance / CAST_ALERT_RANGE) };
