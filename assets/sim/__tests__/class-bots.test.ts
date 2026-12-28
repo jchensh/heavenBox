@@ -5,6 +5,7 @@ import { ATTACK_RANGE, BOT_PEACE_SECONDS, CLASS_IDS, CLASS_SYSTEM, CLASSES, FIGH
 import { expectedDamage } from '../damage.ts';
 import { createMatch, NO_INPUT, stepMatch } from '../match.ts';
 import { seedToState } from '../rng.ts';
+import { waterBetween } from '../world-water.ts';
 import type { ClassId, ClassSkillId, Fighter, MatchState, SimEvent } from '../types.ts';
 import { cast, classArena, dummy, hold, near, of, run } from './class-arena.ts';
 import { arena, equipFullSet, findBadNumber, makeItem, placeLoot } from './helpers.ts';
@@ -380,6 +381,117 @@ describe('换目标、逃跑不来回掉头', () => {
     expect(next((_, _f, o) => weak(o, 5))).toBe('fight');
     expect(next((_, _f, o) => weak(o, 12))).toBe('farm');
     expect(next((s, f, o) => { weak(o, 12); f.lastAttackerId = 1; f.lastAttackerTick = s.tick; f.lastAttackerHits = 5; })).toBe('fight');
+  });
+
+  it('一直打到底的决战里，对手离得再远也立刻换成打他', () => {
+    const { s, f, o } = busy();
+    for (const x of s.fighters) if (x.id > 1) x.alive = false;
+    const t = s.tick;
+    s.showdown = { startTick: t - 1800, fighterIds: [0, 1], stage: 'hold', fromRadius: 90, arenaRadius: 300, shrinkTick: t - 1200, holdTick: t - 60, closeTick: t + 1200, closedTick: t + 2100 };
+    o.z = 20;
+    run(s, 1);
+    expect(f.goal).toBe('fight');
+  });
+
+  it('捡东西的惯性：东西没了、有怪打我，都不守着', () => {
+    const next = (edit: (s: MatchState, f: Fighter, id: number) => void): string => {
+      const { s, f } = busy();
+      // 打得过的怪在远处（会想去打它）；脚边 5 米有一件用不上的，刚决定去捡。
+      s.monsters[0]!.z = s.monsters[0]!.homeZ = 30;
+      s.monsters[0]!.targetFighterId = -1;
+      const l = placeLoot(s, f.x + 5, f.z, makeItem('weapon', 0));
+      f.goal = 'loot';
+      Object.assign(f.brain, { goalId: l.id, goalLootKind: 'loot' });
+      edit(s, f, l.id);
+      run(s, 1);
+      return f.goal;
+    };
+    expect(next(() => {})).toBe('loot');
+    expect(next((s, _f, id) => { s.loot[id]!.alive = false; })).toBe('farm');
+    expect(next((s) => { Object.assign(dummy(s, 1, 0, 3, 200), { atk: 1, targetFighterId: 0 }); })).toBe('farm');
+  });
+
+  /** 0 号残血、ago 步之前刚开始朝 +X 逃；空格交掉了。at = 他站的位置。 */
+  function fleeing(ago: number, at = { x: 20, z: 0 }): { s: MatchState; f: Fighter } {
+    const { s, f } = busy();
+    // 怪都刚死，这会儿不会重生。
+    for (const m of s.monsters) Object.assign(m, { alive: false, deathTick: s.tick });
+    Object.assign(f, at);
+    f.goal = 'flee';
+    f.skillCdTicks[0] = 1e6;
+    Object.assign(f.brain, { goalId: -1, goalX: f.x + 18, goalZ: f.z, fleeX: 1, fleeZ: 0, fleeTick: s.tick - ago, keepTick: s.tick - ago });
+    return { s, f };
+  }
+
+  it('甩开了威胁：不马上回头，沿原来的方向跑满 1 秒，再去捡脚边的东西', () => {
+    const { s, f } = fleeing(30);
+    placeLoot(s, f.x - 3, f.z, makeItem('weapon', 5));
+    const x = f.x;
+    run(s, 28);
+    expect(f.goal).toBe('flee');
+    expect(f.x - x).toBeGreaterThan(1);
+    expect(Math.abs(f.z)).toBeLessThan(0.5);
+    run(s, 15);
+    expect(f.goal).toBe('loot');
+  });
+
+  /** 刚起逃 5 步，threat = 追兵相对他的位置；下一次想完以后往哪跑（单位方向）。 */
+  function turnTo(threat: readonly [number, number], edit: (s: MatchState, f: Fighter) => void = () => {}, at?: { x: number; z: number }): [number, number] {
+    const { s, f } = fleeing(5, at);
+    edit(s, f);
+    f.hp = f.stats.maxHp = 1000;
+    const o = s.fighters[1]!;
+    Object.assign(o, { x: f.x + threat[0], z: f.z + threat[1] });
+    o.stats.atk = 5000;
+    const from = [f.x, f.z] as const;
+    hold(o);
+    run(s, 1);
+    expect(f.goal).toBe('flee');
+    const [dx, dz] = [f.brain.goalX - from[0], f.brain.goalZ - from[1]];
+    const d = Math.hypot(dx, dz);
+    return [dx / d, dz / d];
+  }
+
+  it('刚起逃又算出个大拐弯：先沿老方向跑；老方向撞上他、要出圈，就马上拐', () => {
+    // 他在 +X 方向 10 米外，按说该掉头往 -X 跑：离得还远，先不拐。
+    expect(turnTo([10, 0])[0]).toBeGreaterThan(0.9);
+    // 6 米就挡在脸前了。
+    expect(turnTo([6, 0])[0]).toBeLessThan(0);
+    // 再往前 8 米就出圈了。
+    expect(turnTo([10, 0], (s) => { s.circle.radius = s.circle.toRadius = 70; s.circle.cx = -44; })[0]).toBeLessThan(0);
+  });
+
+  it('前面是深水也马上拐', () => {
+    const real = createMatch({ seed: 11, humanCount: 0 }).map;
+    // 找一处：往 +X 走 8 米会碰到水，自己和背后都是干的。
+    let at: { x: number; z: number } | undefined;
+    for (let x = -120; x < 120 && at === undefined; x += 2) {
+      for (let z = -120; z < 120; z += 4) {
+        if (!waterBetween(real, x, z, x + 5, z) && waterBetween(real, x, z, x + 8, z) && !waterBetween(real, x, z, x - 20, z)) {
+          at = { x, z };
+          break;
+        }
+      }
+    }
+    const wet = (s: MatchState) => { s.map.terrain = 'world'; };
+    expect(turnTo([10, 0], () => {}, at)[0]).toBeGreaterThan(0.9);
+    expect(turnTo([10, 0], wet, at)[0]).toBeLessThan(0.5);
+  });
+
+  it('贴着圈边被人从里面堵住：沿着圈边跑，不往他脸上拐', () => {
+    // 圈半径 60，他站在 +X 边上（离圈心 52 米），追兵在里面 4 米、偏 -Z 2 米。
+    const [x, z] = turnTo([-4, -2], (s) => { s.circle.radius = s.circle.toRadius = 60; s.circle.cx = -32; });
+    expect(Math.abs(x)).toBeLessThan(0.2);
+    expect(z).toBeGreaterThan(0.9);
+  });
+
+  it('圈收到 0 时，转移的目标点不是负零（存成 JSON 再读回来会对不上）', () => {
+    const { s, f } = busy();
+    Object.assign(f, { x: -30, z: -30 });
+    Object.assign(s.circle, { cx: 0, cz: 0, radius: 40, fromRadius: 40, toRadius: 0, shrinking: true, ticksToNextChange: 600 });
+    run(s, 1);
+    expect(f.goal).toBe('rotate');
+    expect([f.brain.goalX, f.brain.goalZ].map((v) => Object.is(v, 0))).toEqual([true, true]);
   });
 
   it('整局里来回掉头很少见（以前每人每分钟十四五次）', () => {

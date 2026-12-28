@@ -1125,11 +1125,11 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
 
   // ── 目标的惯性（只有有职业的人）──
   if (f.classId !== null && (f.goal !== wasGoal || b.goalId !== wasId || (f.goal === 'loot' && b.goalLootKind !== wasLootKind))) {
-    // 急事立刻换：要逃、在圈外、转移（王冠决战进场也是）、决战见面就打，还有眼前就有要打的人（包括正在打我的）。
+    // 急事立刻换：要逃、转移（出了圈、王冠决战进场都是转移）、决战见面就打，还有眼前就有要打的人（包括正在打我的）。
     const goal = f.goal as BotGoal;
     const hitBack = goal === 'fight' && f.lastAttackerHits >= BOT_PROVOKE_HITS && wasHitBy(f, fighters[b.goalId]!, tick);
     const urgent =
-      goal === 'flee' || goal === 'rotate' || (outside && !finalBrawl) || endgame || hitBack || (goal === 'fight' && preyDist < GOAL_URGENT_FIGHT_RADIUS);
+      goal === 'flee' || goal === 'rotate' || endgame || hitBack || (goal === 'fight' && preyDist < GOAL_URGENT_FIGHT_RADIUS);
     if (!urgent && wasGoal === 'flee' && tick - b.keepTick < FLEE_KEEP_TICKS) {
       // 刚开始逃，威胁一没就马上回头捡东西，多半又撞上它：再往前跑一小段。
       f.goal = 'flee';
