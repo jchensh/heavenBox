@@ -110,15 +110,29 @@ function rim(c: UltCanvas, x: number, z: number, turn: number, strength: number,
   c.ring(CELLS.solid, x, z, [{ r: REACH - 0.11, lift: 0.19, color: WET_LINE, alpha: 0 }, { r: REACH - 0.05, lift: 0.19, color: WET_LINE, alpha: bright }, { r: REACH, lift: 0.19, color: WET_LINE, alpha: 0 }], 0, TAU, 56, 1);
 }
 
+/** 血涡多浓；快结束时淡到 FAINT 倍。 */
+const POOL = 0.92, FAINT = 0.45;
+const softness = (own: boolean): number => (own ? 0.85 : 1);
+
+/** 圈里匀匀的一层暗底。 */
+function stain(c: UltCanvas, x: number, z: number, strength: number): void {
+  c.ring(CELLS.solid, x, z, [{ r: 0.9, lift: 0.15, color: BLOOD_DEEP, alpha: 0 }, { r: 2, lift: 0.15, color: BLOOD_DEEP, alpha: 0.3 * strength }, { r: REACH, lift: 0.15, color: BLOOD_DEEP, alpha: 0.42 * strength }], 0, TAU, 40, 1);
+}
+/** 血涡慢慢转：放出来 age 秒时转到哪。 */
+const swirl = (age: number): number => -age * (Math.PI / 2);
+/** 边线一明一暗，还剩 left 秒时多亮（快结束时才闪）。 */
+const blink = (left: number): number => (left >= TIDE_ENDING ? 1 : 0.6 + 0.4 * Math.sin(left * 22) ** 2);
+
 /** 赤潮持续的样子：age = 放出来多少秒，left = 还剩多少秒。 */
 export function tide(c: UltCanvas, layer: Layer, body: Body, age: number, left: number): void {
   if (layer !== 'ground') return;
   const { x, z, own } = body, show = smooth01(age / 0.2), ending = smooth01(left / TIDE_ENDING), beat = age % TIDE.tickSeconds, nth = Math.floor(age / TIDE.tickSeconds);
   // 快结束时血涡变淡、转得慢下来，边线一明一暗。
-  const flicker = ending >= 1 ? 1 : 0.6 + 0.4 * Math.sin(left * 22) ** 2, soft = own ? 0.85 : 1, turn = -age * (Math.PI / 2);
-  c.ring(CELLS.solid, x, z, [{ r: 0.9, lift: 0.15, color: BLOOD_DEEP, alpha: 0 }, { r: 2, lift: 0.15, color: BLOOD_DEEP, alpha: 0.3 * show * soft }, { r: REACH, lift: 0.15, color: BLOOD_DEEP, alpha: 0.42 * show * soft }], 0, TAU, 40, 1);
-  c.disc(CELLS.vortex, x, z, REACH * lerp(0.35, 0.985, easeOut(age / 0.35)), turn, 14, ARM, 0.92 * show * soft * lerp(0.45, 1, ending), 0.17);
-  rim(c, x, z, turn * 0.4, 0.95 * show * flicker, own);
+  const soft = softness(own), turn = swirl(age);
+  stain(c, x, z, show * soft);
+  c.disc(CELLS.vortex, x, z, REACH * lerp(0.35, 0.985, easeOut(age / 0.35)), turn, 14, ARM, POOL * show * soft * lerp(FAINT, 1, ending), 0.17);
+  // 边线不淡入：放出来那一步就在割人，预警一收，危险的边当场就得在。
+  rim(c, x, z, turn * 0.4, 0.95 * blink(left), own);
   // 每拍一圈浪；第一拍最重。最后一拍也照常推出去，推完才往回收。
   if (beat < WAVE_SECONDS + 0.08) {
     const t = clamp01(beat / WAVE_SECONDS);
@@ -126,11 +140,16 @@ export function tide(c: UltCanvas, layer: Layer, body: Body, age: number, left: 
   }
 }
 
-/** 赤潮收尾：最后一圈浪倒着收回脚下，血涡跟着反转缩没。 */
+/** 赤潮收尾：最后一圈浪倒着收回脚下，血涡跟着反转缩没。血涡从持续阶段最后那么淡接着画，0.1 秒里变浓（这时圈几乎还没往里收），不在一帧里跳浓；圈边滴的血和暗底也用这 0.1 秒淡掉。 */
 export const tideOutro: Act = (c, layer, age, body) => {
   const t = clamp01(age / TIDE_OUTRO), pull = easeIn(t);
   if (layer === 'ground') {
-    c.disc(CELLS.vortex, body.x, body.z, lerp(REACH, 0.6, pull), -TIDE.durationSeconds * (Math.PI / 2) + 4 * pull, 12, ARM, 0.9 * smooth01((1 - t) * 4), 0.17);
+    const old = 1 - clamp01(age / 0.1), turn = swirl(TIDE.durationSeconds);
+    if (old > 0) {
+      stain(c, body.x, body.z, old * softness(body.own));
+      rim(c, body.x, body.z, turn * 0.4, 0.95 * blink(0) * old, body.own);
+    }
+    c.disc(CELLS.vortex, body.x, body.z, lerp(REACH, 0.6, pull), turn + 4 * pull, 12, ARM, lerp(POOL * FAINT * softness(body.own), 0.9, smooth01(age / 0.1)) * smooth01((1 - t) * 4), 0.17);
     wave(c, body.x, body.z, lerp(REACH - 0.3, 0.4, pull), smooth01((1 - t) * 5), true, 9);
   }
   return t < 1;

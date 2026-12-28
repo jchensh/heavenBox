@@ -14,7 +14,7 @@ import type { Act, Body } from '../class-ult-common.ts';
 import { castStroke } from '../class-ult-edge.ts';
 import { skim } from '../class-ult-gale.ts';
 import { DECOYS, mistBlades } from '../class-ult-mist.ts';
-import { setUltSheetSource } from '../class-ult-sheet.ts';
+import { CELLS, setUltSheetSource } from '../class-ult-sheet.ts';
 import { ClassUlts, CRACKS, ULT_FULL, ULT_REACH, type UltAnchor } from '../class-ult.ts';
 import { createMaterials } from '../materials.ts';
 import { createHeightField } from '../terrain-mesh.ts';
@@ -137,7 +137,8 @@ describe('范围不骗人', () => {
     };
     for (let age = 1 / 60; age < durationSeconds; age += 1 / 60) {
       const bright = measure(() => tide(canvas, 'ground', body, age, durationSeconds - age), 0.02);
-      if (age > 0.25 && age < durationSeconds - 0.95) expect(bright, `第 ${age.toFixed(2)} 秒`).toBeGreaterThan(radius * 0.96);
+      // 从放出来的第一帧起就在：第一跳伤害就在那一步（2026-12-28 以前边线要淡入 0.2 秒，预警一收，整个圈会灭掉一会儿）。
+      if (age < durationSeconds - 0.95) expect(bright, `第 ${age.toFixed(2)} 秒`).toBeGreaterThan(radius * 0.96);
     }
     for (let k = 0; k <= 1; k += 1 / 30) {
       measure(() => tideWindup(canvas, 'ground', 0, 0, k), 0.06);
@@ -288,6 +289,40 @@ describe('持续型大招', () => {
     expect(canvas.shown, '有收尾').toBe(true);
     run(outro + 0.2);
     expect(canvas.shown).toBe(false);
+  });
+
+  it('赤潮结束：血涡从最后那么淡接着收，不在一帧里跳浓（自己的、别人的都是）', () => {
+    const { canvas, body } = bare(), long = CLASSES.bloodpact.ult.durationSeconds;
+    /** 血涡那张大圆图有多浓。 */
+    const pool = (fill: () => void): number => {
+      const seen: number[] = [], real = canvas.disc;
+      canvas.disc = (...a: Parameters<UltCanvas['disc']>): void => void seen.push(a[7]);
+      fill();
+      canvas.disc = real;
+      return seen[0]!;
+    };
+    for (const own of [true, false]) {
+      const who = { ...body, own }, last = pool(() => tide(canvas, 'ground', who, long - 0.001, 0.001));
+      let before = last;
+      expect(last).toBeLessThan(0.5);
+      for (let age = 0; age < TIDE_OUTRO; age += 1 / 60) {
+        const at = pool(() => void tideOutro(canvas, 'ground', age, who));
+        expect(Math.abs(at - before), `第 ${age.toFixed(3)} 秒`).toBeLessThan(0.2);
+        before = at;
+      }
+      // 圈边滴的血和暗底也不在一帧里没掉：第一帧还和原来一样浓，0.1 秒以后没了。
+      const edge = (fill: () => void): number => {
+        const seen: number[] = [], real = canvas.ring;
+        canvas.ring = (...a: Parameters<UltCanvas['ring']>): void => void (a[0] === CELLS.drip && seen.push(a[3][0]!.alpha));
+        fill();
+        canvas.ring = real;
+        return seen[0] ?? 0;
+      };
+      const rims = [0, 0.05, 0.11].map((age) => edge(() => void tideOutro(canvas, 'ground', age, who)));
+      expect(rims[0]).toBeCloseTo(edge(() => tide(canvas, 'ground', who, long - 0.001, 0.001)), 1);
+      expect(rims[1]).toBeCloseTo(rims[0]! / 2, 1);
+      expect(rims[2]).toBe(0);
+    }
   });
 
   it('赤潮：每半秒一圈浪，从脚下推到边，共 8 圈', async () => {

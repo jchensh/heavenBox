@@ -8,7 +8,7 @@ import { CLASS_IDS, CLASSES, RARITY_COLORS, TICKS_PER_SECOND } from '../../sim/c
 import { skillConfig, skillReaches } from '../../sim/classes.ts';
 import { createMatch } from '../../sim/match.ts';
 import type { ClassSkillId, MatchState } from '../../sim/types.ts';
-import { CAST_LOOK, castEdge } from '../class-looks.ts';
+import { CAST_LOOK, castEdge, tidePaint } from '../class-looks.ts';
 import { PATCH_COLS, PATCH_LIFT, PATCH_ROWS, type PatchField } from '../class-patch.ts';
 import { type ClassAnchor, ClassView } from '../class-view.ts';
 import { createMaterials, FIGHTER_COLORS } from '../materials.ts';
@@ -265,6 +265,19 @@ describe('持续的圈', () => {
     on(state, 'bloodpact', 'tideTicks', 0);
     draw();
     expect(view.shown.auras).toBe(0);
+  });
+
+  it('赤潮放出来的第一帧，边线就是满的（第一跳伤害就在那一步）；里面的底色才慢慢铺开；快结束时一起淡掉', () => {
+    const { durationSeconds } = CLASSES.bloodpact.ult, at = (inset: number, age: number): number => {
+      const out: [number, number, number, number] = [0, 0, 0, 0];
+      tidePaint(age, durationSeconds - age, true)({ inset, along: 3 } as Parameters<ReturnType<typeof tidePaint>>[0], out);
+      return out[3];
+    };
+    expect([at(0.1, 0), at(0.1, 0.05)]).toEqual([at(0.1, 1), at(0.1, 1)]);
+    expect(at(0.1, 0)).toBeGreaterThan(0.9);
+    expect(at(2, 0)).toBe(0);
+    expect(at(2, 0.2)).toBeGreaterThan(0.1);
+    expect(at(0.1, durationSeconds - 0.1)).toBeLessThan(0.3);
   });
 
   it('长风和千雾不打人：没有圈，免得被当成要躲的范围（它们的样子归特效画）', () => {

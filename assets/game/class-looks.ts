@@ -18,7 +18,7 @@ export const CAST_LOOK = {
   own: { edge: [0.07, 0.12], gain: [0.95, 1.1], solid: [0.5, 0.62], ground: [0, 0], fill: [0.15, 0.22] },
   /** 不打人的大招（长风、千雾）前摇时，脚边一个小圈收满就放出来。 */
   selfRadius: 1.2,
-  /** 赤潮的范围淡入、淡出各多少秒。 */
+  /** 赤潮的范围里面的底色用多少秒淡入（边线不淡入）；整个范围用多少秒淡出。 */
   fadeIn: 0.15,
   fadeOut: 0.45,
 } as const;
@@ -61,13 +61,14 @@ export const tideFront = (age: number): number => shapeReach(TIDE.shape as Patch
 
 /**
  * 赤潮的伤害范围。age = 放出来多少秒，left = 还剩多少秒；threat = 别人的（边更亮）。
+ * 第一跳伤害就在放出来那一步，所以边线当场就在，只有里面的底色慢慢铺开；不然预警收掉以后整个圈会灭掉 0.1 秒。
  * 这里只负责“哪里会挨打”：一条边线、很淡的底和每一跳推出去的一层暗；旋臂、浪头和往里滴的血边是贴图特效（class-ult-bloodpact.ts），盖在上面。
  */
 export function tidePaint(age: number, left: number, threat: boolean): PatchPaint {
-  const show = smooth01(age / CAST_LOOK.fadeIn) * smooth01(left / CAST_LOOK.fadeOut), front = tideFront(age), rim = threat ? 0.95 : 0.6;
+  const show = smooth01(left / CAST_LOOK.fadeOut), pool = smooth01(age / CAST_LOOK.fadeIn), front = tideFront(age), rim = threat ? 0.95 : 0.6;
   return (p, out) => {
     const edge = p.inset < TIDE_RIM, color = edge ? TIDE_EDGE : TIDE_POOL;
     for (let i = 0; i < 3; i += 1) out[i] = color[i]!;
-    out[3] = show * (edge ? rim : 0.12 + 0.16 * frontGlow(p.along, front));
+    out[3] = show * (edge ? rim : pool * (0.12 + 0.16 * frontGlow(p.along, front)));
   };
 }
