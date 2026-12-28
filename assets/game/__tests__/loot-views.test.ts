@@ -396,7 +396,7 @@ describe('遗物', () => {
     }
   });
 
-  it('遗物的金色灯跟着袋子一起亮：袋子没长出来时不照着倒地的人，长到几成就亮几成；换一局重新算', () => {
+  it('遗物的金色灯跟着袋子一起亮：袋子没长出来时不照着倒地的人，按袋子现在的体积亮（还埋在人身子里时几乎不亮）；换一局重新算', () => {
     const { world, field, bags, hidden, transformOf } = setup(), lights = new GlowLights(world as World, field), state = createMatch({ seed: 9 });
     const slots = (lights as unknown as { lootSlots: Parameters<World['get']>[0][] }).lootSlots, brightest = (): number => Math.max(...slots.map((e) => world.get(e, PointLight).unwrap().intensity));
     // 第二轮是同一个编号的遗物，出现在新的一局里。
@@ -411,7 +411,7 @@ describe('遗物', () => {
         // 镜头先离得远，灯不归它；掉出来多久照样从掉出来那一刻算。
         lights.update([], state.bags, k < 20 ? 500 : 0, 0, 0, now);
         const scale = hidden(slot().body) ? [0, 0, 0] : [...transformOf(slot().body).scale], grown = Math.cbrt(scale[0]! * scale[1]! * scale[2]!) / 1.25;
-        expect(brightest(), `第 ${age.toFixed(2)} 秒`).toBeCloseTo(GLOW_LOOK.bagIntensity * grown, 3);
+        expect(brightest(), `第 ${age.toFixed(2)} 秒`).toBeCloseTo(GLOW_LOOK.bagIntensity * grown ** 3, 3);
         if (age <= 0.8) expect(brightest()).toBe(0);
         if (age >= 1.3) expect(brightest()).toBeCloseTo(GLOW_LOOK.bagIntensity, 6);
       }

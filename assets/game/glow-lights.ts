@@ -109,7 +109,8 @@ interface LootPick {
 /**
  * 从活着的掉落物和遗物里挑出最该打光的几件（纯函数，可单测）：只看离焦点 radius 米以内的，
  * 近的优先，品质每高一档相当于近 6 米（高品质的光最亮，缺了最显眼），遗物相当于近 30 米；粗铁不打光。结果按优先级从高到低，最多 limit 件。
- * grown = 这个遗物的袋子长到几成（0～1），灯跟着亮几成；还没长出来的不占名额。不给 = 都长满了。
+ * grown = 这个遗物的袋子长到几成（0～1）；还没长出来的不占名额。不给 = 都长满了。
+ * 灯按体积（几成的三次方）亮：刚开始长的袋子还埋在倒地的人身子里，按大小亮的话，连拍看他背上会有一块亮斑。
  */
 export function pickLootLights(loot: readonly Loot[], bags: readonly LootBag[], focusX: number, focusZ: number, limit = LOOT_LIGHTS, radius: number = GLOW_LOOK.lootRadius, grown: (bag: LootBag) => number = () => 1): LootPick[] {
   const picks: LootPick[] = [];
@@ -127,7 +128,7 @@ export function pickLootLights(loot: readonly Loot[], bags: readonly LootBag[], 
     const d = Math.hypot(b.x - focusX, b.z - focusZ);
     const size = grown(b);
     if (d > radius || size <= 0) continue;
-    picks.push({ x: b.x, z: b.z, color: BAG_GOLD, intensity: GLOW_LOOK.bagIntensity * size, range: GLOW_LOOK.bagRange, score: d - 30 });
+    picks.push({ x: b.x, z: b.z, color: BAG_GOLD, intensity: GLOW_LOOK.bagIntensity * size ** 3, range: GLOW_LOOK.bagRange, score: d - 30 });
   }
   picks.sort((a, b) => a.score - b.score);
   if (picks.length > limit) picks.length = limit;
