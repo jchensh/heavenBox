@@ -46,6 +46,8 @@ node tools/make-env-probe-glb.mjs                           # 重新生成 4 个
 node tools/make-env-probe-glb.mjs --check                   # 只核对磁盘上的试验套件和生成器是不是同样的字节（不一样时退出码 1）
 node tools/headless-shot.mjs <输出目录> --url <preview_url>  # 无界面截图（见下）
 node tools/play-publish.mjs                                 # 把构建好的 dist 发布到长期试玩网址 http://localhost:8800/
+node tools/readability.mjs <输出目录> --url <preview_url>   # 可读性量数：角色、怪、掉落物和地面的明暗差（改画面前后对照，见 docs/ground-detail.md）
+node tools/fps-read.mjs --url <preview_url> --query "showcase=4&seed=11"   # 无界面读帧率
 node tools/match-stats.mjs --classes --seeds 3001-4000      # 全 AI 整局统计，按职业出胜率 / 名次（调平衡用，见“职业系统”；不写 --classes 就是没有职业的对局）
 node tools/match-stats.mjs --classes --set CLASSES.mist.q.damageMultiplier=2   # 临时改数跑一批，不动 config.ts
 node tools/class-duel.mjs --stage mid --rounds 200          # 职业一对一胜率表
@@ -134,6 +136,7 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
   - 会走路的东西隔着水或坎时必须走 `world-water.ts` 的绕路（`detourAroundWater`），直线冲会顶在岸边不动；改了河、坎、桥以后 `routePieces()` 必须还是 1。
   - 水面是 1 张网格 1 个材质（`water-view.ts` + `assets/materials/water.wgsl`）；测试里没有资源包，夹具用 `water-fixtures.ts` 的 `memoryWaterSource` 顶替，不顶替材质数会少 1。
   - 小地图的地形底图由引擎画好发给 HUD（`br-minimap` 消息），HUD 不读规则层。
+  - **地面细节**（2026-12-28，全文见 `docs/ground-detail.md`）：地面按地貌混草 / 土 / 碎石 / 岩面四层代码生成的细纹理，仍然只占 1 个材质（`ground-material-view.ts` 换上新的、还掉旧的）。可调数全在 `ground-look.ts`，改它不用重编着色器；着色在 `assets/materials/ground.wgsl`。加载不出来时照原来的画法，控制台有一行 `[ground]`。调试参数 `?ground=0～1` 调强弱、`?ground=old` 换回旧材质，`?probe=1[&dist=N]` 给量数工具报屏幕位置，都是默认关。三方审查和改后量数的验收还没做。
   - 看风景用 `--query "tour=K"`（0 全图俯瞰、1 王座山丘、2 桥、3 镜湖……到 14）。
 - **场景摆设读美术模型（环境套件 `env.*`）**：
   - **规则表** `assets/game/env-rules.ts`（纯数据，Node 能直接读，不要引入引擎）：哪个节点顶替哪种树 / 石头、废墟的哪一段、地标的哪个构件、哪种小件，占地 / 限高 / 影子。加一种摆设先在这里登记。
