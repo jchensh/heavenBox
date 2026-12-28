@@ -13,6 +13,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **引擎构建工具打过本机补丁**（`tools/engine-build-patch.mjs`，压缩档位 19 → 9，制作人 2026-12-22 同意）：重装依赖会把它冲掉，构建突然变慢时先跑 `node tools/engine-build-patch.mjs --check`。引擎文件和 pnpm 仓库、隔壁项目是同一份硬链接，**不要直接编辑 `node_modules` 里的文件**，否则会改到别的项目。
 - **forgeax 插件是全局安装并打过本机补丁的**。不要运行 `forgeax-game update` / `init` / `devkit install`：它们会把补丁冲掉或重建项目。
 - **运行和预览只走 forgeax MCP 工具**：`forgeax_run_current_game`，`target_dir` 填 `D:\天宫引擎\tiangong-royale`。拿到 `preview.status: ready` 和它自己的 `preview_url` 才算预览成功；不要自己起服务器，也不要复用别的 localhost 端口。
+- **长期试玩网址 `http://localhost:8800/`**（制作人 2026-12-28 要的）：给人玩的固定地址，登录 Windows 自动在后台跑、没有窗口、意外退出 5 分钟内自己起来。它发的是 `.play/releases/` 里拷好的成品，和工作副本无关，构建、删副本都不影响它。
+  更新：构建并验过以后 `node tools/play-publish.mjs`（工作副本里要加 `--root <主目录>/.play`），刷新网页就是新版，不用重启。开关：`pwsh tools/play-service.ps1 install | status | uninstall`。开发时自己验证仍然走上一条的预览工具，没验过的版本不要发布上去。
 - **绝不打开可见窗口**：不运行 `forgeax dev start`、`project play`、`project capture`、`project view`（有显示器时会弹出浏览器），不移动或聚焦窗口，不往桌面发按键。看画面只用 `tools/headless-shot.mjs`（无界面 Chrome）。
 - **Claude 桌面应用的内置浏览器跑不了这个游戏**（不能从 blob Worker 里再创建 Worker，会报 `render-worker-failed`）。验证画面用无界面 Chrome，真人试玩用前台 Chrome。
 - **测试只认 `assets/**/*.test.ts`**（`vitest.config.ts` 的 `include`）。去掉这个限制会扫到 `skills/` 里引擎自带的测试而大面积失败；新测试必须放在 `assets/` 下。
@@ -43,6 +45,7 @@ node tools/models-sync.mjs --check                          # 只检查不改文
 node tools/make-env-probe-glb.mjs                           # 重新生成 4 个环境试验套件 _test/env_probe_*.glb（代码生成的方块假套件；平时不入库）
 node tools/make-env-probe-glb.mjs --check                   # 只核对磁盘上的试验套件和生成器是不是同样的字节（不一样时退出码 1）
 node tools/headless-shot.mjs <输出目录> --url <preview_url>  # 无界面截图（见下）
+node tools/play-publish.mjs                                 # 把构建好的 dist 发布到长期试玩网址 http://localhost:8800/
 node tools/match-stats.mjs --classes --seeds 3001-4000      # 全 AI 整局统计，按职业出胜率 / 名次（调平衡用，见“职业系统”；不写 --classes 就是没有职业的对局）
 node tools/match-stats.mjs --classes --set CLASSES.mist.q.damageMultiplier=2   # 临时改数跑一批，不动 config.ts
 node tools/class-duel.mjs --stage mid --rounds 200          # 职业一对一胜率表

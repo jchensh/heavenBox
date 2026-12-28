@@ -26,3 +26,6 @@ artifacts/
 
 # 无界面截图的输出（验证用，不进仓库）
 .shots/
+
+# 长期试玩服务发布出来的成品（tools/play-publish.mjs）
+.play/
