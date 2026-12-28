@@ -36,6 +36,8 @@ const BAG_SCALE = 1.25;
 export const BAG_WAIT = 0.9;
 export const BAG_GROW = 0.25;
 export const BAG_PEEK = 0.4;
+/** 掉出来 age 秒时长到几成（0～1，不算提前露出来的那一点）。地上的金色灯（glow-lights.ts）也按它亮。 */
+export const bagGrown = (age: number): number => smoothstep((age - BAG_WAIT) / BAG_GROW);
 /** 落地“墩”一下（从开始长算起）用多久（秒）、压扁多少。 */
 const LAND_SECONDS = 0.35;
 const LAND_SQUASH = 0.22;
@@ -140,7 +142,7 @@ export class BagView {
       const reach = focus.kind === 'bag' && focus.id === slot.bagId;
       if (Number.isNaN(slot.born)) slot.born = now;
       slot.peeked ||= reach;
-      const age = now - slot.born - BAG_WAIT, grow = Math.max(slot.peeked ? BAG_PEEK : 0, smoothstep(age / BAG_GROW));
+      const age = now - slot.born, grow = Math.max(slot.peeked ? BAG_PEEK : 0, bagGrown(age));
       // 还没开始长：连同宝石一起藏着。
       if (grow <= 0) continue;
       if (!slot.out) {
@@ -165,7 +167,7 @@ export class BagView {
           scale: [radius, BAG_GLOW_HEIGHT * (0.8 + best * 0.16) * grow, radius],
         })
         .unwrap();
-      const landing = age / LAND_SECONDS;
+      const landing = (age - BAG_WAIT) / LAND_SECONDS;
       if (reach || slot.puffed || !slot.landed) {
         // 够得着的那个包一鼓一鼓；刚掉下来的包从小长大、落地压扁再弹回；都不是的时候摆回原来的大小（只写这一次）。
         let wide = 1;

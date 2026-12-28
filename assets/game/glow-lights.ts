@@ -3,7 +3,7 @@
  *
  * 五类，全部是引擎的点光源（PointLight，不投影，开销很小）：
  *  1. 王庭：正中和一圈余烬裂纹上的橙色火光（会轻微闪动）、四座方尖碑符文的青光——固定的；
- *  2. 掉落物：每件散件按品质色在脚下打一小圈色光，品质越高越亮、照得越远；遗物是暖金色。
+ *  2. 掉落物：每件散件按品质色在脚下打一小圈色光，品质越高越亮、照得越远；遗物是暖金色，跟着袋子一起长出来才亮（bag-view.ts），不照着刚倒地的人。
  *     光源是一个固定大小的池子，每帧分给离镜头焦点最近（高品质优先）的那几件，画面外的不占名额；
  *  3. 主角补光：跟着镜头正在看的人，从镜头这一侧的斜上方打一盏很弱的暖光，让画面中心比四周亮一点、人脸和盔甲正面不发闷；
  *     身后上方再打一盏冷光，头盔和肩膀上出一圈亮边（2026-12-24，配合 self-look.ts 的放大和提亮）；
@@ -18,6 +18,7 @@ import { PointLight } from '@forgeax/engine/render';
 import { Transform } from '@forgeax/engine/scene';
 import { BOSS_ARENA_RADIUS } from '../sim/index.ts';
 import type { Loot, LootBag, SimEvent } from '../sim/types.ts';
+import { bagGrown } from './bag-view.ts';
 import { RARITY_LINEAR } from './materials.ts';
 import { IMPACT } from './impact.ts';
 import { hex, type Rgb } from './mesh-kit.ts';
@@ -108,8 +109,9 @@ interface LootPick {
 /**
  * 从活着的掉落物和遗物里挑出最该打光的几件（纯函数，可单测）：只看离焦点 radius 米以内的，
  * 近的优先，品质每高一档相当于近 6 米（高品质的光最亮，缺了最显眼），遗物相当于近 30 米；粗铁不打光。结果按优先级从高到低，最多 limit 件。
+ * grown = 这个遗物的袋子长到几成（0～1），灯跟着亮几成；还没长出来的不占名额。不给 = 都长满了。
  */
-export function pickLootLights(loot: readonly Loot[], bags: readonly LootBag[], focusX: number, focusZ: number, limit = LOOT_LIGHTS, radius: number = GLOW_LOOK.lootRadius): LootPick[] {
+export function pickLootLights(loot: readonly Loot[], bags: readonly LootBag[], focusX: number, focusZ: number, limit = LOOT_LIGHTS, radius: number = GLOW_LOOK.lootRadius, grown: (bag: LootBag) => number = () => 1): LootPick[] {
   const picks: LootPick[] = [];
   for (const l of loot) {
     if (!l.alive) continue;
@@ -123,8 +125,9 @@ export function pickLootLights(loot: readonly Loot[], bags: readonly LootBag[], 
   for (const b of bags) {
     if (!b.alive) continue;
     const d = Math.hypot(b.x - focusX, b.z - focusZ);
-    if (d > radius) continue;
-    picks.push({ x: b.x, z: b.z, color: BAG_GOLD, intensity: GLOW_LOOK.bagIntensity, range: GLOW_LOOK.bagRange, score: d - 30 });
+    const size = grown(b);
+    if (d > radius || size <= 0) continue;
+    picks.push({ x: b.x, z: b.z, color: BAG_GOLD, intensity: GLOW_LOOK.bagIntensity * size, range: GLOW_LOOK.bagRange, score: d - 30 });
   }
   picks.sort((a, b) => a.score - b.score);
   if (picks.length > limit) picks.length = limit;
@@ -148,6 +151,8 @@ export class GlowLights {
   private readonly breath: EntityHandle;
   private breathing = false;
   private readonly flashes: Flash[] = [];
+  /** 每个遗物第一次看见是什么时候（遗物编号 → 画面时间，秒）：袋子也是从这一刻数着长的。 */
+  private readonly bagBorn = new Map<number, number>();
   /** 上一帧镜头正在看的地方；还没画过第一帧时为 null（不按远近筛）。 */
   private focus: { readonly x: number; readonly z: number } | null = null;
 
@@ -260,7 +265,9 @@ export class GlowLights {
       const flicker = 0.88 + 0.12 * Math.sin(elapsed * 6.3 + ember.phase) * Math.sin(elapsed * 2.7 + ember.phase * 0.6);
       world.set(ember.e, PointLight, { intensity: ember.base * flicker }).unwrap();
     }
-    const picks = pickLootLights(loot, bags, focusX, focusZ);
+    // 远的也记，走近时才知道它早就长满了。
+    for (const b of bags) if (b.alive && !this.bagBorn.has(b.id)) this.bagBorn.set(b.id, elapsed);
+    const picks = pickLootLights(loot, bags, focusX, focusZ, LOOT_LIGHTS, GLOW_LOOK.lootRadius, (b) => bagGrown(elapsed - this.bagBorn.get(b.id)!));
     for (let i = 0; i < this.lootSlots.length; i += 1) {
       const slot = this.lootSlots[i]!;
       const pick = picks[i];
@@ -279,9 +286,10 @@ export class GlowLights {
     }
   }
 
-  /** 新的一局：熄掉还没放完的闪光（掉落物的光每帧都会重新分配，不用管）。 */
+  /** 新的一局：熄掉还没放完的闪光，忘掉上一局的遗物（编号会从 0 重来）。掉落物的光每帧都会重新分配，不用管。 */
   reset(): void {
     this.focus = null;
+    this.bagBorn.clear();
     this.flashes.length = 0;
   }
 

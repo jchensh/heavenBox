@@ -3,13 +3,15 @@
  * 在没有渲染器的 World 里真的建出实体，改模拟状态，读实体的 Visibility / 网格 / 材质 / Transform。
  * 重点是预算：池子大小固定，掉再多东西实体数也不变；新的一局全部藏起来；拆除后不漏资产。
  */
-import { MeshFilter, MeshRenderer, Visibility, VisibilityStateValue } from '@forgeax/engine/render';
+import type { World } from '@forgeax/engine/ecs';
+import { MeshFilter, MeshRenderer, PointLight, Visibility, VisibilityStateValue } from '@forgeax/engine/render';
 import { Transform } from '@forgeax/engine/scene';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FIGHTER_COUNT, LOOT_HIT_FLASH_SECONDS, RAINBOW_COLORS, RAINBOW_RARITY, RARITY_COUNT, TICKS_PER_SECOND } from '../../sim/config.ts';
 import { createMatch } from '../../sim/index.ts';
 import type { Gear, MatchState } from '../../sim/types.ts';
 import { BAG_GEMS, BAG_PEEK, BAG_POOL, BagView } from '../bag-view.ts';
+import { GLOW_LOOK, GlowLights } from '../glow-lights.ts';
 import { LootHighlight } from '../loot-highlight.ts';
 import { bagGlowKit, bagKit, beamKit, iconKits, rainbowBeamKit } from '../loot-meshes.ts';
 import { LOOT_POOL, lootDrawPriority, LootView } from '../loot-view.ts';
@@ -392,6 +394,29 @@ describe('遗物', () => {
         last = at;
       }
     }
+  });
+
+  it('遗物的金色灯跟着袋子一起亮：袋子没长出来时不照着倒地的人，长到几成就亮几成；换一局重新算', () => {
+    const { world, field, bags, hidden, transformOf } = setup(), lights = new GlowLights(world as World, field), state = createMatch({ seed: 9 });
+    const slots = (lights as unknown as { lootSlots: Parameters<World['get']>[0][] }).lootSlots, brightest = (): number => Math.max(...slots.map((e) => world.get(e, PointLight).unwrap().intensity));
+    // 第二轮是同一个编号的遗物，出现在新的一局里。
+    for (const start of [10, 40]) {
+      state.bags.length = 0;
+      bags.reset();
+      lights.reset();
+      const bag = placeBag(state, 3, 3, state.fighters[1]!, [['weapon', 6]]), slot = (): BagSlotView => bagSlots(bags).find((s) => s.bagId === bag.id)!;
+      for (let k = 0; k <= 90; k += 1) {
+        const age = k / 60, now = start + age;
+        bags.update(state.bags, now);
+        // 镜头先离得远，灯不归它；掉出来多久照样从掉出来那一刻算。
+        lights.update([], state.bags, k < 20 ? 500 : 0, 0, 0, now);
+        const scale = hidden(slot().body) ? [0, 0, 0] : [...transformOf(slot().body).scale], grown = Math.cbrt(scale[0]! * scale[1]! * scale[2]!) / 1.25;
+        expect(brightest(), `第 ${age.toFixed(2)} 秒`).toBeCloseTo(GLOW_LOOK.bagIntensity * grown, 3);
+        if (age <= 0.8) expect(brightest()).toBe(0);
+        if (age >= 1.3) expect(brightest()).toBeCloseTo(GLOW_LOOK.bagIntensity, 6);
+      }
+    }
+    lights.dispose();
   });
 
   it('掉出来一会儿以后才走到跟前：没长出来的当场露出来', () => {
