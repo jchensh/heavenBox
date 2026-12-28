@@ -5,6 +5,7 @@
  *    松开后如果被树、石头、地图边缘挡住走不过去（约半秒没有靠近目的地），就自动停下，不会一直顶着障碍原地跑；
  *  - 技能键（空格 / Q；有职业时是本职业的空格，和 Q 或大招）是“按下那一下”，画面帧和模拟步不是一一对应的，所以先记在 latch 里，等下一个模拟步取走；
  *    有职业的人手快时，冲刺 / 前摇 / 掠风斩里按的键先在 latch 里留一会儿（最多 KEY_HOLD_TICKS 步，见 keyWait），能用了再交；规则层自己不排队；
+ *    对比窗口开着时也留一小会儿（最多 WINDOW_KEY_HOLD_TICKS 步），等方向键来关窗：“方向 + 空格直接冲走”不用两个键卡在同一步；
  *  - 搜刮的三个键（键位取自 config 的 LOOT_KEYS）也是“按下那一下”：F = 拾取，1 = 替换，2 = 分解。
  *    按 F 的那一步会取消“朝指针走”的目的地（否则之前点地板留下的目的地会让人接着走，把刚开的窗口关掉）。
  *    按 F 时左键还按着（按住走过去、不松手就按 F）：根插件 royale.pack.ts 会让这一次“按住”不再设目的地，
@@ -167,6 +168,8 @@ export function goalMove(goal: MoveGoal, selfX: number, selfZ: number): { x: num
 
 /** 手快时一个键最多留这么多个模拟步（0.3 秒），过期作废：再久就不像“刚按的那一下”了。 */
 export const KEY_HOLD_TICKS = 18;
+/** 对比窗口开着时只留这么多步（0.1 秒）：只为了凑齐“方向 + 空格”，两根手指差不了多少；留久了，过一会儿才走开的人会莫名其妙冲出去。 */
+export const WINDOW_KEY_HOLD_TICKS = 6;
 
 /** 这一步哪些键交上去会被规则层直接忽略、但马上就能用（那就先留着）。 */
 export interface KeyWait {
@@ -176,22 +179,29 @@ export interface KeyWait {
    * Q：正在冲刺。前摇和掠风斩里不留：战意满时连点两下 Q，大招放完会自己再跟一个普通 Q，白白用掉冷却。
    */
   readonly whirlwind: boolean;
-  /** 这一步交空格就会冲出去。规则先冲刺、后看 Q，所以同一步的 Q 也会被忽略，要一起留着（连按“空格 空格 Q”时会碰到）。 */
+  /** 这一步交空格就会冲出去。规则先冲刺、后看 Q，所以同一步的 Q 也会被忽略，要一起留着（连按“空格 空格 Q”时会碰到）。对比窗口开着时说的是关窗那一步能不能冲。 */
   readonly dashStarts: boolean;
+  /**
+   * 对比窗口：'none' = 没开着；'armed' = 开着，这一步给方向就会关（关了当步就能冲、能放 Q）；
+   * 'unarmed' = 开窗时就按着方向、还没松过手，这时给方向规则层不理（免得刚打开就关掉）。
+   */
+  readonly window: 'none' | 'armed' | 'unarmed';
 }
 
-const NO_WAIT: KeyWait = { dash: false, whirlwind: false, dashStarts: false };
+const NO_WAIT: KeyWait = { dash: false, whirlwind: false, dashStarts: false, window: 'none' };
 
 /**
  * 看自己走这一步之前的状态，算哪些键要先留着；tick = 这一步之前的 state.tick。
- * 没有职业的人从来不留（和加职业以前一样）；眩晕、搜刮窗口开着、已经淘汰时也不留，按了就作废。
+ * 没有职业的人从来不留（和加职业以前一样）；眩晕、已经淘汰时也不留，按了就作废。
  */
 export function keyWait(self: Fighter | undefined, tick: number): KeyWait {
-  if (self === undefined || self.classId === null || !self.alive || self.stunTicks > 0 || self.looting !== null) return NO_WAIT;
+  if (self === undefined || self.classId === null || !self.alive || self.stunTicks > 0) return NO_WAIT;
+  const cooled = self.skillCdTicks[0] <= 1;
+  if (self.looting !== null) return { dash: false, whirlwind: false, dashStarts: cooled, window: self.looting.moveArmed ? 'armed' : 'unarmed' };
   // 规则每一步开头先把冲刺的剩余步数减 1：现在剩 1，这一步里就已经落地，按什么都有用。
   const dashing = self.dashTicks > 1;
   const busy = isCastBusy(self, tick + 1);
-  return { dash: dashing || busy, whirlwind: dashing, dashStarts: !dashing && !busy && self.skillCdTicks[0] <= 1 };
+  return { dash: dashing || busy, whirlwind: dashing, dashStarts: !dashing && !busy && cooled, window: 'none' };
 }
 
 /**
@@ -199,6 +209,7 @@ export function keyWait(self: Fighter | undefined, tick: number): KeyWait {
  * 键盘有方向就用键盘（并取消“朝指针走”）；否则朝 goal 走；都没有就不动。
  * 这一步按了 F：先取消“朝指针走”，再算移动（键盘方向照常给：模拟层自己决定按 F 的这一步不走）。
  * wait（keyWait 算的）说要先留着的空格 / Q 不交、也不清，下一步再看；其余的取走就清。
+ * 对比窗口开着时，空格和 Q 都先留着，等到给方向（窗口会关）的那一步一起交；到期还没给方向就交上去作废，窗口不会因此关掉。
  */
 export function takeFighterInput(keyboard: KeyReader | undefined, latch: InputLatch, goal?: MoveGoal, selfX = 0, selfZ = 0, wait: KeyWait = NO_WAIT): FighterInput {
   if (latch.interact && goal !== undefined) clearMoveGoal(goal);
@@ -210,9 +221,16 @@ export function takeFighterInput(keyboard: KeyReader | undefined, latch: InputLa
   } else {
     move = goal === undefined ? { x: 0, z: 0 } : goalMove(goal, selfX, selfZ);
   }
-  const holdDash = latch.dash && wait.dash && latch.dashHeld < KEY_HOLD_TICKS;
+  const moving = move.x !== 0 || move.z !== 0;
+  // 窗口这一步还关不掉：空格和 Q 交上去都没用。
+  const shut = wait.window === 'unarmed' || (wait.window === 'armed' && !moving);
+  const limit = shut ? WINDOW_KEY_HOLD_TICKS : KEY_HOLD_TICKS;
+  const holdDash = latch.dash && (wait.dash || shut) && latch.dashHeld < limit;
   const dash = latch.dash && !holdDash;
-  const holdWhirlwind = latch.whirlwind && (wait.whirlwind || (dash && wait.dashStarts)) && latch.whirlwindHeld < KEY_HOLD_TICKS;
+  const holdWhirlwind = latch.whirlwind && (wait.whirlwind || shut || (dash && wait.dashStarts)) && latch.whirlwindHeld < limit;
+  // 按着方向走过去开的窗、手没松就按空格：替他“松一下”方向（窗口开着人本来就不动），下一步的方向就能关窗冲走。
+  // 空格还没好就不替：冲不出去，不能只把窗口关了。
+  if (wait.window === 'unarmed' && holdDash && wait.dashStarts) move = { x: 0, z: 0 };
   const input: FighterInput = {
     moveX: move.x, moveZ: move.z, dash, whirlwind: latch.whirlwind && !holdWhirlwind, interact: latch.interact, lootChoice: latch.lootChoice,
   };
