@@ -943,7 +943,7 @@ kbd {
 .skill-stock.on { display: block; }
 .skill-stock.none { background: #16181c; box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2.5) #5b5e67; color: #a9a294; }
 .skill-note { position: absolute; left: 50%; bottom: calc(100% + max(12px, calc(var(--fx-u) * 13))); transform: translate(-50%, 0); font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; line-height: 1.2; color: #ffc27a; text-shadow: var(--fx-st1); }
-.skill.locked .skill-note { color: var(--fx-dim); }
+.skill.locked .skill-note { color: var(--fx-bone); }
 /* 前摇：格子从下往上烧满 = 放出来 */
 .skill-cast { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; transform-origin: 50% 100%; transform: scaleY(0); background: linear-gradient(0deg, rgb(255 236 190 / 88%), rgb(255 160 60 / 66%)); }
 /* 大招好了：整颗变金，一下一下地亮 */

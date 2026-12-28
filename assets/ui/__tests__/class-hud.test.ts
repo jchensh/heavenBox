@@ -74,7 +74,7 @@ describe('技能格', () => {
       expect(parts['skill-1-icon']!.className).toBe(`k-${c.q.id}`);
       expect(parts['skill-0-icon']!.className).toMatch(/^k-[a-z-]+$/);
       expect(text('hint-dash')).toBe(c.dash.name);
-      expect(text('hint-q')).toBe(`${c.q.name}，战意攒满变成${c.ult.name}`);
+      expect(text('hint-q')).toBe(`${c.q.name}，晋封骑士后战意攒满变成${c.ult.name}`);
     }
   });
   it('空格能存 2 次：写还存着几次，外圈走下一次的进度；存满不走；用光了照常冷却', () => {

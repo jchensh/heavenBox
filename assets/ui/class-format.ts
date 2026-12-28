@@ -33,7 +33,7 @@ export const skillIconClass = (skill: ClassSkillId): string => `k-${skill}`;
 export function skillNames(classId: ClassId | undefined): { dash: string; q: string; hintDash: string; hintQ: string } {
   if (classId === undefined) return { dash: SKILLS[0]!.name, q: SKILLS[1]!.name, hintDash: '突进', hintQ: '回旋斩' };
   const c = CLASSES[classId];
-  return { dash: c.dash.name, q: c.q.name, hintDash: c.dash.name, hintQ: `${c.q.name}，战意攒满变成${c.ult.name}` };
+  return { dash: c.dash.name, q: c.q.name, hintDash: c.dash.name, hintQ: `${c.q.name}，晋封${realmInfo(CLASS_SYSTEM.ultRealmLevel).majorName}后战意攒满变成${c.ult.name}` };
 }
 
 /** 大招从哪个大阶起能用：“骑士解锁”。 */
