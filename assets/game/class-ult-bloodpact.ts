@@ -1,11 +1,12 @@
 /**
  * 血契的特效。同一句话：一圈，往外推，再吸回来。时间以放出来那一步为 0。
- *   钢刃回旋（Q）  一片月牙形的钢色弧光贴地扫整整一圈，从 3 米甩到 5 米，拖一条干血色的尾巴；地上五道钩子形的划痕
+ *   钢刃回旋（Q）  人带着斧子转一整圈，一片月牙形的钢色弧光跟着斧刃贴地扫过去，从 3 米甩到 5 米，拖一条干血色的尾巴；地上五道钩子形的划痕
  *   赤潮（大招）   前摇时血丝打着旋收到脚下，像吸一口气 → 4 秒里三条旋臂的暗血涡贴地慢转，每半秒一圈浪从脚下推到判定范围的边
  *                 → 两拍之间，被打中的人身上飞出血珠，划弧线回到他胸口 → 结束时最后一圈浪倒着收回脚下
  * 血是暗的、不发光，比绯红队伍色和龙血品质色都暗得多；浪尖一道细细的骨白湿光，让它在焦褐的地面上也看得见。
  */
 import { CLASSES } from '../sim/config.ts';
+import { whirlTurn, WHIRL_SPIN_SECONDS } from './clip-map.ts';
 import { TAU, type UltCanvas } from './class-ult-canvas.ts';
 import { type Act, BLOOD, BLOOD_DEEP, type Body, clamp01, CREST, DUST, easeIn, easeOut, INK, type Layer, lerp, puff, rnd, smooth01, STEEL, WET, window01 } from './class-ult-common.ts';
 import { CELLS } from './class-ult-sheet.ts';
@@ -27,37 +28,37 @@ const WET_LINE: Rgb = shade(WET, 1.15);
 export function whirlWindup(c: UltCanvas, layer: Layer, x: number, z: number, p: number): void {
   if (layer === 'ground') return;
   for (let i = 0; i < 7; i += 1) {
-    const a = -(i / 7) * TAU - p * 3, r = 0.7 + 1.1 * p;
+    const a = (i / 7) * TAU + p * 3, r = 0.7 + 1.1 * p;
     puff(c, i, x + Math.sin(a) * r, z + Math.cos(a) * r, 0.15, 0.5 + 0.3 * p, DUST, 0.5 * smooth01(p * 3));
   }
 }
 
-/** 钢刃回旋：转一圈用 SWEEP 秒，弧光长 ARC 弧度。 */
-const SWEEP = 0.25, ARC = 2.3;
+/** 钢刃回旋：转一圈用 SWEEP 秒，弧光长 ARC 弧度；挥到命中帧时斧刃比面朝的方向偏多少（量动作 skill_sweep 第 0.25 秒得到的，8 度）。 */
+const SWEEP = WHIRL_SPIN_SECONDS, ARC = 2.3, EDGE = 0.14;
 export function whirl(x: number, z: number, yaw: number): Act {
-  /** 过了 t 秒时刀头转到哪、甩到多远。 */
-  const headAt = (t: number): number => yaw + 0.6 - TAU * 1.04 * clamp01(t / SWEEP), reachAt = (t: number): number => lerp(3, WHIRL.radius, easeOut(t / SWEEP));
+  /** 过了 t 秒时刀头转到哪（和人转身用同一个函数，斧刃一直在月牙的头上）；转到 angle 时甩到多远。 */
+  const headAt = (t: number): number => yaw + EDGE + whirlTurn(t), from = headAt(0), full = headAt(SWEEP) - from, reachAt = (angle: number): number => lerp(3, WHIRL.radius, easeOut((angle - from) / full));
   return (c, layer, age) => {
     if (layer === 'ground') {
-      // 五道钩子形的划痕，全朝着转的方向，刀扫过去才露出来。
+      // 五道钩子形的划痕，全朝着转的方向，刀扫过去才露出来。宽写成负的 = 图左右翻过来：转的方向反了，钩子也要跟着反。
       for (let i = 0; i < 5; i += 1) {
         const at = (i + 0.4) / 5, t = age - 0.04 - SWEEP * at;
         if (t <= 0) continue;
-        const a = yaw + 0.6 - TAU * at, r = 3.1 + 1.1 * rnd(i, 71), dirX = -Math.cos(a), dirZ = Math.sin(a);
-        c.decal(CELLS.hook, x + Math.sin(a) * r, z + Math.cos(a) * r, dirX, dirZ, 1.9, 0.75, INK, 0.7 * Math.min(1, t * 20) * smooth01((0.62 - age) / 0.25), 3);
+        const a = headAt(SWEEP * at), r = 3.1 + 1.1 * rnd(i, 71), dirX = Math.cos(a), dirZ = -Math.sin(a);
+        c.decal(CELLS.hook, x + Math.sin(a) * r, z + Math.cos(a) * r, dirX, dirZ, 1.9, -0.75, INK, 0.7 * Math.min(1, t * 20) * smooth01((0.62 - age) / 0.25), 3);
       }
-      const show = 1 - easeIn((age - SWEEP) / 0.16);
+      const show = 1 - easeIn((age - SWEEP) / 0.16), head = headAt(Math.min(age, SWEEP));
       if (age < SWEEP + 0.16) {
         const blade = (color: Rgb, strength: number, long: number, thick: number, outside: number, lift: number): void =>
           c.arc(CELLS.slash, x, z, 26, (k, out) => {
             // 弧光上越靠尾巴的地方，是刀越早以前到过的地方；两头收尖，是一弯月牙（方头是裁锋的）。
-            const back = (1 - k) * long, t = Math.min(age, SWEEP) - (back / (TAU * 1.04)) * SWEEP, taper = k < 0.68 ? Math.sin((k / 0.68) * (Math.PI / 2)) : Math.cos(((k - 0.68) / 0.32) * (Math.PI / 2));
-            out.angle = headAt(Math.min(age, SWEEP)) + back;
-            out.outer = reachAt(Math.max(0, t)) + outside;
+            const angle = head - (1 - k) * long, taper = k < 0.68 ? Math.sin((k / 0.68) * (Math.PI / 2)) : Math.cos(((k - 0.68) / 0.32) * (Math.PI / 2));
+            out.angle = angle;
+            out.outer = reachAt(angle) + outside;
             out.inner = out.outer - thick * taper;
             out.lift = lift;
             out.color = color;
-            out.alpha = t < 0 ? 0 : strength * show * smooth01(k * 3);
+            out.alpha = angle < from ? 0 : strength * show * smooth01(k * 3);
           });
         blade(INK, 0.45, ARC, 1.75, 0, 0.2);
         blade(BLOOD, 0.85, ARC * 1.7, 0.34, -0.55, 0.26);
@@ -67,7 +68,7 @@ export function whirl(x: number, z: number, yaw: number): Act {
       for (let i = 0; i < 12; i += 1) {
         const at = (i + 0.5) / 12, t = (age - SWEEP * at) / 0.4;
         if (t <= 0 || t >= 1) continue;
-        const a = yaw + 0.6 - TAU * at, r = lerp(3.4, 4.6, easeOut(t));
+        const a = headAt(SWEEP * at), r = lerp(3.4, 4.6, easeOut(t));
         puff(c, i, x + Math.sin(a) * r, z + Math.cos(a) * r, 0.2, 0.7 + 0.5 * t, DUST, 0.45 * (1 - t) * Math.min(1, t * 8));
       }
     }

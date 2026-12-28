@@ -131,8 +131,12 @@ export interface SkillFacts {
   readonly age: number;
 }
 
-/** 每个技能用哪种动作、打中的姿势在片段的第几秒。钢刃回旋放出来用现有的 skill_whirl（whirlAge 管），前摇由代码把身子往反方向拧（whirlTwist）。 */
-export const SKILL_MOVES: Readonly<Record<ClassSkillId, { readonly state: 'cleave' | 'sweep' | 'cast' | 'whirlwind'; readonly hit: number }>> = {
+/**
+ * 每个技能用哪种动作、打中的姿势在片段的第几秒。
+ * 血契的钢刃回旋播横扫：前摇由代码把身子往反方向拧（whirlTwist），放出来以后停在“斧子挥到正前方”的姿势，由代码带着整个人转一圈（whirlTurn），转完再收招。
+ * 不用现有的 skill_whirl：那一段是回旋踢，人横在空中、斧子停在另一边，和扫一圈的刀光对不上。没有职业的人照旧播它（whirlAge 管）。
+ */
+export const SKILL_MOVES: Readonly<Record<ClassSkillId, { readonly state: 'cleave' | 'sweep' | 'cast'; readonly hit: number }>> = {
   verdict: { state: 'cleave', hit: 0.35 },
   finale: { state: 'cleave', hit: 0.35 },
   skim: { state: 'sweep', hit: 0.25 },
@@ -140,26 +144,26 @@ export const SKILL_MOVES: Readonly<Record<ClassSkillId, { readonly state: 'cleav
   'crimson-tide': { state: 'cast', hit: 0.3 },
   'long-gale': { state: 'cast', hit: 0.3 },
   'thousand-mist': { state: 'cast', hit: 0.3 },
-  whirl: { state: 'whirlwind', hit: 0 },
+  whirl: { state: 'sweep', hit: 0.25 },
 };
 /** 借用普通攻击的片段时，打中的姿势在第几秒（普攻片段一开头就是命中帧，见 docs/asset-list.md 3.2）。 */
 const ATTACK_HIT = 0.05;
 
 /**
  * 技能动作现在该播哪种、播到第几秒：前摇里把“开头到命中帧”拉伸到前摇那么长，放出来那一刻正好在命中帧，之后按原速收招。
+ * 钢刃回旋放出来以后先停在命中帧，等整个人转完那一圈（WHIRL_SPIN_SECONDS）再收招；没有横扫片段的模型不借普攻，照旧播回旋斩（whirlAge 管）。
  * 播完了、或者没有能用的片段返回 null（照平时的站 / 跑 / 攻击走）。
  */
 export function skillAction(skill: SkillFacts, table: ClipTable): { readonly state: AnimState; readonly time: number } | null {
   const move = SKILL_MOVES[skill.id];
-  if (move.state === 'whirlwind') return null;
-  const own = table.byState[move.state].length > 0;
-  if (!own && (move.state === 'cast' || table.byState.attack.length === 0)) return null;
+  const own = table.byState[move.state].length > 0, spin = skill.id === 'whirl';
+  if (!own && (spin || move.state === 'cast' || table.byState.attack.length === 0)) return null;
   const state = own ? move.state : 'attack', hit = own ? move.hit : ATTACK_HIT;
-  const time = skill.windup >= 0 ? skill.windup * hit : hit + skill.age;
+  const time = skill.windup >= 0 ? skill.windup * hit : hit + (spin ? Math.max(0, skill.age - WHIRL_SPIN_SECONDS) : skill.age);
   return time < 0 || time >= oneShotSeconds(table, state) ? null : { state, time };
 }
 
-/** 钢刃回旋的前摇：身子往反方向拧这么多弧度蓄力，放出来以后这么多秒内松开（这时 skill_whirl 正好淡进来）。 */
+/** 钢刃回旋的前摇：身子往反方向拧这么多弧度蓄力，放出来以后这么多秒内松开。 */
 const WHIRL_WIND = 1.05;
 const WHIRL_UNWIND_SECONDS = 0.1;
 export function whirlTwist(skill: SkillFacts | null): number {
@@ -167,6 +171,14 @@ export function whirlTwist(skill: SkillFacts | null): number {
   const k = skill.windup >= 0 ? skill.windup : 1 - skill.age / WHIRL_UNWIND_SECONDS, t = Math.min(1, Math.max(0, k));
   return t === 0 ? 0 : -WHIRL_WIND * t * t * (3 - 2 * t);
 }
+
+/** 血契的钢刃回旋：放出来以后整个人用多少秒转完一圈。 */
+export const WHIRL_SPIN_SECONDS = 0.25;
+/**
+ * 放出来 seconds 秒时，整个人比面朝的方向多转了多少弧度：从蓄力拧着的角度开始，松开的同时转满一整圈（方位角变大，和横扫挥的方向一致），转完停在 2π。
+ * 刀光（class-ult-bloodpact.ts）的刀头也用这个函数，所以斧子和刀光永远在同一个方向。seconds 要用真实经过的时间，不扣“顿”，不然人会落在刀光后面。
+ */
+export const whirlTurn = (seconds: number): number => (seconds < 0 ? 0 : whirlTwist({ id: 'whirl', windup: -1, age: seconds }) + Math.PI * 2 * Math.min(1, seconds / WHIRL_SPIN_SECONDS));
 
 /** 画面层从规则状态里读出来的“这个单位现在在干什么”。时间都是秒；没发生过的填一个大数（如 9）。 */
 export interface AnimFacts {
@@ -201,7 +213,7 @@ export const RUN_THRESHOLD = 0.3;
 
 /**
  * 按优先级选状态：从天而降 > 倒地 > 眩晕 > 搜刮 > 职业技能 > 回旋斩 > 突进 > 攻击 > 怒吼 > 受击 > 跑 > 站。
- * 职业技能放出来以后的收招，会被接着来的突进和普攻打断（前摇里规则本来就不让做这两件事）。
+ * 职业技能放出来以后的收招，会被接着来的突进和普攻打断（前摇里规则本来就不让做这两件事）；钢刃回旋转圈的那 0.25 秒不打断。
  * 从天而降排在倒地前面：那时规则层里这只首领还算死着（下一步才活过来）。
  * 没有 hit 片段时不进 hit 状态（否则会打断跑步循环却什么也不演）。
  */
@@ -212,11 +224,14 @@ export function pickAnimState(facts: AnimFacts, table: ClipTable): AnimChoice {
   if (facts.stunned) return { state: 'stun', age: -1, base: 'idle' };
   if (facts.looting) return { state: 'loot', age: -1, base: 'idle' };
   const skill = facts.skill ?? null;
-  if (skill !== null && (skill.windup >= 0 || !(facts.dashing || (facts.attackAge >= 0 && facts.attackAge < skill.age - 0.02)))) {
+  const spinning = skill !== null && skill.id === 'whirl' && skill.windup < 0 && skill.age < WHIRL_SPIN_SECONDS;
+  if (skill !== null && (skill.windup >= 0 || spinning || !(facts.dashing || (facts.attackAge >= 0 && facts.attackAge < skill.age - 0.02)))) {
     const action = skillAction(skill, table);
     if (action !== null) return { state: action.state, age: action.time, base };
   }
-  if (facts.whirlAge >= 0 && facts.whirlAge < oneShotSeconds(table, 'whirlwind')) return { state: 'whirlwind', age: facts.whirlAge, base };
+  // 有职业的人、模型又有横扫片段：回旋在上面演过了，收招被打断时不能再掉进回旋踢。
+  const kick = skill === null || table.byState.sweep.length === 0;
+  if (kick && facts.whirlAge >= 0 && facts.whirlAge < oneShotSeconds(table, 'whirlwind')) return { state: 'whirlwind', age: facts.whirlAge, base };
   if (facts.dashing) return { state: 'dash', age: -1, base: 'run' };
   if (facts.attackAge >= 0 && facts.attackAge < oneShotSeconds(table, 'attack')) return { state: 'attack', age: facts.attackAge, base };
   if (facts.roarAge !== undefined && facts.roarAge >= 0 && facts.roarAge < oneShotSeconds(table, 'roar')) return { state: 'roar', age: facts.roarAge, base };

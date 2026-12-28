@@ -220,7 +220,7 @@ export class Impacts {
     else this.out.shake(...shake.crit);
   }
 
-  /** 出手后多久停住：钢刃回旋的动作从放出来才开始播，要等它转到位；别的职业技能已经蓄到命中帧了。 */
+  /** 出手后多久停住：钢刃回旋放出来还要转一圈，等它转起来再停挨打的人（转圈本身不停，见 clip-map.ts 的 whirlTurn）；别的职业技能已经蓄到命中帧了。 */
   private contactOf(f: Fighter | undefined): number {
     return f === undefined || f.classId === null || f.cls.lastSkill === 'whirl' ? IMPACT.hold.contact : IMPACT.hold.castContact;
   }
