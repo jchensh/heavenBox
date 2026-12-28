@@ -533,7 +533,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           // 用滚轮想要的距离和当前距离里较大的那个：拉远的过程中不会有怪在画面边上晚一拍才出现。
           viewRange = visibleGroundRadius(Math.max(rig.distance, rig.distanceGoal), aspect);
           actors.update(state, alpha, time.delta, time.elapsed, afterEnd);
-          monsters.warmFlash(focus.x, field.ground.sample(focus.x, focus.z), focus.z);
+          monsters.warmUp(focus.x, field.ground.sample(focus.x, focus.z), focus.z);
           monsters.update(state, alpha, time.delta, time.elapsed, focus.x, focus.z, afterEnd, viewRange);
           for (const cue of monsters.takeBossCues()) {
             fx.bossCue(cue, time.elapsed);

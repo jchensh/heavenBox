@@ -11,7 +11,7 @@ import { ActorView } from '../actor-view.ts';
 import { hitLag, IMPACT } from '../impact.ts';
 import { createMaterials } from '../materials.ts';
 import type { ModelInstance } from '../model-instance.ts';
-import { FLASH_WARM_FRAMES } from '../model-monster-layer.ts';
+import { BODY_WARM_FRAMES, FLASH_WARM_FRAMES } from '../model-monster-layer.ts';
 import { acquireModelRegistry } from '../model-registry.ts';
 import { MonsterView } from '../monster-view.ts';
 import { SELF_LOOK } from '../self-look.ts';
@@ -227,19 +227,25 @@ describe('怪', () => {
     expect([model.isFlashing, worn(model)]).toEqual([false, before]);
   });
 
-  it('预热：到货的每种怪各拿一个模型，在脚下的地底画一会儿提亮的样子，然后原样还给池子', async () => {
+  it('预热：到货的每种怪各拿一个模型，在脚下的地底先画一会儿平时的样子、再画一会儿提亮的样子，然后原样还给池子', async () => {
     const { monsters, registry, posOf, worn } = await stage(...FILES);
     const slots = ['monster.thornling', 'monster.ember_dragon'] as const;
-    let shown = 0;
-    for (let i = 0; i < FLASH_WARM_FRAMES + 20; i += 1) {
-      monsters.warmFlash(3, 10, 4);
+    const plain: number[] = [], flash: number[] = [];
+    for (let i = 0; i < BODY_WARM_FRAMES + FLASH_WARM_FRAMES + 20; i += 1) {
+      monsters.warmUp(3, 10, 4);
       registry.pumpTintPrebuild();
       const models = slots.map((id) => registry.instancesOf(id)[0]!);
       if (!models.every((model) => model.isShown)) continue;
-      shown += 1;
-      for (const model of models) expect([posOf(model.root), model.isFlashing]).toEqual([[3, 6, 4], true]);
+      for (const model of models) expect(posOf(model.root)).toEqual([3, 6, 4]);
+      expect(models[0]!.isFlashing).toBe(models[1]!.isFlashing);
+      (models[0]!.isFlashing ? flash : plain).push(i);
+      // 平时的样子 = 模型自带的网格：没预热过它的话，第一次走近这种怪，整个画面会定住（制作人 2026-12-28 报的）。
+      if (!models[0]!.isFlashing) for (const model of models) for (const [name, mesh] of worn(model)) expect(mesh).toBe(model.nodeMesh(String(name))!.mesh);
     }
-    expect(shown).toBeGreaterThanOrEqual(FLASH_WARM_FRAMES - 2);
+    expect(plain[0]).toBe(0);
+    expect(plain.length).toBeGreaterThanOrEqual(BODY_WARM_FRAMES - 1);
+    expect(flash.length).toBeGreaterThanOrEqual(FLASH_WARM_FRAMES - 2);
+    expect(plain.at(-1)!).toBeLessThan(flash[0]!);
     expect([registry.instanceCount, registry.flashMeshCount, registry.vertexTintFallbacks]).toEqual([2, 2, 0]);
     for (const id of slots) {
       const model = registry.instancesOf(id)[0]!;
