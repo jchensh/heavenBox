@@ -16,7 +16,7 @@ import {
 import { createMaterials } from '../materials.ts';
 import { AURA_THRESHOLDS, auraKits, auraRarity, auraRealmScale, auraTier, classPowerRange, fullSet, PowerAuraView, powerRange } from '../power-aura.ts';
 import { RAINBOW_CYCLE } from '../rarity-look.ts';
-import { createHeightField } from '../terrain-mesh.ts';
+import { createHeightField, type HeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
 import { beamTintOf } from './beam-mesh.ts';
 import { attackEvent, newItem, wear, wearSet } from './loot-fixtures.ts';
@@ -142,6 +142,25 @@ describe('战力光环：实体', () => {
       for (const f of state.fighters) f.power = 450;
       auras.update(state, anchors, 2);
       expect(auras.tierOf(0), String(classes)).toBe(classes === undefined ? 1 : 0);
+    }
+  });
+
+  it('站在坡上：光环贴着坡面躺，一圈都在地面以上；平放的话高的那一边会埋进地里，缺一块', () => {
+    const { world, assets, materials } = setup(), slope = { sample: (x: number, z: number) => x * 0.3 - z * 0.15 } as unknown as HeightField;
+    const auras = new PowerAuraView(world, assets, materials, slope), state = createMatch({ seed: 7 }), f = state.fighters[0]!;
+    cleanups.push(() => auras.dispose());
+    Object.assign(f, { x: 10, z: -4, power: 99999 });
+    const anchors = state.fighters.map((m) => ({ x: m.x, y: slope.sample(m.x, m.z), z: m.z }));
+    for (let now = 1; now < 30; now += 7.3) {
+      auras.update(state, anchors, now);
+      const { pos, quat: [qx, qy, qz, qw], scale } = world.get((auras as unknown as { slots: { entity: number }[] }).slots[0]!.entity as never, Transform).unwrap() as unknown as { pos: number[]; quat: [number, number, number, number]; scale: number[] };
+      for (let i = 0; i < 24; i += 1) {
+        const a = (i / 24) * Math.PI * 2, v = [Math.sin(a) * scale[0]!, 0, Math.cos(a) * scale[2]!];
+        // v 绕四元数转：v + 2q × (q × v + w v)。
+        const c = [qy * v[2]! - qz * v[1]! + qw * v[0]!, qz * v[0]! - qx * v[2]! + qw * v[1]!, qx * v[1]! - qy * v[0]! + qw * v[2]!];
+        const p = [v[0]! + 2 * (qy * c[2]! - qz * c[1]!), v[1]! + 2 * (qz * c[0]! - qx * c[2]!), v[2]! + 2 * (qx * c[1]! - qy * c[0]!)];
+        expect(pos[1]! + p[1]! - slope.sample(pos[0]! + p[0]!, pos[2]! + p[2]!)).toBeGreaterThan(0);
+      }
     }
   });
 

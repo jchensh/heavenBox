@@ -21,10 +21,13 @@ import { CLASS_IDS, REALMS, SLOTS } from '../sim/config.ts';
 import { baseItem, computePower, computeStats } from '../sim/index.ts';
 import type { ClassId, Fighter, Gear, MatchState, Rarity } from '../sim/types.ts';
 import { BEAM_TINTS, beamTint, beamTintKits } from './beam-tint.ts';
+import { groundTilt } from './blob-shadow.ts';
+import { mulQuat } from './class-mount.ts';
 import type { RoyaleMaterials } from './materials.ts';
 import { MeshKit, type Rgb, type Vec3 } from './mesh-kit.ts';
 import { averageRarity, colorRarity } from './rarity-look.ts';
 import { flatStar } from './star-shape.ts';
+import type { HeightField } from './terrain-mesh.ts';
 
 export type AuraTier = 0 | 1 | 2 | 3;
 
@@ -154,7 +157,7 @@ export class PowerAuraView {
   private readonly range = powerRange();
   private readonly classRange = classPowerRange();
 
-  constructor(private readonly world: World, private readonly assets: AssetRegistry, private readonly materials: RoyaleMaterials) {
+  constructor(private readonly world: World, private readonly assets: AssetRegistry, private readonly materials: RoyaleMaterials, private readonly field?: HeightField) {
     this.meshes = [0, 1, 2].flatMap((tier) => beamTintKits(() => auraKits()[tier]!)).map((kit) => assets.createOwned(kit.toMeshAsset()).unwrap());
   }
 
@@ -210,10 +213,12 @@ export class PowerAuraView {
       // 转得慢（快转的光环会闪眼）：1 档约 20 秒一圈，3 档约 11 秒一圈，阶位高的略快。
       const spin = now * (0.2 + tier * 0.12) * realm * realm + i;
       const breathe = realm * (1 + Math.sin(now * (2 + tier) + i * 1.3) * (0.02 + tier * 0.015));
+      const turn: [number, number, number, number] = [0, Math.sin(spin / 2), 0, Math.cos(spin / 2)];
       world
         .set(slot.entity, Transform, {
           pos: [anchor.x, anchor.y + AURA_LIFT, anchor.z],
-          quat: [0, Math.sin(spin / 2), 0, Math.cos(spin / 2)],
+          // 贴着坡面躺：平放的话，坡高的那一边会埋进地里，光环缺一块。
+          quat: this.field === undefined ? turn : mulQuat(groundTilt(this.field, anchor.x, anchor.z), turn),
           scale: [breathe * AURA_SIZE, 1, breathe * AURA_SIZE],
         })
         .unwrap();

@@ -40,6 +40,8 @@ export const ULT_FULL = 5;
 export const CRACKS = 2;
 /** 前摇被打断后，已经出现的东西多少秒里散掉。 */
 const SCATTER = 0.15;
+/** 比赛一结束规则就停了（……Ticks 不再减）：人还活着、开着的大招用这么多秒淡掉，不在一帧里灭。 */
+export const OVER_FADE = 0.45;
 /** 一个人身上同时最多几段：混战里真挤满了，丢掉最老的。 */
 const ACTS = 48;
 /** 记多少帧以前的位置（残影和踢起来的草屑用）。 */
@@ -72,6 +74,8 @@ export class ClassUlts {
   /** 裁锋大招砸出来的裂缝，从老到新；cutAt = 从什么时候起提前收掉。 */
   private cracks: { start: number; cutAt: number }[] = [];
   private lastNow = -1;
+  /** 持续大招画多浓：比赛进行中 = 1，结束后 OVER_FADE 秒里降到 0。 */
+  private keep = 1;
   /** 累计开了多少段（测试用）。 */
   emitted = 0;
 
@@ -190,12 +194,13 @@ export class ClassUlts {
   /**
    * 每帧。lag = 画面离“规则这一步走完”还差多少步（0～1）；(focusX, focusZ) = 镜头对着哪，不给就按 0 号玩家算。
    */
-  update(state: MatchState, anchors: readonly UltAnchor[], now: number, lag: number, focusX = anchors[0]?.x ?? 0, focusZ = anchors[0]?.z ?? 0): void {
+  update(state: MatchState, anchors: readonly UltAnchor[], now: number, lag: number, focusX = anchors[0]?.x ?? 0, focusZ = anchors[0]?.z ?? 0, keep = state.phase === 'running' ? 1 : 0): void {
     // 换了一局：画面时间倒退，或者停了很久。
     const dt = now - this.lastNow;
     if (dt < 0 || dt > 1) this.reset();
     this.lastNow = now;
-    const { slots } = this, running = state.phase === 'running';
+    this.keep = keep;
+    const { slots } = this;
     /** 这一帧有东西要画的人，离焦点近的排前面。 */
     const busy: { slot: Slot; f: Fighter; away: number; live: boolean }[] = [];
     for (let i = 0; i < slots.length; i += 1) {
@@ -205,7 +210,7 @@ export class ClassUlts {
         continue;
       }
       this.track(slot, f, at, now, dt, state.tick, lag);
-      const live = f.alive && at.shown && running;
+      const live = f.alive && at.shown && keep > 0;
       this.watch(slot, f, live, now, lag);
       const active = slot.acts.length > 0 || slot.wind.skill !== '' || (live && slot.aura !== '');
       const away = Math.hypot(at.x - focusX, at.z - focusZ);
@@ -263,7 +268,7 @@ export class ClassUlts {
   /** 前摇走到哪了、持续大招还开没开；刚收掉的补一段收尾。 */
   private watch(slot: Slot, f: Fighter, live: boolean, now: number, lag: number): void {
     const { cast, tideTicks, galeTicks, mistTicks } = f.cls, { wind } = slot;
-    if (live && cast !== null) Object.assign(wind, { skill: cast.skill, dirX: cast.dirX, dirZ: cast.dirZ, p: Math.min(1, Math.max(0, 1 - (cast.ticks + lag) / Math.max(1, cast.totalTicks))), at: now });
+    if (live && this.keep === 1 && cast !== null) Object.assign(wind, { skill: cast.skill, dirX: cast.dirX, dirZ: cast.dirZ, p: Math.min(1, Math.max(0, 1 - (cast.ticks + lag) / Math.max(1, cast.totalTicks))), at: now });
     else if (wind.skill !== '' && now - wind.at > SCATTER) wind.skill = '';
     const aura = !live ? '' : tideTicks > 0 ? 'tide' : galeTicks > 0 ? 'gale' : mistTicks > 0 ? 'mist' : '';
     if (aura === slot.aura) return;
@@ -285,9 +290,11 @@ export class ClassUlts {
     if (live && slot.aura !== '') {
       const ticks = slot.aura === 'tide' ? f.cls.tideTicks : slot.aura === 'gale' ? f.cls.galeTicks : f.cls.mistTicks, total = CLASSES[slot.aura === 'tide' ? 'bloodpact' : slot.aura].ult.durationSeconds;
       const left = (ticks + lag) / TICKS_PER_SECOND, age = Math.max(0, total - left);
+      c.fade = this.keep;
       if (slot.aura === 'tide') tide(c, layer, body, age, left);
       else if (slot.aura === 'gale') gale(c, layer, body, age, left, (seconds) => this.where(slot, now, seconds));
       else thousandMist(c, layer, body, age, left, (i) => now - slot.broken[i]! < DECOY_REST);
+      c.fade = 1;
     }
     if (wind.skill !== '') {
       // 被打断的前摇：停在原来的样子，很快散掉。

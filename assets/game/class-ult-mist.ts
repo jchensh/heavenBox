@@ -6,7 +6,7 @@
  */
 import { CLASSES } from '../sim/config.ts';
 import { bladeAngle, BLADES, tipAt } from './blade-flight.ts';
-import { TAU, type UltCanvas } from './class-ult-canvas.ts';
+import { TAU, TO_EYE, type UltCanvas } from './class-ult-canvas.ts';
 import { type Act, type Body, clamp01, easeIn, easeOut, fogCell, type Layer, lerp, MIST, MIST_DARK, MIST_EDGE, rnd, smooth01, window01 } from './class-ult-common.ts';
 import { type Cell, CELLS } from './class-ult-sheet.ts';
 import { type Rgb, shade } from './mesh-kit.ts';
@@ -92,6 +92,9 @@ export function ankleFog(where: () => { readonly x: number; readonly z: number }
   };
 }
 
+/** 雾团是朝着镜头立着的图，下面三成会插进地里、被切出一条直边：沿视线往镜头挪这么多米，画面上的位置和大小不变，只是不再插进去。 */
+const PUFF_NEAR = 0.5;
+
 /** 贴地翻滚的雾：reach = 铺到多远（米），strength = 多浓，drift = 整体往外流走多少米。 */
 function ground(c: UltCanvas, layer: Layer, body: Body, age: number, reach: number, strength: number, drift: number): void {
   if (strength <= 0.01) return;
@@ -104,7 +107,7 @@ function ground(c: UltCanvas, layer: Layer, body: Body, age: number, reach: numb
   for (let i = 0; i < 16; i += 1) {
     const u = (i + 0.5) / 16, inner = i % 2 === 0, side = inner ? 1 : -1, a = Math.acos(2 * u - 1) * side + Math.sin(age * 1.1 + i) * 0.35, breathe = 0.5 + 0.5 * Math.sin(age * 3.4 + i * 2.4);
     const r = Math.max(0.3, (inner ? 0.86 : 0.7) * (reach - 0.35) * (0.9 + 0.1 * Math.sin(age * 2.3 + i * 1.9))) + drift, px = body.x + Math.sin(a) * r, pz = body.z + Math.cos(a) * r, size = 1.55 + 0.4 * breathe;
-    c.sprite(i % 3 === 1 ? CELLS.fog1 : CELLS.fog0, px, c.ground(px, pz) + Math.min(MIST_HIGH - 0.3, 0.12 + 0.14 * breathe), pz, size * 1.1, size, i % 3 === 0 ? FOG_LIGHT : MIST, (0.42 + 0.2 * breathe) * strength, 0.25 * Math.sin(age * 1.3 + i * 1.7), i % 4 < 2);
+    c.sprite(i % 3 === 1 ? CELLS.fog1 : CELLS.fog0, px, c.ground(px, pz) + Math.min(MIST_HIGH - 0.3, 0.12 + 0.14 * breathe) + TO_EYE[1] * PUFF_NEAR, pz + TO_EYE[2] * PUFF_NEAR, size * 1.1, size, i % 3 === 0 ? FOG_LIGHT : MIST, (0.42 + 0.2 * breathe) * strength, 0.25 * Math.sin(age * 1.3 + i * 1.7), i % 4 < 2);
   }
 }
 

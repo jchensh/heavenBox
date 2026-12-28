@@ -300,7 +300,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     setText(el.alive, formatAlive(state.alive, state.total));
     setText(el.timer, formatClock(state.timeSec));
     setText(el.circleDmg, circleDamageText(circle.damagePercentPerSecond));
-    const showdown = state.phase === 'running' ? (state.showdown ?? null) : null;
+    // 比赛结束以后引擎照发决战状态、停在结束那一刻：牌子也跟着停住，不要在结算盖上来之前跳回“第几轮”。
+    const showdown = state.showdown ?? null;
     const line = showdown === null ? circleLine(circle) : showdownLine(showdown);
     // 首领死着、还会有下一代：在同一行后面接“烬冠古龙·三代 02:10 后降临”（下一代就是在缩圈缩完时出现的）。
     // 王冠决战里不会再有下一代，这半句换成“对手 布兰德 43 米”。

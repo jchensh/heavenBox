@@ -3,15 +3,16 @@
  *  - 水平朝向固定看向 +Z（北），和“北朝上”的小地图一致；俯角约 57°；视角收窄，看起来接近等距视图；
  *  - 镜头只做两件事：平滑地跟着目标走、滚轮在一个范围里拉远拉近；鼠标不转镜头，指针永远是自由的；
  *  - 镜头位置 = 注视点 + 固定偏移，所以无论怎么跟、怎么缩放，角度都不变。
- * 跟谁：自己活着就跟自己；自己死了先看完倒地（约 1 秒），再跟杀死自己的人（或离得最近的幸存者）；
- * 正在看的人也死了，就接着看杀死他的人（或离他最近的幸存者）；比赛结束跟冠军。观战时角度同样不变。
+ * 跟谁：自己活着就跟自己；自己死了先看完倒地（约 1.5 秒，等结算界面盖满），再跟杀死自己的人（或离得最近的幸存者）；
+ * 正在看的人也死了，就接着看杀死他的人（或离他最近的幸存者）；比赛结束跟冠军（自己正好是最后倒下的那个，也先看完自己倒地）。
+ * 新目标太远就直接切过去（JUMP_DISTANCE），不横穿地图。观战时角度同样不变。
  * 这里只有计算，真正把结果写进镜头实体的是 royale.pack.ts。
  *
  * 方向约定（引擎是右手系、+Y 朝上）：镜头看向 +Z 时，屏幕右边是世界的 -X，屏幕上方是 +Z。
  * 所以“往屏幕右走”= 往 -X 走。SCREEN_RIGHT / SCREEN_UP 就是这两个方向，输入换算只认它们。
  */
 import { TICKS_PER_SECOND } from '../sim/config.ts';
-import type { MatchState } from '../sim/types.ts';
+import type { Fighter, MatchState } from '../sim/types.ts';
 
 /** 竖直视角：收窄到 30°，配合较远的距离，透视变形很小。 */
 export const CAMERA_FOV = (30 * Math.PI) / 180;
@@ -38,8 +39,10 @@ const TARGET_HEIGHT = 1.0;
 /** 跟随和缩放的平滑系数（越大越紧）。 */
 const FOLLOW = 9;
 const ZOOM_FOLLOW = 10;
-/** 正在看的人死后，镜头再停留这么多步（看完倒地动作）才换人。 */
-export const SPECTATE_DELAY_TICKS = TICKS_PER_SECOND;
+/** 正在看的人死后，镜头再停留这么多步（看完倒地动作）才换人。自己倒下时结算界面 1 秒开始浮现、约 1.3 秒盖满（hud.ui.css 的 .result）：要等它盖满，不然看得见镜头飞走。 */
+export const SPECTATE_DELAY_TICKS = Math.round(TICKS_PER_SECOND * 1.5);
+/** 换人时新目标离现在看的地方超过这么多米就直接切过去，不一路飞（飞过去要扫过大半张地图，又晃又花）。 */
+export const JUMP_DISTANCE = 40;
 
 /** 屏幕右方 / 上方在世界水平面（x, z）上的方向。 */
 export const SCREEN_RIGHT = { x: -1, z: 0 } as const;
@@ -150,16 +153,17 @@ export function inGroundView(dx: number, dz: number, range: number): boolean {
   return dz < VIEW_NORTH && dz > -VIEW_SOUTH && dx * dx + dz * dz < range * range;
 }
 
-/** 镜头该跟谁（见文件开头的规则）。current = 现在跟着的人，尽量不来回换。 */
-export function chooseCameraTarget(state: MatchState, current: number): number {
+/** 镜头该跟谁（见文件开头的规则）。current = 现在跟着的人，尽量不来回换；afterEnd = 比赛结束后过了多少秒（结束后 state.tick 不再走，“刚死”要靠它接着算）。 */
+export function chooseCameraTarget(state: MatchState, current: number, afterEnd = 0): number {
   const self = state.fighters[0];
   if (self === undefined) return 0;
-  if (state.phase === 'finished' && state.winnerId >= 0) return state.winnerId;
+  const justDied = (f: Fighter): boolean => !f.alive && f.deathTick >= 0 && state.tick - f.deathTick + afterEnd * TICKS_PER_SECOND < SPECTATE_DELAY_TICKS;
+  if (state.phase === 'finished' && state.winnerId >= 0) return current === 0 && justDied(self) ? 0 : state.winnerId;
   if (self.alive) return 0;
   // 正在看的人（一开始就是自己）：还活着就不换；刚死就先停一会儿。
   const watched = state.fighters[current] ?? self;
   if (watched.alive) return watched.id;
-  if (watched.deathTick >= 0 && state.tick - watched.deathTick < SPECTATE_DELAY_TICKS) return watched.id;
+  if (justDied(watched)) return watched.id;
   // 换人：优先杀死他的人，其次离他最近的幸存者（镜头不会横跨整张地图）。
   const killer = state.fighters.find((f) => f.alive && f.name === watched.killedBy);
   if (killer !== undefined) return killer.id;

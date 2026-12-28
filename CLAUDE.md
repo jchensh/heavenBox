@@ -80,7 +80,7 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
 
 三层，单向依赖：**sim（规则）→ game（画面）→ ui（HUD）**。
 
-- `assets/sim/`：纯 TypeScript，**不引入引擎**，完全确定（固定步长 1/60 秒、种子随机数，不用 `Math.random` / `Date`）。同样的种子和输入必须得到同样的结果，这是测试和以后联机的基础。入口 `createMatch(options)` / `stepMatch(state, inputs)`（`match.ts`），每步产生的事件在 `state.events`。
+- `assets/sim/`：纯 TypeScript，**不引入引擎**，完全确定（固定步长 1/60 秒、种子随机数，不用 `Math.random` / `Date`）。同样的种子和输入必须得到同样的结果，这是测试和以后联机的基础（只在同一个 JS 引擎版本里成立：Node 和 Chrome 的 sin、cos、atan2、exp、log 最后一位小数不同，从生成地图起就有细微差别，所以离线脚本挑出来的种子在网页里不一定重现；要找给网页用的种子，就在无界面 Chrome 里跑规则。以后每台机器各算各的那种联机，要先把这几个函数换成自己写的固定算法）。入口 `createMatch(options)` / `stepMatch(state, inputs)`（`match.ts`），每步产生的事件在 `state.events`。
 - `assets/game/` 及其他引擎侧 Pack：表现层。每个 FixedUpdate 调一次 `stepMatch`，读模拟状态去摆实体、管镜头和输入、播特效；**不在这里写规则**。只能引入 `@forgeax/engine` 或 `@forgeax/engine/<facade>`。
 - `assets/ui/`：前端 HUD（DOM，挂在 Host 的 `uiRoot` 下的影子 DOM 里）。只通过 `GameHost.port` 收发消息，不直接读模拟状态。现行皮肤是“余烬铸铁”（制作人 2026-12-22 定，规格见 `docs/art-direction.md` 第 10 节）：图放 `assets/ui/art/`，只用 WebP / WOFF2，总共不超过 1.5 MB（选职业的四段 PV 短片 `pv-*.webm` 另算：单段 1.5 MB、合计 5 MB，要登记在 `hud.ui.html.meta.json` 的 `importSettings.resources`，由 `class-pv.ts` 播放和释放，见 `docs/art-direction.md` 10.6）；尺寸一律写 `calc(var(--fx-u) * N)`；铁框是九块小图拼的，不要用 CSS 的 `border-image`（引擎的界面校验不认）。
 
@@ -160,7 +160,7 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
 | `assets/sim/types.ts` | 模拟状态的类型，以及各 sim 模块必须导出的接口（见文件末尾的注释块）。职业：`ClassId` / `ClassSkillId` / `StyleTier` / `ClassProc`，`Fighter.classId` / `cls`（`ClassState`，前摇是 `CastState`）/ `autoKeepMain`，事件 `cast-start` / `cast-release` / `cast-cancel` / `class-proc` / `ult-ready` / `style-tier`，开局选项 `classes` / `humanClasses` |
 | `assets/sim/classes.ts` | 职业的纯函数，规则、AI、画面和发给 HUD 的数据（`hud-class.ts`）共用：`classOf` / `skillConfig` / `nextCast` / `ultReady` / `effectiveSpeed` / `skillReaches` / `styleTier` / `hasMainAffix` 等 |
 | `assets/sim/CONTRACT-CLASSES.md` | 职业的规矩：按键、前摇、战意、治疗和护盾、四个职业、一步里的先后。数字以 `config.ts` 为准 |
-| `assets/shared/royale-protocol.ts` | 引擎 ↔ HUD 的消息格式：`HudState`（`br-hud`，含首领状态 `boss`、职业面板 `self.cls`、选职业 `classSelect`）、`HudEvent`（`br-event`，含 `boss-spawn` / `boss-kill`，职业的 `cast` / `class-proc` / `ult-ready` / `style-tier`）、`HudCommand`（`br-command`：`restart` / `autopilot` / `timescale`，搜刮和设置的几条，职业的 `select-class` / `change-class` / `auto-keep-main`）。没有职业时，和职业有关的字段一律不带 |
+| `assets/shared/royale-protocol.ts` | 引擎 ↔ HUD 的消息格式：`HudState`（`br-hud`，含首领状态 `boss`、职业面板 `self.cls`、选职业 `classSelect`）、`HudEvent`（`br-event`，含 `boss-spawn` / `boss-kill`，职业的 `cast` / `other-cast` / `class-proc` / `ult-ready` / `style-tier`）、`HudCommand`（`br-command`：`restart` / `autopilot` / `timescale`，搜刮和设置的几条，职业的 `select-class` / `change-class` / `auto-keep-main`）。没有职业时，和职业有关的字段一律不带 |
 | `assets/models/manifest.ts` | 模型槽位清单：每个槽位用哪个文件、怎么摆、动画叫什么、哪些材质要染色，以及几个调试开关（`debug.*`，默认都是关）。槽位名（如 `character.hero`、`monster.thornling`）被画面层和测试引用 |
 
 `forge.json#roots` 的 GUID 由各根 Pack 的 packageId 和输出键派生，不是手写的；改了 Pack 的 packageId 就要同步 `forge.json`。

@@ -323,7 +323,7 @@ export interface HudState {
 }
 
 /**
- * 即时事件（击杀播报、变强反馈、飘字）。除了 'kill'、'circle' 和 'showdown'，都只发和 0 号玩家（自己）有关的。
+ * 即时事件（击杀播报、变强反馈、飘字）。除了 'kill'、'circle'、'showdown'、'boss-spawn'、'boss-kill'，和附近别人的 'cast' / 'other-cast'，都只发和 0 号玩家（自己）有关的。
  *
  * “变强了”的表现（第 2 轮做的：屏幕中间的“战力 +N ↑”横幅、战力数字滚动、属性旁的 +x、装备格闪光）
  * 现在由两种事件触发：

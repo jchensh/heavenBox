@@ -17,9 +17,9 @@ import { skillConfig } from '../sim/classes.ts';
 import type { ClassId, Fighter, MatchState, SimEvent } from '../sim/types.ts';
 import { type BackMount, mulQuat } from './class-mount.ts';
 import { backKit, backSway } from './class-back.ts';
-import { CAST_LOOK, castEdge, castPaint, TIDE_RIM, tideFront, tidePaint } from './class-looks.ts';
+import { CAST_LOOK, castEdge, castPaint, TIDE_RIM, smooth01, tideFront, tidePaint } from './class-looks.ts';
 import { GroundPatch, type PatchField, type PatchShape, shapeLayout, shapeReach } from './class-patch.ts';
-import { ClassUlts } from './class-ult.ts';
+import { ClassUlts, OVER_FADE } from './class-ult.ts';
 import type { FxAnchor } from './fx.ts';
 import type { RoyaleMaterials } from './materials.ts';
 import { bodyScale, SELF_ID, SELF_LOOK, standsOut } from './self-look.ts';
@@ -101,20 +101,19 @@ export class ClassView {
     this.ensure(state);
     // 画面比规则晚不到一步：离“这一步走完”还差多少步（0～1）。比赛结束后 simTime 会一直往前走，按 0 算。
     const lag = Math.min(1, Math.max(0, state.tick - simTime * TICKS_PER_SECOND));
+    // 比赛结束了，活着的人开着的大招还剩多浓（1 → 0）。
+    const running = state.phase === 'running', keep = running ? 1 : 1 - smooth01((simTime - state.tick / TICKS_PER_SECOND) / OVER_FADE);
     this.slots.forEach((slot, i) => {
       const f = state.fighters[i], at = anchors[i];
-      const live = f !== undefined && at !== undefined && f.alive && at.shown && state.phase === 'running';
-      if (live) {
-        this.drawCast(slot, f, at, lag);
-        this.drawTide(slot, f, at, lag);
-      } else {
-        slot.cast.hide();
-        slot.aura.hide();
-      }
+      const live = f !== undefined && at !== undefined && f.alive && at.shown;
+      if (live && running) this.drawCast(slot, f, at, lag);
+      else slot.cast.hide();
+      if (live && keep > 0) this.drawTide(slot, f, at, lag, keep);
+      else slot.aura.hide();
       this.dressBack(slot, i, f?.classId ?? null, at?.back ?? null);
       if (slot.back !== null) this.swayBack(slot.back, at!.back!, state.phase === 'running' ? f!.moveSpeed : 0, now);
     });
-    this.ults.update(state, anchors, now, lag, focus?.x, focus?.z);
+    this.ults.update(state, anchors, now, lag, focus?.x, focus?.z, keep);
   }
 
   private drawCast(slot: Slot, f: Fighter, at: ClassAnchor, lag: number): void {
@@ -129,10 +128,10 @@ export class ClassView {
   }
 
   /** 赤潮的伤害范围：一条边线和很淡的底，跟着人走。旋臂、浪和血珠是特效，盖在它上面。 */
-  private drawTide(slot: Slot, f: Fighter, at: ClassAnchor, lag: number): void {
+  private drawTide(slot: Slot, f: Fighter, at: ClassAnchor, lag: number, keep: number): void {
     if (f.cls.tideTicks <= 0) return slot.aura.hide();
     const left = (f.cls.tideTicks + lag) / TICKS_PER_SECOND, age = Math.max(0, TIDE.durationSeconds - left), shape = TIDE.shape as PatchShape;
-    slot.aura.draw(at.x, at.z, 0, 1, shapeLayout(shape, TIDE_RIM, tideFront(age)), tidePaint(age, left, f.id !== SELF_ID));
+    slot.aura.draw(at.x, at.z, 0, 1, shapeLayout(shape, TIDE_RIM, tideFront(age)), tidePaint(age, Math.min(left, CAST_LOOK.fadeOut * keep), f.id !== SELF_ID));
   }
 
   /** 背饰直接挂在身体上（有骨骼挂点就挂骨骼），跟着动作、放大、倒地和隐藏走，不用每帧算位置。换职业、换身体（占位木偶 ↔ 美术模型）时重新挂。 */

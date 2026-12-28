@@ -478,6 +478,24 @@ describe('该收的都收', () => {
   });
 });
 
+describe('雾团不插进地里', () => {
+  it('千雾脚下每一团雾，四个角都在地面以上：插进去会被地面切出一条直边', () => {
+    const flat = { sample: () => 0 } as unknown as ConstructorParameters<typeof UltCanvas>[3], { canvas, body, paint } = bare(flat);
+    let puffs = 0, lowest = Infinity;
+    const real = canvas.sprite.bind(canvas);
+    canvas.sprite = (...a: Parameters<UltCanvas['sprite']>): void => {
+      const from = canvas.quads;
+      real(...a);
+      if (a[0] !== CELLS.fog0 && a[0] !== CELLS.fog1) return;
+      puffs += canvas.quads - from;
+      for (let i = from * 4; i < canvas.quads * 4; i += 1) lowest = Math.min(lowest, canvas.positions[i * 3 + 1]!);
+    };
+    for (let age = 0.1; age < 1.9; age += 0.1) paint(() => void thousandMist(canvas, 'air', body, age, 2 - age, () => false));
+    expect(puffs).toBeGreaterThan(200);
+    expect(lowest).toBeGreaterThan(-0.05);
+  });
+});
+
 describe('省', () => {
   it('八个人一直放技能、互相打：每人 1 个实体、一共 1 个材质，从头到尾不变；画布装得下，不新建资源；超过 5 个人时远的只画贴地的', async () => {
     const { ults, state, send, run, assets } = await stage(), made: string[] = [];

@@ -267,6 +267,28 @@ describe('持续的圈', () => {
     expect(view.shown.auras).toBe(0);
   });
 
+  it('比赛结束时还开着赤潮：范围圈和特效不在一帧里灭，约半秒淡掉；没放完的预警马上收', () => {
+    const { world, assets, view, state } = setup(), end = state.tick / TICKS_PER_SECOND;
+    void world, assets;
+    on(state, 'bloodpact', 'tideTicks', 2);
+    startCast(giveClass(state.fighters[2]!, 'cleaver'), CLASSES.cleaver.q.id, 0, 1, 0.4);
+    const anchors = state.fighters.map((f) => ({ x: f.x, y: 0, z: f.z, yaw: f.yaw, shown: f.alive }));
+    const ink = (afterEnd: number): number => {
+      view.update(state, anchors, 10 + afterEnd, end + afterEnd);
+      const { aura } = view.patchesOf(1)!;
+      return aura.shown ? tones(aura).reduce((sum, t) => sum + t.alpha, 0) : 0;
+    };
+    const before = ink(0);
+    expect(before).toBeGreaterThan(1);
+    expect(view.shown.casts).toBe(1);
+    state.phase = 'finished';
+    const seen = [1 / 60, 0.1, 0.2, 0.3, 0.4].map(ink);
+    expect(view.shown.casts).toBe(0);
+    expect(seen[0]! / before).toBeGreaterThan(0.8);
+    for (let i = 1; i < seen.length; i += 1) expect(seen[i]!).toBeLessThanOrEqual(seen[i - 1]! + 1e-6);
+    expect(ink(0.6)).toBe(0);
+    expect(view.shown.auras).toBe(0);
+  });
   it('赤潮放出来的第一帧，边线就是满的（第一跳伤害就在那一步）；里面的底色才慢慢铺开；快结束时一起淡掉', () => {
     const { durationSeconds } = CLASSES.bloodpact.ult, at = (inset: number, age: number): number => {
       const out: [number, number, number, number] = [0, 0, 0, 0];

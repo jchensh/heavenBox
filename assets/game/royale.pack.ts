@@ -65,7 +65,7 @@ import { clearLatch, clearMoveGoal, createLatch, createMoveGoal, keyWait, latchK
 import { collectAssistTargets, type AssistTarget } from './move-assist.ts';
 import { createMoveControl, resetMoveControl } from './move-feel.ts';
 import { PowerAuraView } from './power-aura.ts';
-import { CAMERA_FOV, CAMERA_YAW_SIM, type CameraShake, chooseCameraTarget, createCameraRig, framedView, resetCamera, shakeOffset, startShake, stepCamera, visibleGroundRadius } from './royale-camera.ts';
+import { CAMERA_FOV, CAMERA_YAW_SIM, type CameraShake, chooseCameraTarget, createCameraRig, framedView, JUMP_DISTANCE, resetCamera, shakeOffset, startShake, stepCamera, visibleGroundRadius } from './royale-camera.ts';
 import { COVER_LOOK_NAMES, COVER_STAGE, DRAGON_STAGE, MOTION_STAGE, Showcase, showcaseDistance, type CoverLook } from './showcase.ts';
 import { createProjector, screenToGround, type CameraPose, type Projector } from './screen-projection.ts';
 import { StatusView } from './status-view.ts';
@@ -159,7 +159,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       yield () => actors.dispose();
       const monsters = new MonsterView(world, assets, materials, field);
       yield () => monsters.dispose();
-      const auras = new PowerAuraView(world, assets, materials);
+      const auras = new PowerAuraView(world, assets, materials, field);
       yield () => auras.dispose();
       const loot = new LootView(world, assets, materials, field);
       yield () => loot.dispose();
@@ -524,8 +524,10 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           if (running) finishedAt = -1;
           else if (finishedAt < 0) finishedAt = time.elapsed;
           const afterEnd = running ? 0 : time.elapsed - finishedAt;
-          rig.targetId = chooseCameraTarget(state, rig.targetId);
+          const watching = rig.targetId;
+          rig.targetId = chooseCameraTarget(state, watching, afterEnd);
           const focus = state.fighters[rig.targetId] ?? state.fighters[0]!;
+          if (rig.targetId !== watching && Math.hypot(focus.x - rig.look[0], focus.z - rig.look[2]) > JUMP_DISTANCE) rig.snap = true;
           const size = host.drawingBufferSize?.();
           const aspect = size !== undefined && size.height > 0 ? size.width / size.height : 16 / 9;
           // 用滚轮想要的距离和当前距离里较大的那个：拉远的过程中不会有怪在画面边上晚一拍才出现。
@@ -574,7 +576,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           clouds.update(time.elapsed);
           const target = actors.fighters[rig.targetId] ?? actors.fighters[0]!;
           environment.setPulse(pulse.at(time.elapsed));
-          environment.update(target.x, target.z, time.delta);
+          environment.update(target.x, target.z, time.delta, rig.distance);
           cloudShadow.update(time.elapsed);
           glowLights.update(state.loot, state.bags, target.x, target.y, target.z, time.elapsed, throneMood.has('fire') ? monsters.breath : null);
           throneMood.update(time.elapsed, target.x, target.z);

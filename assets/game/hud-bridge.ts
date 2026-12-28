@@ -294,7 +294,7 @@ export function bossKillEvent(event: SimEvent, state: MatchState, matchId: numbe
 /**
  * 一个模拟事件 → 0 或 1 条 HUD 播报。project 用来给飘字定屏幕位置；groundAt 查地面高度；
  * takeHits(怪物 id) = 自己打了这只怪几下（见 hit-counter.ts），不给就按 1 下算。
- * 除了击杀、缩圈、首领出场和附近别人的前摇，只转和 0 号玩家有关的（首领被打死的全场播报见 bossKillEvent）；loot-open / bag-drop / exp-gain / cast-cancel 不转（HUD 看 HudState）。
+ * 除了击杀、缩圈、首领出场，和附近别人的前摇和放出，只转和 0 号玩家有关的（首领被打死的全场播报见 bossKillEvent）；loot-open / bag-drop / exp-gain / cast-cancel 不转（HUD 看 HudState）。
  */
 export function toHudEvent(
   event: SimEvent,

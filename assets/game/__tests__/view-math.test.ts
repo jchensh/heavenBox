@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { createCircle } from '../../sim/circle.ts';
 import { createMatch } from '../../sim/match.ts';
@@ -259,7 +260,7 @@ describe('镜头', () => {
 });
 
 describe('镜头：观战换人和角度约定', () => {
-  it('自己刚死时镜头先留在自己身上（看完倒地），约 1 秒后才去看凶手', () => {
+  it('自己刚死时镜头先留在自己身上（看完倒地），约 1.5 秒后才去看凶手', () => {
     const state = createMatch({ seed: 7 });
     state.tick = 1000;
     const self = state.fighters[0]!;
@@ -271,6 +272,28 @@ describe('镜头：观战换人和角度约定', () => {
     expect(chooseCameraTarget(state, 0)).toBe(0);
     state.tick = 1000 + SPECTATE_DELAY_TICKS;
     expect(chooseCameraTarget(state, 0)).toBe(3);
+  });
+  it('结算界面 1.3 秒才盖满：镜头换人不能比它早，不然看得见镜头飞走', () => {
+    const css = readFileSync(new URL('../../ui/hud.ui.css', import.meta.url), 'utf8'), [, lasts, delay] = /result-in\s+([\d.]+)s[^;]*?\s([\d.]+)s/.exec(css)!;
+    expect(Number(delay)).toBeGreaterThanOrEqual(1);
+    expect(SPECTATE_DELAY_TICKS / TICKS_PER_SECOND).toBeGreaterThanOrEqual(Number(lasts) + Number(delay));
+  });
+  it('自己是最后倒下的那个（自己一死比赛就结束）：也先看完自己倒地，再去看冠军；自己夺冠一直看自己', () => {
+    const state = createMatch({ seed: 7 }), self = state.fighters[0]!;
+    state.tick = 3000;
+    state.phase = 'finished';
+    state.winnerId = 0;
+    expect(chooseCameraTarget(state, 0, 0)).toBe(0);
+    state.winnerId = 5;
+    self.alive = false;
+    self.deathTick = 3000;
+    // 比赛结束后 state.tick 不再走，靠 afterEnd 接着算。
+    expect([0, 1.4, 1.6].map((afterEnd) => chooseCameraTarget(state, 0, afterEnd))).toEqual([0, 0, 5]);
+    // 早就在观战了：结束那一刻照旧马上看冠军。
+    self.deathTick = 100;
+    state.fighters[3]!.alive = false;
+    state.fighters[3]!.deathTick = 3000;
+    expect(chooseCameraTarget(state, 3, 0)).toBe(5);
   });
   it('正在看的人也死了：先停一会儿，再看杀死他的人；没有凶手就看离他最近的幸存者', () => {
     const state = createMatch({ seed: 7 });

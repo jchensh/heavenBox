@@ -37,7 +37,7 @@ import { Transform } from '@forgeax/engine/scene';
 import { ensureModelComponents } from './model-registry.ts';
 import { MAP_RADIUS } from '../sim/config.ts';
 import { LIGHT } from './palette.ts';
-import { CAMERA_FOV, CAMERA_PITCH } from './royale-camera.ts';
+import { CAMERA_FOV } from './royale-camera.ts';
 import { buildGradeLut } from './grade-lut.ts';
 import { buildSkyEquirect } from './sky-env.ts';
 import { RING_ARENA, RING_INNER, RING_MID } from './terrain-mesh.ts';
@@ -140,8 +140,8 @@ export interface Environment {
   setFog(on: boolean): void;
   /** 曝光再乘多少（大时刻微微一亮，见 impact.ts）；1 = 平时。 */
   setPulse(multiplier: number): void;
-  /** 每帧调用：按镜头正在看的位置把曝光慢慢调到那一环的档位。dt = 这一帧的秒数。 */
-  update(focusX: number, focusZ: number, dt: number): void;
+  /** 每帧调用：按镜头正在看的位置把曝光慢慢调到那一环的档位。dt = 这一帧的秒数；cameraDistance = 镜头离注视点多远（米，镜头自己的距离，不是“镜头减目标”）。 */
+  update(focusX: number, focusZ: number, dt: number, cameraDistance: number): void;
   dispose(): void;
 }
 
@@ -255,13 +255,12 @@ export function createEnvironment(world: World, assets?: AssetRegistry): Environ
     setFog(on) {
       world.set(fog, Fog, { maxOpacity: on ? LOOK.fogMaxOpacity : 0 }).unwrap();
     },
-    update(focusX, focusZ, dt) {
+    update(focusX, focusZ, dt, cameraDistance) {
       const away = Math.hypot(focusX, focusZ), goal = exposureAt(away);
       applyMood(moodOn ? throneAmount(away) : 0);
       const next = exposure < 0 ? goal : exposure + (goal - exposure) * (1 - Math.exp(-Math.max(0, dt) * LOOK.exposureFollow));
-      // 雾跟着镜头距离走（用上一帧的镜头，差一帧看不出来）。
-      const eye = world.get(camera, Transform).unwrap().pos, k = moodOn ? throneAmount(away) : 0;
-      const distance = Math.max(10, Math.abs(eye[2]! - focusZ) / Math.cos(CAMERA_PITCH));
+      // 雾跟着镜头距离走。只认镜头自己的距离：以前拿“镜头位置减目标位置”反推，镜头追着人往南走（往屏幕下方冲刺、观战换人）时会算小，整个画面白一下。
+      const k = moodOn ? throneAmount(away) : 0, distance = Math.max(10, cameraDistance);
       if (Math.abs(distance - hazeDistance) > 0.05 || Math.abs(k - hazeThrone) > 0.004) {
         hazeDistance = distance;
         hazeThrone = k;

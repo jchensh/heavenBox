@@ -68,7 +68,7 @@ function setup() {
 }
 
 describe('王冠决战：HUD 表现（假 DOM）', () => {
-  it('状态行换成决战的；没有这个字段、或者比赛结束后，照旧显示第几轮', () => {
+  it('状态行换成决战的；没有这个字段就照旧显示第几轮；比赛结束后停在结束那一刻，不跳回第几轮', () => {
     const { port, parts } = setup();
     const line = parts['circle-line']!;
     port.deliver(makeState({ circle: { phase: 4, secondsToNextChange: 30 } }));
@@ -81,7 +81,7 @@ describe('王冠决战：HUD 表现（假 DOM）', () => {
     expect(line.classList.contains('soon')).toBe(false);
     expect(line.classList.contains('shrinking')).toBe(true);
     port.deliver(makeState({ phase: 'finished', showdown: now(), circle: { phase: 4, secondsToNextChange: 30 } }));
-    expect(line.textContent).toBe('第 5/7 轮  00:30 后风暴收拢');
+    expect(line.textContent).toBe('王冠决战  00:08 后风暴收拢  ·  对手 布兰德 43 米');
   });
 
   it('开始时的横幅顶掉“击败 某某！”，而且亮着的头几秒不被别的横幅顶掉；之后几步各响一声', () => {

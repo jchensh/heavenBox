@@ -111,6 +111,19 @@ describe('画面都等它', () => {
     expect(lit()).toEqual([1 + 1, 1 + 1]);
   });
 
+  it('自己倒下时扬的那团尘只在腰腿边：别人的照旧罩到上半身，自己的矮得多、小得多（要看得清自己怎么倒的）', () => {
+    const { state } = shot(5, 0, 0, { targetKind: 'monster', targetId: 3 }), { fx } = scene(state), calls: [number, number][] = [];
+    const emit = (fx as unknown as { emit: (...a: unknown[]) => void }).emit.bind(fx);
+    (fx as unknown as { emit: (...a: unknown[]) => void }).emit = (...a) => {
+      if (a[0] === 'puff') calls.push([a[3] as number, (a[5] as { size: number }).size]);
+      emit(...a);
+    };
+    for (const fighterId of [0, 1]) fx.onEvent({ type: 'fighter-death', fighterId, killerKind: 'circle', killerId: -1, killerName: '', rank: 5, bagId: -1, x: 0, z: 0 }, 1, state);
+    expect(calls[0]![0]).toBeLessThan(0.4);
+    expect(calls[0]![1]).toBeLessThan(calls[1]![1]);
+    expect(calls[1]![0]).toBe(0.9);
+  });
+
   it('当场打死的：怪爆开的土和碎屑、玩家倒地的烟团也等刃尖到了才扬起来，和火花同一帧；别人打死的、毒圈毒死的、普攻打死的当场就扬', () => {
     const { state, event, lag } = shot(5, 0, 0, { targetKind: 'monster', targetId: 3 }), { fx } = scene(state), at = { x: event.x, z: event.z };
     const pools = (fx as unknown as { pools: Record<'spark' | 'burst' | 'puff', { slots: { visible: boolean }[] }> }).pools, lit = () => [pools.spark, pools.burst, pools.puff].map((p) => p.slots.filter((s) => s.visible).length);

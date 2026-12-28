@@ -389,7 +389,8 @@ export class FxView {
         break;
       }
       case 'fighter-death':
-        this.emit('puff', event.x, event.z, 0.9, now, { size: 1.3, delay: state === undefined || event.killerKind !== 'fighter' ? 0 : bladeLag(event.killerId, event.x, event.z, state) });
+        // 自己倒下时只在腰腿边扬一小团：要看得清自己是怎么倒的，不能把头和上半身罩住。
+        this.emit('puff', event.x, event.z, event.fighterId === 0 ? 0.2 : 0.9, now, { size: event.fighterId === 0 ? 0.8 : 1.3, delay: state === undefined || event.killerKind !== 'fighter' ? 0 : bladeLag(event.killerId, event.x, event.z, state) });
         break;
       case 'loot-replace':
         // 替换上了更强的装备：光柱 + 带星的地面光环，品质色（烬冠档取这一刻轮到的颜色），跟着这个人走。战力没涨不放。
