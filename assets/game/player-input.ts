@@ -158,7 +158,8 @@ export function goalMove(goal: MoveGoal, selfX: number, selfZ: number): { x: num
  * 键盘有方向就用键盘（并取消“朝指针走”）；否则朝 goal 走；都没有就不动。
  * 这一步按了 F：先取消“朝指针走”，再算移动（键盘方向照常给：模拟层自己决定按 F 的这一步不走）。
  * control = 键盘移动的手感（不传或“经典”档 = 老办法）；targets = 这一步可以对准的东西（只有“顺滑＋对准”档看它）。
- * 这一步按了技能键：宽限和转向过渡都不做，方向和手上按着的键完全一致（往哪冲不能含糊）。
+ * 这一步按了技能键：宽限和转向过渡都不做，方向就是这一步想去的方向。
+ * “顺滑＋对准”档下对准照常算：正对准着谁，冲刺就朝谁冲（制作人 2026-12-28 定：冲刺跟着对准走，不是只听按键）。
  */
 export function takeFighterInput(
   keyboard: KeyReader | undefined, latch: InputLatch, goal?: MoveGoal, selfX = 0, selfZ = 0, control?: MoveControl, targets?: readonly AssistTarget[],

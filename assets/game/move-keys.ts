@@ -76,7 +76,7 @@ export function latestAxes(keyboard: KeyReader, keys: MoveKeys): Axes {
 
 /**
  * 每个模拟步调用：加上“斜走松键”的宽限，返回这一步真正算数的方向。
- * urgent = 这一步按了技能键：不宽限，立刻按手上真按着的键算（往哪冲必须和按键完全一致）。
+ * urgent = 这一步按了技能键：不宽限，立刻按手上真按着的键算（冲刺不能带着已经松掉的那个键）。
  */
 export function settleAxes(keys: MoveKeys, horizontal: number, vertical: number, urgent = false): Axes {
   const wasDiagonal = keys.horizontal !== 0 && keys.vertical !== 0;
