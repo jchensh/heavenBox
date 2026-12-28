@@ -215,7 +215,8 @@ export function keyWait(self: Fighter | undefined, tick: number): KeyWait {
  * wait（keyWait 算的）说要先留着的空格 / Q 不交、也不清，下一步再看；其余的取走就清。
  * 对比窗口开着时，空格和 Q 都先留着，等到给方向（窗口会关）的那一步一起交；到期还没给方向就交上去作废，窗口不会因此关掉。
  * control = 键盘移动的手感（不传或“经典”档 = 老办法）；targets = 这一步可以对准的东西（只有“顺滑＋对准”档看它）。
- * 记着技能键（这一步交出去，或者还留着等）的时候：宽限和转向过渡都不做，方向和手上按着的键完全一致（往哪冲不能含糊）。
+ * 记着技能键（这一步交出去，或者还留着等）的时候：宽限和转向过渡都不做，方向就是这一步想去的方向。
+ * “顺滑＋对准”档下对准照常算：正对准着谁，冲刺就朝谁冲（制作人 2026-12-28 定：冲刺跟着对准走，不是只听按键）。
  */
 export function takeFighterInput(
   keyboard: KeyReader | undefined, latch: InputLatch, goal?: MoveGoal, selfX = 0, selfZ = 0, wait: KeyWait = NO_WAIT,

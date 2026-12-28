@@ -146,6 +146,40 @@ describe('顺滑＋对准档', () => {
     expect(r.control.assist.key).toBe(-1);
   });
 
+  it('冲刺跟着对准走（制作人 2026-12-28 定）：按着 W 按空格，朝正对准的目标冲，不是朝正上方', () => {
+    // 偏 20 度、6 米处有一个玩家。
+    const target: AssistTarget = { key: 2e6 + 1, x: Math.sin(20 * DEG) * 6, z: Math.cos(20 * DEG) * 6, ...ASSIST.fighter };
+    const r = rig(2, [target]);
+    r.press('KeyW');
+    r.step();
+    r.press('Space');
+    const dash = r.step();
+    expect(dash.dash).toBe(true);
+    expect(heading(dash)).toBeCloseTo(20, 6);
+    // 站着不动，方向键和空格同一步按下：同样朝目标冲。
+    const still = rig(2, [target]);
+    still.press('KeyW');
+    still.press('Space');
+    expect(heading(still.step())).toBeCloseTo(20, 6);
+    // 同样的局面，顺滑档（不对准）朝正上方冲。
+    const plain = rig(1, [target]);
+    plain.press('KeyW');
+    plain.press('Space');
+    expect(plain.step()).toMatchObject({ moveX: 0, moveZ: 1, dash: true });
+  });
+
+  it('按技能键的那一步不做转向过渡：刚换方向就按空格，直接朝新方向上对准的目标冲', () => {
+    // 目标在屏幕右边偏一点（D = 世界 -X）。
+    const target: AssistTarget = { key: 2e6 + 1, x: -6, z: 1, ...ASSIST.fighter };
+    const r = rig(2, [target]);
+    r.press('KeyW');
+    r.step();
+    r.release('KeyW');
+    r.press('KeyD');
+    r.press('Space');
+    expect(heading(r.step())).toBeCloseTo(Math.atan2(-6, 1) / DEG, 6);
+  });
+
   it('没有东西：和顺滑档一样', () => {
     const r = rig(2, []);
     r.press('KeyW');
