@@ -129,7 +129,8 @@ node tools/models-sync.mjs
 | 受击 `hit` | `hit` | 保持当前动作 |
 | 倒地 `death` | `death`（播完停在最后一帧，再躺 1 秒消失；怪物 0.6 秒） | 停在 `idle`，由代码把整个模型向后放倒 |
 | 突进 `dash` | `skill_dash` | 用 `run` |
-| 回旋斩 `whirlwind` | `skill_whirl` | 借用攻击片段；连攻击片段也没有，就由代码把整个模型转两圈 |
+| 回旋斩 `whirlwind`（没有职业的人） | `skill_whirl` | 借用攻击片段；连攻击片段也没有，就由代码把整个模型转两圈 |
+| 血契的钢刃回旋（2026-12-28 起） | `skill_sweep`：前摇播到第 0.25 秒（斧子挥到正前方），停在那里由代码带着整个人转一圈，转完再收招；不播 `skill_whirl`，那段是回旋踢，和扫一圈的刀光对不上 | 照旧播 `skill_whirl` |
 | 搜刮 `loot` | `loot_in`（进入，播一遍）→ `loot_loop`（循环） | 用 `idle` |
 | 眩晕 `stun` | `stun` | 用 `idle` |
 

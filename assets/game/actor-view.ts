@@ -30,8 +30,8 @@ import { buildHumanoid, type ActorModel, type PartDef } from './actor-models.ts'
 import { BLOB_SHADOW_LIFT, blobShadowKit, groundTilt } from './blob-shadow.ts';
 import type { BackMount } from './class-mount.ts';
 import { skillFacts, whirlTick } from './class-motion.ts';
-import { whirlTwist } from './clip-map.ts';
-import { clearHold, createHold, flashEnd, heldAge, heldStep, type Hold, requestHold } from './impact.ts';
+import { WHIRL_SPIN_SECONDS, whirlTwist } from './clip-map.ts';
+import { clearHold, createHold, flashEnd, heldAge, heldStep, hitLag, type Hold, requestHold } from './impact.ts';
 import { FIGHTER_COLORS, type MaterialHandle, type RoyaleMaterials } from './materials.ts';
 import { hex, MeshKit } from './mesh-kit.ts';
 import { HeroModelLayer } from './model-hero-layer.ts';
@@ -82,7 +82,8 @@ interface Puppet {
   yaw: number;
   /** 走路循环的相位。 */
   stride: number;
-  /** 闪白结束的时间（秒）；当前是否处于闪白。 */
+  /** 闪白从什么时候到什么时候（秒；雾刃打中的要等刃尖飞到才开始）；当前是否处于闪白。 */
+  flashFrom: number;
   flashUntil: number;
   flashing: boolean;
   /** 已经显示出来的装备品质（和模拟不一样时才换材质）：0 = 还没摆过，否则 = 品质 + 2。 */
@@ -159,6 +160,8 @@ export class ActorView {
   meshEntityCount = 0;
   /** 比赛已经结束：模拟不再走，移动速度一律当 0（否则冠军会原地小跑）。 */
   private frozen = false;
+  /** 正在画的这一局（事件里只有编号，算“刃尖什么时候飞到”要看出手的人站在哪）。 */
+  private match: MatchState | null = null;
   /** 美术模型层：assets/models 里有战士模型时接管显示（占位木偶藏起来），没有时什么也不做。见 model-hero-layer.ts。 */
   readonly heroModels: HeroModelLayer;
 
@@ -198,6 +201,7 @@ export class ActorView {
 
   /** 新的一局：按这局的人数补齐木偶，全部回到初始姿势。 */
   beginMatch(state: MatchState): void {
+    this.match = state;
     while (this.fighters.length < state.fighters.length) {
       // 新木偶要用占位战士的材质：之前因为全员换成美术模型而还掉了的话先建回来（它换上模型后会再还掉）。
       this.materials.setFighterMaterials(true);
@@ -209,7 +213,7 @@ export class ActorView {
       p.prevZ = a.z;
       p.yaw = a.yaw;
       p.stride = 0;
-      p.flashUntil = 0;
+      p.flashFrom = p.flashUntil = 0;
       p.hitAt = -9;
       clearHold(p.hold);
       // 装备外观从头摆一遍（开局那一下不算“换装”，不鼓）。
@@ -232,6 +236,7 @@ export class ActorView {
 
   /** 模拟走一步之前调用：记下这一步之前的位置，画面在两步之间插值。 */
   captureBeforeStep(state: MatchState): void {
+    this.match = state;
     for (let i = 0; i < this.fighters.length; i += 1) {
       const f = state.fighters[i]!, p = this.fighters[i]!;
       p.prevX = f.x;
@@ -245,8 +250,10 @@ export class ActorView {
       if (event.targetKind !== 'fighter' || event.dodged) return;
       const p = this.fighters[event.targetId];
       if (p === undefined) return;
-      p.flashUntil = flashEnd(now, event.crit);
-      p.hitAt = now;
+      const at = now + (this.match === null ? 0 : hitLag(event, this.match));
+      p.flashFrom = at;
+      p.flashUntil = flashEnd(at, event.crit);
+      p.hitAt = at;
     } else if (event.type === 'loot-replace') {
       if (!(event.powerAfter > event.powerBefore)) return;
       const p = this.fighters[event.fighterId];
@@ -323,7 +330,7 @@ export class ActorView {
     const rootBack: BackMount = { parent: root, pos: ROOT_BACK, quat: [0, 0, 0, 1], scale: 1 };
     const puppet: Puppet = {
       model: source.model, meshes: source.meshes, root, parts, retired: false, index, shadow, shown: false, prevX: 0, prevZ: 0, yaw: 0, stride: 0,
-      flashUntil: 0, flashing: false, gear: source.model.parts.map(() => 0), tint: source.model.parts.map(() => -9), partScale: source.model.parts.map(() => 1), bumpAt: source.model.parts.map(() => -9),
+      flashFrom: 0, flashUntil: 0, flashing: false, gear: source.model.parts.map(() => 0), tint: source.model.parts.map(() => -9), partScale: source.model.parts.map(() => 1), bumpAt: source.model.parts.map(() => -9),
       hitAt: -9, hold: createHold(), x: 0, y: 0, z: 0, popAt: -9, popPower: 1, lag: 0, back: rootBack, rootBack, crouch: 0, daze: 0, fresh: true,
     };
     this.spawnParts(puppet, fighterId);
@@ -416,7 +423,7 @@ export class ActorView {
   }
 
   private flash(p: Puppet, now: number): void {
-    const on = now < p.flashUntil;
+    const on = now >= p.flashFrom && now < p.flashUntil;
     if (on === p.flashing) return;
     p.flashing = on;
     p.model.parts.forEach((def, i) => {
@@ -450,7 +457,10 @@ export class ActorView {
     // 动作这一帧该走多少秒：“顿”住时是 0（位置不受影响，照样按规则插值）。
     const dt = heldStep(p.hold, now, frame);
     p.lag = 1 - alpha;
-    const deadFor = this.place(p, f, alpha, dt, simTime);
+    const facing = p.yaw, deadFor = this.place(p, f, alpha, dt, simTime);
+    // 血契的钢刃回旋：转圈的那 0.25 秒里，面朝的方向停在放出来那一刻，转完再平滑转到走的方向。规则在下一步就把朝向改成走路的方向了，
+    // 跟着改的话斧刃会甩开刀光（刀光的方向在放出来时就定了，朝反方向跑时差到 176 度）。
+    if (f.classId !== null && f.cls.lastSkill === 'whirl' && simTime - f.lastWhirlwindTick / TICKS_PER_SECOND < WHIRL_SPIN_SECONDS) p.yaw = facing;
     // 有美术模型时由它来画这个战士：占位木偶退役（部件实体删掉，只留根和软阴影）；没有时这几行什么也不做。
     // “变强了”鼓一下的倍数也交给它（占位木偶是在下面写根实体的缩放；模型有自己的根实体）。
     const modelled = this.heroModels.drive(f, p, dt, now, simTime, this.frozen, powerPopScale(now - p.popAt, p.popPower));

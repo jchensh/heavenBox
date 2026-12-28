@@ -32,7 +32,7 @@ export interface TipRule {
 
 const CALM: AnimFacts = { deadFor: -1, stunned: false, looting: false, whirlAge: 9, attackAge: 9, hitAge: 9, dashing: false, moveSpeed: 0 };
 
-function findTip(doc: SkinnedDoc, rule: TipRule): { vertex: number; primitive: number } {
+export function findTip(doc: SkinnedDoc, rule: TipRule): { vertex: number; primitive: number } {
   const skeleton = doc.skeletons[0]!;
   const joint = skeleton.jointPaths.findIndex((path) => path.split('/').pop() === rule.bone);
   if (joint < 0) throw new Error(`骨架里没有 ${rule.bone}`);

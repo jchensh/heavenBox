@@ -98,6 +98,8 @@ export function recordEffectLooks(): LookRecords {
       const state = createMatch({ seed: 9 });
       for (let r = 0; r < RARITY_COUNT; r += 1) placeBag(state, r * 6, 0, state.fighters[r % FIGHTER_COUNT]!, [['weapon', r], ['boots', 0]]);
       const slots = (bags as unknown as { slots: { body: number; glow: number; gems: number[]; bagId: number }[] }).slots;
+      // 遗物掉出来 1 秒多才长满：先在 -1 秒看见它，量的是长满以后的样子（和改之前的样本比）。
+      bags.update(state.bags, -1);
       bags.update(state.bags, 1);
       for (let r = 0; r < RARITY_COUNT - 1; r += 1) {
         const slot = slots.find((s) => s.bagId === r)!;

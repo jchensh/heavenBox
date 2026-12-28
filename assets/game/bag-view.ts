@@ -1,6 +1,8 @@
 /**
  * 遗物（玩家死后掉的那个包）的画面：和单件散件明显不是一种东西——
- *  - 一个鼓鼓的朱红布袋，扎着金绳（不转、不飘，稳稳放在地上，比散件图标大一圈）；刚掉下来时落地“墩”一下；
+ *  - 一个鼓鼓的朱红布袋，扎着金绳（不转、不飘，稳稳放在地上，比散件图标大一圈）；
+ *    人倒下去 BAG_WAIT 秒以后才从小长到大，长的时候落地“墩”一下——当场就按完整大小摆的话，倒地的动作全被它盖住；
+ *    玩家已经够得着的（贴身打倒的多半是这种）当场就露出一个小的，不用等就看得见，再和别的包一起长大。规则不等：掉出来就能按 F；
  *  - 脚下一圈贴地的光环（带小星），颜色 = 包里【现存】最高的品质（拿走最好的那件，光幕当场降档；烬冠档循环变色）；
  *  - 袋子上方绕圈的小宝石：一颗 = 包里还有一件，颜色 = 那件的品质。拿走 / 分解一件就少一颗，包空了整个消失。
  * 一局最多 7 个遗物（8 个人，冠军不死），池子按人数给够；每个遗物 2 + 4 个实体。
@@ -19,6 +21,7 @@ import { NO_LOOT_FOCUS, type LootFocus } from './loot-view.ts';
 import type { RoyaleMaterials } from './materials.ts';
 import { BEAM_WIDTH, bestRarity, clampRarity, colorRarity } from './rarity-look.ts';
 import type { HeightField } from './terrain-mesh.ts';
+import { smoothstep } from './toon-motion.ts';
 
 /** 同时最多画多少个遗物。 */
 export const BAG_POOL = FIGHTER_COUNT;
@@ -26,7 +29,16 @@ export const BAG_POOL = FIGHTER_COUNT;
 export const BAG_GEMS = SLOTS.length;
 /** 袋子的大小倍数（从高处的镜头里要一眼认得出）。 */
 const BAG_SCALE = 1.25;
-/** 落地“墩”一下用多久（秒）、压扁多少。 */
+/**
+ * 掉出来以后等多少秒才开始长、长多少秒；够得着的先露出多大（占完整大小的几成）。
+ * 等多久是照倒地动作定的：人先跪一下（0.3～0.8 秒），1 秒时才趴平。等 0.45 秒试过，连拍看人还跪着就被袋子盖住了。
+ */
+export const BAG_WAIT = 0.9;
+export const BAG_GROW = 0.25;
+export const BAG_PEEK = 0.4;
+/** 掉出来 age 秒时长到几成（0～1，不算提前露出来的那一点）。地上的金色灯（glow-lights.ts）也按它亮。 */
+export const bagGrown = (age: number): number => smoothstep((age - BAG_WAIT) / BAG_GROW);
+/** 落地“墩”一下（从开始长算起）用多久（秒）、压扁多少。 */
 const LAND_SECONDS = 0.35;
 const LAND_SQUASH = 0.22;
 
@@ -41,9 +53,12 @@ interface BagSlot {
   gemRarity: number[];
   /** 袋子现在是不是处在“鼓动”的大小上。 */
   puffed: boolean;
-  /** 什么时候开始画这个包的（秒；-1 = 下一帧记）；landed = 落地的那一下已经播完。 */
+  /** 什么时候掉出来的（画面时间，秒；NaN = 下一帧记）；peeked = 已经提前露出来过（走开了也不缩回去）；landed = 落地的那一下已经播完。 */
   born: number;
+  peeked: boolean;
   landed: boolean;
+  /** 袋子和光环现在是不是显示着。 */
+  out: boolean;
   x: number;
   y: number;
   z: number;
@@ -56,7 +71,7 @@ export class BagView {
   /** 光环：7 张带品质色的网格（下标 = 第几档颜色；配白色的 beam 材质，见 beam-tint.ts）。 */
   private readonly glowMeshes: AssetHandle<'mesh'>[];
   readonly meshEntityCount = BAG_POOL * (2 + BAG_GEMS);
-  /** 这一帧正在画的遗物数、宝石数（给测试和状态摘要用）。 */
+  /** 这一帧占着位置的遗物数（还没长出来的也算）、画着的宝石数（给测试和状态摘要用）。 */
   shown = 0;
   gemsShown = 0;
 
@@ -84,7 +99,7 @@ export class BagView {
         body: spawn(body, materials.actor, true),
         glow: spawn(this.glowMeshes[0]!, materials.beam, false),
         gems: Array.from({ length: BAG_GEMS }, () => spawn(gem, materials.lootGem[0]!, false)),
-        bagId: -1, glowRarity: -1, gemRarity: Array.from({ length: BAG_GEMS }, () => -1), puffed: false, born: -1, landed: true, x: 0, y: 0, z: 0,
+        bagId: -1, glowRarity: -1, gemRarity: Array.from({ length: BAG_GEMS }, () => -1), puffed: false, born: Number.NaN, peeked: false, landed: true, out: false, x: 0, y: 0, z: 0,
       });
     }
   }
@@ -125,6 +140,16 @@ export class BagView {
       const bag = bags[slot.bagId]!;
       shown += 1;
       const reach = focus.kind === 'bag' && focus.id === slot.bagId;
+      if (Number.isNaN(slot.born)) slot.born = now;
+      slot.peeked ||= reach;
+      const age = now - slot.born, grow = Math.max(slot.peeked ? BAG_PEEK : 0, bagGrown(age));
+      // 还没开始长：连同宝石一起藏着。
+      if (grow <= 0) continue;
+      if (!slot.out) {
+        slot.out = true;
+        world.set(slot.body, Visibility, { state: VisibilityStateValue.inherited }).unwrap();
+        world.set(slot.glow, Visibility, { state: VisibilityStateValue.inherited }).unwrap();
+      }
       const best = bestRarity(bag.items);
       // 光幕：颜色 = 现存最高品质（烬冠档在品质色之间轮换）；越好越粗越高，一直慢慢转、轻轻呼吸。
       const tint = colorRarity(best, now, slot.bagId);
@@ -133,26 +158,26 @@ export class BagView {
         // 换色 = 换成那一档颜色的网格（材质一直是 beam）。
         world.set(slot.glow, MeshFilter, { assetHandle: this.glowMeshes[beamTint(tint)]! }).unwrap();
       }
-      const radius = (0.85 + BEAM_WIDTH[best]! * 0.25) * (1 + Math.sin(now * 2.4 + slot.bagId) * 0.06);
+      const radius = (0.85 + BEAM_WIDTH[best]! * 0.25) * (1 + Math.sin(now * 2.4 + slot.bagId) * 0.06) * grow;
       const spin = now * 0.5 + slot.bagId;
       world
         .set(slot.glow, Transform, {
           pos: [slot.x, slot.y + 0.05, slot.z],
           quat: [0, Math.sin(spin / 2), 0, Math.cos(spin / 2)],
-          scale: [radius, BAG_GLOW_HEIGHT * (0.8 + best * 0.16), radius],
+          scale: [radius, BAG_GLOW_HEIGHT * (0.8 + best * 0.16) * grow, radius],
         })
         .unwrap();
-      if (slot.born < 0) slot.born = now;
-      const landing = (now - slot.born) / LAND_SECONDS;
+      const landing = (age - BAG_WAIT) / LAND_SECONDS;
       if (reach || slot.puffed || !slot.landed) {
-        // 够得着的那个包一鼓一鼓；刚掉下来的包落地压扁再弹回；都不是的时候摆回原来的大小（只写这一次）。
+        // 够得着的那个包一鼓一鼓；刚掉下来的包从小长大、落地压扁再弹回；都不是的时候摆回原来的大小（只写这一次）。
         let wide = 1;
         if (reach) wide = 1 + Math.sin(now * 7) * 0.06;
-        else if (landing < 1) wide = 1 + LAND_SQUASH * Math.sin(Math.PI * landing) * (1 - landing);
+        else if (landing > 0 && landing < 1) wide = 1 + LAND_SQUASH * Math.sin(Math.PI * landing) * (1 - landing);
         slot.puffed = reach;
         slot.landed = landing >= 1;
         // 变宽多少，就按体积不变变矮多少。
-        world.set(slot.body, Transform, { pos: [slot.x, slot.y, slot.z], scale: [BAG_SCALE * wide, BAG_SCALE / (wide * wide), BAG_SCALE * wide] }).unwrap();
+        const size = BAG_SCALE * grow;
+        world.set(slot.body, Transform, { pos: [slot.x, slot.y, slot.z], scale: [size * wide, size / (wide * wide), size * wide] }).unwrap();
       }
       // 宝石：前 n 颗 = 包里的 n 件，绕着袋子上方转。
       const count = Math.min(BAG_GEMS, bag.items.length);
@@ -174,10 +199,10 @@ export class BagView {
         if (rarity < 0) continue;
         gems += 1;
         const a = now * (reach ? 2.6 : 1.1) + slot.bagId + (i / count) * Math.PI * 2;
-        const size = 1 + rarity * 0.08;
+        const size = (1 + rarity * 0.08) * grow;
         world
           .set(entity, Transform, {
-            pos: [slot.x + Math.sin(a) * 0.9, slot.y + 1.8 + Math.sin(now * 2 + i) * 0.1, slot.z + Math.cos(a) * 0.9],
+            pos: [slot.x + Math.sin(a) * 0.9 * grow, slot.y + (1.8 + Math.sin(now * 2 + i) * 0.1) * grow, slot.z + Math.cos(a) * 0.9 * grow],
             quat: [0, Math.sin(a), 0, Math.cos(a)],
             scale: [size, size, size],
           })
@@ -202,22 +227,23 @@ export class BagView {
     const world = this.world;
     slot.bagId = bag.id;
     slot.puffed = false;
-    slot.born = -1;
+    slot.born = Number.NaN;
+    slot.peeked = false;
     slot.landed = false;
+    slot.out = false;
     slot.x = bag.x;
     slot.z = bag.z;
     slot.y = this.field.sample(bag.x, bag.z);
     // 每个包朝向不同一点，免得一堆包看起来像复制粘贴的。
     const yaw = bag.id * 1.7;
     world.set(slot.body, Transform, { pos: [slot.x, slot.y, slot.z], quat: [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)], scale: [BAG_SCALE, BAG_SCALE, BAG_SCALE] }).unwrap();
-    world.set(slot.body, Visibility, { state: VisibilityStateValue.inherited }).unwrap();
-    world.set(slot.glow, Visibility, { state: VisibilityStateValue.inherited }).unwrap();
   }
 
   private release(slot: BagSlot): void {
     if (slot.bagId < 0) return;
     const world = this.world;
     slot.bagId = -1;
+    slot.out = false;
     world.set(slot.body, Visibility, { state: VisibilityStateValue.hidden }).unwrap();
     world.set(slot.glow, Visibility, { state: VisibilityStateValue.hidden }).unwrap();
     for (let i = 0; i < BAG_GEMS; i += 1) {

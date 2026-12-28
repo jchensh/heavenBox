@@ -6,7 +6,7 @@ import { createMatch } from '../../sim/match.ts';
 import type { ClassSkillId } from '../../sim/types.ts';
 import { ActorView } from '../actor-view.ts';
 import { skillFacts, whirlTick } from '../class-motion.ts';
-import { type AnimFacts, buildClipTable, ClipDriver, pickAnimState, SKILL_MOVES, SKILL_STATES, whirlTwist } from '../clip-map.ts';
+import { type AnimFacts, buildClipTable, ClipDriver, pickAnimState, SKILL_MOVES, SKILL_STATES, WHIRL_SPIN_SECONDS, whirlTurn, whirlTwist } from '../clip-map.ts';
 import { createHold, IMPACT, requestHold } from '../impact.ts';
 import { createMaterials } from '../materials.ts';
 import { createHeightField } from '../terrain-mesh.ts';
@@ -56,7 +56,7 @@ describe('时间轴', () => {
     }
   });
 
-  it('钢刃回旋：前摇里身子往反方向拧，放出来 0.1 秒内松开；放出来以后播现有的 skill_whirl，不走新片段', () => {
+  it('钢刃回旋：前摇里身子往反方向拧，放出来 0.1 秒内松开，同时整个人转满一圈；动作停在挥到正前方的姿势，转完再收招', () => {
     const wind = [0, 0.5, 1].map((windup) => whirlTwist({ id: 'whirl', windup, age: 0 }));
     expect(wind[0]).toBe(0);
     expect(wind[1]).toBeLessThan(-0.3);
@@ -67,7 +67,26 @@ describe('时间轴', () => {
     expect(loose.slice(2)).toEqual([0, 0]);
     for (const id of MOVING) expect(whirlTwist({ id, windup: 0.7, age: 0 })).toBe(0);
     expect(whirlTwist(null)).toBe(0);
-    expect(pickAnimState({ ...CALM, whirlAge: 0.1, skill: { id: 'whirl', windup: -1, age: 0.1 } }, full)).toEqual({ state: 'whirlwind', age: 0.1, base: 'idle' });
+    // 从拧着的角度接着转，一直朝同一边，转完正好一圈，之后不再动。
+    const turns = Array.from({ length: 40 }, (_, i) => whirlTurn(i / 60));
+    expect(turns[0]).toBe(wind[2]);
+    for (let i = 1; i < 40; i += 1) i <= 15 ? expect(turns[i]!).toBeGreaterThan(turns[i - 1]!) : expect(turns[i]).toBe(Math.PI * 2);
+    expect(whirlTurn(-0.01)).toBe(0);
+    // 2026-12-28 起血契不再播 skill_whirl（那是横在空中的回旋踢，和刀光对不上），改播横扫：前摇挥到命中帧，转圈时停着，转完从命中帧往后收。
+    const at = (windup: number, age: number, over: Partial<AnimFacts> = {}) => pickAnimState({ ...CALM, whirlAge: windup < 0 ? age : 9, skill: { id: 'whirl', windup, age }, ...over }, full);
+    const { state, hit } = SKILL_MOVES.whirl, length = 0.7;
+    expect([at(0.5, 0), at(-1, 0), at(-1, 0.1), at(-1, WHIRL_SPIN_SECONDS)].map((c) => [c.state, c.age])).toEqual([[state, hit / 2], [state, hit], [state, hit], [state, hit]]);
+    expect(at(-1, WHIRL_SPIN_SECONDS + 0.1).age).toBeCloseTo(hit + 0.1, 9);
+    expect(at(-1, WHIRL_SPIN_SECONDS + length - hit + 0.01).state).toBe('idle');
+  });
+
+  it('钢刃回旋转圈的那 0.25 秒不被普攻和突进打断；之后可以打断，但不会掉进回旋踢；没有职业的人照旧播回旋踢；模型没有横扫片段时也照旧', () => {
+    const at = (age: number, over: Partial<AnimFacts>, table = full) => pickAnimState({ ...CALM, whirlAge: age, skill: { id: 'whirl', windup: -1, age }, ...over }, table).state;
+    expect([at(0.1, { attackAge: 0.05 }), at(0.1, { dashing: true })]).toEqual(['sweep', 'sweep']);
+    expect([at(0.35, { attackAge: 0.05 }), at(0.35, { dashing: true })]).toEqual(['attack', 'dash']);
+    expect(at(0.1, { stunned: true })).toBe('stun');
+    expect(pickAnimState({ ...CALM, whirlAge: 0.1 }, full)).toEqual({ state: 'whirlwind', age: 0.1, base: 'idle' });
+    expect(at(0.1, {}, now)).toBe('whirlwind');
   });
 
   it('收招会被接着来的突进和普攻打断；前摇不会；倒地、眩晕永远优先', () => {

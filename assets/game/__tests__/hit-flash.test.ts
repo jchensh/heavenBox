@@ -6,8 +6,9 @@ import { scenePlugin, Transform } from '@forgeax/engine/scene';
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createMatch } from '../../sim/match.ts';
+import type { MatchState } from '../../sim/types.ts';
 import { ActorView } from '../actor-view.ts';
-import { IMPACT } from '../impact.ts';
+import { hitLag, IMPACT } from '../impact.ts';
 import { createMaterials } from '../materials.ts';
 import type { ModelInstance } from '../model-instance.ts';
 import { FLASH_WARM_FRAMES } from '../model-monster-layer.ts';
@@ -16,6 +17,7 @@ import { MonsterView } from '../monster-view.ts';
 import { SELF_LOOK } from '../self-look.ts';
 import { createHeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
+import { giveClass, release } from './class-fixtures.ts';
 import { createGlbMemorySource } from './glb-memory-source.ts';
 import { attackEvent, newItem } from './loot-fixtures.ts';
 import { asVertexColor, nodeSlotColors } from './node-colors.ts';
@@ -26,6 +28,16 @@ const cleanups: (() => void)[] = [];
 afterEach(() => {
   for (const fn of cleanups.splice(0).reverse()) fn();
 });
+
+/** 雾影（0 号）站在 (x, z) 朝 +Z 放出雾刃，打中正前方 5 米的人或怪：事件，和刃尖要飞多久。 */
+function bladeHit(state: MatchState, x: number, z: number, targetKind: 'fighter' | 'monster', targetId: number) {
+  const f = giveClass(state.fighters[0]!, 'mist');
+  Object.assign(f, { x, z, yaw: 0 });
+  release(state, f, 'mist-blade', 0, 1);
+  const event = attackEvent({ attackerKind: 'fighter', attackerId: 0, targetKind, targetId, skill: true, x, z: z + 5 }), lag = hitLag(event, state);
+  expect(lag).toBeGreaterThan(0.08);
+  return { event, lag };
+}
 
 async function stage(...files: string[]) {
   const { world, assets, liveAssets } = assetWorld();
@@ -93,6 +105,25 @@ describe('战士', () => {
     expect(models[1]!.isFlashing).toBe(true);
     frame(4 + IMPACT.flash.critSeconds + 0.001);
     expect(worn(models[1]!)).toEqual(before[1]);
+  });
+
+  it('雾刃打中的：刃尖没到之前网格还是原样，到了才换成闪白，闪完还回', async () => {
+    const { actors, state, worn, colors } = await stage('characters/hero_warrior.glb'), { event, lag } = bladeHit(state, 0, 0, 'fighter', 1);
+    Object.assign(state.fighters[1]!, { x: 0, z: 5 });
+    actors.captureBeforeStep(state);
+    const frame = (now: number) => actors.update(state, 1, DT, now, 0);
+    frame(1);
+    const model = actors.heroModels.instanceOf(1)!, before = worn(model);
+    actors.onEvent(event, 2);
+    for (const now of [2, 2 + lag - 0.01]) {
+      frame(now);
+      expect([model.isFlashing, worn(model)], `打中后 ${(now - 2).toFixed(3)} 秒`).toEqual([false, before]);
+    }
+    frame(2 + lag + 0.01);
+    expect(model.isFlashing).toBe(true);
+    expect(colors(model, 'body')[0]!.color).toEqual(asVertexColor(IMPACT.flash.gain));
+    frame(2 + lag + IMPACT.flash.seconds + 0.01);
+    expect([model.isFlashing, worn(model)]).toEqual([false, before]);
   });
 
   it('闪到一半换装、脱装、重开一局：露出来的就是现在该穿的，没有残留', async () => {
@@ -177,6 +208,23 @@ describe('怪', () => {
     frame(3);
     frame(3.01, 900);
     expect([model.isShown, model.isFlashing, worn(model)]).toEqual([false, false, before]);
+  });
+
+  it('雾刃打中的怪也一样：刃尖没到之前网格还是原样，到了才闪', async () => {
+    const { monsters, state, worn } = await stage(...FILES), m = state.monsters.find((o) => o.tier === 1)!, { event, lag } = bladeHit(state, m.x, m.z - 5, 'monster', m.id);
+    const frame = (now: number) => monsters.update(state, 1, DT, now, m.x, m.z, 0, 8);
+    frame(1);
+    const model = monsters.tierModels.instanceOf(1, m.id)!, before = worn(model);
+    monsters.onEvent(event, 2);
+    for (const now of [2, 2 + lag - 0.01]) {
+      frame(now);
+      expect([model.isFlashing, worn(model)], `打中后 ${(now - 2).toFixed(3)} 秒`).toEqual([false, before]);
+    }
+    frame(2 + lag + 0.01);
+    expect(model.isFlashing).toBe(true);
+    worn(model).forEach(([name, mesh], k) => expect(mesh, String(name)).not.toBe(before[k]![1]));
+    frame(2 + lag + IMPACT.flash.seconds + 0.01);
+    expect([model.isFlashing, worn(model)]).toEqual([false, before]);
   });
 
   it('预热：到货的每种怪各拿一个模型，在脚下的地底画一会儿提亮的样子，然后原样还给池子', async () => {

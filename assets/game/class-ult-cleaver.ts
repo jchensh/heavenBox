@@ -1,7 +1,7 @@
 /**
  * 裁锋的特效。同一句话说两遍：一下，砸下去，停住。时间以放出来那一步为 0。
  *   裁决斩（Q）  尘土往脚下收 → 一条方头的钢白刀光铺到 6 米 → 两边扬土、几颗小石子 → 地上一道墨色细裂纹，不烧红
- *   终裁（大招）  身后升起一把平头大剑的剑影 → 停一口气 → 0.08 秒里往前砸倒、拉长到正好盖满判定范围 → 白热一帧、尘墙、石块
+ *   终裁（大招）  身后升起一把平头大剑的剑影 → 停一口气 → 前摇最后 0.08 秒往前砸倒、拉长到正好盖满判定范围，平躺到地上就是放出来结算的那一刻 → 白热一帧、尘墙、石块
  *               → 一道从白热烧到红、再凉成暗褐的裂缝（远的那头先凉）
  * 烧红只在地上的裂缝里：它和烬冠品质的余烬红接近，剑影、刀光和人身上都没有红。
  */
@@ -15,10 +15,10 @@ import { type Rgb, shade } from './mesh-kit.ts';
 
 const Q = CLASSES.cleaver.q.shape as { readonly length: number; readonly width: number };
 const ULT = CLASSES.cleaver.ult.shape as { readonly length: number; readonly width: number };
-/** 剑影立着的时候多高、多宽（米）；砸下来用多少秒；立在人身后多远。 */
-const SWORD = { tall: 5, wide: 1.5, fall: 0.08, behind: 0.7 } as const;
-/** 前摇走到几成时剑影升满、开始停那一口气。 */
-const POISED = 0.74;
+/** 剑影立着的时候多高、多宽（米）；升满以后停多少秒那一口气；砸下来用多少秒；立在人身后多远。 */
+const SWORD = { tall: 5, wide: 1.5, breath: 0.16, fall: 0.08, behind: 0.7 } as const;
+/** 前摇走到几成时剑影升满、开始停那一口气；走到几成时开始往下砸（前摇走完正好平躺在地上）。 */
+const DROP = 1 - SWORD.fall / CLASSES.cleaver.ult.windupSeconds, POISED = DROP - SWORD.breath / CLASSES.cleaver.ult.windupSeconds;
 /** 裂缝留多少秒。 */
 export const CRACK_SECONDS = 2;
 const GLINT: Rgb = shade(STEEL, 1.9);
@@ -66,13 +66,16 @@ export function verdictWindup(c: UltCanvas, layer: Layer, x: number, z: number, 
   if (layer === 'air') gather(c, x, z, dirX, dirZ, Q.length, Q.width, p, 12, 3);
 }
 
-/** 终裁的前摇：剑影从身后的地里升起来，升满以后全场停住，剑往后仰一点、边线最亮。 */
+/** 终裁的前摇：剑影从身后的地里升起来，升满以后全场停住，剑往后仰一点、边线最亮；最后 0.08 秒往前砸倒，前摇走完那一刻正好盖满判定范围。 */
 export function finaleWindup(c: UltCanvas, layer: Layer, x: number, z: number, dirX: number, dirZ: number, p: number): void {
   if (layer === 'ground') return;
-  const rise = easeOut(p / POISED), hold = clamp01((p - POISED) / (1 - POISED)), poised = smooth01(hold * 3);
+  const rise = easeOut(p / POISED), hold = clamp01((p - POISED) / (DROP - POISED)), poised = smooth01(hold * 3), k = easeIn(clamp01((p - DROP) / (1 - DROP)));
   gather(c, x, z, dirX, dirZ, ULT.length, ULT.width, clamp01(p / POISED) * 0.98, p < POISED ? 22 : 0, 7);
   const bx = x - dirX * SWORD.behind, bz = z - dirZ * SWORD.behind;
-  sword(c, bx, bz, dirX, dirZ, -0.16 * poised, SWORD.tall, SWORD.wide, 1 - rise, shade(STEEL, 1 + 0.5 * poised), lerp(0.2, 0.68, rise) + 0.12 * poised);
+  sword(
+    c, x - dirX * SWORD.behind * (1 - k), z - dirZ * SWORD.behind * (1 - k), dirX, dirZ, lerp(-0.16 * poised, Math.PI / 2, k), lerp(SWORD.tall, ULT.length, k), lerp(SWORD.wide, ULT.width, k),
+    1 - rise, shade(STEEL, 1 + 0.5 * poised), lerp(0.2, 0.68, rise) + 0.12 * poised + 0.05 * k,
+  );
   // 剑从地里顶出来，根上翻起一圈土；停住以后土也停。
   for (let i = 0; i < 6; i += 1) {
     const a = (i / 6) * Math.PI * 2, r = 0.5 + 0.5 * rise;
@@ -125,29 +128,22 @@ export function verdict(x: number, z: number, dirX: number, dirZ: number): Act {
   };
 }
 
-/** 终裁放出来。cut() 返回这道裂缝从什么时候起要提前收掉（同屏裂缝太多时，单位是 age；没有就是 Infinity）。 */
+/** 终裁放出来：剑影这时已经平躺在地上了（前摇里砸完的），从白热那一帧接着演。cut() 返回这道裂缝从什么时候起要提前收掉（同屏裂缝太多时，单位是 age；没有就是 Infinity）。 */
 export function finale(x: number, z: number, dirX: number, dirZ: number, cut: () => number = () => Infinity): Act {
-  const { fall } = SWORD;
   return (c, layer, age) => {
-    const after = age - fall, gone = smooth01((cut() + 0.3 - age) / 0.3);
+    const gone = smooth01((cut() + 0.3 - age) / 0.3);
     if (layer === 'ground') {
-      if (after < 0) return true;
       // 芯：0.4 秒里从白热凉到暗红，远的那头先凉；之后跟着整道裂缝一起淡掉。
-      crack(c, x, z, dirX, dirZ, ULT.length, 1.15, clamp01(after / 0.03) * 1.2, 0.95 * smooth01((CRACK_SECONDS - age) / 0.9) * gone, (u) => (after / 0.42) * (0.42 + 0.75 * u), 0.95 * smooth01((1.15 - age) / 0.5) * gone);
-      if (after < 0.2) blunt(c, x, z, dirX, dirZ, ULT.length, ULT.width / 2, 1, 1 - 0.7 * easeOut(after / 0.2), FLASH, 0.95 * (1 - easeIn(after / 0.2)));
+      crack(c, x, z, dirX, dirZ, ULT.length, 1.15, clamp01(age / 0.03) * 1.2, 0.95 * smooth01((CRACK_SECONDS - age) / 0.9) * gone, (u) => (age / 0.42) * (0.42 + 0.75 * u), 0.95 * smooth01((1.15 - age) / 0.5) * gone);
+      if (age < 0.2) blunt(c, x, z, dirX, dirZ, ULT.length, ULT.width / 2, 1, 1 - 0.7 * easeOut(age / 0.2), FLASH, 0.95 * (1 - easeIn(age / 0.2)));
       return age < CRACK_SECONDS;
     }
-    if (after < 0) {
-      const k = easeIn(clamp01(age / fall));
-      sword(c, x - dirX * SWORD.behind * (1 - k), z - dirZ * SWORD.behind * (1 - k), dirX, dirZ, lerp(-0.16, Math.PI / 2, k), lerp(SWORD.tall, ULT.length, k), lerp(SWORD.wide, ULT.width, k), 0, shade(STEEL, 1.5), 0.85);
-      return true;
-    }
-    if (after < 0.16) sword(c, x, z, dirX, dirZ, Math.PI / 2, ULT.length, ULT.width, 0, GLINT, 0.75 * (1 - after / 0.16));
-    dustWall(c, x, z, dirX, dirZ, ULT.length, ULT.width * 0.36, ULT.width * 0.72, 1.55, 12, after, 0.66, 0.85, 40);
-    stones(c, x, z, dirX, dirZ, ULT.length, 8, 0.22, 4.6, after, 0.9, 9);
+    if (age < 0.16) sword(c, x, z, dirX, dirZ, Math.PI / 2, ULT.length, ULT.width, 0, GLINT, 0.75 * (1 - age / 0.16));
+    dustWall(c, x, z, dirX, dirZ, ULT.length, ULT.width * 0.36, ULT.width * 0.72, 1.55, 12, age, 0.66, 0.85, 40);
+    stones(c, x, z, dirX, dirZ, ULT.length, 8, 0.22, 4.6, age, 0.9, 9);
     // 凉下来的时候，缝里冒几点火星。
     for (let i = 0; i < 6; i += 1) {
-      const t = (after - 0.25 - 0.9 * rnd(i, 60)) / 0.7;
+      const t = (age - 0.25 - 0.9 * rnd(i, 60)) / 0.7;
       if (t <= 0 || t >= 1) continue;
       const u = 0.1 + 0.7 * rnd(i, 61), side = (rnd(i, 62) - 0.5) * 0.5, px = x + dirX * ULT.length * u + dirZ * side, pz = z + dirZ * ULT.length * u - dirX * side;
       c.shard(px + Math.sin(t * 5 + i) * 0.12, c.ground(px, pz) + 0.2 + 0.9 * t, pz, 0.03, 0.06, 0, 0.035, [2.4, 0.75, 0.2], (1 - t) * 0.95 * gone);

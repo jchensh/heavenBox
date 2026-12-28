@@ -7,7 +7,7 @@
  *  - 从规则状态选动画（站 / 跑 / 砍 / 受击 / 倒地 / 突进 / 回旋斩 / 搜刮 / 眩晕，缺片段时的退路见 clip-map.ts）；
  *    边跑边砍 / 边跑边挨打时腿继续跑、上半身播攻击 / 受击（清单里的 overlay，见 model-instance.ts 的遮罩）；
  *    攻击片段从“出手那一刻”（规则层结算伤害的同一拍）开始播，所以片段的命中帧必须在最开头（docs/asset-list.md 3.2）；
- *    职业技能有前摇：前摇里播到命中帧为止，放出来那一刻正好打下去（clip-map.ts 的 skillAction）；
+ *    职业技能有前摇：前摇里播到命中帧为止，放出来那一刻正好打下去（clip-map.ts 的 skillAction）；血契的钢刃回旋放出来以后整个人转一圈；
  *  - 队伍色：team_cloth 材质（裙片、盾、职业的标志件；雾影的斗篷是它自己那块 team_cloth_mist）染成这个战士的队伍色，8 个人 8 种颜色，玩家自己（0 号）也染；
  *  - 装备：四个部位各按品质显示对应那一套的节点（没穿就全藏；该用的那一套文件里还没有就退到低一套），金属 / 镶边按品质染色，烬冠档慢慢轮换颜色；
  *  - 职业：有职业的人穿自己职业的武器、头盔、铠甲，标志件和武器一直显示（没装备武器就画成旧铁色），不带盾；规则在清单的 classes（model-slots.ts 的 ClassDressRule）。
@@ -29,7 +29,7 @@ import type { AssetHandle } from '@forgeax/engine/types';
 import type { ClassId, Fighter } from '../sim/types.ts';
 import { type BackMount, restMount } from './class-mount.ts';
 import { skillFacts, whirlTick } from './class-motion.ts';
-import { type AnimState, oneShotSeconds, pickAnimState, SKILL_STATES, whirlTwist } from './clip-map.ts';
+import { type AnimState, oneShotSeconds, pickAnimState, SKILL_STATES, whirlTurn, whirlTwist } from './clip-map.ts';
 import { RAINBOW_RARITY } from '../sim/config.ts';
 import type { ModelInstance, NodeMesh } from './model-instance.ts';
 import { acquireModelRegistry, type ModelRegistryLease } from './model-registry.ts';
@@ -80,7 +80,8 @@ export interface HeroPuppetLike {
   readonly z: number;
   readonly yaw: number;
   readonly hitAt: number;
-  /** 闪白到什么时候（画面时间，秒）；正在“顿”的那一下（impact.ts）。不给 = 没有。 */
+  /** 闪白从什么时候到什么时候（画面时间，秒）；正在“顿”的那一下（impact.ts）。不给 = 没有。 */
+  readonly flashFrom?: number;
   readonly flashUntil?: number;
   readonly hold?: Hold;
   /** 画面离“规则这一步走完”还差多少步（0～1）。不给 = 0。 */
@@ -239,7 +240,7 @@ export class HeroModelLayer {
     }
 
     // 挨打闪白：开始和结束各换一次网格。放在换装后面，刚穿上的那一件也一起闪。
-    instance.setFlash(now < (p.flashUntil ?? 0) ? (node, source) => this.flashMesh(node, source, hero!) : null);
+    instance.setFlash(now >= (p.flashFrom ?? -9) && now < (p.flashUntil ?? 0) ? (node, source) => this.flashMesh(node, source, hero!) : null);
 
     // “顿”住的时间从动作的进度里扣掉（人消失的时间在上面，按原来的算）。
     const hold = p.hold ?? NO_HOLD;
@@ -259,7 +260,10 @@ export class HeroModelLayer {
     );
     // 放大的人步子也大：腿按放大后的步幅算快慢，脚才不打滑。
     const size = bodyScale(f.id);
-    let spin = deadFor < 0 ? whirlTwist(skill) : 0;
+    // 血契的钢刃回旋：放出来以后整个人转一圈，和刀光同一个方向、同样快。用真实经过的时间，不扣“顿”；转到一半死了、晕了也转完，不会一帧跳回去。
+    const turning = f.classId !== null && whirlwind >= 0 && table.byState.sweep.length > 0;
+    let spin = deadFor < 0 && !(turning && skill?.windup === -1) ? whirlTwist(skill) : 0;
+    if (turning) spin += whirlTurn(simTime - whirlwind / TICKS_PER_SECOND) % (Math.PI * 2);
     let tilt = 0;
     if (instance.driver !== null) {
       const result = instance.driver.step(choice, dt, Math.min(1.8, Math.max(0.5, moveSpeed / (slot.runSpeed * size))), hero.attackCount, hero.overlay);

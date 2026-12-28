@@ -10,6 +10,7 @@
 import { skillConfig } from '../sim/classes.ts';
 import { BOSS_TIER } from '../sim/config.ts';
 import type { Fighter, MatchState, SimEvent } from '../sim/types.ts';
+import { bladeDelay } from './blade-flight.ts';
 import type { Rgb } from './mesh-kit.ts';
 
 export const IMPACT = {
@@ -78,7 +79,7 @@ export function heldStep(hold: Hold, now: number, dt: number): number {
   return Math.max(0, dt - lag(hold, now, -Infinity) + lag(hold, now - dt, -Infinity));
 }
 
-/** 闪白到什么时候为止（画面时间，秒）。 */
+/** 闪白到什么时候为止（画面时间，秒）。now = 从什么时候开始闪。 */
 export const flashEnd = (now: number, crit: boolean): number => now + (crit ? IMPACT.flash.critSeconds : IMPACT.flash.seconds);
 
 const smooth = (t: number): number => t * t * (3 - 2 * t);
@@ -155,6 +156,19 @@ export function skillWeight(event: AttackEvent, state: MatchState): 'light' | 's
   return skillConfig(lastSkill).ult ? 'ult' : 'skill';
 }
 
+/** fighterId 这一步刚放出雾刃的话，刃尖要飞多少秒才碰到 (x, z)；没在放返回 0。 */
+export function bladeLag(fighterId: number, x: number, z: number, state: MatchState): number {
+  const f = state.fighters[fighterId];
+  if (f === undefined || f.classId !== 'mist' || f.cls.lastSkill !== 'mist-blade' || f.cls.lastSkillTick !== state.tick) return 0;
+  const dx = x - f.x, dz = z - f.z, side = Math.atan2(dx, dz) - f.yaw;
+  return bladeDelay(Math.hypot(dx, dz), Math.atan2(Math.sin(side), Math.cos(side)));
+}
+/**
+ * 命中的画面（火花、暴击星、闪白、挨打的动作）要比规则晚多少秒：规则在放出来那一步就结算了伤害，而雾影的雾刃还在飞，等刃尖碰到人再亮。
+ * 只有雾刃要等，别的都是 0。当场打死的，爆开的土和烟团也一起等（fx.ts，多数命中都是当场打死）。伤害数字、掉血、倒地和“顿”不等。
+ */
+export const hitLag = (event: AttackEvent, state: MatchState): number => (event.skill && event.attackerKind === 'fighter' ? bladeLag(event.attackerId, event.x, event.z, state) : 0);
+
 /** 古龙这一下打中主角之后，多久以内的砸地算“波及主角”（秒）。 */
 const SLAM_WINDOW = 0.4;
 
@@ -220,7 +234,7 @@ export class Impacts {
     else this.out.shake(...shake.crit);
   }
 
-  /** 出手后多久停住：钢刃回旋的动作从放出来才开始播，要等它转到位；别的职业技能已经蓄到命中帧了。 */
+  /** 出手后多久停住：钢刃回旋放出来还要转一圈，等它转起来再停挨打的人（转圈本身不停，见 clip-map.ts 的 whirlTurn）；别的职业技能已经蓄到命中帧了。 */
   private contactOf(f: Fighter | undefined): number {
     return f === undefined || f.classId === null || f.cls.lastSkill === 'whirl' ? IMPACT.hold.contact : IMPACT.hold.castContact;
   }

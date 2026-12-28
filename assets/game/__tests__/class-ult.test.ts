@@ -9,12 +9,12 @@ import { createMatch } from '../../sim/match.ts';
 import type { ClassId, ClassSkillId, Fighter, SimEvent } from '../../sim/types.ts';
 import { bloodDash, tide, TIDE_OUTRO, tideOutro, tideWindup, whirl } from '../class-ult-bloodpact.ts';
 import { CANVAS_QUADS, UltCanvas } from '../class-ult-canvas.ts';
-import { CRACK_SECONDS, finale, verdict } from '../class-ult-cleaver.ts';
+import { CRACK_SECONDS, finale, finaleWindup, verdict } from '../class-ult-cleaver.ts';
 import type { Act, Body } from '../class-ult-common.ts';
 import { castStroke } from '../class-ult-edge.ts';
 import { skim } from '../class-ult-gale.ts';
-import { DECOYS, mistBlades } from '../class-ult-mist.ts';
-import { setUltSheetSource } from '../class-ult-sheet.ts';
+import { DECOYS, MIST_OUTRO, mistBlades, mistOutro, thousandMist } from '../class-ult-mist.ts';
+import { CELLS, setUltSheetSource } from '../class-ult-sheet.ts';
 import { ClassUlts, CRACKS, ULT_FULL, ULT_REACH, type UltAnchor } from '../class-ult.ts';
 import { createMaterials } from '../materials.ts';
 import { createHeightField } from '../terrain-mesh.ts';
@@ -137,7 +137,8 @@ describe('范围不骗人', () => {
     };
     for (let age = 1 / 60; age < durationSeconds; age += 1 / 60) {
       const bright = measure(() => tide(canvas, 'ground', body, age, durationSeconds - age), 0.02);
-      if (age > 0.25 && age < durationSeconds - 0.95) expect(bright, `第 ${age.toFixed(2)} 秒`).toBeGreaterThan(radius * 0.96);
+      // 从放出来的第一帧起就在：第一跳伤害就在那一步（2026-12-28 以前边线要淡入 0.2 秒，预警一收，整个圈会灭掉一会儿）。
+      if (age < durationSeconds - 0.95) expect(bright, `第 ${age.toFixed(2)} 秒`).toBeGreaterThan(radius * 0.96);
     }
     for (let k = 0; k <= 1; k += 1 / 30) {
       measure(() => tideWindup(canvas, 'ground', 0, 0, k), 0.06);
@@ -197,10 +198,24 @@ describe('范围不骗人', () => {
     }
   });
 
-  it('终裁的剑影砸倒的那一刻，正好盖满 9 × 3 米的判定范围', () => {
-    const { draw } = bare(), { length, width } = CLASSES.cleaver.ult.shape as { length: number; width: number }, act = finale(0, 0, 0, 1);
-    const standing = draw(act, 'air', 0.001), lying = draw(act, 'air', 0.0801).filter((p) => p.alpha > 0.5);
-    expect(Math.max(...standing.map((p) => p.y))).toBeGreaterThan(4);
+  it('终裁的剑影在前摇最后 0.08 秒砸倒：放出来结算的那一刻正好平躺、盖满 9 × 3 米的判定范围；砸之前立着停一口气，停 0.15 秒以上', () => {
+    const { canvas, draw, paint } = bare(), { shape, windupSeconds } = CLASSES.cleaver.ult, { length, width } = shape as { length: number; width: number }, act = finale(0, 0, 0, 1);
+    const wind = (left: number) => paint(() => finaleWindup(canvas, 'air', 0, 0, 0, 1, 1 - left / windupSeconds)), top = (points: readonly { y: number }[]): number => Math.max(...points.map((p) => p.y));
+    // 前摇里：最后 0.08 秒以前剑立着；停的那一会儿高度不变。
+    const still = [0.23, 0.2, 0.15, 0.1, 0.085].map((left) => top(wind(left)));
+    expect(Math.min(...still)).toBeGreaterThan(4);
+    expect(Math.max(...still) - Math.min(...still)).toBeLessThan(0.15);
+    // 剑尖伸到前面几米：0.08 秒以前还没动，之后越来越快地往前倒。
+    const ahead = [0.085, 0.06, 0.04, 0.02, 0].map((left) => Math.max(...wind(left).filter((p) => p.alpha > 0.6).map((p) => p.z)));
+    expect(ahead[0]).toBeLessThan(1);
+    for (let i = 1; i < ahead.length; i += 1) expect(ahead[i]!).toBeGreaterThan(ahead[i - 1]!);
+    // 走完那一刻和放出来的第一帧：都已经躺平，剑一样长一样宽。
+    for (const points of [wind(0), draw(act, 'air', 0)]) {
+      const flat = points.filter((p) => p.alpha > 0.5);
+      expect(top(flat)).toBeLessThan(0.5);
+      expect(Math.max(...flat.map((p) => p.z))).toBeCloseTo(length, 1);
+    }
+    const lying = draw(act, 'air', 0).filter((p) => p.alpha > 0.5);
     expect(Math.max(...lying.map((p) => p.z))).toBeCloseTo(length, 1);
     expect(Math.max(...lying.map((p) => p.x))).toBeCloseTo(width / 2, 1);
     expect(Math.min(...lying.map((p) => p.x))).toBeCloseTo(-width / 2, 1);
@@ -288,6 +303,103 @@ describe('持续型大招', () => {
     expect(canvas.shown, '有收尾').toBe(true);
     run(outro + 0.2);
     expect(canvas.shown).toBe(false);
+  });
+
+  it('赤潮结束：血涡从最后那么淡接着收，不在一帧里跳浓（自己的、别人的都是）', () => {
+    const { canvas, body } = bare(), long = CLASSES.bloodpact.ult.durationSeconds;
+    /** 血涡那张大圆图有多浓。 */
+    const pool = (fill: () => void): number => {
+      const seen: number[] = [], real = canvas.disc;
+      canvas.disc = (...a: Parameters<UltCanvas['disc']>): void => void seen.push(a[7]);
+      fill();
+      canvas.disc = real;
+      return seen[0]!;
+    };
+    for (const own of [true, false]) {
+      const who = { ...body, own }, last = pool(() => tide(canvas, 'ground', who, long - 0.001, 0.001));
+      let before = last;
+      expect(last).toBeLessThan(0.5);
+      for (let age = 0; age < TIDE_OUTRO; age += 1 / 60) {
+        const at = pool(() => void tideOutro(canvas, 'ground', age, who));
+        expect(Math.abs(at - before), `第 ${age.toFixed(3)} 秒`).toBeLessThan(0.2);
+        before = at;
+      }
+      // 圈边滴的血和暗底也不在一帧里没掉：第一帧还和原来一样浓，0.1 秒以后没了。
+      const edge = (fill: () => void): number => {
+        const seen: number[] = [], real = canvas.ring;
+        canvas.ring = (...a: Parameters<UltCanvas['ring']>): void => void (a[0] === CELLS.drip && seen.push(a[3][0]!.alpha));
+        fill();
+        canvas.ring = real;
+        return seen[0] ?? 0;
+      };
+      /** 圈里那层暗底有多浓：从脚边 0.9 米铺到圈边的那一圈。 */
+      const floor = (fill: () => void): number => {
+        const seen: number[] = [], real = canvas.ring;
+        canvas.ring = (...a: Parameters<UltCanvas['ring']>): void => void (a[3][0]!.r === 0.9 && seen.push(a[3].at(-1)!.alpha));
+        fill();
+        canvas.ring = real;
+        return seen[0] ?? 0;
+      };
+      for (const [name, measure] of [['滴的血', edge], ['暗底', floor]] as const) {
+        const [first, half, gone] = [0, 0.05, 0.11].map((age) => measure(() => void tideOutro(canvas, 'ground', age, who))), kept = measure(() => tide(canvas, 'ground', who, long - 0.001, 0.001));
+        expect(kept, name).toBeGreaterThan(0.2);
+        expect(first! / kept, name).toBeCloseTo(1, 1);
+        expect(half! / first!, name).toBeCloseTo(0.5, 1);
+        expect(gone, name).toBe(0);
+      }
+    }
+  });
+
+  it('千雾结束：分身和脚下的白圈从最后一帧的样子接着演——还亮着的留在原地，没亮的慢慢淡出来，碎着的不会凭空冒出来，白圈淡掉而不是一帧没了', () => {
+    const { canvas, body } = bare(), long = CLASSES.mist.ult.durationSeconds;
+    const look = (fill: () => void) => {
+      const men: { x: number; z: number; alpha: number }[] = [], rings: number[] = [], { figure, ring } = canvas;
+      canvas.figure = (...a: Parameters<UltCanvas['figure']>): void => void men.push({ x: a[1], z: a[3], alpha: a[6] });
+      canvas.ring = (...a: Parameters<UltCanvas['ring']>): void => void rings.push(Math.max(...a[3].map((e) => e.alpha)));
+      fill();
+      Object.assign(canvas, { figure, ring });
+      return { men: men.filter((m) => m.alpha > 0.01), ring: rings[0] ?? 0 };
+    };
+    for (const gone of [[], [0, 1, 2]] as const) {
+      const broken = (i: number): boolean => (gone as readonly number[]).includes(i), act = mistOutro(broken);
+      const last = look(() => thousandMist(canvas, 'air', body, long - 0.001, 0.001, broken)), first = look(() => void act(canvas, 'air', 0, body));
+      expect(first.ring).toBeCloseTo(last.ring, 1);
+      expect(first.men.length).toBe(last.men.length);
+      first.men.forEach((m, i) => expect([m.x, m.z, m.alpha].map((v, k) => Math.abs(v - [last.men[i]!.x, last.men[i]!.z, last.men[i]!.alpha][k]!) < 0.05)).toEqual([true, true, true]));
+      // 之后每一帧，最浓的那个分身和白圈都只变一点；0.07 秒以后三个都在，0.1 秒以后白圈没了。
+      let before = { man: Math.max(0, ...first.men.map((m) => m.alpha)), ring: first.ring };
+      for (let age = 1 / 60; age < MIST_OUTRO; age += 1 / 60) {
+        const at = look(() => void act(canvas, 'air', age, body)), man = Math.max(0, ...at.men.map((m) => m.alpha));
+        expect(Math.abs(man - before.man), `分身，第 ${age.toFixed(3)} 秒`).toBeLessThan(0.25);
+        expect(Math.abs(at.ring - before.ring), `白圈，第 ${age.toFixed(3)} 秒`).toBeLessThan(0.15);
+        if (age > 0.07 && age < 0.15) expect(at.men.length).toBe(DECOYS);
+        if (age > 0.1) expect(at.ring).toBe(0);
+        before = { man, ring: at.ring };
+      }
+    }
+  });
+
+  it('千雾结束那一刻碎着的分身：整套走下来也不会一帧冒出来（收尾要知道谁碎着）', async () => {
+    /** 结束后第一帧，画布上最浓的分身有多浓。 */
+    const first = async (shattered: boolean): Promise<number> => {
+      const { ults, state, send, run } = await stage(['mist']), f = state.fighters[1]!, enemy = state.fighters[2]!, canvas = ults.canvasOf(1)!;
+      const men: number[] = [], figure = canvas.figure.bind(canvas);
+      canvas.figure = (...a: Parameters<UltCanvas['figure']>): void => {
+        men.push(a[6]);
+        figure(...a);
+      };
+      send(cast(state, f, 'thousand-mist'));
+      run(CLASSES.mist.ult.durationSeconds - 0.25);
+      // 替他挡的那个人影 0.17 秒就没了，补上要 0.35 秒：结束时正好碎着。
+      if (shattered) for (let i = 0; i < DECOYS; i += 1) send(attackEvent({ attackerKind: 'fighter', attackerId: enemy.id, targetKind: 'fighter', targetId: f.id, dodged: true, x: f.x, z: f.z }));
+      run(0.25 - 1 / 60);
+      men.length = 0;
+      run(1 / 60);
+      expect(f.cls.mistTicks).toBe(0);
+      return Math.max(0, ...men);
+    };
+    expect(await first(false)).toBeGreaterThan(0.3);
+    expect(await first(true)).toBeLessThan(0.1);
   });
 
   it('赤潮：每半秒一圈浪，从脚下推到边，共 8 圈', async () => {
