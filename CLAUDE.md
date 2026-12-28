@@ -13,7 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **引擎构建工具打过本机补丁**（`tools/engine-build-patch.mjs`，压缩档位 19 → 9，制作人 2026-12-22 同意）：重装依赖会把它冲掉，构建突然变慢时先跑 `node tools/engine-build-patch.mjs --check`。引擎文件和 pnpm 仓库、隔壁项目是同一份硬链接，**不要直接编辑 `node_modules` 里的文件**，否则会改到别的项目。
 - **forgeax 插件是全局安装并打过本机补丁的**。不要运行 `forgeax-game update` / `init` / `devkit install`：它们会把补丁冲掉或重建项目。
 - **运行和预览只走 forgeax MCP 工具**：`forgeax_run_current_game`，`target_dir` 填 `D:\天宫引擎\tiangong-royale`。拿到 `preview.status: ready` 和它自己的 `preview_url` 才算预览成功；不要自己起服务器，也不要复用别的 localhost 端口。
-- **长期试玩网址 `http://localhost:8800/`**（制作人 2026-12-28 要的）：给人玩的固定地址，登录 Windows 自动在后台跑、没有窗口、意外退出 5 分钟内自己起来。它发的是 `.play/releases/` 里拷好的成品，和工作副本无关，构建、删副本都不影响它。
+- **长期试玩网址 `http://localhost:8800/`**（制作人 2026-12-28 要的）：给人玩的固定地址，登录 Windows 自动在后台跑、没有窗口、意外退出 1 分钟内自己起来。它发的是 `.play/releases/` 里拷好的成品，和工作副本无关，构建、删副本都不影响它。
   更新：构建并验过以后 `node tools/play-publish.mjs`（工作副本里要加 `--root <主目录>/.play`），刷新网页就是新版，不用重启。开关：`pwsh tools/play-service.ps1 install | status | uninstall`。开发时自己验证仍然走上一条的预览工具，没验过的版本不要发布上去。
 - **绝不打开可见窗口**：不运行 `forgeax dev start`、`project play`、`project capture`、`project view`（有显示器时会弹出浏览器），不移动或聚焦窗口，不往桌面发按键。看画面只用 `tools/headless-shot.mjs`（无界面 Chrome）。
 - **Claude 桌面应用的内置浏览器跑不了这个游戏**（不能从 blob Worker 里再创建 Worker，会报 `render-worker-failed`）。验证画面用无界面 Chrome，真人试玩用前台 Chrome。

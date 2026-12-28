@@ -1,5 +1,5 @@
 ﻿<#
-长期试玩服务的开关：登录 Windows 就自动在后台跑，没有窗口；意外退出的话最多 5 分钟自己起来。
+长期试玩服务的开关：登录 Windows 就自动在后台跑，没有窗口；意外退出的话最多 1 分钟自己起来。
 网址固定是 http://localhost:8800/ 。先用 tools/play-publish.mjs 发布过一次，再安装。
 
   pwsh tools/play-service.ps1 install     装上并马上启动（重复运行 = 按现在的文件重启一遍）
@@ -33,9 +33,9 @@ switch ($Action) {
     # conhost --headless：不开控制台窗口。
     $run = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument "--headless `"$node`" `"$server`" --port $Port" -WorkingDirectory $Root
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    # 登录时起；再加一条每 5 分钟看一眼的，已经在跑就什么都不做（IgnoreNew）。
+    # 登录时起；再加一条每分钟看一眼的，已经在跑就什么都不做（IgnoreNew）。
     $atLogon = New-ScheduledTaskTrigger -AtLogOn -User $me
-    $watch = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)
+    $watch = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
     $who = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $task -Action $run -Trigger $atLogon, $watch -Settings $settings -Principal $who -Description "《烬冠之争》长期试玩：$url" -Force | Out-Null
