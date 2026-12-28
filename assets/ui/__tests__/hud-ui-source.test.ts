@@ -209,6 +209,21 @@ describe('HUD UI 源文件', () => {
     expect(z('.streak')).toBeLessThan(z('.result'));
   });
 
+  it('结算：自己倒下 1 秒以后才盖上来，那 1 秒里按钮点不到；赢了不等', () => {
+    const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/\./g, '\\.')} \\{([^}]*)\\}`))?.[1] ?? '';
+    // backwards = 还没开始淡入的那 1 秒里就用第一帧的样子：透明，而且藏着（只透明的话按钮照样能点，打架时按着鼠标会误点重开）。
+    expect(rule('.result')).toMatch(/animation: result-in 0\.3s ease-out 1s backwards;/);
+    expect(rule('.result-card')).toMatch(/animation: card-in [\d.]+s ease-out 1s backwards;/);
+    expect(css).toMatch(/@keyframes result-in \{ from \{ opacity: 0; visibility: hidden; \} to \{ opacity: 1; visibility: visible; \} \}/);
+    expect(rule('.result.won, .result.won .result-card')).toMatch(/animation-delay: 0s;/);
+    // 按钮自己不能再写 visibility，不然会从藏着的父层里冒出来。
+    for (const button of ['.restart', '.change']) expect(rule(button), button).not.toMatch(/visibility/);
+    // 引擎的界面校验认关键帧里的 visibility；真有它不认的写法时，这个函数是会报的。
+    const check = (text: string) => classifyUiAuthoring({ sourcePath: 'hud.ui.html', html, css: text, browserExtensions: [] as never }).diagnostics.map((d) => d.severity);
+    expect(check('@keyframes result-in { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } } .result { animation: result-in 0.3s ease-out 1s backwards; }')).toEqual([]);
+    expect(check('.result { border-image: none; }')).toContain('error');
+  });
+
   it('选职业的立绘：四张都是 640 × 960、带透明、不超过 110 KB；关在卡片里、垫在字下面；减少动态效果时不动', () => {
     const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/\./g, '\\.')} \\{([^}]*)\\}`))?.[1] ?? '';
     for (const id of CLASS_IDS) {

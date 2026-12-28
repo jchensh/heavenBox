@@ -1004,11 +1004,14 @@ kbd {
   align-items: center;
   justify-content: center;
   background: radial-gradient(ellipse at 50% 42%, rgb(16 17 20 / 80%), rgb(4 4 5 / 94%) 72%);
-  animation: fade-in 0.3s ease-out;
+  /* 自己倒下以后先停 1 秒再盖上来，看得见是怎么倒的（镜头也特意在那里停 1 秒）；这 1 秒里整块是 visibility: hidden，按钮点不到。R 键由引擎读，不受影响 */
+  animation: result-in 0.3s ease-out 1s backwards;
 }
 .result.off { display: none; }
 .result.won { background: radial-gradient(ellipse at 50% 34%, rgb(255 140 40 / 34%), rgb(60 22 6 / 72%) 34%, rgb(4 3 4 / 94%) 76%); }
-.result-card { display: flex; flex-direction: column; align-items: center; width: calc(var(--fx-u) * 940); max-width: 96%; text-align: center; animation: card-in 0.18s ease-out; }
+.result-card { display: flex; flex-direction: column; align-items: center; width: calc(var(--fx-u) * 940); max-width: 96%; text-align: center; animation: card-in 0.18s ease-out 1s backwards; }
+/* 赢了没有倒地可看，胜利的声音也是当场响的：不等 */
+.result.won, .result.won .result-card { animation-delay: 0s; }
 /* 胜利 = 发光的金冠；淘汰 = 冷铁的裂冠 */
 .result-crown { width: calc(var(--fx-u) * 170); height: calc(var(--fx-u) * 170); margin-bottom: calc(var(--fx-u) * -10); background: url("art/crown-broken.webp") center / contain no-repeat; }
 .result.won .result-crown { width: calc(var(--fx-u) * 220); height: calc(var(--fx-u) * 220); background-image: url("art/crown.webp"); filter: drop-shadow(0 0 28px rgb(255 130 40 / 90%)); }
@@ -1156,6 +1159,7 @@ kbd {
 @keyframes pulse { from { opacity: 1; } to { opacity: 0.62; } }
 @keyframes cast-beat { from { transform: scale(1); } to { transform: scale(1.06); } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes result-in { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
 @keyframes beat {
   0% { opacity: 1; }
   12% { opacity: 0.6; }
