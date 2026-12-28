@@ -387,8 +387,12 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     switch (event.kind) {
       case 'damage':
         damage.show(event, store.hud?.self.maxHp);
-        // 被闪掉的那一下没有打中：只飘“闪避”，不响命中 / 受伤的声音。
-        if (event.dodged) break;
+        // 被闪掉的那一下没有打中：只飘“闪避”，不响命中 / 受伤的声音。雾影例外：躲开一次就有反隙，不管靠的是
+        // 雾步 / 千雾还是闪避属性都响一声（前两种后面还跟着一条 class-proc，会被 sfx.ts 的间隔并成一声）。
+        if (event.dodged) {
+          if (!event.dealtBySelf && store.hud?.self.cls?.id === 'mist') sfx?.play('evade');
+          break;
+        }
         if (event.dealtBySelf) {
           // 技能一下打中好几个：只用 'whirl-hit' 这一声，由 sfx.ts 按数量加重；赤潮每半秒一跳，用最轻的那一声。
           const tide = store.hud?.self.cls?.effects.some((e) => e.kind === 'crimson-tide') === true;

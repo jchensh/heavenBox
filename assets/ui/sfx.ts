@@ -175,8 +175,8 @@ export const SFX_TONES: Readonly<Record<SfxName, readonly Tone[]>> = {
   gust: [{ from: 240, to: 70, dur: 0.2, type: 'sine', gain: 0.22 }],
   // 反隙：格开、马上还手，两下。
   riposte: [{ from: 1700, to: 1500, dur: 0.05, type: 'triangle', gain: 0.09 }, { from: 620, to: 200, dur: 0.11, type: 'square', gain: 0.07, at: 0.05 }],
-  // 让一刀落空：轻轻一闪。
-  evade: [{ from: 760, to: 1240, dur: 0.1, type: 'sine', gain: 0.05 }],
+  // 躲开一刀：轻轻一闪，和反隙差不多响（再轻，混战里就听不见了）。
+  evade: [{ from: 760, to: 1240, dur: 0.1, type: 'sine', gain: 0.1 }],
   // 大招攒满：炉火点着，往上三个音，最后一个留住。
   'ult-ready': [
     { from: 392, to: 392, dur: 0.1, type: 'triangle', gain: 0.13 },
@@ -218,7 +218,7 @@ export const SFX_NOISES: Readonly<Partial<Record<SfxName, readonly Noise[]>>> = 
   'mist-blade': [{ filter: 'highpass', from: 2200, to: 3400, dur: 0.16, gain: 0.1 }],
   'thousand-mist': [{ filter: 'bandpass', from: 1500, to: 380, dur: 0.7, gain: 0.16, attack: 0.1, hold: 0.1 }],
   gust: [{ filter: 'bandpass', from: 900, to: 2200, dur: 0.2, gain: 0.18 }],
-  evade: [{ filter: 'bandpass', from: 1800, to: 900, dur: 0.12, gain: 0.08 }],
+  evade: [{ filter: 'bandpass', from: 1800, to: 900, dur: 0.12, gain: 0.16 }],
   'class-pick': [{ filter: 'highpass', from: 2800, to: 2800, dur: 0.05, gain: 0.1 }],
 };
 

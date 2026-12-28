@@ -86,6 +86,9 @@ describe('音效表', () => {
     expect((windup!.attack ?? 0) + (windup!.hold ?? 0)).toBeGreaterThan(0.1);
     expect(windup!.dur).toBeGreaterThanOrEqual(0.25);
   });
+  it('躲开的声音不比反隙轻', () => {
+    expect(total('evade')).toBeGreaterThanOrEqual(total('riposte'));
+  });
   it('挨重击有一层 200～420 赫兹的，小喇叭也放得出来', () => {
     expect(SFX_TONES['hurt-heavy'].some((l) => l.from > 300 && l.to >= 200 && l.gain >= 0.1)).toBe(true);
   });

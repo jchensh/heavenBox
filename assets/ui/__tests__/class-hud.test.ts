@@ -411,6 +411,20 @@ describe('声音', () => {
     port.deliver(hit);
     expect(played.map(([n]) => n)).toEqual(['whirl-hit', 'hit']);
   });
+  it('雾影躲开一下就响闪避声，不管靠的是哪种闪避；打别人被闪、别的职业躲开都不响', () => {
+    const { port, played } = setup();
+    const dodge = (dealtBySelf: boolean) => ev({ kind: 'damage', amount: 0, dealtBySelf, sx: 0.5, sy: 0.5, skill: false, crit: false, dodged: true, combo: false, counter: false, stun: false, heal: 0 });
+    port.deliver(makeState({ self: { cls: makeClass({ id: 'mist' }) } }));
+    port.deliver(dodge(true));
+    expect(played).toEqual([]);
+    port.deliver(dodge(false));
+    expect(played).toEqual([['evade', undefined]]);
+    port.deliver(makeState({ self: { cls: makeClass({ id: 'gale' }) } }));
+    port.deliver(dodge(false));
+    port.deliver(makeState());
+    port.deliver(dodge(false));
+    expect(played).toHaveLength(1);
+  });
 });
 
 it('样式里每个职业、每个技能都有图（类名是拼出来的，写错了不会报错，只会不显示）；默认藏着的部件在 HTML 里就藏着', () => {
