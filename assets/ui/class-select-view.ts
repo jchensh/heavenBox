@@ -2,7 +2,7 @@
  * 选职业界面：HudState.classSelect 带着时全屏显示（这时世界停着），四张卡片，选好就开打。卡片内容全部从 config.CLASSES 读。
  *  - 每张卡片上部是这个职业的半身立绘（类名 p-职业；图在 art/，怎么来的见 icons/class-portraits.py）；选中的那张最亮、会轻轻呼吸，其余压暗。
  *  - 鼠标：点一张 = 选中，再点“开战”或双击卡片 = 确认（两下都要点在这次打开以后的同一张上：在结算界面双击“换职业”，
- *    第二下会落到刚打开的卡片上，浏览器照样报双击）。键盘：1～4 / 左右方向键选，回车或空格确认。
+ *    第二下会落到刚打开的卡片或“开战”上，浏览器照样报双击；“开战”因此只认连点里的第一下）。键盘：1～4 / 左右方向键选，回车或空格确认。
  *  - 默认停在上次选的那张（引擎记着的 → 浏览器里存的 → 血契：血厚能吸，最适合新手）。
  *  - 整个界面拦住鼠标，开着时告诉引擎“指针在界面上”；点完按钮失焦（同 result-view.ts，焦点留在界面里引擎收不到键盘）。
  *  - HUD 平时不听键盘；只有这个界面开着时才在 keyTarget 上临时听，关掉就解除。它用到的键都拦下来不给游戏；
@@ -118,9 +118,9 @@ export function createClassSelectView(
   };
 
   const offs: (() => void)[] = [];
-  const on = (el: HTMLElement, type: string, fn: () => void) => {
-    const handler = () => {
-      fn();
+  const on = (el: HTMLElement, type: string, fn: (e: MouseEvent | undefined) => void) => {
+    const handler = (e: Event | undefined) => {
+      fn(e as MouseEvent | undefined);
       blurButton(el);
     };
     el.addEventListener(type, handler);
@@ -138,7 +138,10 @@ export function createClassSelectView(
     return card;
   });
   list.replaceChildren(...cards);
-  on(start, 'click', confirm);
+  // detail = 浏览器数的连点次数：第一下就报 2，说明前一下点在别的界面上。
+  on(start, 'click', (e) => {
+    if ((e?.detail ?? 1) <= 1) confirm();
+  });
 
   const swallow = (e: KeyEventLike) => {
     e.preventDefault();

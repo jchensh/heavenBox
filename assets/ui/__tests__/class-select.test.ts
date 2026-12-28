@@ -135,6 +135,15 @@ describe('选职业：鼠标', () => {
     cards()[0]!.dispatch('dblclick');
     expect(picks()).toHaveLength(1);
   });
+  it('在结算界面双击“换职业”，第二下落在刚打开的“开战”上（浏览器数成第 2 下）：不开打；重新点一下才开打', () => {
+    const { parts, ask, picks } = setup();
+    ask('gale');
+    parts['pick-start']!.dispatch('click', { detail: 2 });
+    parts['pick-start']!.dispatch('click', { detail: 3 });
+    expect(picks()).toEqual([]);
+    parts['pick-start']!.dispatch('click', { detail: 1 });
+    expect(picks()).toEqual([pick('gale')]);
+  });
   it('重复确认只发一次；确认后也不能再换；下一次打开可以重新选', () => {
     const { cards, parts, ask, picks, key, current, port } = setup();
     ask();
