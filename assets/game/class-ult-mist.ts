@@ -133,10 +133,20 @@ function decoyPhase(i: number, age: number): { readonly turn: number; readonly l
   const cycle = DECOY_LIT * 1.5, at = age + (i * cycle) / DECOYS, turn = Math.floor(at / cycle), t = (at - turn * cycle) / DECOY_LIT;
   return { turn, lit: window01(t, 0, 0.18, 0.75, 1) };
 }
+/** 快结束时，第 i 个分身的第 turn 次不亮（越闪越稀）。 */
+const resting = (i: number, turn: number): boolean => (turn + i) % 2 === 0;
 /** 第 i 个分身此刻站在哪（世界坐标）。 */
 export function decoyAt(body: Body, i: number, age: number): { readonly x: number; readonly z: number } {
   const a = decoyAngle(i, decoyPhase(i, age).turn), r = DECOY_AWAY * body.scale;
   return { x: body.x + Math.sin(a) * r, z: body.z + Math.cos(a) * r };
+}
+
+/** 快结束时白圈和分身淡到几成。 */
+const FAINT = 0.6;
+/** 本尊脚下那圈细的冷白光。 */
+function selfRing(c: UltCanvas, body: Body, alpha: number): void {
+  const s = body.scale;
+  c.ring(CELLS.solid, body.x, body.z, [{ r: 0.52 * s, lift: 0.3, color: SELF_EDGE, alpha: 0 }, { r: 0.555 * s, lift: 0.3, color: SELF_EDGE, alpha }, { r: 0.6 * s, lift: 0.3, color: SELF_EDGE, alpha: 0 }], 0, TAU, 28, 1);
 }
 
 /** 千雾持续的样子。broken(i) = 第 i 个分身碎了、还没补上。 */
@@ -145,30 +155,40 @@ export function thousandMist(c: UltCanvas, layer: Layer, body: Body, age: number
   ground(c, layer, body, age, open, lerp(0.55, 1, ending), 0);
   if (layer === 'ground') return;
   // 本尊脚下一圈细的冷白光：分身都没有，一眼认得出哪个是真人。
-  const show = smooth01(age / 0.12) * lerp(0.6, 1, ending), s = body.scale, self = pose(body, 1);
-  c.ring(CELLS.solid, body.x, body.z, [{ r: 0.52 * s, lift: 0.3, color: SELF_EDGE, alpha: 0 }, { r: 0.555 * s, lift: 0.3, color: SELF_EDGE, alpha: 0.9 * show }, { r: 0.6 * s, lift: 0.3, color: SELF_EDGE, alpha: 0 }], 0, TAU, 28, 1);
+  const show = smooth01(age / 0.12) * lerp(FAINT, 1, ending), s = body.scale, self = pose(body, 1);
+  selfRing(c, body, 0.9 * show);
   for (let i = 0; i < DECOYS; i += 1) {
     if (broken(i)) continue;
     const { turn, lit } = decoyPhase(i, age), at = decoyAt(body, i, age), look = turn % 2 === 1 ? pose(body, turn) : self;
     // 快结束时越闪越稀。
-    if (left < MIST_ENDING && (turn + i) % 2 === 0) continue;
+    if (left < MIST_ENDING && resting(i, turn)) continue;
     c.figure(look.cell, at.x, c.ground(at.x, at.z), at.z, FIGURE * s, GHOST, 0.85 * lit * show, look.mirror);
   }
 }
 
-/** 千雾收尾：分身往本尊身上一合，雾贴地流走。 */
-export const mistOutro: Act = (c, layer, age, body) => {
-  const t = clamp01(age / MIST_OUTRO);
-  ground(c, layer, body, 2 + age, MIST_REACH, 0.55 * (1 - t), 1.1 * easeOut(t));
-  if (layer === 'air') {
-    const look = pose(body, 1);
-    for (let i = 0; i < DECOYS; i += 1) {
-      const a = decoyAngle(i, 7), r = DECOY_AWAY * body.scale * (1 - easeIn(t * 1.25)), px = body.x + Math.sin(a) * r, pz = body.z + Math.cos(a) * r;
-      c.figure(look.cell, px, c.ground(px, pz), pz, FIGURE * body.scale, GHOST, 0.6 * smooth01((1 - t * 1.25) * 3), look.mirror);
+/**
+ * 千雾收尾：分身往本尊身上一合，雾贴地流走。broken(i) = 结束那一刻第 i 个分身碎着。
+ * 全部从持续阶段最后一帧的样子接着演：还亮着的分身留在原地、原来那么浓，没亮的 0.07 秒里淡出来，再一起往里合；脚下的白圈 0.1 秒淡掉。
+ */
+export function mistOutro(broken: (i: number) => boolean): Act {
+  const long = CLASSES.mist.ult.durationSeconds;
+  const from = Array.from({ length: DECOYS }, (_, i) => {
+    const { turn, lit } = decoyPhase(i, long);
+    return { angle: decoyAngle(i, turn), turn, alpha: broken(i) || resting(i, turn) ? 0 : 0.85 * FAINT * lit };
+  });
+  return (c, layer, age, body) => {
+    const t = clamp01(age / MIST_OUTRO);
+    ground(c, layer, body, long + age, MIST_REACH, 0.55 * (1 - t), 1.1 * easeOut(t));
+    if (layer === 'air') {
+      selfRing(c, body, 0.9 * FAINT * (1 - clamp01(age / 0.1)));
+      from.forEach(({ angle, turn, alpha }) => {
+        const look = pose(body, turn % 2 === 1 ? turn : 1), r = DECOY_AWAY * body.scale * (1 - easeIn(t * 1.25)), px = body.x + Math.sin(angle) * r, pz = body.z + Math.cos(angle) * r;
+        c.figure(look.cell, px, c.ground(px, pz), pz, FIGURE * body.scale, GHOST, lerp(alpha, 0.6, smooth01(age / 0.07)) * smooth01((1 - t * 1.25) * 3), look.mirror);
+      });
     }
-  }
-  return t < 1;
-};
+    return t < 1;
+  };
+}
 
 /**
  * 有人打空：分身从 (x, z) 一下挡到攻击者和本尊中间，碎成几片菱形，朝攻击者身后飞散。(ax, az) = 攻击者在哪。

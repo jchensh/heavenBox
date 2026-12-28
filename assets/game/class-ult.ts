@@ -268,7 +268,7 @@ export class ClassUlts {
     const aura = !live ? '' : tideTicks > 0 ? 'tide' : galeTicks > 0 ? 'gale' : mistTicks > 0 ? 'mist' : '';
     if (aura === slot.aura) return;
     // 人死了就直接收，不演收尾。
-    if (live && slot.aura !== '') this.play(f.id, slot.aura === 'tide' ? tideOutro : slot.aura === 'gale' ? galeOutro : mistOutro, now);
+    if (live && slot.aura !== '') this.play(f.id, slot.aura === 'tide' ? tideOutro : slot.aura === 'gale' ? galeOutro : mistOutro((i) => now - slot.broken[i]! < DECOY_REST), now);
     slot.aura = aura;
   }
 

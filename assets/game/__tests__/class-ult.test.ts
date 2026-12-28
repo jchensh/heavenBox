@@ -13,7 +13,7 @@ import { CRACK_SECONDS, finale, finaleWindup, verdict } from '../class-ult-cleav
 import type { Act, Body } from '../class-ult-common.ts';
 import { castStroke } from '../class-ult-edge.ts';
 import { skim } from '../class-ult-gale.ts';
-import { DECOYS, mistBlades } from '../class-ult-mist.ts';
+import { DECOYS, MIST_OUTRO, mistBlades, mistOutro, thousandMist } from '../class-ult-mist.ts';
 import { CELLS, setUltSheetSource } from '../class-ult-sheet.ts';
 import { ClassUlts, CRACKS, ULT_FULL, ULT_REACH, type UltAnchor } from '../class-ult.ts';
 import { createMaterials } from '../materials.ts';
@@ -336,6 +336,35 @@ describe('持续型大招', () => {
       expect(rims[0]).toBeCloseTo(edge(() => tide(canvas, 'ground', who, long - 0.001, 0.001)), 1);
       expect(rims[1]).toBeCloseTo(rims[0]! / 2, 1);
       expect(rims[2]).toBe(0);
+    }
+  });
+
+  it('千雾结束：分身和脚下的白圈从最后一帧的样子接着演——还亮着的留在原地，没亮的慢慢淡出来，碎着的不会凭空冒出来，白圈淡掉而不是一帧没了', () => {
+    const { canvas, body } = bare(), long = CLASSES.mist.ult.durationSeconds;
+    const look = (fill: () => void) => {
+      const men: { x: number; z: number; alpha: number }[] = [], rings: number[] = [], { figure, ring } = canvas;
+      canvas.figure = (...a: Parameters<UltCanvas['figure']>): void => void men.push({ x: a[1], z: a[3], alpha: a[6] });
+      canvas.ring = (...a: Parameters<UltCanvas['ring']>): void => void rings.push(Math.max(...a[3].map((e) => e.alpha)));
+      fill();
+      Object.assign(canvas, { figure, ring });
+      return { men: men.filter((m) => m.alpha > 0.01), ring: rings[0] ?? 0 };
+    };
+    for (const gone of [[], [0, 1, 2]] as const) {
+      const broken = (i: number): boolean => (gone as readonly number[]).includes(i), act = mistOutro(broken);
+      const last = look(() => thousandMist(canvas, 'air', body, long - 0.001, 0.001, broken)), first = look(() => void act(canvas, 'air', 0, body));
+      expect(first.ring).toBeCloseTo(last.ring, 1);
+      expect(first.men.length).toBe(last.men.length);
+      first.men.forEach((m, i) => expect([m.x, m.z, m.alpha].map((v, k) => Math.abs(v - [last.men[i]!.x, last.men[i]!.z, last.men[i]!.alpha][k]!) < 0.05)).toEqual([true, true, true]));
+      // 之后每一帧，最浓的那个分身和白圈都只变一点；0.07 秒以后三个都在，0.1 秒以后白圈没了。
+      let before = { man: Math.max(0, ...first.men.map((m) => m.alpha)), ring: first.ring };
+      for (let age = 1 / 60; age < MIST_OUTRO; age += 1 / 60) {
+        const at = look(() => void act(canvas, 'air', age, body)), man = Math.max(0, ...at.men.map((m) => m.alpha));
+        expect(Math.abs(man - before.man), `分身，第 ${age.toFixed(3)} 秒`).toBeLessThan(0.25);
+        expect(Math.abs(at.ring - before.ring), `白圈，第 ${age.toFixed(3)} 秒`).toBeLessThan(0.15);
+        if (age > 0.07 && age < 0.15) expect(at.men.length).toBe(DECOYS);
+        if (age > 0.1) expect(at.ring).toBe(0);
+        before = { man, ring: at.ring };
+      }
     }
   });
 
