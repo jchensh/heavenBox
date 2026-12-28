@@ -4,6 +4,7 @@
  *   ?speed=N  → 时间加速 N 倍（限制在 1～16）
  *   ?class=cleaver|bloodpact|gale|mist|auto → 不停在选职业界面，直接选好（auto = 按种子随便分一个）；
  *             玩家在结算界面点过“换职业”以后不再替他选（没人看着的页面除外，见 isUnattended）
+ *   ?move=N   → 键盘移动的手感档位（0 经典 / 1 顺滑 / 2 顺滑＋对准；试玩对比用）
  */
 import type { ClassId } from '../sim/types.ts';
 import { parseShowcaseStage } from '../shared/showcase-message.ts';
@@ -14,6 +15,8 @@ export interface UrlOptions {
   auto: boolean;
   /** null = 没给或不是数字。 */
   speed: number | null;
+  /** null = 没给或不是 0 / 1 / 2。 */
+  move: number | null;
 }
 
 export const SPEED_MIN = 1;
@@ -27,7 +30,9 @@ export function parseUrlOptions(search: string): UrlOptions {
   const params = new URLSearchParams(search);
   const rawSpeed = params.get('speed');
   const speed = rawSpeed === null || rawSpeed.trim() === '' ? Number.NaN : Number(rawSpeed);
+  const rawMove = params.get('move');
   return {
+    move: rawMove === '0' || rawMove === '1' || rawMove === '2' ? Number(rawMove) : null,
     auto: params.get('auto') === '1',
     speed: Number.isFinite(speed) ? clampSpeed(speed) : null,
   };

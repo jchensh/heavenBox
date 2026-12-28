@@ -20,6 +20,7 @@ import { AUTO_DISMANTLE_DEFAULT, AUTO_DISMANTLE_MAX, CLASS_IDS, CLASS_SYSTEM } f
 import { createMatch, NO_INPUT, stepMatch } from '../sim/match.ts';
 import type { ClassId, FighterInput, MatchState, SimEvent } from '../sim/types.ts';
 import type { HudClassSelect, HudCommand } from '../shared/royale-protocol.ts';
+import { clampMoveFeel, MOVE_FEEL_DEFAULT, type MoveFeel } from './move-feel.ts';
 
 export const MAX_TIMESCALE = 16;
 
@@ -58,6 +59,8 @@ export class MatchDriver {
   private readonly classes: boolean;
   /** 上次选的职业；'auto' = 按种子分，null = 还没选过。跨局保留。 */
   private pick: ClassId | 'auto' | null = null;
+  /** 键盘移动的手感档位（见 move-feel.ts）。跨局保留。 */
+  moveFeel: MoveFeel = MOVE_FEEL_DEFAULT;
   /** 鼠标指针正停在 HUD 上“能点的区域”：这时按住左键不算“朝指针走”。每开一局复位。 */
   uiPointerOver = false;
   /** HUD 点了“按 F 拾取”，还没并进输入。 */
@@ -170,6 +173,11 @@ export class MatchDriver {
         this.autoKeepMain = command.on === 1;
         this.settingDirty = true;
         return false;
+      case 'move-feel': {
+        const feel = clampMoveFeel(command.value);
+        if (feel !== null) this.moveFeel = feel;
+        return false;
+      }
       case 'ui-pointer':
         this.uiPointerOver = command.over === 1;
         return false;

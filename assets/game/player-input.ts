@@ -11,10 +11,16 @@
  *    按 F 时左键还按着（按住走过去、不松手就按 F）：根插件 royale.pack.ts 会让这一次“按住”不再设目的地，
  *    直到松开左键——松开后再点地面才算走开。否则下一帧目的地又被设上，窗口一闪就关。
  *    窗口没有“关闭”键：有新的移动输入就关（规则在模拟层）。
+ *  - 键盘移动的手感分三档（move-feel.ts）：传了 control 且不是“经典”档时，方向键先过 move-keys（后按的算数、斜走松键宽限），
+ *    再过 move-assist（对准附近的东西，只有第 2 档）和 move-steer（换方向有一小段过渡）。不传 control 就是老办法。
  */
 import { LOOT_KEYS } from '../sim/config.ts';
 import { isCastBusy } from '../sim/index.ts';
 import type { Fighter, FighterInput, LootChoice } from '../sim/types.ts';
+import { assistMove, type AssistTarget } from './move-assist.ts';
+import type { MoveControl } from './move-feel.ts';
+import { latchMoveKeys, latestAxes, MOVE_KEY_CODES, settleAxes } from './move-keys.ts';
+import { steerToward, stopMoveSteer } from './move-steer.ts';
 import { SCREEN_RIGHT, SCREEN_UP } from './royale-camera.ts';
 
 /** 输入快照里键盘的那两个方法（引擎的 InputSnapshot.keyboard 满足它，测试里用假键盘）。 */
@@ -24,10 +30,7 @@ export interface KeyReader {
 }
 
 export const KEYS = {
-  forward: 'KeyW',
-  back: 'KeyS',
-  left: 'KeyA',
-  right: 'KeyD',
+  ...MOVE_KEY_CODES,
   dash: 'Space',
   whirlwind: 'KeyQ',
   restart: 'KeyR',
@@ -59,8 +62,9 @@ export function clearLatch(latch: InputLatch): void {
   Object.assign(latch, createLatch());
 }
 
-/** 每个画面帧调用：把这一帧新按下的键记进 latch。 */
-export function latchKeys(keyboard: KeyReader, latch: InputLatch): void {
+/** 每个画面帧调用：把这一帧新按下的键记进 latch（传了 control 就顺便记下方向键谁后按的）。 */
+export function latchKeys(keyboard: KeyReader, latch: InputLatch, control?: MoveControl): void {
+  if (control !== undefined) latchMoveKeys(keyboard, control.keys);
   if (keyboard.justPressedCode(KEYS.dash)) {
     latch.dash = true;
     latch.dashHeld = 0;
@@ -210,15 +214,32 @@ export function keyWait(self: Fighter | undefined, tick: number): KeyWait {
  * 这一步按了 F：先取消“朝指针走”，再算移动（键盘方向照常给：模拟层自己决定按 F 的这一步不走）。
  * wait（keyWait 算的）说要先留着的空格 / Q 不交、也不清，下一步再看；其余的取走就清。
  * 对比窗口开着时，空格和 Q 都先留着，等到给方向（窗口会关）的那一步一起交；到期还没给方向就交上去作废，窗口不会因此关掉。
+ * control = 键盘移动的手感（不传或“经典”档 = 老办法）；targets = 这一步可以对准的东西（只有“顺滑＋对准”档看它）。
+ * 记着技能键（这一步交出去，或者还留着等）的时候：宽限和转向过渡都不做，方向和手上按着的键完全一致（往哪冲不能含糊）。
  */
-export function takeFighterInput(keyboard: KeyReader | undefined, latch: InputLatch, goal?: MoveGoal, selfX = 0, selfZ = 0, wait: KeyWait = NO_WAIT): FighterInput {
+export function takeFighterInput(
+  keyboard: KeyReader | undefined, latch: InputLatch, goal?: MoveGoal, selfX = 0, selfZ = 0, wait: KeyWait = NO_WAIT,
+  control?: MoveControl, targets?: readonly AssistTarget[],
+): FighterInput {
   if (latch.interact && goal !== undefined) clearMoveGoal(goal);
-  const axes = keyboard === undefined ? { horizontal: 0, vertical: 0 } : readAxes(keyboard);
+  const smooth = control !== undefined && control.feel !== 0 ? control : undefined;
+  const urgent = latch.dash || latch.whirlwind;
+  let axes = keyboard === undefined ? { horizontal: 0, vertical: 0 } : smooth !== undefined ? latestAxes(keyboard, smooth.keys) : readAxes(keyboard);
+  if (smooth !== undefined) axes = settleAxes(smooth.keys, axes.horizontal, axes.vertical, urgent);
   let move: { x: number; z: number };
   if (axes.horizontal !== 0 || axes.vertical !== 0) {
     if (goal !== undefined) clearMoveGoal(goal);
     move = screenMove(axes.horizontal, axes.vertical);
+    if (smooth !== undefined) {
+      if (smooth.feel === 2 && targets !== undefined) move = assistMove(smooth.assist, move.x, move.z, selfX, selfZ, targets);
+      move = steerToward(smooth.steer, move.x, move.z, urgent);
+    }
   } else {
+    // 没按方向键：下一次用键盘起步时不过渡，也不记着上次对准的是谁。
+    if (control !== undefined) {
+      stopMoveSteer(control.steer);
+      control.assist.key = -1;
+    }
     move = goal === undefined ? { x: 0, z: 0 } : goalMove(goal, selfX, selfZ);
   }
   const moving = move.x !== 0 || move.z !== 0;

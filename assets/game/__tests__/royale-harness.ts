@@ -65,6 +65,8 @@ export interface RoyaleRead {
   pointerLockAllowed: boolean;
   /** “朝指针走”的目的地；没有为 null。 */
   moveGoal: { x: number; z: number } | null;
+  /** 键盘移动的手感档位（0 经典 / 1 顺滑 / 2 顺滑＋对准）。 */
+  moveFeel: number;
   /** 开窗时就按着的左键：这一次按住暂不算移动（松开后复位）。 */
   mouseHoldBlocked: boolean;
   selfAuraTier: number;
