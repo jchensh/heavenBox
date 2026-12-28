@@ -209,6 +209,62 @@ describe('HUD UI 源文件', () => {
     expect(z('.streak')).toBeLessThan(z('.result'));
   });
 
+  it('窄窗口（宽不到 1476）：属性排四列，不伸到空格圆盘底下；左下角因此高出一行，说明框和对比窗口的底跟着抬', () => {
+    const block = css.match(/@media \(max-width: 1476px\) \{([\s\S]*?)\n\}/)![1]!;
+    expect(block).toMatch(/\.stats \{ grid-template-columns: repeat\(4, auto\); \}/);
+    const [, px, u] = block.match(/\.loot-wrap, \.hint \{ bottom: calc\((\d+)px \+ var\(--fx-u\) \* (\d+)\); \}/)!.map(Number) as [number, number, number];
+    // 左下角那一块有多高：固定像素的部分（字号到了 12 像素下限）+ 跟着窗口缩放的部分，照样式里的数从下往上加。
+    const text = 12;
+    const fixed = 20 + text * 1.3 + 3 * text * 1.4 + text * 1.2 + text * 1.1;
+    for (const unit of [0.8, 0.854, 0.9225]) {
+      const height = fixed + unit * (2 + 2 + 78 - 1 + 2 + 50);
+      expect(px + u * unit, `缩放 ${unit}`).toBeGreaterThan(height);
+      expect(px + u * unit, `缩放 ${unit}`).toBeLessThan(height + 8);
+    }
+    // 宽一点的窗口排两行：少一行的高度，说明框和对比窗口平时的下限也按同一笔账算。
+    for (const rule of ['.loot-wrap', '.hint']) {
+      const [, two, k] = css.match(new RegExp(`\\n\\${rule} \\{[^}]*bottom: max\\([^;]*, calc\\((\\d+)px \\+ var\\(--fx-u\\) \\* (\\d+)\\)\\);`))!.map(Number) as [number, number, number];
+      expect([px - two, k], rule).toEqual([Math.round(text * 1.4), u]);
+    }
+    // 同样特异性靠先后赢：这一段必须写在它要盖过的几条后面。
+    for (const rule of ['.stats {', '.loot-wrap {', '.hint {']) expect(css.indexOf('@media (max-width: 1476px) {')).toBeGreaterThan(css.indexOf(`\n${rule}`));
+  });
+
+  it('最长的对比窗口：矮窗口、以及左下角多一行的中等窗口里，收掉流派说明、行距收紧，不顶到上面的设置按钮', () => {
+    // 1280×720、1366×768 归第一个条件；1440×810 这种（不宽、又不够高）归第二个。
+    const block = css.match(/@media \(max-height: 800px\), \(max-width: 1476px\) and \(max-height: 860px\) \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    expect(block).toMatch(/\.loot\.tight \.loot-style-detail \{ display: none; \}/);
+    expect(block).toMatch(/\.loot\.tight \.loot-row \{ line-height: 1\.45; \}/);
+    // 行距确实比平时紧，而且写在平时那条后面。
+    const normal = css.match(/\n\.loot-row \{[^}]*line-height: ([\d.]+)/);
+    expect(Number(normal?.[1])).toBeGreaterThan(1.45);
+    expect(css.indexOf('.loot.tight .loot-row {')).toBeGreaterThan(normal!.index!);
+  });
+
+  it('大招好了的那颗金盘罩灰时换成暗铁色：只去掉颜色会变成发亮的白盘', () => {
+    const face = css.match(/\.status\.stunned \.skill\.ult \.skill-face, \.status\.looting \.skill\.ult \.skill-face \{ background: radial-gradient\(circle at 50% 42%, (#[0-9a-f]{6}), (#[0-9a-f]{6})\); \}/);
+    expect(face).not.toBeNull();
+    // 两头都不能比中灰亮。
+    for (const color of face!.slice(1)) expect(Number.parseInt(color.slice(1, 3), 16), color).toBeLessThan(0x80);
+    expect(css).toMatch(/\.status\.stunned \.skill\.ult \.skill-arc, \.status\.looting \.skill\.ult \.skill-arc \{ background: #6b6e76; \}/);
+    expect(face!.index!).toBeGreaterThan(css.indexOf('\n.skill.ult .skill-face {'));
+  });
+
+  it('结算：自己倒下 1 秒以后才盖上来，那 1 秒里按钮点不到；赢了不等', () => {
+    const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/\./g, '\\.')} \\{([^}]*)\\}`))?.[1] ?? '';
+    // backwards = 还没开始淡入的那 1 秒里就用第一帧的样子：透明，而且藏着（只透明的话按钮照样能点，打架时按着鼠标会误点重开）。
+    expect(rule('.result')).toMatch(/animation: result-in 0\.3s ease-out 1s backwards;/);
+    expect(rule('.result-card')).toMatch(/animation: card-in [\d.]+s ease-out 1s backwards;/);
+    expect(css).toMatch(/@keyframes result-in \{ from \{ opacity: 0; visibility: hidden; \} to \{ opacity: 1; visibility: visible; \} \}/);
+    expect(rule('.result.won, .result.won .result-card')).toMatch(/animation-delay: 0s;/);
+    // 按钮自己不能再写 visibility，不然会从藏着的父层里冒出来。
+    for (const button of ['.restart', '.change']) expect(rule(button), button).not.toMatch(/visibility/);
+    // 引擎的界面校验认关键帧里的 visibility；真有它不认的写法时，这个函数是会报的。
+    const check = (text: string) => classifyUiAuthoring({ sourcePath: 'hud.ui.html', html, css: text, browserExtensions: [] as never }).diagnostics.map((d) => d.severity);
+    expect(check('@keyframes result-in { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } } .result { animation: result-in 0.3s ease-out 1s backwards; }')).toEqual([]);
+    expect(check('.result { border-image: none; }')).toContain('error');
+  });
+
   it('选职业的立绘：四张都是 640 × 960、带透明、不超过 110 KB；关在卡片里、垫在字下面；减少动态效果时不动', () => {
     const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/\./g, '\\.')} \\{([^}]*)\\}`))?.[1] ?? '';
     for (const id of CLASS_IDS) {

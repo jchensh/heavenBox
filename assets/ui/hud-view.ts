@@ -316,6 +316,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     if (hpBox && prevHpFraction - frac >= BIG_HIT_FRACTION) replayAnimation(hpBox, 'ha', 'hb');
     prevHpFraction = frac;
     statusBox?.classList.toggle('stunned', self.alive && self.stunned);
+    // 对比窗口开着时空格和 Q 按了没用（要先移动、把窗口关掉）：和眩晕一样罩灰。
+    statusBox?.classList.toggle('looting', self.alive && (self.looting ?? null) !== null);
     classStatus.update(cls, frac);
     foot.update(self, labelsLayer.clientWidth, labelsLayer.clientHeight, self.alive && state.result === null);
     statusBox?.classList.toggle('dead', !self.alive);

@@ -349,6 +349,8 @@ kbd {
 .foot-pip { position: absolute; top: 0; left: calc(var(--fx-u) * -60); width: calc(var(--fx-u) * 8); height: calc(var(--fx-u) * 8); transform: rotate(45deg); background: #3a3d44; box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000; }
 .foot-bar + .foot-pip { left: calc(var(--fx-u) * 52); }
 .foot-pip.ready { background: #ffb04a; box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000, 0 0 calc(var(--fx-u) * 9) calc(var(--fx-u) * 2) #ff7a1e; }
+/* 眩晕、对比窗口开着：好了也按不出来，两盏灯都灭 */
+.foot.off .foot-pip.ready { background: #3a3d44; box-shadow: 0 0 0 calc(var(--fx-u) * 1.5) #000; }
 
 /* 职业机制的计数格：冷的 = 攒着，烧亮 = 下一刀就触发（血债：正在生效）；前摇时换成一条走满就放出来的细条 */
 .foot-cells { position: absolute; left: calc(var(--fx-u) * -42); top: calc(var(--fx-u) * 14); width: calc(var(--fx-u) * 84); display: none; gap: calc(var(--fx-u) * 5); }
@@ -512,7 +514,7 @@ kbd {
   --fx-c: calc(var(--fx-u) * 24);
   position: absolute;
   left: calc(var(--fx-u) * 18);
-  bottom: max(214px, calc(var(--fx-u) * 236));
+  bottom: max(calc(var(--fx-u) * 236), calc(101px + var(--fx-u) * 133));
   z-index: 3;
   display: none;
   flex-direction: column;
@@ -660,8 +662,8 @@ kbd {
   position: absolute;
   left: calc(var(--fx-u) * 14);
   top: calc(var(--fx-u) * 66);
-  /* 左下角那一块的高度；小窗口里字号到了下限，那一块不会再变矮，所以有个像素下限 */
-  bottom: max(214px, calc(var(--fx-u) * 232));
+  /* 左下角那一块的高度；小窗口里字号到了下限，字的那几行不会再变矮，所以下限里像素和 u 各占一部分 */
+  bottom: max(calc(var(--fx-u) * 232), calc(101px + var(--fx-u) * 133));
   z-index: 5;
   width: calc(var(--fx-u) * 396);
   max-width: 34%;
@@ -943,7 +945,7 @@ kbd {
 .skill-stock.on { display: block; }
 .skill-stock.none { background: #16181c; box-shadow: 0 0 0 1px #000, 0 0 0 calc(var(--fx-u) * 2.5) #5b5e67; color: #a9a294; }
 .skill-note { position: absolute; left: 50%; bottom: calc(100% + max(12px, calc(var(--fx-u) * 13))); transform: translate(-50%, 0); font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; line-height: 1.2; color: #ffc27a; text-shadow: var(--fx-st1); }
-.skill.locked .skill-note { color: var(--fx-dim); }
+.skill.locked .skill-note { color: var(--fx-bone); }
 /* 前摇：格子从下往上烧满 = 放出来 */
 .skill-cast { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; transform-origin: 50% 100%; transform: scaleY(0); background: linear-gradient(0deg, rgb(255 236 190 / 88%), rgb(255 160 60 / 66%)); }
 /* 大招好了：整颗变金，一下一下地亮 */
@@ -953,8 +955,12 @@ kbd {
 .skill.ult .skill-icon { filter: brightness(0.22); }
 .skill.ult .skill-name { font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 20)); font-weight: 700; letter-spacing: 0.1em; color: #ffe08a; }
 .skill.ult kbd { background: linear-gradient(180deg, #fff2c4, #f0b73a); }
-/* 眩晕：两个技能都用不了，整个罩灰 */
-.status.stunned .skill { filter: grayscale(1); }
+/* 眩晕、对比窗口开着：两个技能都用不了，整个罩灰 */
+.status.stunned .skill, .status.looting .skill { filter: grayscale(1); }
+/* 大招好了的那颗是整颗亮金，只去掉颜色会变成一个亮白的圆盘，反而更像能用：换成暗铁色、收掉外面那圈光（引擎的校验一个元素只认一个滤镜，不能再叠一层压暗） */
+.status.stunned .skill.ult .skill-face, .status.looting .skill.ult .skill-face { background: radial-gradient(circle at 50% 42%, #7d7d7d, #3b3b3b); }
+.status.stunned .skill.ult .skill-arc, .status.looting .skill.ult .skill-arc { background: #6b6e76; }
+.status.stunned .skill.ult::before, .status.looting .skill.ult::before { display: none; }
 .skill.ready-a { animation: ready-a 0.4s ease-out; }
 .skill.ready-b { animation: ready-b 0.4s ease-out; }
 /* 刚好的一瞬间：一圈白热的光，马上淡掉 */
@@ -1004,11 +1010,14 @@ kbd {
   align-items: center;
   justify-content: center;
   background: radial-gradient(ellipse at 50% 42%, rgb(16 17 20 / 80%), rgb(4 4 5 / 94%) 72%);
-  animation: fade-in 0.3s ease-out;
+  /* 自己倒下以后先停 1 秒再盖上来，看得见是怎么倒的（镜头也特意在那里停 1 秒）；这 1 秒里整块是 visibility: hidden，按钮点不到。R 键由引擎读，不受影响 */
+  animation: result-in 0.3s ease-out 1s backwards;
 }
 .result.off { display: none; }
 .result.won { background: radial-gradient(ellipse at 50% 34%, rgb(255 140 40 / 34%), rgb(60 22 6 / 72%) 34%, rgb(4 3 4 / 94%) 76%); }
-.result-card { display: flex; flex-direction: column; align-items: center; width: calc(var(--fx-u) * 940); max-width: 96%; text-align: center; animation: card-in 0.18s ease-out; }
+.result-card { display: flex; flex-direction: column; align-items: center; width: calc(var(--fx-u) * 940); max-width: 96%; text-align: center; animation: card-in 0.18s ease-out 1s backwards; }
+/* 赢了没有倒地可看，胜利的声音也是当场响的：不等 */
+.result.won, .result.won .result-card { animation-delay: 0s; }
 /* 胜利 = 发光的金冠；淘汰 = 冷铁的裂冠 */
 .result-crown { width: calc(var(--fx-u) * 170); height: calc(var(--fx-u) * 170); margin-bottom: calc(var(--fx-u) * -10); background: url("art/crown-broken.webp") center / contain no-repeat; }
 .result.won .result-crown { width: calc(var(--fx-u) * 220); height: calc(var(--fx-u) * 220); background-image: url("art/crown.webp"); filter: drop-shadow(0 0 28px rgb(255 130 40 / 90%)); }
@@ -1156,6 +1165,7 @@ kbd {
 @keyframes pulse { from { opacity: 1; } to { opacity: 0.62; } }
 @keyframes cast-beat { from { transform: scale(1); } to { transform: scale(1.06); } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes result-in { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
 @keyframes beat {
   0% { opacity: 1; }
   12% { opacity: 0.6; }
@@ -1410,6 +1420,13 @@ kbd {
   100% { opacity: 0; transform: translate(0, -6px); }
 }
 
+/* ---------- 不宽的窗口：字号到了 12 像素的下限不再缩，技能圆盘却继续往左靠，十项属性排五列就伸到空格圆盘底下去了。
+   改排四列；左下角因此高出一行，它上方的说明框和对比窗口把底抬到同样高（像素是字的部分，u 是图的部分） ---------- */
+@media (max-width: 1476px) {
+  .stats { grid-template-columns: repeat(4, auto); }
+  .loot-wrap, .hint { bottom: calc(118px + var(--fx-u) * 133); }
+}
+
 /* ---------- 窄窗口：血槽挪到右边，给左下角的装备格让地方；再窄就收掉次要信息 ---------- */
 @media (max-width: 1120px) {
   .vital { left: auto; right: 6px; transform: none; }
@@ -1426,8 +1443,9 @@ kbd {
 }
 /* 对比窗口属性行很多、又多出“失去 暴击流一级”那一行时：收掉最后一行提示，矮窗口里连说明也收掉，免得压到上下两边 */
 .loot.tight .loot-hint { display: none; }
-@media (max-height: 800px) {
+@media (max-height: 800px), (max-width: 1476px) and (max-height: 860px) {
   .loot.tight .loot-style-detail { display: none; }
+  .loot.tight .loot-row { line-height: 1.45; }
 }
 @media (prefers-reduced-motion: reduce) {
   .q-rainbow, .vignette.on::after, .vignette.low::before, .label.danger .label-tag, .label.casting .label-cast, .skill.ult::before, .plate.soon .storm-time, .warn.on, .hp.low, .foot.low .foot-fill, .prompt kbd, .result.won h1 { animation: none; }

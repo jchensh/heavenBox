@@ -2,7 +2,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { HudEvent, HudLabel } from '../../shared/royale-protocol.ts';
-import { CLASS_IDS, CLASS_MECHANICS, CLASSES } from '../../sim/config.ts';
+import { CLASS_IDS, CLASS_MECHANICS, CLASS_SYSTEM, CLASSES, POWER_WEIGHTS } from '../../sim/config.ts';
+import { computePower } from '../../sim/gear.ts';
+import type { ClassId, Stats } from '../../sim/types.ts';
 import { baseBonusText, dashIconClass, skillIconClass, styleChange, styleLine, styleTierText } from '../class-format.ts';
 import { KEEP_MAIN_STORAGE_KEY } from '../class-setting.ts';
 import { shieldSpan } from '../class-status-view.ts';
@@ -11,7 +13,7 @@ import { BOSS_BANNER_HOLD_MS, installHud, STYLE_BANNER_KEEP_MS } from '../hud-vi
 import { monsterPriority, selectLabels } from '../label-priority.ts';
 import { labelClassName } from '../labels-view.ts';
 import { lootPanelModel } from '../loot-panel.ts';
-import { POWER_TIER_THRESHOLDS, powerTierInfo, tierUpText } from '../power-tier.ts';
+import { classPowerTierThresholds, POWER_TIER_THRESHOLDS, powerTierInfo, tierUpText } from '../power-tier.ts';
 import { CLASS_CAST_SFX, CLASS_DASH_SFX, CLASS_PROC_SFX, SFX_NOISES, SFX_TONES, type SfxName } from '../sfx.ts';
 import { createFakeHudRoot, FakePort, FakeWindow } from './fake-dom.ts';
 import { makeClass, makeItem, makeLabel, makeLooting, makeState, zeroDelta } from './fixtures.ts';
@@ -72,7 +74,7 @@ describe('技能格', () => {
       expect(parts['skill-1-icon']!.className).toBe(`k-${c.q.id}`);
       expect(parts['skill-0-icon']!.className).toMatch(/^k-[a-z-]+$/);
       expect(text('hint-dash')).toBe(c.dash.name);
-      expect(text('hint-q')).toBe(`${c.q.name}，战意攒满变成${c.ult.name}`);
+      expect(text('hint-q')).toBe(`${c.q.name}，晋封骑士后战意攒满变成${c.ult.name}`);
     }
   });
   it('空格能存 2 次：写还存着几次，外圈走下一次的进度；存满不走；用光了照常冷却', () => {
@@ -119,6 +121,30 @@ describe('技能格', () => {
     expect([has('skill-1', 'ult'), has('foot-cast', 'ult'), text('skill-1-name')]).toEqual([true, true, '终裁']);
     port.deliver(at(null));
     expect([has('skill-1', 'casting'), style('skill-1-cast', 'transform'), text('skill-1-cd'), has('foot-cells', 'on')]).toEqual([false, '', '12', true]);
+  });
+  it('搜刮窗口开着时空格和 Q 按了没用：两个技能格罩灰，脚下的灯也灭；眩晕时一样；关了窗口、醒了就还原', () => {
+    const { port, parts, has } = setup();
+    const status = parts.power!.parentElement!.parentElement!;
+    const at = (self: object) => port.deliver(makeState({ self: { cls: makeClass(), screen: { sx: 0.5, sy: 0.5 }, ...self } }));
+    const look = () => [status.classList.contains('looting'), status.classList.contains('stunned'), has('foot', 'off')];
+    at({});
+    expect(look()).toEqual([false, false, false]);
+    at({ looting: makeLooting() });
+    expect(look()).toEqual([true, false, true]);
+    at({});
+    expect(look()).toEqual([false, false, false]);
+    at({ stunned: true });
+    expect(look()).toEqual([false, true, true]);
+    at({ alive: false, looting: makeLooting() });
+    expect(look().slice(0, 2)).toEqual([false, false]);
+    // 样式认这几个类名；脚下的灯好没好照旧由 ready 说，罩灰只是盖过去。
+    const css = readFileSync(new URL('../hud.ui.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.status\.stunned \.skill, \.status\.looting \.skill \{ filter: grayscale\(1\)/);
+    // 大招好了时整颗是亮金的：罩灰以后不能剩下一个发光的白盘。
+    expect(css).toMatch(/\.status\.stunned \.skill\.ult::before, \.status\.looting \.skill\.ult::before \{ display: none; \}/);
+    expect(css).toMatch(/\.foot\.off \.foot-pip\.ready \{ background: #3a3d44;/);
+    // “骑士解锁”是对局里唯一说明大招为什么还不能用的字：不能用次要字的暗灰，压在草地上看不清。
+    expect(css).toMatch(/\.skill\.locked \.skill-note \{ color: var\(--fx-bone\); \}/);
   });
   it('ult-ready：响一声、Q 那一格闪一下', () => {
     const { port, has, played } = setup();
@@ -182,9 +208,11 @@ describe('脚下、护盾、持续状态、流派', () => {
     expect(played.map(([n]) => n)).toEqual(['style-up']);
   });
   describe('成型的同一步战力也跨了威名', () => {
-    const [, second, third] = POWER_TIER_THRESHOLDS as readonly [number, number, number];
+    // 威名的门槛按自己的职业算（makeClass 默认是裁锋）。
+    const thresholds = classPowerTierThresholds('cleaver');
+    const [, second, third] = thresholds as [number, number, number];
     const at = (power: number) => makeState({ self: { cls: makeClass(), power } });
-    const promoted = (power: number) => tierUpText(powerTierInfo(power));
+    const promoted = (power: number) => tierUpText(powerTierInfo(power, thresholds));
     const styleUp = ev({ kind: 'style-tier', classId: 'cleaver', from: 0, to: 1 });
     const gift = styleTierText('cleaver', 0, 1);
 
@@ -233,6 +261,25 @@ describe('脚下、护盾、持续状态、流派', () => {
   });
   it('初始加成的写法', () => {
     expect(CLASS_IDS.map(baseBonusText)).toEqual(['暴击 +10%，攻击 +6%，生命 +9%', '吸血 +6%，生命 +7%', '连击 +6%，攻击 +12%，移速 +4%', '闪避 +6%，攻击 +3%']);
+  });
+});
+
+describe('威名按职业算', () => {
+  it('光身是新兵、进度从 0 走；穿满粗铁才升老兵；没有职业还是原来的门槛', () => {
+    for (const id of CLASS_IDS) {
+      const [bare, veteran] = classPowerTierThresholds(id) as [number, number];
+      const { port, text, style, played } = setup();
+      const at = (power: number) => makeState({ self: { cls: makeClass({ id }), power } });
+      port.deliver(at(bare));
+      expect([text('tier'), style('tier-fill', 'transform'), text('tier-next')], id).toEqual(['新兵', 'scaleX(0)', `距「老兵」还差 ${veteran - bare}`]);
+      port.deliver(at(veteran - 1));
+      expect([text('tier'), played], id).toEqual(['新兵', []]);
+      port.deliver(at(veteran));
+      expect([text('tier'), played.map(([n]) => n)], id).toEqual(['老兵', ['tierup']]);
+    }
+    const { port, text } = setup();
+    port.deliver(makeState({ self: { power: POWER_TIER_THRESHOLDS[1]! } }));
+    expect(text('tier')).toBe('老兵');
   });
 });
 
@@ -319,6 +366,28 @@ describe('对比窗口', () => {
     expect([has('loot-style', 'up'), has('loot-style', 'down')]).toEqual([true, false]);
     show(crit(1, 1));
     expect(has('loot-style', 'on')).toBe(false);
+  });
+});
+
+describe('对比窗口的评分认职业', () => {
+  const plain = makeItem('weapon', 3, { score: 350 }, [{ kind: 'combo', value: 0.05 }]);
+  const mine = makeItem('weapon', 3, { score: 330 }, [{ kind: 'crit', value: 0.06 }, { kind: 'stun', value: 0.02 }]);
+  const looting = makeLooting({ equipped: plain, item: mine });
+  it('本职业的主词条按战力的算法多算一份：和“把这件的主词条拿掉，战力少多少”对得上', () => {
+    const { old, next } = lootPanelModel(looting, 'cleaver');
+    const extra = 0.06 * POWER_WEIGHTS.crit * (CLASS_SYSTEM.mainPowerFactor - 1);
+    expect(extra).toBeGreaterThan(10);
+    expect([old.score, next.score]).toEqual(['评分 350', `评分 ${Math.round(330 + extra)}`]);
+    const bare: Stats = { maxHp: 0, atk: 0, def: 0, speed: 0, crit: 0, combo: 0, dodge: 0, stun: 0, lifesteal: 0, counter: 0 };
+    const worth = (id: ClassId | null) => computePower({ ...bare, crit: 0.06 }, id) - computePower(bare, id);
+    expect(worth('cleaver') - worth(null)).toBeCloseTo(extra, -1);
+    // 换个职业，算的就是另一条。
+    expect(lootPanelModel(looting, 'gale').next.score).toBe('评分 330');
+    expect(lootPanelModel(looting, 'gale').old.score).toBe(`评分 ${Math.round(350 + 0.05 * POWER_WEIGHTS.combo * (CLASS_SYSTEM.mainPowerFactor - 1))}`);
+  });
+  it('没有职业：还是装备自己的评分', () => {
+    const { old, next } = lootPanelModel(looting);
+    expect([old.score, next.score]).toEqual(['评分 350', '评分 330']);
   });
 });
 

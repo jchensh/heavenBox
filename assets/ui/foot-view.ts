@@ -4,6 +4,7 @@
  *    界面自己猜会对不准。引擎没发（没有镜头的场合、已经淘汰）就不显示。
  *  - 有职业时多两样：血条上的护盾，血条下面职业机制的计数格（破绽 / 风势各 3 格，血债 / 反隙 1 格；能触发时烧亮）。战意满了 Q 那盏灯不看冷却；
  *    前摇时计数格的位置换成一条走满就放出来的细条。
+ *  - 眩晕、对比窗口开着时两个技能都按不出来：两盏灯都灭（类名 off）。
  *  - 和头顶标签一样用 transform 摆位置，两次状态之间由 CSS 的过渡补平；刚出现的那一次不过渡（类名 snap）。
  */
 import type { HudState } from '../shared/royale-protocol.ts';
@@ -17,7 +18,7 @@ export type FootPartName = (typeof FOOT_PARTS)[number];
 
 export interface FootView {
   /** width / height = 画面大小（像素）；visible = false 时收起（淘汰、结算）。 */
-  update(self: Pick<HudState['self'], 'hp' | 'maxHp' | 'skillCd' | 'screen' | 'cls'>, width: number, height: number, visible: boolean): void;
+  update(self: Pick<HudState['self'], 'hp' | 'maxHp' | 'skillCd' | 'screen' | 'cls' | 'stunned' | 'looting'>, width: number, height: number, visible: boolean): void;
   clear(): void;
 }
 
@@ -56,6 +57,7 @@ export function createFootView(part: (name: FootPartName) => HTMLElement): FootV
       setStyle(fill, 'transform', `scaleX(${Math.round(frac * 1000) / 1000})`);
       const low = hpLevel(frac) === 'low';
       if (box.classList.contains('low') !== low) box.classList.toggle('low', low);
+      box.classList.toggle('off', self.stunned || (self.looting ?? null) !== null);
       for (let i = 0; i < pips.length; i++) {
         const ready = !((self.skillCd[i] ?? 0) > 0) || (i === 1 && self.cls?.ultReady === true);
         if (pips[i]!.classList.contains('ready') !== ready) pips[i]!.classList.toggle('ready', ready);
