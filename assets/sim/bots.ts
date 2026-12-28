@@ -1136,7 +1136,8 @@ function think(state: MatchState, f: Fighter, input: FighterInput): void {
       b.goalId = -1;
       b.goalX = f.x + b.fleeX * FLEE_DISTANCE;
       b.goalZ = f.z + b.fleeZ * FLEE_DISTANCE;
-    } else if (!urgent && tick - b.keepTick < GOAL_KEEP_TICKS && isGoalAlive(state, wasGoal, wasId, wasLootKind) && !(wasGoal === 'loot' && monstersOnMe)) {
+    } else if (!urgent && tick - b.keepTick < GOAL_KEEP_TICKS && isGoalAlive(state, wasGoal, wasId, wasLootKind) && !(wasGoal === 'loot' && (monstersOnMe || underFighterAttack(f, tick)))) {
+      // 正挨打（怪或人）就不守着刚才那件战利品：到了跟前也只会当场走开。
       f.goal = wasGoal;
       b.goalId = wasId;
       b.goalLootKind = wasLootKind;
@@ -1312,7 +1313,9 @@ function pickLoot(state: MatchState, f: Fighter, planR: number): boolean {
     } else {
       gain = lootGain(f, loot[i]!.item);
     }
-    if (attacked && gain < bigGain) continue;
+    // 翻开遗物先看到的是第一件（botLootWindow 也只看眼前这件）：有职业的人挨着打时按第一件算，
+    // 否则为了后面那件跑来翻开、又因为第一件不值当场走开，窗口就一开一关停不下来。
+    if (attacked && (isBag && f.classId !== null ? lootGain(f, bags[i]!.items[0]!) : gain) < bigGain) continue;
     if (gain <= 0 && d2 >= LOOT_EXP_SEEK_RADIUS * LOOT_EXP_SEEK_RADIUS) continue;
     if (src.x * src.x + src.z * src.z > safe2) continue;
     if (boss !== undefined && boss.targetFighterId !== f.id) {

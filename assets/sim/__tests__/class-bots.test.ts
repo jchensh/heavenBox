@@ -7,7 +7,7 @@ import { createMatch, NO_INPUT, stepMatch } from '../match.ts';
 import { seedToState } from '../rng.ts';
 import type { ClassId, ClassSkillId, Fighter, MatchState, SimEvent } from '../types.ts';
 import { cast, classArena, dummy, hold, near, of, run } from './class-arena.ts';
-import { arena, findBadNumber } from './helpers.ts';
+import { arena, equipFullSet, findBadNumber, makeItem, placeLoot } from './helpers.ts';
 
 const ticks = (s: number) => Math.round(s * TICKS_PER_SECOND);
 const REACH = FIGHTER_RADIUS * 2 + ATTACK_RANGE;
@@ -440,6 +440,45 @@ describe('换目标、逃跑不来回掉头', () => {
       [hx, hz] = [gx, gz];
     }
     expect(turns).toBeLessThanOrEqual(4);
+  });
+});
+
+describe('挨着打捡东西，不会一开一关搜刮窗口', () => {
+  /** 0 号是 AI，穿着一身蓝装，刚被远处的 1 号打过一下；没有别的事可做。 */
+  function hit(): { s: MatchState; f: Fighter } {
+    const { s, f } = duel('cleaver', 150);
+    s.tick = 6000;
+    equipFullSet(f, 2);
+    f.hp = f.stats.maxHp;
+    f.goal = 'idle';
+    f.brain.goalId = -1;
+    f.brain.nextThinkTick = s.tick + 1;
+    Object.assign(f, { lastAttackerId: 1, lastAttackerTick: s.tick, lastAttackerHits: 1 });
+    return { s, f };
+  }
+
+  it('脚边的遗物第一件不值得冒险、第二件是大提升：先不去翻，等没人打了再搜刮', () => {
+    const { s, f } = hit();
+    const good = makeItem('armor', 5, [], 902);
+    s.bags.push({ id: s.bags.length, alive: true, x: f.x + 1, z: f.z, ownerId: 5, ownerName: '', items: [makeItem('weapon', 1, [], 901), good] });
+    expect(of(run(s, 60), 'loot-open').length).toBeLessThanOrEqual(1);
+    run(s, ticks(8));
+    expect(f.gear.some((g) => g?.uid === 902)).toBe(true);
+  });
+
+  it('遗物第一件就是大提升：挨着打也照捡', () => {
+    const { s, f } = hit();
+    s.bags.push({ id: s.bags.length, alive: true, x: f.x + 1, z: f.z, ownerId: 5, ownerName: '', items: [makeItem('armor', 5, [], 902), makeItem('weapon', 1, [], 901)] });
+    run(s, ticks(1.5));
+    expect(f.gear.some((g) => g?.uid === 902)).toBe(true);
+  });
+
+  it('刚决定去捡一件小东西就挨了打：当场放下，不会被惯性拉回来', () => {
+    const { s, f } = hit();
+    const l = placeLoot(s, f.x + 1, f.z, makeItem('weapon', 1, [], 901));
+    f.goal = 'loot';
+    Object.assign(f.brain, { goalId: l.id, goalLootKind: 'loot', keepTick: s.tick });
+    expect(of(run(s, 60), 'loot-open').length).toBeLessThanOrEqual(1);
   });
 });
 
