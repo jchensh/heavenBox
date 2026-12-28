@@ -340,6 +340,27 @@ describe('大招留给谁', () => {
   });
 });
 
+describe('放完大招喘口气', () => {
+  it('大招放出来以后至少 21 步才起手 Q（不然收招动作当场被切掉）；之后照放不误', () => {
+    for (const id of CLASS_IDS) {
+      const { s, f, o } = duel(id);
+      noDash(f, o);
+      charge(f);
+      f.hp = f.stats.maxHp * 0.4;
+      let released = -1;
+      let gap = -1;
+      for (let i = 0; i < ticks(12) && gap < 0; i++) {
+        const events = run(s, 1);
+        f.skillCdTicks[1] = 0;
+        if (of(events, 'cast-release').some((e) => e.fighterId === 0 && e.ult)) released = s.tick;
+        else if (released >= 0 && skills(events).includes(CLASSES[id].q.id)) gap = s.tick - released;
+      }
+      expect(gap, id).toBeGreaterThanOrEqual(21);
+      expect(gap, id).toBeLessThan(ticks(2));
+    }
+  });
+});
+
 describe('王冠决战', () => {
   /** 决战场里贴身对砍 8 秒，首领趴在对手身后睡着：AI 起手过哪些技能，首领醒了没有。stage = 决战走到哪一步。 */
   function besideBoss(me: ClassId, stage: 'shrink' | 'hold', ult: boolean): { used: ClassSkillId[]; woke: boolean } {

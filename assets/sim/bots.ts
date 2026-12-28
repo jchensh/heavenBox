@@ -224,6 +224,8 @@ const ULT_SPARE_SWINGS = 10;
 const ULT_FOE_RADIUS = 25;
 /** 对手（或首领）已经在眼前，等好时机最多等这么多秒，再不放就是浪费。 */
 const ULT_PATIENCE_SECONDS = 4;
+/** 放完大招至少隔这么多步才起手 Q（21 步 = 0.35 秒）：立刻接上的话，大招的收招动作当场就被切掉。 */
+const ULT_RECOVER_TICKS = 21;
 /** 裁决斩碰上一直在动的对手：每一步有这么大几率不等了，照着他要去的地方砍。 */
 const VERDICT_GAMBLE = 0.03;
 /** 对手横着走得比这慢（米/秒），直线就容易砍中。 */
@@ -1668,6 +1670,7 @@ function goodOnFoe(state: MatchState, f: Fighter, foe: Fighter, cfg: ClassSkillC
 function tryCast(state: MatchState, f: Fighter, input: FighterInput, foe: Fighter | null): boolean {
   const cfg = nextCast(f);
   if (cfg === null) return false;
+  if (!cfg.ult && f.cls.lastSkill !== '' && skillConfig(f.cls.lastSkill).ult && state.tick - f.cls.lastSkillTick < ULT_RECOVER_TICKS) return false;
   const b = f.brain;
   // 普攻目标是上一步选的，可能刚被砍死。
   const locked = f.targetKind === 'fighter' ? state.fighters[f.targetId]! : f.targetKind === 'monster' ? state.monsters[f.targetId]! : null;
