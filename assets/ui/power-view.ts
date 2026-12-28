@@ -10,7 +10,7 @@ import type { HudState } from '../shared/royale-protocol.ts';
 import { replayAnimation, setStyle, setText } from './dom-util.ts';
 import { formatPower, formatSpeed } from './hud-format.ts';
 import { powerRank, powerRankText } from './power-rank.ts';
-import { POWER_TIER_NAMES, powerTierInfo, tierNextText, type PowerTierInfo } from './power-tier.ts';
+import { classPowerTierThresholds, POWER_TIER_NAMES, powerTierInfo, tierNextText, type PowerTierInfo } from './power-tier.ts';
 import { rollDone, rollNow, startRoll, type Roll } from './rollup.ts';
 import type { Stats } from '../sim/types.ts';
 import { statDeltaText } from './upgrade-banner.ts';
@@ -90,8 +90,8 @@ export function createPowerView(part: (name: PowerPartName) => HTMLElement): Pow
       setText(el.hp, formatPower(self.maxHp));
       setText(el.spd, formatSpeed(self.speed));
 
-      // 威名：徽章、进度条、还差多少
-      const info = powerTierInfo(self.power);
+      // 威名：徽章、进度条、还差多少（门槛按自己的职业算）
+      const info = powerTierInfo(self.power, classPowerTierThresholds(self.cls?.id));
       setText(el.tier, info.name);
       for (let i = 0; i < POWER_TIER_NAMES.length; i++) el.tier.classList.toggle(`tier-${i}`, i === info.index);
       setStyle(el.tierFill, 'transform', `scaleX(${Math.round(info.progress * 1000) / 1000})`);

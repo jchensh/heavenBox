@@ -13,7 +13,7 @@ import { BOSS_BANNER_HOLD_MS, installHud, STYLE_BANNER_KEEP_MS } from '../hud-vi
 import { monsterPriority, selectLabels } from '../label-priority.ts';
 import { labelClassName } from '../labels-view.ts';
 import { lootPanelModel } from '../loot-panel.ts';
-import { POWER_TIER_THRESHOLDS, powerTierInfo, tierUpText } from '../power-tier.ts';
+import { classPowerTierThresholds, POWER_TIER_THRESHOLDS, powerTierInfo, tierUpText } from '../power-tier.ts';
 import { CLASS_CAST_SFX, CLASS_DASH_SFX, CLASS_PROC_SFX, SFX_NOISES, SFX_TONES, type SfxName } from '../sfx.ts';
 import { createFakeHudRoot, FakePort, FakeWindow } from './fake-dom.ts';
 import { makeClass, makeItem, makeLabel, makeLooting, makeState, zeroDelta } from './fixtures.ts';
@@ -184,9 +184,11 @@ describe('脚下、护盾、持续状态、流派', () => {
     expect(played.map(([n]) => n)).toEqual(['style-up']);
   });
   describe('成型的同一步战力也跨了威名', () => {
-    const [, second, third] = POWER_TIER_THRESHOLDS as readonly [number, number, number];
+    // 威名的门槛按自己的职业算（makeClass 默认是裁锋）。
+    const thresholds = classPowerTierThresholds('cleaver');
+    const [, second, third] = thresholds as [number, number, number];
     const at = (power: number) => makeState({ self: { cls: makeClass(), power } });
-    const promoted = (power: number) => tierUpText(powerTierInfo(power));
+    const promoted = (power: number) => tierUpText(powerTierInfo(power, thresholds));
     const styleUp = ev({ kind: 'style-tier', classId: 'cleaver', from: 0, to: 1 });
     const gift = styleTierText('cleaver', 0, 1);
 
@@ -235,6 +237,25 @@ describe('脚下、护盾、持续状态、流派', () => {
   });
   it('初始加成的写法', () => {
     expect(CLASS_IDS.map(baseBonusText)).toEqual(['暴击 +10%，攻击 +6%，生命 +9%', '吸血 +6%，生命 +7%', '连击 +6%，攻击 +12%，移速 +4%', '闪避 +6%，攻击 +3%']);
+  });
+});
+
+describe('威名按职业算', () => {
+  it('光身是新兵、进度从 0 走；穿满粗铁才升老兵；没有职业还是原来的门槛', () => {
+    for (const id of CLASS_IDS) {
+      const [bare, veteran] = classPowerTierThresholds(id) as [number, number];
+      const { port, text, style, played } = setup();
+      const at = (power: number) => makeState({ self: { cls: makeClass({ id }), power } });
+      port.deliver(at(bare));
+      expect([text('tier'), style('tier-fill', 'transform'), text('tier-next')], id).toEqual(['新兵', 'scaleX(0)', `距「老兵」还差 ${veteran - bare}`]);
+      port.deliver(at(veteran - 1));
+      expect([text('tier'), played], id).toEqual(['新兵', []]);
+      port.deliver(at(veteran));
+      expect([text('tier'), played.map(([n]) => n)], id).toEqual(['老兵', ['tierup']]);
+    }
+    const { port, text } = setup();
+    port.deliver(makeState({ self: { power: POWER_TIER_THRESHOLDS[1]! } }));
+    expect(text('tier')).toBe('老兵');
   });
 });
 

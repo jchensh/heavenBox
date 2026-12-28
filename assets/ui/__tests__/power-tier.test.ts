@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { FIGHTER_BASE, GEAR_TABLE, POWER_WEIGHTS, RARITY_COUNT, SLOTS } from '../../sim/config.ts';
+import { CLASS_IDS, FIGHTER_BASE, GEAR_TABLE, POWER_WEIGHTS, RARITY_COUNT, SLOTS } from '../../sim/config.ts';
 import { computePower, computeStats } from '../../sim/gear.ts';
 import { baseItem } from '../../sim/items.ts';
 import type { Gear, Rarity } from '../../sim/types.ts';
@@ -11,7 +11,7 @@ const UI_SOURCES: Record<string, string> = Object.fromEntries(
   readdirSync(UI_DIR).filter((name) => name.endsWith('.ts')).map((name) => [name, readFileSync(new URL(name, UI_DIR), 'utf8')]),
 );
 import {
-  attainablePowerRange, derivePowerTierThresholds, fullSetPower, POWER_TIER_NAMES, POWER_TIER_THRESHOLDS, powerTierInfo, tierNextText, tierRarity, tierUpText,
+  attainablePowerRange, classPowerTierThresholds, derivePowerTierThresholds, fullSetPower, POWER_TIER_NAMES, POWER_TIER_THRESHOLDS, powerTierInfo, tierNextText, tierRarity, tierUpText,
 } from '../power-tier.ts';
 
 /** 不借助模拟层，直接按 config 的表手算“全身某档品质”的战力，用来核对门槛确实是从 config 推出来的。 */
@@ -34,6 +34,18 @@ describe('战力威名：门槛从 config 推出来', () => {
       const gear = SLOTS.map((slot) => baseItem(slot, r as Rarity)) as Gear;
       expect(fullSetPower(r as Rarity)).toBe(computePower(computeStats(gear, 0)));
     }
+  });
+  it('有职业：每个职业的门槛各按自己的光身和各档装备算，也和模拟层逐档一致；光身是新兵、进度从 0 走，一身粗铁正好是老兵', () => {
+    for (const id of CLASS_IDS) {
+      const real = (rarity: number) => computePower(computeStats(SLOTS.map((slot) => (rarity < 0 ? null : baseItem(slot, rarity as Rarity))) as Gear, 0, id), id);
+      for (let r = -1; r < RARITY_COUNT; r++) expect(fullSetPower(r as Rarity, id), `${id} ${r}`).toBe(real(r));
+      const t = classPowerTierThresholds(id);
+      expect(t, id).toEqual([-1, 0, 2, 4, 6].map(real));
+      expect(powerTierInfo(real(-1), t), id).toMatchObject({ name: '新兵', progress: 0 });
+      expect(powerTierInfo(real(0) - 1, t).name, id).toBe('新兵');
+      expect(powerTierInfo(real(0), t).name, id).toBe('老兵');
+    }
+    expect(classPowerTierThresholds(undefined)).toEqual(POWER_TIER_THRESHOLDS);
   });
   it('界面代码不引入模拟层的规则模块，只引入数值表和类型', () => {
     const offenders: string[] = [];

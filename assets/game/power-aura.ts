@@ -5,6 +5,7 @@
  *    战力已经包含装备主属性、六个战斗属性和阶位加成，所以装备和阶位都会把光环往上推；
  *    档位线按“光着身子”到“一身龙血 + 骑士高阶”（一局里比较强的水平）之间的比例划，
  *    数值全部从 sim 的装备表和阶位表算出来，不写死；
+ *    有职业的人另有一套（classPowerRange）：四个职业共用，因为光环是用来一眼比谁强的，战力一样光环就得一样；没有职业的人还是原来那套；
  *  - 颜色看身上装备的平均品质（8 档；平均到烬冠档就循环变色）；
  *  - 阶位：每高一个大阶位（扈从 → 骑士 → 领主）光环再大一圈、转得更快，所以同样战力下也看得出“这个人阶位高”；
  *  - 每个玩家只用 1 个实体：换档、换色都是换网格（3 档 × 7 种品质色 = 21 张小网格，颜色烘在顶点色里，见 beam-tint.ts），
@@ -16,9 +17,9 @@ import type { EntityHandle, World } from '@forgeax/engine/ecs';
 import { MeshFilter, MeshRenderer, ShadowParticipation, Visibility, VisibilityStateValue } from '@forgeax/engine/render';
 import { Transform } from '@forgeax/engine/scene';
 import type { AssetHandle } from '@forgeax/engine/types';
-import { REALMS, SLOTS } from '../sim/config.ts';
+import { CLASS_IDS, REALMS, SLOTS } from '../sim/config.ts';
 import { baseItem, computePower, computeStats } from '../sim/index.ts';
-import type { Fighter, Gear, MatchState, Rarity } from '../sim/types.ts';
+import type { ClassId, Fighter, Gear, MatchState, Rarity } from '../sim/types.ts';
 import { BEAM_TINTS, beamTint, beamTintKits } from './beam-tint.ts';
 import type { RoyaleMaterials } from './materials.ts';
 import { MeshKit, type Rgb, type Vec3 } from './mesh-kit.ts';
@@ -41,11 +42,17 @@ export function fullSet(rarity: Rarity): Gear {
 }
 
 /** 光身和“参考的强者”的战力（从装备表、阶位表算，数值改了这里自动跟着变）。 */
-export function powerRange(): { base: number; max: number } {
+export function powerRange(classId: ClassId | null = null): { base: number; max: number } {
   return {
-    base: computePower(computeStats([null, null, null, null], 0)),
-    max: computePower(computeStats(fullSet(AURA_REFERENCE_RARITY), AURA_REFERENCE_REALM)),
+    base: computePower(computeStats([null, null, null, null], 0, classId), classId),
+    max: computePower(computeStats(fullSet(AURA_REFERENCE_RARITY), AURA_REFERENCE_REALM, classId), classId),
   };
+}
+
+/** 有职业的人共用的一套：两头各取四个职业里最高的（职业自带的加成有多有少，取最高的才不会有谁光着身子就亮光环）。 */
+export function classPowerRange(): { base: number; max: number } {
+  const ranges = CLASS_IDS.map((id) => powerRange(id));
+  return { base: Math.max(...ranges.map((r) => r.base)), max: Math.max(...ranges.map((r) => r.max)) };
 }
 
 /** 战力 → 光环档位。 */
@@ -145,6 +152,7 @@ export class PowerAuraView {
   /** 下标 = (档位 - 1) × 7 + 颜色档：三档光环各 7 种品质色。 */
   private readonly meshes: AssetHandle<'mesh'>[];
   private readonly range = powerRange();
+  private readonly classRange = classPowerRange();
 
   constructor(private readonly world: World, private readonly assets: AssetRegistry, private readonly materials: RoyaleMaterials) {
     this.meshes = [0, 1, 2].flatMap((tier) => beamTintKits(() => auraKits()[tier]!)).map((kit) => assets.createOwned(kit.toMeshAsset()).unwrap());
@@ -182,7 +190,7 @@ export class PowerAuraView {
       const slot = this.slots[i]!;
       const f = state.fighters[i];
       const anchor = anchors[i];
-      const tier = f === undefined || anchor === undefined || !f.alive ? 0 : auraTier(f.power, this.range);
+      const tier = f === undefined || anchor === undefined || !f.alive ? 0 : auraTier(f.power, f.classId === null ? this.range : this.classRange);
       if (tier !== slot.tier) {
         if ((tier > 0) !== (slot.tier > 0)) {
           world.set(slot.entity, Visibility, { state: tier > 0 ? VisibilityStateValue.inherited : VisibilityStateValue.hidden }).unwrap();
