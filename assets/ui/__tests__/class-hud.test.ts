@@ -426,6 +426,18 @@ describe('声音', () => {
     port.deliver(hit);
     expect(played.map(([n]) => n)).toEqual(['blood-whirl', 'whirl-hit', 'whirl-hit', 'hit', 'blood-dash', 'hit']);
   });
+  it('附近别人放出来的：同一个声音，越近越响，但比自己放的轻', () => {
+    const { port, played } = setup();
+    port.deliver(makeState({ self: { cls: makeClass() } }));
+    for (const near of [1, 0.5, 0]) port.deliver(ev({ kind: 'other-cast', cast: 'finale', ult: true, near }));
+    port.deliver(ev({ kind: 'other-cast', cast: 'whirl', ult: false, near: 1 }));
+    expect(played.map(([n]) => n)).toEqual(['finale', 'finale', 'finale', 'blood-whirl']);
+    const [close, mid, far] = played.map(([, s]) => s!);
+    expect(close).toBeCloseTo(0.7);
+    expect(mid).toBeLessThan(close!);
+    expect(far).toBeLessThan(mid!);
+    expect(far).toBeGreaterThan(0.2);
+  });
   it('雾影躲开一下就响闪避声，不管靠的是哪种闪避；打别人被闪、别的职业躲开都不响', () => {
     const { port, played } = setup();
     const dodge = (dealtBySelf: boolean) => ev({ kind: 'damage', amount: 0, dealtBySelf, sx: 0.5, sy: 0.5, skill: false, crit: false, dodged: true, combo: false, counter: false, stun: false, heal: 0 });

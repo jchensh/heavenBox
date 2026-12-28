@@ -500,6 +500,10 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
         if (event.threat && !event.bySelf) sfx?.play(event.ult ? 'threat-ult' : 'threat');
         else sfx?.play(event.ult ? 'windup-ult' : 'windup', event.bySelf ? 1 : 0.4);
         break;
+      case 'other-cast':
+        // 附近别人放出来的：同一个声音，贴身 0.7 倍、16 米 0.35 倍，永远比自己放的轻。
+        sfx?.play(CLASS_CAST_SFX[event.cast], 0.35 + 0.35 * event.near);
+        break;
       case 'class-proc':
         sfx?.play(CLASS_PROC_SFX[event.proc]);
         break;

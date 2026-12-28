@@ -128,6 +128,18 @@ describe('播放', () => {
     later.sfx.play('class-pick');
     expect(last.sources[0]!.startAt).toBeCloseTo(0.2);
   });
+  it('同一种声音隔太近不重放，但自己那一声不会被别人刚放的轻声吞掉', () => {
+    const { sfx, wait } = setup();
+    const one = layers('finale').length;
+    sfx.play('finale', 0.5);
+    wait(10);
+    sfx.play('finale', 0.4);
+    expect(last.sources).toHaveLength(one);
+    sfx.play('finale');
+    expect(last.sources).toHaveLength(one * 2);
+    sfx.play('finale');
+    expect(last.sources).toHaveLength(one * 2);
+  });
   it('古龙的声音按远近变轻，太远就不放', () => {
     const { sfx, wait } = setup();
     sfx.play('dragon-slam', 0);

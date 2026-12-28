@@ -305,7 +305,8 @@ export function createSfx(target: GestureTarget | undefined, now: () => number =
   let outputAt = 0;
   let noise: AudioBuffer | null = null;
   let disposed = false;
-  const last = new Map<SfxName, number>();
+  /** 每种声音上一次是什么时候、多响。 */
+  const last = new Map<SfxName, { t: number; strength: number }>();
   /** 正在响的每一声各自什么时候结束（音频时钟，秒）。 */
   let endings: number[] = [];
   /** 还没开始响的那一声回旋命中：再打中就只加重它。 */
@@ -339,10 +340,12 @@ export function createSfx(target: GestureTarget | undefined, now: () => number =
         return;
       }
       const t = now();
-      if (t - (last.get(name) ?? -1e9) < (SFX_GAP_MS[name] ?? SFX_MIN_GAP_MS)) return;
+      const before = last.get(name);
+      // 隔得太近就不放；但更响的照放：别人的大招刚轻轻响了一下，自己同一招那一声不能被它吞掉。
+      if (before && t - before.t < (SFX_GAP_MS[name] ?? SFX_MIN_GAP_MS) && strength <= before.strength) return;
       endings = endings.filter((end) => end > t0);
       if (endings.length >= (HIT_SOUNDS.has(name) ? SFX_MAX_ACTIVE_HITS : SFX_MAX_ACTIVE)) return;
-      last.set(name, t);
+      last.set(name, { t, strength });
 
       const group = ctx.createGain();
       group.gain.value = Math.min(MAX_STRENGTH, strength);

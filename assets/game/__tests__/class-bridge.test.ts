@@ -255,9 +255,21 @@ describe('播报', () => {
     const q: SimEvent[] = [cast('cast-release', 0, 'whirl', false, 0, 0), { type: 'whirlwind', fighterId: 0, x: 0, z: 0 }];
     expect(q.map((e) => eventOf(e, state)).filter((e) => e !== null)).toEqual([{ type: 'br-event', matchId: 1, kind: 'skill', skill: 1, classId: 'bloodpact', cast: 'whirl', ult: false }]);
     expect(eventOf(cast('cast-release', 0, 'crimson-tide', true, 0, 0), state)).toMatchObject({ kind: 'skill', skill: 1, cast: 'crimson-tide', ult: true });
-    // 别人放的不播“自己放了技能”。
-    expect(eventOf(cast('cast-release', 2, 'whirl', false, 0, 0), state)).toBeNull();
     expect(eventOf({ type: 'whirlwind', fighterId: 2, x: 0, z: 0 }, state)).toBeNull();
+  });
+
+  it('别人放出来的：不算“自己放了技能”，16 米内发 other-cast，越近 near 越大；远了、自己倒下了、自己没有职业都不发', () => {
+    const { state, self } = match('bloodpact');
+    const release = (away: number, ult = false) => eventOf(cast('cast-release', 2, ult ? 'finale' : 'whirl', ult, self.x, self.z - away), state);
+    expect(release(4)).toEqual({ type: 'br-event', matchId: 1, kind: 'other-cast', cast: 'whirl', ult: false, near: 0.75 });
+    expect(release(0, true)).toMatchObject({ kind: 'other-cast', cast: 'finale', ult: true, near: 1 });
+    expect(release(CAST_ALERT_RANGE - 0.1)).toMatchObject({ kind: 'other-cast', near: 0.006 });
+    expect(release(CAST_ALERT_RANGE + 0.1)).toBeNull();
+    self.alive = false;
+    expect(release(4)).toBeNull();
+    self.alive = true;
+    self.classId = null;
+    expect(release(4)).toBeNull();
   });
 
   it('前摇：自己的一定发（不算威胁）；别人的 16 米内才发，朝着自己、够得着才算威胁', () => {
