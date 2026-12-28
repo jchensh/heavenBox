@@ -2,7 +2,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { HudEvent, HudLabel } from '../../shared/royale-protocol.ts';
-import { CLASS_IDS, CLASS_MECHANICS, CLASSES } from '../../sim/config.ts';
+import { CLASS_IDS, CLASS_MECHANICS, CLASS_SYSTEM, CLASSES, POWER_WEIGHTS } from '../../sim/config.ts';
+import { computePower } from '../../sim/gear.ts';
+import type { ClassId, Stats } from '../../sim/types.ts';
 import { baseBonusText, dashIconClass, skillIconClass, styleChange, styleLine, styleTierText } from '../class-format.ts';
 import { KEEP_MAIN_STORAGE_KEY } from '../class-setting.ts';
 import { shieldSpan } from '../class-status-view.ts';
@@ -319,6 +321,28 @@ describe('对比窗口', () => {
     expect([has('loot-style', 'up'), has('loot-style', 'down')]).toEqual([true, false]);
     show(crit(1, 1));
     expect(has('loot-style', 'on')).toBe(false);
+  });
+});
+
+describe('对比窗口的评分认职业', () => {
+  const plain = makeItem('weapon', 3, { score: 350 }, [{ kind: 'combo', value: 0.05 }]);
+  const mine = makeItem('weapon', 3, { score: 330 }, [{ kind: 'crit', value: 0.06 }, { kind: 'stun', value: 0.02 }]);
+  const looting = makeLooting({ equipped: plain, item: mine });
+  it('本职业的主词条按战力的算法多算一份：和“把这件的主词条拿掉，战力少多少”对得上', () => {
+    const { old, next } = lootPanelModel(looting, 'cleaver');
+    const extra = 0.06 * POWER_WEIGHTS.crit * (CLASS_SYSTEM.mainPowerFactor - 1);
+    expect(extra).toBeGreaterThan(10);
+    expect([old.score, next.score]).toEqual(['评分 350', `评分 ${Math.round(330 + extra)}`]);
+    const bare: Stats = { maxHp: 0, atk: 0, def: 0, speed: 0, crit: 0, combo: 0, dodge: 0, stun: 0, lifesteal: 0, counter: 0 };
+    const worth = (id: ClassId | null) => computePower({ ...bare, crit: 0.06 }, id) - computePower(bare, id);
+    expect(worth('cleaver') - worth(null)).toBeCloseTo(extra, -1);
+    // 换个职业，算的就是另一条。
+    expect(lootPanelModel(looting, 'gale').next.score).toBe('评分 330');
+    expect(lootPanelModel(looting, 'gale').old.score).toBe(`评分 ${Math.round(350 + 0.05 * POWER_WEIGHTS.combo * (CLASS_SYSTEM.mainPowerFactor - 1))}`);
+  });
+  it('没有职业：还是装备自己的评分', () => {
+    const { old, next } = lootPanelModel(looting);
+    expect([old.score, next.score]).toEqual(['评分 350', '评分 330']);
   });
 });
 

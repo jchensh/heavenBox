@@ -5,9 +5,9 @@
  *  - 右栏逐行带箭头：换上以后这一项最终属性涨（绿 ↑）还是跌（红 ↓）、变多少；身上那件有、这件没有的属性也列出来（数值写“—”，红色）。
  *  - 下面那行大字是选“替换”以后战力变多少；两个按钮各写着按下去的完整结果：战力变多少、得多少余烬、会不会晋升到哪一阶。
  *    这些都算上了“旧装备分解的余烬可能让自己当场晋升”，是引擎用真正的结算规则预演出来的（HudLooting.outcomes）。
- *  - 有职业时：本职业主词条那一行带标记（main）；换上以后流派会升级 / 掉级的，单独写一行（style）。
+ *  - 有职业时：评分把本职业的主词条多算一份（和战力一样，不然评分低的反而推荐替换）；本职业主词条那一行带标记（main）；换上以后流派会升级 / 掉级的，单独写一行（style）。
  */
-import { CLASSES, EXP_NAME, LOOT_BAG_NAME, LOOT_KEYS } from '../sim/config.ts';
+import { CLASS_SYSTEM, CLASSES, EXP_NAME, LOOT_BAG_NAME, LOOT_KEYS, POWER_WEIGHTS } from '../sim/config.ts';
 import type { ClassId, EquippedRarity, Item } from '../sim/types.ts';
 import type { HudLooting, HudLootOutcome } from '../shared/royale-protocol.ts';
 import { styleChange, type StyleChange } from './class-format.ts';
@@ -85,13 +85,20 @@ export const LOOT_EMPTY_TEXT = '空';
 
 const int = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 0);
 
-function column(heading: string, item: Item | null, slot: Item['slot'], rows: LootRow[]): LootColumn {
+/** 装备上写的评分不认职业；有职业时本职业的主词条按 mainPowerFactor 算（公式同 sim/gear.ts 的 computePower，不含流派成型的加分）。 */
+function classScore(item: Item, classId: ClassId | undefined): number {
+  if (classId === undefined) return item.score;
+  const kind = CLASSES[classId].mainAffix;
+  return item.score + itemStat(item, kind) * POWER_WEIGHTS[kind] * (CLASS_SYSTEM.mainPowerFactor - 1);
+}
+
+function column(heading: string, item: Item | null, slot: Item['slot'], rows: LootRow[], classId: ClassId | undefined): LootColumn {
   if (item === null) {
     return { heading, empty: true, rarity: -1, rarityName: LOOT_EMPTY_TEXT, slotName: slotName(slot), score: '', rows: [] };
   }
   return {
     heading, empty: false, rarity: item.rarity, rarityName: rarityStyle(item.rarity).name, slotName: slotName(item.slot),
-    score: `评分 ${int(item.score)}`, rows,
+    score: `评分 ${int(classScore(item, classId))}`, rows,
   };
 }
 
@@ -166,8 +173,8 @@ export function lootPanelModel(looting: HudLooting, classId?: ClassId): LootPane
     uid: item.uid,
     title: lootTitle(looting),
     countText: lootCountText(looting.remaining),
-    old: column('身上', equipped, item.slot, oldRows),
-    next: column(looting.sourceKind === 'bag' ? LOOT_BAG_NAME : '地上', item, item.slot, nextRows),
+    old: column('身上', equipped, item.slot, oldRows, classId),
+    next: column(looting.sourceKind === 'bag' ? LOOT_BAG_NAME : '地上', item, item.slot, nextRows, classId),
     powerText: power.text,
     powerDir: power.dir,
     style: classId === undefined || styleTier === undefined ? null : styleChange(classId, styleTier.now, styleTier.replace),
