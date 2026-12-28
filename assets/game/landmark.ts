@@ -405,6 +405,8 @@ export interface LandmarkView {
    * 王庭地面、贴地图案、热气柱不动。空表 = 全部由这里画（和接美术套件之前一样）。
    */
   applyClaims(skip: LandmarkSkip): void;
+  /** 王庭的石板地换一个材质（地面细节材质加载好以后和地形一起换，见 ground-material-view.ts）。不调就一直用 materials.ground。 */
+  setFloorMaterial(material: MaterialHandle): void;
   dispose(): void;
 }
 
@@ -454,6 +456,10 @@ export function createLandmark(world: World, assets: AssetRegistry, materials: R
       throne = spawn(buildThrone(skip), materials.scenery, [0, y0, 0], true, true);
       throneGlow = spawn(buildThroneGlow(skip), materials.glow, [0, y0, 0], false);
       for (const e of old) if (e !== null) world.despawn(e).unwrap();
+    },
+    setFloorMaterial(material) {
+      if (disposed || dais === null) return;
+      world.set(dais, MeshRenderer, { materials: [material] }).unwrap();
     },
     dispose() {
       if (disposed) return;

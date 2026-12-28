@@ -9,9 +9,9 @@
 //   4. 把控制台消息和页面报错写进 <label>-console.txt，把时间线写进 <label>-run.txt。
 // 本脚本不启动也不停止 Preview：预览地址由 forgeax MCP 工具 forgeax_run_current_game 给出（preview_url）。
 // 截完一定要打开 PNG 看一眼（确认是游戏画面，不是黑屏或报错页）。声音和手感仍要真人在前台 Chrome 确认。
-import { createRequire } from 'node:module';
-import { writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { launchHeadless, probePage, waitReady } from './lib/headless-chrome.mjs';
 
 const USAGE = `用法：node tools/headless-shot.mjs <输出目录> --url <preview_url> [选项]
 
@@ -85,54 +85,7 @@ const onTimeoutMs = positiveNumber('--on-timeout', 240) * 1000;
 const query = (options['--query'] ?? '').replace(/^[?&]+/, '');
 const targetUrl = query ? previewUrl + (previewUrl.includes('?') ? '&' : '?') + query : previewUrl;
 
-// ---------- 1. 找 playwright-core 和 Chrome for Testing ----------
-function findPlaywrightCore() {
-  const globalRoot = join(process.env.APPDATA ?? '', 'npm', 'node_modules');
-  const direct = join(globalRoot, 'playwright-core');
-  if (existsSync(direct)) return direct;
-  for (const name of existsSync(globalRoot) ? readdirSync(globalRoot) : []) {
-    const nested = join(globalRoot, name, 'node_modules', 'playwright-core');
-    if (existsSync(nested)) return nested;
-  }
-  throw new Error(`在 ${globalRoot} 下找不到 playwright-core（需要一个全局安装的、带 playwright-core 的 npm 包）`);
-}
-function findChrome() {
-  const pwRoot = join(process.env.LOCALAPPDATA ?? '', 'ms-playwright');
-  const dirs = existsSync(pwRoot) ? readdirSync(pwRoot).filter((d) => /^chromium-\d+$/.test(d)) : [];
-  dirs.sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1])); // 版本号大的在前
-  for (const d of dirs) {
-    const exe = join(pwRoot, d, 'chrome-win64', 'chrome.exe');
-    if (existsSync(exe)) return exe;
-  }
-  throw new Error(`在 ${pwRoot} 下找不到 Chrome for Testing（chromium-<版本>\\chrome-win64\\chrome.exe）`);
-}
-
-// ---------- 2. 在页面里读状态（HUD 挂在 Host 的影子 DOM 里，body.innerText 看不到，要逐层进 shadowRoot） ----------
-function probePage() {
-  const texts = [];
-  let hudNodes = 0;
-  const walk = (root, insideUi) => {
-    for (const el of root.querySelectorAll('*')) {
-      const inUi = insideUi || el.id === 'game-ui';
-      if (el.shadowRoot) {
-        texts.push(el.shadowRoot.textContent ?? '');
-        if (inUi) hudNodes += el.shadowRoot.querySelectorAll('*').length;
-        walk(el.shadowRoot, inUi);
-      }
-    }
-  };
-  texts.push(document.body?.textContent ?? '');
-  walk(document, false);
-  const text = texts.join('\n').replace(/\s+/g, ' ').trim();
-  return {
-    preparing: /Preparing scene/i.test(text),
-    canvas: document.querySelector('canvas') !== null,
-    hudNodes,
-    // 要在整页文字上判断：开头几百个字是加载页自己的说明，截短以后就看不到 HUD 的字了。
-    hudText: /存活/.test(text) && /Render FPS\s*\d/.test(text),
-    text: text.slice(0, 600),
-  };
-}
+// ---------- 1、2. 找浏览器、启动、判断加载完没有：和量数工具共用，见 tools/lib/headless-chrome.mjs ----------
 
 // ---------- 3. 无头打开 + 截图 ----------
 mkdirSync(outDir, { recursive: true });
@@ -149,15 +102,8 @@ run.push(`地址：${targetUrl}`, `画面：${width}x${height}`, `截图时刻�
 let exitCode = 0;
 let shots = 0;
 try {
-  const require = createRequire(import.meta.url);
-  const { chromium } = require(findPlaywrightCore());
-  const chromePath = findChrome();
+  const { browser, chromePath } = await launchHeadless();
   note(`浏览器：${chromePath}`);
-  const browser = await chromium.launch({
-    executablePath: chromePath,
-    headless: true, // 写死：绝不打开可见窗口
-    args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--disable-gpu-sandbox', '--use-angle=d3d11', '--enable-gpu'],
-  });
   try {
     const page = await browser.newPage({ viewport: { width, height } });
     /** 上一次出现 --on 那句话的时刻（毫秒）；0 = 还没出现过。 */
@@ -175,16 +121,8 @@ try {
 
     // 就绪判断：有画布、"Preparing scene" 不见了、HUD 里有内容，并且连续两次都成立。
     // 判断本身出错（比如页面正在跳转）就当作还没好；超时后不报错，直接按固定等待继续。
-    const readyDeadline = Date.now() + readyTimeoutMs;
-    let stable = 0;
-    let last = null;
-    while (Date.now() < readyDeadline && stable < 2) {
-      last = await page.evaluate(probePage).catch(() => null);
-      // HUD 实际不在影子 DOM 里（hudNodes 恒为 0），所以也认 HUD 文字“存活”加上画面已经在出帧（左下角 Render FPS 后面是数字，没出帧时是 --）。
-      stable = last && last.canvas && !last.preparing && (last.hudNodes > 0 || last.hudText) ? stable + 1 : 0;
-      if (stable < 2) await page.waitForTimeout(500);
-    }
-    if (stable >= 2) {
+    const { ready, last } = await waitReady(page, readyTimeoutMs);
+    if (ready) {
       note(`加载完成（HUD 节点 ${last.hudNodes} 个）`);
     } else {
       note(`警告：${readyTimeoutMs / 1000} 秒内没等到"加载完成"的信号，改为直接按时间截图。最后看到：${JSON.stringify(last)}`);

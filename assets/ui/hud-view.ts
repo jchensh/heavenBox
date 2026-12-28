@@ -39,6 +39,10 @@ import { CLASS_STATUS_PARTS, createClassStatusView } from './class-status-view.t
 import { isMinimapTerrainImage, type MinimapTerrainRequest } from '../shared/minimap-terrain-message.ts';
 import { isHudMessage, type HudCommand, type HudEvent, type HudState } from '../shared/royale-protocol.ts';
 import { isImpactMessage, type ImpactKind } from '../shared/impact-message.ts';
+import { isProbeReport, parseProbe } from '../shared/probe-message.ts';
+import { parseGroundDetail } from '../shared/ground-detail-message.ts';
+import { installGroundDetailSwitch } from './ground-detail-sink.ts';
+import { installProbeHold, publishProbe } from './probe-sink.ts';
 import { createDamageView, createHurtEdge, damageFraction } from './damage-view.ts';
 import { createFootView, FOOT_PARTS } from './foot-view.ts';
 import { replayAnimation, requirePart, setStyle, setText } from './dom-util.ts';
@@ -164,6 +168,10 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
   const tourSpot = parseTerrainTour(env.search ?? '');
   /** 比光影效果用的调试参数 ?seed=N&light=…（null = 没写）；整个页面只发一次。 */
   let lightLab = parseLightLab(env.search ?? '');
+  /** 量画面的调试参数 ?probe=1[&dist=N]（null = 没写，什么都不发、收到也不理）。 */
+  const probe = parseProbe(env.search ?? '');
+  /** 对比地表细节的调试参数 ?ground=0～1（null = 没写，什么都不发）。 */
+  const groundDetail = parseGroundDetail(env.search ?? '');
   const sfx = env.sfx;
   const part = (name: (typeof HUD_PARTS)[number]) => requirePart(root, name);
   const send = (command: HudCommand) => port.postMessage(command);
@@ -536,6 +544,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     const data: unknown = e.data;
     if (isMinimapTerrainImage(data)) minimap?.setTerrain(data);
     if (isImpactMessage(data)) sfx?.play(IMPACT_SFX[data.kind], data.near);
+    if (probe !== null && isProbeReport(data)) publishProbe(data);
     if (!isHudMessage(data)) return;
     const r = applyMessage(store, data, now());
     if (r.kind === 'stale') return;
@@ -593,6 +602,9 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
         if (minimap?.wantsTerrain === true) port.postMessage({ type: 'br-minimap', kind: 'request' } satisfies MinimapTerrainRequest);
         if (showcaseStage > 0) port.postMessage({ type: 'br-debug', kind: 'showcase', stage: showcaseStage, spot: showcaseSpot } satisfies ShowcaseMessage);
         if (tourSpot >= 0) port.postMessage({ type: 'br-debug', kind: 'terrain-tour', spot: tourSpot } satisfies TerrainTourMessage);
+        // 排在展台 / 看风景后面发：它们会改镜头距离，量画面要的距离最后说了算。
+        if (probe !== null) port.postMessage(probe);
+        if (groundDetail !== null) port.postMessage(groundDetail);
       }
       renderState(r.state);
     } else {
@@ -604,6 +616,10 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
 
   port.addEventListener('message', onMessage);
   port.start();
+  // 量数工具截图前后叫对局停住 / 接着走（只在网址带 probe=1 时才挂这个入口）。
+  if (probe !== null) installProbeHold((hold) => port.postMessage({ ...probe, hold }));
+  // 量帧率的工具在同一个页面里来回切旧画法 / 新画法（只在网址带 ground= 时才挂这个入口）。
+  if (groundDetail !== null) installGroundDetailSwitch((message) => port.postMessage(message));
   env.keyTarget?.addEventListener('resize', onResize);
 
   return {

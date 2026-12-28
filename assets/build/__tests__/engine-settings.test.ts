@@ -7,6 +7,7 @@ import { resolveEngineStartup } from '@forgeax/engine/app/configuration';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { readGlbJson } from '../../game/__tests__/glb-patch.ts';
+import { GROUND_LAYERS, GROUND_LOOK } from '../../game/ground-look.ts';
 import { IMPORTED_MODELS } from '../../models/imported.generated.ts';
 import { build } from '../build-cache.pack.ts';
 import { ENGINE_CONFIGURATION, RENDER_TRANSFER_LIMIT_BYTES } from '../engine-settings.ts';
@@ -26,6 +27,9 @@ const CLASS_TEXTURES = 'gear_metal_cleaver' in IMPORTED_MODELS['characters/hero_
 const CLASS_MESHES = 8 * (2200 + 900 + 900 + 2500) * 100;
 /** 职业技能的特效总图：不在模型文件里，单独算。宽和高写在 PNG 文件头第 16、20 字节。 */
 const CLASS_FX_SHEET = ((png) => png.readUInt32BE(16) * png.readUInt32BE(20) * 4)(readFileSync('assets/fx/class-fx.png'));
+
+/** 地表细节的四张贴图（代码现算的，不在任何文件里，单独算）：每张 512 见方的 RGBA。 */
+const GROUND_DETAIL_TEXTURES = GROUND_LAYERS.length * GROUND_LOOK.textureSize ** 2 * 4;
 
 interface GlbJson {
   images?: { bufferView: number; mimeType: string }[];
@@ -59,6 +63,9 @@ describe('引擎启动设置：一次最多搬多少数据', () => {
     // 四个职业的装束和技能特效的总图也放得下。
     expect(CLASS_FX_SHEET).toBe(12 * MIB);
     expect(textures + CLASS_TEXTURES + CLASS_MESHES + CLASS_FX_SHEET + NOT_TEXTURES).toBeLessThanOrEqual(RENDER_TRANSFER_LIMIT_BYTES);
+    // 地表细节的四张贴图（2026-12-28）再加 4 MiB，也放得下；地形网格每个顶点多带的 4 个数（25 块一共约 5.5 万个顶点，0.9 MiB）算在上面那笔“其余的东西”的余量里。
+    expect(GROUND_DETAIL_TEXTURES).toBe(4 * MIB);
+    expect(textures + CLASS_TEXTURES + CLASS_MESHES + CLASS_FX_SHEET + GROUND_DETAIL_TEXTURES + NOT_TEXTURES).toBeLessThanOrEqual(RENDER_TRANSFER_LIMIT_BYTES);
   });
 
   it('构建插件把它递给了引擎；引擎认这份设置，除了这一项和“体积雾、环境遮蔽各降一档”，别的都是默认值', () => {

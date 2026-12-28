@@ -17,6 +17,8 @@ import type { ClassId, ClassSkillId } from '../../sim/types.ts';
 import type { MatchDriver } from '../match-driver.ts';
 import { royale, type RoyaleConfig } from '../royale.pack.ts';
 import { setWaterMaterialSource, type WaterMaterialSource } from '../water-view.ts';
+import { setGroundMaterialSource, type GroundMaterialSource } from '../ground-material-view.ts';
+import { memoryGroundSource, TEST_GROUND_TEXTURE_SIZE } from './ground-fixtures.ts';
 import { assetWorld, type AssetWorld } from './asset-world.ts';
 import { memoryWaterSource } from './water-fixtures.ts';
 
@@ -158,7 +160,7 @@ export const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0)
  * base：用调用方先准备好的 World（比如先装上引擎的场景 / 动画插件——要在测试里真的加载带骨骼和动画的模型时需要，
  * 见 hero-session.test.ts）。不传就新建一个空的。
  */
-export function install(options: { port?: boolean; config?: RoyaleConfig; canvas?: { width: number; height: number }; base?: AssetWorld; water?: WaterMaterialSource } = {}): Harness {
+export function install(options: { port?: boolean; config?: RoyaleConfig; canvas?: { width: number; height: number }; base?: AssetWorld; water?: WaterMaterialSource; ground?: GroundMaterialSource } = {}): Harness {
   const { world, assets, liveAssets } = options.base ?? assetWorld();
   const keyboard = new FakeKeyboard();
   const mouse = new FakeMouse();
@@ -192,6 +194,8 @@ export function install(options: { port?: boolean; config?: RoyaleConfig; canvas
     },
   };
   setWaterMaterialSource(options.water ?? memoryWaterSource);
+  // 地面细节材质同理：测试里没有资源包，用现建的顶替（贴图用很小的）。
+  setGroundMaterialSource(options.ground ?? memoryGroundSource, TEST_GROUND_TEXTURE_SIZE);
   let driver: MatchDriver | null = null;
   (royale.apply as unknown as (c: typeof ctx, config: RoyaleConfig) => void)(ctx, {
     ...(options.config ?? { seed: 20261211 }),

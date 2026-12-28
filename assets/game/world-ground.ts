@@ -40,32 +40,64 @@ function ragged(amount: number, x: number, z: number): number {
   return smooth(0.2, 0.8, amount + (valueNoise(x + 77, z + 19, 6.5) - 0.5) * 0.75 * (1 - Math.abs(amount * 2 - 1)));
 }
 
-export function worldGroundColor(x: number, z: number): Rgb {
+/**
+ * (x, z) 处各种地貌各有几成（0～1，已经打碎过边）。颜色（下面的 worldGroundColor）和地表细节的权重（ground-weights.ts）都从这里取，
+ * 所以“颜色变了的地方”和“质地变了的地方”永远是同一条边。
+ */
+export interface Landforms {
+  /** 原野、废堡两个环带（古林 = 两个都是 0）。 */
+  readonly plains: number;
+  readonly ruins: number;
+  /** 王座场地。 */
+  readonly arena: number;
+  /** 焦土 / 湿地 / 河岸的湿草 / 碎石坡和陡坡露出的石头。 */
+  readonly burnt: number;
+  readonly wet: number;
+  readonly lush: number;
+  readonly rock: number;
+  /** 水边的滩（河滩卵石或湖滨沙，lake 说是哪一种）；水底。 */
+  readonly beach: number;
+  readonly lake: boolean;
+  readonly bed: number;
+  /** 离水多远（米，水里是负的）。 */
+  readonly water: number;
+  /** 地图边上的断崖。 */
+  readonly cliff: number;
+}
+
+export function landformAt(x: number, z: number): Landforms {
   const world = worldTerrain();
   const r = Math.hypot(x, z);
   const { plains, ruins } = ringBlend(x, z, RING_BAND);
-  let color = mix(ringColor(0, x, z), ringColor(1, x, z), plains);
-  color = mix(color, ringColor(2, x, z), ruins);
   const arena = 1 - smooth(RING_ARENA - 0.006, RING_ARENA + 0.006, r / MAP_RADIUS);
   const burnt = ragged(scorchedAt(x, z), x, z);
-  if (burnt > 0) color = mix(color, tones('scorched', x, z, 13), burnt * 0.94);
   const wet = ragged(wetlandAt(x, z), x, z);
-  if (wet > 0) color = mix(color, tones('wetland', x, z, 11), wet * 0.9);
   const water = world.waterDistance(x, z);
   const lush = ragged(shoreAt(x, z, 19), x, z) * (1 - burnt) * (1 - wet * 0.6);
-  if (lush > 0) color = mix(color, tones('meadow', x, z, 12), lush * 0.72);
   const rock = ragged(screeAt(x, z), x, z);
-  if (rock > 0) color = mix(color, tones('scree', x, z, 8), rock * (1 - burnt * 0.5) * 0.9);
   // 水边的一条：河滩是卵石，湖滨是沙，湿地没有滩。
-  if (water < 5) {
-    const lake = shoreIsLake(x, z);
-    const beach = tones(lake > 0.5 ? 'sand' : 'gravel', x, z, 6);
-    color = mix(color, beach, (1 - smooth(lake > 0.5 ? 2.2 : 0.8, lake > 0.5 ? 5 : 2.8, water)) * (1 - wet) * 0.85);
-  }
+  const lake = water < 5 && shoreIsLake(x, z) > 0.5;
+  const beach = water < 5 ? (1 - smooth(lake ? 2.2 : 0.8, lake ? 5 : 2.8, water)) * (1 - wet) : 0;
+  const bed = water < 0.6 ? 1 - smooth(-0.6, 0.6, water) : 0;
+  const cliff = r > MAP_RADIUS - 1 ? smooth(MAP_RADIUS - 1, MAP_RADIUS + 3, r) : 0;
+  return { plains, ruins, arena, burnt, wet, lush, rock, beach, lake, bed, water, cliff };
+}
+
+export function worldGroundColor(x: number, z: number): Rgb {
+  const world = worldTerrain();
+  const r = Math.hypot(x, z);
+  const { plains, ruins, arena, burnt, wet, lush, rock, beach, lake, bed, water, cliff } = landformAt(x, z);
+  let color = mix(ringColor(0, x, z), ringColor(1, x, z), plains);
+  color = mix(color, ringColor(2, x, z), ruins);
+  if (burnt > 0) color = mix(color, tones('scorched', x, z, 13), burnt * 0.94);
+  if (wet > 0) color = mix(color, tones('wetland', x, z, 11), wet * 0.9);
+  if (lush > 0) color = mix(color, tones('meadow', x, z, 12), lush * 0.72);
+  if (rock > 0) color = mix(color, tones('scree', x, z, 8), rock * (1 - burnt * 0.5) * 0.9);
+  if (water < 5) color = mix(color, tones(lake ? 'sand' : 'gravel', x, z, 6), beach * 0.85);
   if (water < 0.6) {
-    const [bed, bedLight, bedDeep] = TONES.bed;
+    const [bedTone, bedLight, bedDeep] = TONES.bed;
     const depth = world.waterLevel(x, z) - world.height(x, z);
-    color = mix(color, mix(mix(bed, bedLight, valueNoise(x, z, 4)), bedDeep, smooth(0.3, 1.9, depth)), 1 - smooth(-0.6, 0.6, water));
+    color = mix(color, mix(mix(bedTone, bedLight, valueNoise(x, z, 4)), bedDeep, smooth(0.3, 1.9, depth)), bed);
   }
   color = mix(color, ringColor(3, x, z), arena);
   // 高低的明暗：王庭的石板地不参与。
@@ -75,7 +107,7 @@ export function worldGroundColor(x: number, z: number): Rgb {
   color = shade(color, 1 + (lift - 1) * (1 - arena) * smooth(-0.5, 2, water));
   if (r > MAP_RADIUS - 1) {
     const depth = (r - MAP_RADIUS - 4) / 34;
-    color = mix(color, hex(CLIFF.top), smooth(MAP_RADIUS - 1, MAP_RADIUS + 3, r));
+    color = mix(color, hex(CLIFF.top), cliff);
     color = mix(color, hex(CLIFF.side), smooth(0, 0.35, depth));
     color = mix(color, hex(CLIFF.deep), smooth(0.35, 1, depth));
   }

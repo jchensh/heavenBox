@@ -90,7 +90,11 @@ const mulRgb = (a: Rgb, b: Rgb): Rgb => [a[0] * b[0], a[1] * b[1], a[2] * b[2]];
 export const GLOW = 5;
 
 export interface RoyaleMaterials {
-  /** 白色受光材质 × 顶点色：地形。 */
+  /**
+   * 白色受光材质 × 顶点色：地形和王庭的石板地。
+   * 地面细节材质（ground-material-view.ts）加载好以后，这两样都换过去，这一个就还掉（retireGround）——还掉以后这个句柄作废，不要再挂到新东西上。
+   * 每次读到的是“现在的那一个”：还掉再建回来（reviveGround）以后是新的句柄。
+   */
   readonly ground: MaterialHandle;
   /** 白色受光材质 × 顶点色：树 / 石头 / 废墟。 */
   readonly scenery: MaterialHandle;
@@ -140,6 +144,14 @@ export interface RoyaleMaterials {
   readonly wall: MaterialHandle;
   /** 现在一共建着多少个材质（占位战士专用的那 17 个退役后少 17）。 */
   readonly count: number;
+  /** 手绘笔触贴图和它的采样器（地面细节材质也要乘这一张，直接借用，不另建一份）。句柄归这里管，借的人不要还。 */
+  readonly paint: { readonly texture: AssetHandle<'texture'>; readonly sampler: AssetHandle<'sampler'> };
+  /** 旧的地面材质还在不在（没被 retireGround 还掉）。 */
+  readonly groundLive: boolean;
+  /** 把旧的地面材质还掉（只在地形和石板地都已经换成地面细节材质以后调；调第二次什么也不做）。总数少 1，正好让给地面细节材质。 */
+  retireGround(): void;
+  /** 把旧的地面材质照原样再建回来（调试对比“旧画法”用，?ground=old）；本来就在就直接给。返回现在的那一个。 */
+  reviveGround(): MaterialHandle;
   /** 占位战士专用的 17 个材质（gear / weapon / identity）现在在不在。不在时这三个数组是空的。 */
   readonly fighterMaterialsLive: boolean;
   /**
@@ -220,7 +232,7 @@ export function createMaterials(assets: AssetRegistry): RoyaleMaterials {
   // toy 不在这里建（见接口上的说明）：访问器写在最后返回的那个对象上——写在这个字面量里的话，下面的 ...materials 展开时就会读它一次，等于马上建了。
   let toy: MaterialHandle | null = null;
   // 下面这一串的先后不能调换（见文件开头“建的先后”）。
-  const materials: Omit<RoyaleMaterials, 'toy' | 'gear' | 'weapon' | 'identity' | 'count' | 'fighterMaterialsLive' | 'setFighterMaterials' | 'dispose'> = {
+  const materials: Omit<RoyaleMaterials, 'toy' | 'gear' | 'weapon' | 'identity' | 'count' | 'paint' | 'groundLive' | 'retireGround' | 'reviveGround' | 'fighterMaterialsLive' | 'setFighterMaterials' | 'dispose'> = {
     ground: painted(0.95, PAINT_GROUND_METERS),
     scenery: painted(0.9, PAINT_PROP_METERS),
     actor: lit(white, 0.75),
@@ -243,8 +255,30 @@ export function createMaterials(assets: AssetRegistry): RoyaleMaterials {
     wall: soft(hex(CIRCLE.wall), 0.55),
   };
   buildFighterMaterials();
+  let ground = materials.ground;
+  let groundLive = true;
   return {
     ...materials,
+    get ground() {
+      return ground;
+    },
+    paint: { texture: paintTexture, sampler: paintSampler },
+    get groundLive() {
+      return groundLive;
+    },
+    retireGround() {
+      if (!groundLive) return;
+      groundLive = false;
+      all.splice(all.indexOf(ground), 1);
+      assets.release(ground).unwrap();
+    },
+    reviveGround() {
+      if (groundLive) return ground;
+      // 和开头建的那一个一模一样；地面是不透明的，句柄的大小（建的先后）对它没有影响。
+      ground = painted(0.95, PAINT_GROUND_METERS);
+      groundLive = true;
+      return ground;
+    },
     get toy() {
       toy ??= lit(white, 0.45);
       return toy;

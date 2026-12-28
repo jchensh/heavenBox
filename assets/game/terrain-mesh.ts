@@ -155,11 +155,21 @@ export function groundColor(x: number, z: number): Rgb {
 export interface TerrainView {
   readonly field: HeightField;
   readonly entities: readonly EntityHandle[];
+  /** 整片地形换一个材质（地面细节材质加载好以后换上去，见 ground-material-view.ts）。 */
+  setMaterial(material: AssetHandle<'material'>): void;
   dispose(): void;
 }
 
-function buildChunk(field: HeightField, ci: number, cj: number, colorAt: GroundColor) {
+/**
+ * 每个顶点额外带的六个数，放在第 0、1、2 组贴图坐标里（地面本来不用贴图坐标）。
+ * 现在装的是地表细节的权重（ground-weights.ts）；旧的地面材质不读它们，带不带画出来都一样。
+ */
+export type GroundExtra = (x: number, z: number) => ArrayLike<number>;
+
+function buildChunk(field: HeightField, ci: number, cj: number, colorAt: GroundColor, extraAt?: GroundExtra) {
   const size = CHUNK_CELLS + 1;
+  const uv = new Float32Array(size * size * 2);
+  const uv1 = extraAt === undefined ? null : new Float32Array(size * size * 2), uv2 = extraAt === undefined ? null : new Float32Array(size * size * 2);
   const position = new Float32Array(size * size * 3);
   const normal = new Float32Array(size * size * 3);
   const tangent = new Float32Array(size * size * 4);
@@ -183,6 +193,12 @@ function buildChunk(field: HeightField, ci: number, cj: number, colorAt: GroundC
       // 陡坡（主要是悬崖）压暗一点，显出立面。
       const steep = Math.min(1, Math.hypot(dx, dz) * 0.6);
       color.set([c[0] * (1 - steep * 0.25), c[1] * (1 - steep * 0.25), c[2] * (1 - steep * 0.25), 1], v * 4);
+      if (extraAt !== undefined) {
+        const extra = extraAt(x, z);
+        uv.set([extra[0] ?? 0, extra[1] ?? 0], v * 2);
+        uv1!.set([extra[2] ?? 0, extra[3] ?? 0], v * 2);
+        uv2!.set([extra[4] ?? 0, extra[5] ?? 0], v * 2);
+      }
     }
   }
   const limit = TERRAIN_HALF * TERRAIN_HALF;
@@ -196,7 +212,7 @@ function buildChunk(field: HeightField, ci: number, cj: number, colorAt: GroundC
   }
   if (indices.length === 0) return null;
   const builder = createMeshBuilder();
-  builder.appendVertices({ position, normal, uv: new Float32Array(size * size * 2), tangent, color }).unwrap();
+  builder.appendVertices({ position, normal, uv, tangent, color, ...(uv1 === null || uv2 === null ? {} : { uv1, uv2 }) }).unwrap();
   builder.appendIndices(indices).unwrap();
   return builder.build().unwrap();
 }
@@ -204,12 +220,12 @@ function buildChunk(field: HeightField, ci: number, cj: number, colorAt: GroundC
 /** 地面上某处的颜色（线性）。 */
 export type GroundColor = (x: number, z: number) => Rgb;
 
-/** 建地形实体。material 是一个白色的受光材质（颜色全在顶点色里）。colorAt 不传 = 旧的四环颜色。 */
-export function createTerrain(world: World, assets: AssetRegistry, material: AssetHandle<'material'>, field: HeightField, colorAt: GroundColor = groundColor): TerrainView {
+/** 建地形实体。material 是一个白色的受光材质（颜色全在顶点色里）。colorAt 不传 = 旧的四环颜色；extraAt 不传 = 顶点上不带额外的数（网格和以前逐字节相同）。 */
+export function createTerrain(world: World, assets: AssetRegistry, material: AssetHandle<'material'>, field: HeightField, colorAt: GroundColor = groundColor, extraAt?: GroundExtra): TerrainView {
   const entities: EntityHandle[] = [];
   for (let cj = 0; cj < CHUNKS; cj += 1) {
     for (let ci = 0; ci < CHUNKS; ci += 1) {
-      const asset = buildChunk(field, ci, cj, colorAt);
+      const asset = buildChunk(field, ci, cj, colorAt, extraAt);
       if (asset === null) continue;
       const mesh = assets.createOwned(asset).unwrap();
       entities.push(
@@ -230,6 +246,9 @@ export function createTerrain(world: World, assets: AssetRegistry, material: Ass
   return {
     field,
     entities,
+    setMaterial(next) {
+      for (const e of entities) world.set(e, MeshRenderer, { materials: [next] }).unwrap();
+    },
     dispose() {
       for (const e of entities.splice(0)) world.despawn(e).unwrap();
     },

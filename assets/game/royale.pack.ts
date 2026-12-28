@@ -26,12 +26,14 @@ import { PropagateTransforms, setTransformLookAt } from '@forgeax/engine/scene';
 import { ok } from '@forgeax/engine/types';
 import type { ImpactMessage } from '../shared/impact-message.ts';
 import { isMinimapTerrainRequest } from '../shared/minimap-terrain-message.ts';
+import { isGroundDetailMessage } from '../shared/ground-detail-message.ts';
 import { isHudCommand, type HudCommand } from '../shared/royale-protocol.ts';
 import { isLightLabMessage, type LightLabMessage } from '../shared/light-lab-message.ts';
+import { isProbeRequest, type ProbeReport, type ProbeRequest } from '../shared/probe-message.ts';
 import { isShowcaseMessage } from '../shared/showcase-message.ts';
 import { isTerrainTourMessage } from '../shared/terrain-tour-message.ts';
 import { TICKS_PER_SECOND } from '../sim/config.ts';
-import { bossMonster, isCastBusy, lootReach } from '../sim/index.ts';
+import { bossMonster, isCastBusy, lootReach, worldRing } from '../sim/index.ts';
 import type { SimEvent } from '../sim/types.ts';
 import { ActorView } from './actor-view.ts';
 import { BagView } from './bag-view.ts';
@@ -47,6 +49,8 @@ import { createEnvironment } from './environment.ts';
 import { DragonFire } from './dragon-fire.ts';
 import { FxView } from './fx.ts';
 import { GlowLights } from './glow-lights.ts';
+import { createGroundDetail } from './ground-material-view.ts';
+import { groundWeights } from './ground-weights.ts';
 import { HitCounter } from './hit-counter.ts';
 import { bossChangeEvent, bossKillEvent, buildHudState, buildLabels, selfLootEvent, toHudEvent } from './hud-bridge.ts';
 import { selfClassEvent } from './hud-class.ts';
@@ -65,9 +69,11 @@ import { clearLatch, clearMoveGoal, createLatch, createMoveGoal, keyWait, latchK
 import { collectAssistTargets, type AssistTarget } from './move-assist.ts';
 import { createMoveControl, resetMoveControl } from './move-feel.ts';
 import { PowerAuraView } from './power-aura.ts';
-import { CAMERA_FOV, CAMERA_YAW_SIM, type CameraShake, chooseCameraTarget, createCameraRig, framedView, JUMP_DISTANCE, resetCamera, shakeOffset, startShake, stepCamera, visibleGroundRadius } from './royale-camera.ts';
+import { buildProbeItems } from './probe-report.ts';
+import { CAMERA_FOV, CAMERA_YAW_SIM, type CameraShake, chooseCameraTarget, createCameraRig, framedView, JUMP_DISTANCE, MAX_DISTANCE, MIN_DISTANCE, resetCamera, shakeOffset, startShake, stepCamera, visibleGroundRadius } from './royale-camera.ts';
 import { COVER_LOOK_NAMES, COVER_STAGE, DRAGON_STAGE, MOTION_STAGE, Showcase, showcaseDistance, type CoverLook } from './showcase.ts';
 import { createProjector, screenToGround, type CameraPose, type Projector } from './screen-projection.ts';
+import { bodyScale } from './self-look.ts';
 import { StatusView } from './status-view.ts';
 import { spawnStaticKit } from './static-kit.ts';
 import { createTerrain } from './terrain-mesh.ts';
@@ -137,7 +143,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       yield () => materials.dispose();
       // 世界地形：有高低、有河有湖。field = 人踩的那一层（桥上是桥面），field.ground = 露着的地面，field.cover = 从天上看的那一层（水面盖住河床）。
       const field = createWorldField();
-      const terrain = createTerrain(world, assets, materials.ground, field, worldGroundColor);
+      // 顶点上顺带写着“这里是什么地表”（草 / 土 / 碎石 / 岩面各几成、有多湿）：地面细节材质照它叠细节，旧材质不读它。
+      const terrain = createTerrain(world, assets, materials.ground, field, worldGroundColor, groundWeights);
       yield () => terrain.dispose();
       // 桥、浅滩和岩坎拼成一张网格，只占 1 个实体。
       const crossings = spawnStaticKit(world, assets, materials.scenery, buildLedgeKit(buildCrossingsKit()));
@@ -148,6 +155,17 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       yield () => water.dispose();
       const landmark = createLandmark(world, assets, materials, field);
       yield () => landmark.dispose();
+      // 地面细节：材质从资源包加载，好了就把地形和王庭的石板地换过去、旧的地面材质还掉（总数不变）；加载不出来就什么都不换（见 ground-material-view.ts）。
+      const groundDetail = createGroundDetail(assets, {
+        paint: materials.paint,
+        apply: (material) => {
+          terrain.setMaterial(material);
+          landmark.setFloorMaterial(material);
+        },
+        retire: () => materials.retireGround(),
+        revive: () => materials.reviveGround(),
+      });
+      yield () => groundDetail.dispose();
       const clouds = createCloudSea(world, assets, materials.scenery);
       yield () => clouds.dispose();
       // 场景摆设的总管：障碍、地面装饰和地标的立体构件。环境套件（env.*）到货的部分用美术模型画，其余用代码拼的占位（见 env-props.ts）。
@@ -190,8 +208,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       // 模型登记处（和各画面模块共用同一个）：只为了把美术模型占的实体和材质算进预算。
       const models = acquireModelRegistry(world, assets);
       yield () => models.release();
-      /** 全部材质：公共的 + 美术模型的（自带的和染色的）+ 树木淡化的（每个带树的套件 1 个）+ 水面和职业特效的（各 1 个）。 */
-      const materialCount = () => materials.count + models.registry.materialCount + props.materialCount + water.materialCount + classView.materialCount;
+      /** 全部材质：公共的 + 美术模型的（自带的和染色的）+ 树木淡化的（每个带树的套件 1 个）+ 水面和职业特效的（各 1 个）+ 地面细节的（换上以后 1 个，同时公共的少 1 个）。 */
+      const materialCount = () => materials.count + models.registry.materialCount + props.materialCount + water.materialCount + classView.materialCount + groundDetail.materialCount;
       const budget = () => ({
         meshEntities:
           terrain.entities.length + crossings.entities.length + embers.entities.length + water.entities.length + props.meshEntityCount + landmark.entities.length + clouds.entities.length + actors.meshEntityCount +
@@ -225,6 +243,16 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       let tourWanted = -1;
       /** 比光影效果的调试消息（?seed=N&light=…）；null = 没有。 */
       let labWanted: LightLabMessage | null = null;
+      /**
+       * 量画面的调试模式（?probe=1，默认关，见 shared/probe-message.ts）：开了以后每帧把画面里的对象在屏幕的哪里报给 HUD；
+       * probeDistance 不是 null 时镜头固定在那么多米（滚轮和展台各档自己的距离都不算数）。只读状态、只动镜头距离，不碰规则。
+       * probeHold = 量数工具截图的那一下让对局停住：这几个固定步不走规则、不摆展台，位置全停在上一步（动作和特效照常播），松开接着走。
+       */
+      let probeWanted: ProbeRequest | null = null;
+      let probeOn = false;
+      let probeDistance: number | null = null;
+      let probeFrame = 0;
+      let probeHold = false;
       /** 展台第 10 档上一帧用的是哪种画法（换的时候在控制台留一行，截图才知道拍到的是哪一种）。 */
       let coverLook: CoverLook = 'on';
       const latch = createLatch();
@@ -307,6 +335,11 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           if (isHudCommand(event.data)) pending.push(event.data);
           else if (isShowcaseMessage(event.data)) showcaseWanted = { stage: event.data.stage, spot: event.data.spot ?? 0 };
           else if (isTerrainTourMessage(event.data)) tourWanted = event.data.spot;
+          else if (isProbeRequest(event.data)) probeWanted = event.data;
+          else if (isGroundDetailMessage(event.data)) {
+            groundDetail.setOld(event.data.old === true);
+            groundDetail.setStrength(event.data.strength);
+          }
           else if (isLightLabMessage(event.data)) labWanted = event.data;
           else if (isMinimapTerrainRequest(event.data)) post(minimapTerrainMessage());
         };
@@ -445,6 +478,14 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             actors.beginMatch(driver.state);
             rig.snap = true;
           }
+          if (probeWanted !== null) {
+            probeOn = true;
+            probeDistance = probeWanted.distance === null ? null : Math.min(MAX_DISTANCE, Math.max(MIN_DISTANCE, probeWanted.distance));
+            probeHold = probeWanted.hold === true;
+            probeWanted = null;
+          }
+          // 停住：这一步什么都不走（按下的键留着，松开以后照常处理）。
+          if (probeHold) return;
           const self = driver.state.fighters[0];
           // HUD 上点了“按 F 拾取”：和按 F 一样，先取消“朝指针走”的目的地。
           if (driver.interactPending) clearMoveGoal(goal);
@@ -520,7 +561,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           props.refresh();
           // 比赛结束后模拟不再走：位置用最后一步的，动作时间改由画面时钟接着往前走。
           const running = state.phase === 'running';
-          const alpha = running && !driver.selecting ? Math.min(1, Math.max(0, fixed.overstep / fixed.delta)) : 1;
+          const alpha = running && !driver.selecting && !probeHold ? Math.min(1, Math.max(0, fixed.overstep / fixed.delta)) : 1;
           if (running) finishedAt = -1;
           else if (finishedAt < 0) finishedAt = time.elapsed;
           const afterEnd = running ? 0 : time.elapsed - finishedAt;
@@ -530,6 +571,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           if (rig.targetId !== watching && Math.hypot(focus.x - rig.look[0], focus.z - rig.look[2]) > JUMP_DISTANCE) rig.snap = true;
           const size = host.drawingBufferSize?.();
           const aspect = size !== undefined && size.height > 0 ? size.width / size.height : 16 / 9;
+          // 量画面的调试模式要求固定镜头距离时，每帧钉住（展台、重开都会改距离，钉在这里最省事）。
+          if (probeDistance !== null) rig.distanceGoal = rig.distance = probeDistance;
           // 用滚轮想要的距离和当前距离里较大的那个：拉远的过程中不会有怪在画面边上晚一拍才出现。
           viewRange = visibleGroundRadius(Math.max(rig.distance, rig.distanceGoal), aspect);
           actors.update(state, alpha, time.delta, time.elapsed, afterEnd);
@@ -587,6 +630,15 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           pose = { ...framedView(rig, shakeOffset(shake, time.elapsed), punch.at(time.elapsed)), fovY: CAMERA_FOV, aspect };
           setTransformLookAt(world, environment.camera, pose.eye, pose.look).unwrap();
           project = createProjector(pose);
+          // 量画面的调试模式：用这一帧的镜头和这一帧摆好的位置报，和画出来的是同一帧。
+          if (probeOn) {
+            post({
+              type: 'br-probe', frame: ++probeFrame, tick: state.tick, distance: rig.distance,
+              items: buildProbeItems(state, { fighters: actors.fighters, monsters: monsters.monsters }, {
+                project, groundAt: field.sample, ringAt: worldRing, focusX: target.x, focusZ: target.z, range: viewRange, bodyScale,
+              }),
+            } satisfies ProbeReport);
+          }
           // 树挡住人就变半透明：要用这一帧镜头的真实位置，所以放在镜头之后。展台第 10 档会轮流关掉它做对比，平时一直开着。
           const look = showcase.coverLook(state.tick);
           if (look !== coverLook && showcase.stage === COVER_STAGE) console.info(`[showcase] 树后面，现在的画法：${COVER_LOOK_NAMES[look]}（第 ${state.tick} 步）`);
