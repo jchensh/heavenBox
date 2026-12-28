@@ -36,7 +36,7 @@ import type { ClassProc, MatchState, SimEvent } from '../sim/types.ts';
 import { beamTint, beamTintKits } from './beam-tint.ts';
 import { burstKit, critKit, evadeKit, gustKit, haloKit, healKit, openingKit, pillarKit, puffKit, riposteKit, slashKit, sparkKit, whiffKit, whirlKit } from './fx-meshes.ts';
 import { popIn, popOut } from './fx-shapes.ts';
-import { hitLag, skillWeight } from './impact.ts';
+import { bladeLag, hitLag, skillWeight } from './impact.ts';
 import type { MaterialHandle, RoyaleMaterials } from './materials.ts';
 import type { MeshKit } from './mesh-kit.ts';
 import { MONSTERS } from './palette.ts';
@@ -368,7 +368,9 @@ export class FxView {
         break;
       case 'monster-death': {
         const slot = monsterTierSlot(event.tier, MONSTERS.length);
-        this.emit('burst', event.x, event.z, 0.5, now, { size: BURST_SIZE[slot] ?? 1.95, yaw: event.monsterId * 1.3, variant: slot });
+        // 雾刃当场打死的，等刃尖到了再爆开，和命中的火花同一帧：不然是怪先炸了、刀才飞到。
+        const delay = state === undefined ? 0 : bladeLag(event.killerFighterId, event.x, event.z, state);
+        this.emit('burst', event.x, event.z, 0.5, now, { size: BURST_SIZE[slot] ?? 1.95, yaw: event.monsterId * 1.3, variant: slot, delay });
         break;
       }
       case 'boss-spawn': {
@@ -387,7 +389,7 @@ export class FxView {
         break;
       }
       case 'fighter-death':
-        this.emit('puff', event.x, event.z, 0.9, now, { size: 1.3 });
+        this.emit('puff', event.x, event.z, 0.9, now, { size: 1.3, delay: state === undefined || event.killerKind !== 'fighter' ? 0 : bladeLag(event.killerId, event.x, event.z, state) });
         break;
       case 'loot-replace':
         // 替换上了更强的装备：光柱 + 带星的地面光环，品质色（烬冠档取这一刻轮到的颜色），跟着这个人走。战力没涨不放。

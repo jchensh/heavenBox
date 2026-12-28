@@ -111,6 +111,30 @@ describe('画面都等它', () => {
     expect(lit()).toEqual([1 + 1, 1 + 1]);
   });
 
+  it('当场打死的：怪爆开的土和碎屑、玩家倒地的烟团也等刃尖到了才扬起来，和火花同一帧；别人打死的、毒圈毒死的、普攻打死的当场就扬', () => {
+    const { state, event, lag } = shot(5, 0, 0, { targetKind: 'monster', targetId: 3 }), { fx } = scene(state), at = { x: event.x, z: event.z };
+    const pools = (fx as unknown as { pools: Record<'spark' | 'burst' | 'puff', { slots: { visible: boolean }[] }> }).pools, lit = () => [pools.spark, pools.burst, pools.puff].map((p) => p.slots.filter((s) => s.visible).length);
+    const beast = (killerFighterId: number): SimEvent => ({ type: 'monster-death', monsterId: 3, tier: 1, killerFighterId, ...at });
+    const man = (killerKind: 'fighter' | 'monster' | 'circle', killerId: number): SimEvent => ({ type: 'fighter-death', fighterId: 1, killerKind, killerId, killerName: '', rank: 5, bagId: -1, ...at });
+    for (const e of [event, beast(0), man('fighter', 0)]) fx.onEvent(e, 1, state);
+    for (const now of [1, 1 + lag - 0.01]) {
+      fx.update(now);
+      expect(lit(), `打中后 ${(now - 1).toFixed(3)} 秒`).toEqual([0, 0, 0]);
+    }
+    fx.update(1 + lag + 0.01);
+    expect(lit()).toEqual([1, 1, 1]);
+    fx.update(4);
+    expect(lit()).toEqual([0, 0, 0]);
+    // 同一步里别人打死的、怪打死的、毒圈毒死的，不关雾刃的事。
+    for (const e of [beast(2), man('fighter', 2), man('monster', 0), man('circle', 0)]) fx.onEvent(e, 5, state);
+    expect(lit()).toEqual([0, 1, 3]);
+    // 雾刃放完以后，他再用普攻打死的也当场扬。
+    fx.update(8);
+    state.tick += 30;
+    fx.onEvent(beast(0), 9, state);
+    expect(lit()).toEqual([0, 1, 0]);
+  });
+
   it('闪白和挨打的动作：战士和怪都等刃尖到了才开始，闪的长度不变；别的攻击当场闪', () => {
     const { state, event, lag } = shot(5, 0, 0), { world, actors, monsters, materials } = scene(state), foe = state.monsters.find((m) => m.alive)!;
     Object.assign(foe, { x: 0, z: 5 });

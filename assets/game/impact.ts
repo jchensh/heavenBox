@@ -156,17 +156,18 @@ export function skillWeight(event: AttackEvent, state: MatchState): 'light' | 's
   return skillConfig(lastSkill).ult ? 'ult' : 'skill';
 }
 
-/**
- * 命中的画面（火花、暴击星、闪白、挨打的动作）要比规则晚多少秒：规则在放出来那一步就结算了伤害，而雾影的雾刃还在飞，等刃尖碰到人再亮。
- * 只有雾刃要等，别的都是 0。伤害数字、掉血和“顿”不等。
- */
-export function hitLag(event: AttackEvent, state: MatchState): number {
-  if (!event.skill || event.attackerKind !== 'fighter') return 0;
-  const f = state.fighters[event.attackerId];
-  if (f === undefined || f.classId !== 'mist' || f.cls.lastSkill !== 'mist-blade' || skillWeight(event, state) !== 'skill') return 0;
-  const dx = event.x - f.x, dz = event.z - f.z, side = Math.atan2(dx, dz) - f.yaw;
+/** fighterId 这一步刚放出雾刃的话，刃尖要飞多少秒才碰到 (x, z)；没在放返回 0。 */
+export function bladeLag(fighterId: number, x: number, z: number, state: MatchState): number {
+  const f = state.fighters[fighterId];
+  if (f === undefined || f.classId !== 'mist' || f.cls.lastSkill !== 'mist-blade' || f.cls.lastSkillTick !== state.tick) return 0;
+  const dx = x - f.x, dz = z - f.z, side = Math.atan2(dx, dz) - f.yaw;
   return bladeDelay(Math.hypot(dx, dz), Math.atan2(Math.sin(side), Math.cos(side)));
 }
+/**
+ * 命中的画面（火花、暴击星、闪白、挨打的动作）要比规则晚多少秒：规则在放出来那一步就结算了伤害，而雾影的雾刃还在飞，等刃尖碰到人再亮。
+ * 只有雾刃要等，别的都是 0。当场打死的，爆开的土和烟团也一起等（fx.ts，多数命中都是当场打死）。伤害数字、掉血、倒地和“顿”不等。
+ */
+export const hitLag = (event: AttackEvent, state: MatchState): number => (event.skill && event.attackerKind === 'fighter' ? bladeLag(event.attackerId, event.x, event.z, state) : 0);
 
 /** 古龙这一下打中主角之后，多久以内的砸地算“波及主角”（秒）。 */
 const SLAM_WINDOW = 0.4;
