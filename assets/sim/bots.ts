@@ -94,6 +94,11 @@ const SHOWDOWN_FIRST_STRIKE_SECONDS = 22;
 /** 王冠决战对峙时绕着场子慢慢走，不站桩：每次往前挪这么大的角度（弧度），用几成的速度走。两人往同一个方向绕，所以距离不变。 */
 const SHOWDOWN_CIRCLING_ANGLE = 0.5;
 const SHOWDOWN_CIRCLING_PACE = 0.45;
+/**
+ * 有职业的 AI 每隔这么多秒换一次方向，来回踱步：对手站着不动时，一直往一边绕很快就走到“再走就离他太近”的地方，
+ * 会在那里空站二三十秒。两人按同一个钟点换向，距离还是不变。
+ */
+const SHOWDOWN_PACE_TURN_SECONDS = 5;
 /** 主动开打要求“我杀他的时间 ≤ 他杀我的时间 × 这个系数”；系数随缩圈轮数变大（越到后面越敢打）。 */
 const AGGRESSION_BASE = 0.55;
 const AGGRESSION_PER_PHASE = 0.05;
@@ -1132,7 +1137,10 @@ function setArenaGoal(state: MatchState, f: Fighter): void {
   if (Math.abs(apart) < SHOWDOWN_FACE_OFF_ANGLE) {
     angle = theirs + (apart > 0 || (apart === 0 && f.id < o.id) ? SHOWDOWN_FACE_OFF_ANGLE : -SHOWDOWN_FACE_OFF_ANGLE);
   }
-  if (isCircling(state, f)) angle += SHOWDOWN_CIRCLING_ANGLE;
+  if (isCircling(state, f)) {
+    const back = f.classId !== null && Math.floor((state.tick - s.startTick) / (SHOWDOWN_PACE_TURN_SECONDS * TICKS_PER_SECOND)) % 2 === 1;
+    angle += back ? -SHOWDOWN_CIRCLING_ANGLE : SHOWDOWN_CIRCLING_ANGLE;
+  }
   f.goal = 'rotate';
   b.goalId = -1;
   b.goalX = c.cx + Math.sin(angle) * standR;

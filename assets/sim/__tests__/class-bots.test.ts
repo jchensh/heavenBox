@@ -384,6 +384,38 @@ describe('王冠决战', () => {
     return { used, woke };
   }
 
+  it('等开打的时候对手站着不动：来回踱步，不会站着发愣；也不会踱到他跟前', () => {
+    for (const id of CLASS_IDS) {
+      const s = classArena(['cleaver', id]);
+      const [me, f] = [s.fighters[0]!, s.fighters[1]!];
+      for (const o of s.fighters) if (o.id > 1) o.alive = false;
+      f.isBot = true;
+      f.goal = 'idle';
+      s.tick = 30_000;
+      f.brain.nextThinkTick = 0;
+      Object.assign(me, { x: 0, z: 13 });
+      Object.assign(f, { x: 30, z: -10 });
+      let [x, z, still, longest, closest, sides] = [f.x, f.z, 0, 0, Infinity, 0];
+      let turn = 0;
+      const waiting = (): boolean => f.goal !== 'fight';
+      for (let i = 0; i < ticks(34) && waiting(); i++) {
+        run(s, 1);
+        const inside = Math.hypot(f.x, f.z) < 18;
+        if (Math.hypot(f.x - x, f.z - z) > 0.5) {
+          // 绕着圆心往哪边挪的：正 / 负。
+          const side = Math.sign(x * f.z - z * f.x);
+          if (inside && side !== turn) sides++;
+          if (inside) turn = side;
+          [x, z, still] = [f.x, f.z, 0];
+        } else if (++still > longest) longest = still;
+        closest = Math.min(closest, Math.hypot(f.x - me.x, f.z - me.z));
+      }
+      expect(longest, id).toBeLessThan(ticks(2));
+      expect(sides, id).toBeGreaterThanOrEqual(3);
+      expect(closest, id).toBeGreaterThan(12);
+    }
+  });
+
   it('决战场到位以后，首领睡在旁边也照放大招；Q 还是避开它', () => {
     for (const id of ['cleaver', 'bloodpact'] as const) {
       expect(besideBoss(id, 'hold', true).used, id).toEqual([CLASSES[id].ult.id]);
