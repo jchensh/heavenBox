@@ -5,6 +5,7 @@
  *    个个带同一个名字会把画面占满；精英（灰疤兽人 / 烬鳞龙裔 / 烬冠禁卫）的血条一档比一档宽一点、框的颜色也不同，靠这个认）；
  *    最多 MONSTER_LABEL_MAX 个，先保当前目标，再保首领、精英（同是精英时档位高的在前）、已经被打掉血的，
  *    最后才是离画面中心（也就是自己）近的满血小怪。
+ *  - 裁锋正在数破绽的那个目标（带 openings）和当前目标一样不裁掉：数到第几下就靠标签上的刻痕看。
  *  - 战力比我高出 30% 以上的玩家标“危险”，比我低 30% 以上的标“可击杀”。
  */
 import { BOSS_TIER } from '../sim/config.ts';
@@ -44,8 +45,8 @@ function centerDist2(label: Pick<HudLabel, 'sx' | 'sy'>): number {
 }
 
 /** 怪物的优先级，数字越小越先保留。 */
-export function monsterPriority(label: Pick<HudLabel, 'power' | 'targeted' | 'hpFraction'>): number {
-  if (label.targeted) return 0;
+export function monsterPriority(label: Pick<HudLabel, 'power' | 'targeted' | 'hpFraction' | 'openings'>): number {
+  if (label.targeted || label.openings) return 0;
   if (label.power >= MONSTER_NAME_MIN_TIER) return 1;
   if (label.power >= MONSTER_ELITE_MIN_TIER) return 2;
   if (label.hpFraction < 1) return 3;
@@ -66,7 +67,8 @@ export function selectLabels(
   const fighters: HudLabel[] = [];
   const monsters: HudLabel[] = [];
   for (const label of labels) (label.kind === 'fighter' ? fighters : monsters).push(label);
-  fighters.sort((a, b) => Number(b.targeted) - Number(a.targeted) || centerDist2(a) - centerDist2(b) || a.id - b.id);
+  const kept = (l: HudLabel) => Number(l.targeted || (l.openings ?? 0) > 0);
+  fighters.sort((a, b) => kept(b) - kept(a) || centerDist2(a) - centerDist2(b) || a.id - b.id);
   monsters.sort((a, b) => monsterPriority(a) - monsterPriority(b) || eliteRank(b) - eliteRank(a) || centerDist2(a) - centerDist2(b) || a.id - b.id);
   return [...fighters.slice(0, Math.max(0, fighterMax)), ...monsters.slice(0, Math.max(0, monsterMax))];
 }

@@ -3,13 +3,15 @@
  * 在没有渲染器的 World 里真的建出实体，改模拟状态，读实体的 Visibility / 网格 / 材质 / Transform。
  * 重点是预算：池子大小固定，掉再多东西实体数也不变；新的一局全部藏起来；拆除后不漏资产。
  */
-import { MeshFilter, MeshRenderer, Visibility, VisibilityStateValue } from '@forgeax/engine/render';
+import type { World } from '@forgeax/engine/ecs';
+import { MeshFilter, MeshRenderer, PointLight, Visibility, VisibilityStateValue } from '@forgeax/engine/render';
 import { Transform } from '@forgeax/engine/scene';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FIGHTER_COUNT, LOOT_HIT_FLASH_SECONDS, RAINBOW_COLORS, RAINBOW_RARITY, RARITY_COUNT, TICKS_PER_SECOND } from '../../sim/config.ts';
 import { createMatch } from '../../sim/index.ts';
 import type { Gear, MatchState } from '../../sim/types.ts';
-import { BAG_GEMS, BAG_POOL, BagView } from '../bag-view.ts';
+import { BAG_GEMS, BAG_PEEK, BAG_POOL, BagView } from '../bag-view.ts';
+import { GLOW_LOOK, GlowLights } from '../glow-lights.ts';
 import { LootHighlight } from '../loot-highlight.ts';
 import { bagGlowKit, bagKit, beamKit, iconKits, rainbowBeamKit } from '../loot-meshes.ts';
 import { LOOT_POOL, lootDrawPriority, LootView } from '../loot-view.ts';
@@ -279,6 +281,8 @@ describe('遗物', () => {
     const owner = state.fighters[2]!;
     const bag = placeBag(state, 5, 5, owner, [['weapon', 6], ['helmet', 1], ['armor', 3]]);
     bags.update(state.bags, 1);
+    // 人快趴平时才长出来，掉出来 1.25 秒落稳（2026-12-28 以前当帧就是完整大小）。
+    bags.update(state.bags, 3);
     expect(bags.shown).toBe(1);
     expect(bags.gemsShown).toBe(3);
     const slot = bagSlots(bags).find((s) => s.bagId === bag.id)!;
@@ -295,7 +299,7 @@ describe('遗物', () => {
     expect(slot.gems.slice(0, 3).map((g) => materialOf(g))).toEqual([materials.lootGem[6], materials.lootGem[1], materials.lootGem[3]]);
     // 最好的那件被拿走：光幕降档，宝石少一颗，剩下的颜色跟着包里的顺序。
     bag.items.shift();
-    bags.update(state.bags, 1.1);
+    bags.update(state.bags, 3.1);
     expect(bags.gemsShown).toBe(2);
     expect(materialOf(slot.glow)).toBe(materials.beam);
     expect(tintOf(slot.glow, bagGlowKit)).toBe(3);
@@ -304,7 +308,7 @@ describe('遗物', () => {
     // 搜刮空：整个消失，位置让出来。
     bag.items.length = 0;
     bag.alive = false;
-    bags.update(state.bags, 1.2);
+    bags.update(state.bags, 3.2);
     expect(bags.shown).toBe(0);
     expect(slot.bagId).toBe(-1);
     expect([slot.body, slot.glow, ...slot.gems].every((e) => hidden(e))).toBe(true);
@@ -318,13 +322,14 @@ describe('遗物', () => {
     for (let i = 1; i < FIGHTER_COUNT; i += 1) placeBag(state, i * 6, 0, state.fighters[i]!, [['weapon', i], ['boots', 0]]);
     bags.update(state.bags, 1);
     expect(bags.shown).toBe(FIGHTER_COUNT - 1);
+    bags.update(state.bags, 3);
     expect(bags.gemsShown).toBe((FIGHTER_COUNT - 1) * 2);
     const rainbow = bagSlots(bags).find((s) => s.bagId === state.bags.length - 1)!;
     // 轮换的是网格（每档颜色一张），材质一直是 beam。
     const seen = new Set<unknown>();
     const tints = new Set<number>();
     for (let i = 0; i < 12; i += 1) {
-      bags.update(state.bags, 2 + i * 0.25);
+      bags.update(state.bags, 4 + i * 0.25);
       seen.add(meshOf(rainbow.glow));
       tints.add(tintOf(rainbow.glow, bagGlowKit));
       expect(materialOf(rainbow.glow)).toBe(materials.beam);
@@ -344,16 +349,83 @@ describe('遗物', () => {
     const state = createMatch({ seed: 9 });
     const bag = placeBag(state, 3, 3, state.fighters[1]!, [['weapon', 2]]);
     bags.update(state.bags, 1);
+    // 长满、落稳以后的大小才是原来的大小。
+    bags.update(state.bags, 3);
     const slot = bagSlots(bags).find((s) => s.bagId === bag.id)!;
     const rest = transformOf(slot.body).scale[0]!;
     const sizes = new Set<number>();
     for (let i = 0; i < 10; i += 1) {
-      bags.update(state.bags, 1 + i * 0.07, { kind: 'bag', id: bag.id });
+      bags.update(state.bags, 3 + i * 0.07, { kind: 'bag', id: bag.id });
       sizes.add(Math.round(transformOf(slot.body).scale[0]! * 1000));
     }
     expect(sizes.size).toBeGreaterThan(3);
-    bags.update(state.bags, 2);
+    bags.update(state.bags, 4);
     expect(transformOf(slot.body).scale[0]!).toBeCloseTo(rest, 6);
+  });
+
+  it('人刚倒下时不盖住他：先藏着，快趴平了（0.9 秒）才从小长到大，每帧只大一点；够得着的当场先露出一个小的，走开了也不缩回去', () => {
+    for (const close of [false, true]) {
+      const { bags, hidden, transformOf } = setup(), state = createMatch({ seed: 9 }), bag = placeBag(state, 3, 3, state.fighters[1]!, [['weapon', 6], ['boots', 2]]);
+      const focus = { kind: 'bag', id: bag.id } as const, slot = (): BagSlotView => bagSlots(bags).find((s) => s.bagId === bag.id)!;
+      /** 星陨（6）的光环和宝石长满时多大。 */
+      const GLOW_FULL = 0.85 + BEAM_WIDTH[6]! * 0.25, GEM_FULL = 1 + 6 * 0.08;
+      /** 离掉出来 age 秒：袋子、光环、宝石各多大（藏着算 0），取完整大小的几成。 */
+      const full = 1.25, size = (age: number, reach: boolean): number => {
+        bags.update(state.bags, 10 + age, reach ? focus : undefined);
+        expect(bags.shown).toBe(1);
+        const s = slot(), parts = [s.body, s.glow, s.gems[0]!];
+        expect(new Set(parts.map((e) => hidden(e))).size).toBe(1);
+        if (hidden(s.body)) return 0;
+        // 袋子落地时会压扁，体积不变，所以按体积算大小；光环自己会轻轻呼吸（上下 6%）。
+        const [body, glow, gem] = parts.map((e) => transformOf(e).scale) as readonly ArrayLike<number>[], grown = Math.cbrt(body![0]! * body![1]! * body![2]!) / full;
+        expect(Math.abs(glow![0]! / GLOW_FULL / grown - 1), `第 ${age.toFixed(2)} 秒，光环和袋子一样长到几成`).toBeLessThan(0.07);
+        expect(gem![0]! / GEM_FULL / grown, `第 ${age.toFixed(2)} 秒，宝石和袋子一样长到几成`).toBeCloseTo(1, 6);
+        return grown;
+      };
+      let last = size(0, close);
+      expect(last).toBeCloseTo(close ? BAG_PEEK : 0, 1);
+      for (let k = 1; k <= 90; k += 1) {
+        const age = k / 60, at = size(age, close && age < 0.2);
+        // 秒数写死，不拿 BAG_WAIT 当标准：人在 0.3～0.8 秒跪着、1 秒才趴平，这段时间里袋子不许盖住他。
+        if (age <= 0.8) expect(at, `第 ${age.toFixed(2)} 秒`).toBeLessThan(0.5);
+        if (age <= 0.8) expect(at > 0, `第 ${age.toFixed(2)} 秒`).toBe(close);
+        if (age >= 1.3) expect(at, `第 ${age.toFixed(2)} 秒`).toBeCloseTo(1, 6);
+        expect(Math.abs(at - last), `第 ${age.toFixed(2)} 秒`).toBeLessThan(0.2);
+        last = at;
+      }
+    }
+  });
+
+  it('遗物的金色灯跟着袋子一起亮：袋子没长出来时不照着倒地的人，按袋子现在的体积亮（还埋在人身子里时几乎不亮）；换一局重新算', () => {
+    const { world, field, bags, hidden, transformOf } = setup(), lights = new GlowLights(world as World, field), state = createMatch({ seed: 9 });
+    const slots = (lights as unknown as { lootSlots: Parameters<World['get']>[0][] }).lootSlots, brightest = (): number => Math.max(...slots.map((e) => world.get(e, PointLight).unwrap().intensity));
+    // 第二轮是同一个编号的遗物，出现在新的一局里。
+    for (const start of [10, 40]) {
+      state.bags.length = 0;
+      bags.reset();
+      lights.reset();
+      const bag = placeBag(state, 3, 3, state.fighters[1]!, [['weapon', 6]]), slot = (): BagSlotView => bagSlots(bags).find((s) => s.bagId === bag.id)!;
+      for (let k = 0; k <= 90; k += 1) {
+        const age = k / 60, now = start + age;
+        bags.update(state.bags, now);
+        // 镜头先离得远，灯不归它；掉出来多久照样从掉出来那一刻算。
+        lights.update([], state.bags, k < 20 ? 500 : 0, 0, 0, now);
+        const scale = hidden(slot().body) ? [0, 0, 0] : [...transformOf(slot().body).scale], grown = Math.cbrt(scale[0]! * scale[1]! * scale[2]!) / 1.25;
+        expect(brightest(), `第 ${age.toFixed(2)} 秒`).toBeCloseTo(GLOW_LOOK.bagIntensity * grown ** 3, 3);
+        if (age <= 0.8) expect(brightest()).toBe(0);
+        if (age >= 1.3) expect(brightest()).toBeCloseTo(GLOW_LOOK.bagIntensity, 6);
+      }
+    }
+    lights.dispose();
+  });
+
+  it('掉出来一会儿以后才走到跟前：没长出来的当场露出来', () => {
+    const { bags, hidden } = setup(), state = createMatch({ seed: 9 }), bag = placeBag(state, 3, 3, state.fighters[1]!, [['weapon', 6]]);
+    bags.update(state.bags, 1);
+    const slot = bagSlots(bags).find((s) => s.bagId === bag.id)!;
+    expect(hidden(slot.body)).toBe(true);
+    bags.update(state.bags, 1.1, { kind: 'bag', id: bag.id });
+    expect([slot.body, slot.glow, slot.gems[0]].map((e) => hidden(e))).toEqual([false, false, false]);
   });
 });
 

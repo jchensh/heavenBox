@@ -4,6 +4,7 @@
  *  - 玩家死亡：身上的装备全部装进一个遗物，放在他脚下。
  * 第 3 轮起没有任何自动拾取：怎么捡见 looting.ts。
  */
+import { classOf } from './classes.ts';
 import { BOSS_TIER, FIGHTER_RADIUS, MONSTER_TIERS, RARITY_COUNT, SLOTS } from './config.ts';
 import { bossDropCount, bossDropRarityWeights } from './monsters.ts';
 import { rollItem } from './items.ts';
@@ -50,6 +51,7 @@ export function rollRarity(state: MatchState, weights: readonly number[]): Rarit
  * 怪物死亡掉落：先按档位的 dropChance 判定掉不掉；掉的话件数和品质概率看档位，部位随机。
  * （怪多了以后不是每只都掉，装备成长才不会一下子到顶。）
  * 首领的件数和品质概率还要看它是第几代（越往后件数越多、品质越高，见 config.ts 的 BOSS_GENERATION）。
+ * 定向掉落：打死它的人有职业时，他的主词条更容易出。
  */
 export function dropMonsterLoot(state: MatchState, m: Monster, killerFighterId: number): void {
   const cfg = MONSTER_TIERS[m.tier - 1]!;
@@ -57,10 +59,12 @@ export function dropMonsterLoot(state: MatchState, m: Monster, killerFighterId: 
   const isBoss = m.tier === BOSS_TIER;
   const count = isBoss ? bossDropCount(m.generation) : cfg.dropCount;
   const weights = isBoss ? bossDropRarityWeights(m.generation) : cfg.dropRarityWeights;
+  const killer = state.fighters[killerFighterId];
+  const favour = killer === undefined ? null : (classOf(killer)?.mainAffix ?? null);
   for (let i = 0; i < count; i++) {
     const slot = SLOTS[nextInt(state, SLOTS.length)]!;
     const rarity = rollRarity(state, weights);
-    dropItem(state, m.x, m.z, rollItem(state, slot, rarity), killerFighterId);
+    dropItem(state, m.x, m.z, rollItem(state, slot, rarity, favour), killerFighterId);
   }
 }
 

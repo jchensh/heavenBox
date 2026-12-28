@@ -4,24 +4,32 @@
  *   新兵 = 光身；老兵 = 一身粗铁；勇将 = 一身霜银；英豪 = 一身辉金；传奇 = 一身星陨
  *  （都按“四件同品质、主属性取中心值、不算词条和阶位”的战力算，也就是隔一档品质升一段）。
  * 真实的战力还包含词条和阶位加成，所以实际会比“字面上那一身”更早到：一身辉金 / 龙血、阶位到骑士高阶的冠军大约就在“传奇”门口。
+ * 有职业时按自己的职业各算一套（职业自带的加成和认主词条的加权都算进去）：不然光着身子就快到老兵了，捡第一件装备就升。只给自己看，不用和别人比。
  * 别人改了装备数值，这里的门槛会自动跟着变。
  *
  * 界面层只引入模拟层的“数值表和类型”，不引入它的规则代码（assets/sim/gear.ts 里还有改状态的函数，不该进页面）。
  * 所以“四件同品质”的战力在这里照着公式写了一遍，只用来定门槛；玩家自己的战力永远用引擎发来的数，不在界面里算。
  */
-import { FIGHTER_BASE, GEAR_TABLE, POWER_WEIGHTS, RARITY_COUNT } from '../sim/config.ts';
-import type { EquippedRarity } from '../sim/types.ts';
+import { CLASS_IDS, CLASS_SYSTEM, CLASSES, FIGHTER_BASE, GEAR_TABLE, POWER_WEIGHTS, RARITY_COUNT } from '../sim/config.ts';
+import type { ClassId, EquippedRarity } from '../sim/types.ts';
 
 export const POWER_TIER_NAMES = ['新兵', '老兵', '勇将', '英豪', '传奇'] as const;
 
-/** 四个部位都穿同一档品质（主属性取中心值、没有词条、扈从初阶）时的战力；-1 = 光身。公式同 config.POWER_WEIGHTS 的注释。 */
-export function fullSetPower(rarity: EquippedRarity): number {
+/** 四个部位都穿同一档品质（主属性取中心值、没有词条、扈从初阶）时的战力；-1 = 光身。公式同 config.POWER_WEIGHTS 的注释；有职业时同 sim/gear.ts 里带 classId 的那一支。 */
+export function fullSetPower(rarity: EquippedRarity, classId?: ClassId): number {
   const at = (table: readonly number[]): number => (rarity === -1 ? 0 : (table[rarity] ?? 0));
   const atk = FIGHTER_BASE.atk + at(GEAR_TABLE.weapon.atk);
   const def = FIGHTER_BASE.def + at(GEAR_TABLE.armor.def);
   const maxHp = FIGHTER_BASE.maxHp + at(GEAR_TABLE.helmet.maxHp) + at(GEAR_TABLE.armor.maxHp) + at(GEAR_TABLE.boots.maxHp);
   const speedBonus = at(GEAR_TABLE.boots.speed);
-  return Math.round(atk * POWER_WEIGHTS.atk + def * POWER_WEIGHTS.def + maxHp / POWER_WEIGHTS.hpDivisor + speedBonus * POWER_WEIGHTS.speedBonus);
+  const sum = (a: number, hp: number, speed: number): number =>
+    a * POWER_WEIGHTS.atk + def * POWER_WEIGHTS.def + hp / POWER_WEIGHTS.hpDivisor + speed * POWER_WEIGHTS.speedBonus;
+  if (classId === undefined) return Math.round(sum(atk, maxHp, speedBonus));
+  const { base, mainAffix, tierAt } = CLASSES[classId];
+  const speed = Math.round((FIGHTER_BASE.speed + speedBonus) * (1 + base.speed) * 100) / 100 - FIGHTER_BASE.speed;
+  const main = base.affix * POWER_WEIGHTS[mainAffix] * CLASS_SYSTEM.mainPowerFactor;
+  const formed = CLASS_SYSTEM.tierPower[base.affix >= tierAt[1] ? 2 : base.affix >= tierAt[0] ? 1 : 0]!;
+  return Math.round(sum(Math.round(atk * (1 + base.atk)), Math.round(maxHp * (1 + base.maxHp)), speed) + main + formed);
 }
 
 /** 能达到的战力范围：光身 ～ 全身最高品质。 */
@@ -39,11 +47,11 @@ export function tierRarity(tierIndex: number): EquippedRarity {
 }
 
 /** 各威名的起点战力（下标同 POWER_TIER_NAMES，严格递增，第 0 个是光身战力）。 */
-export function derivePowerTierThresholds(): number[] {
+export function derivePowerTierThresholds(classId?: ClassId): number[] {
   const steps = POWER_TIER_NAMES.length - 1;
-  const out = [fullSetPower(-1)];
+  const out = [fullSetPower(-1, classId)];
   for (let i = 1; i <= steps; i++) {
-    let value = fullSetPower(tierRarity(i));
+    let value = fullSetPower(tierRarity(i), classId);
     // 防御：数值表被改得不单调时，仍保证门槛严格递增。
     const prev = out[i - 1]!;
     if (!(value > prev)) value = prev + 1;
@@ -52,7 +60,15 @@ export function derivePowerTierThresholds(): number[] {
   return out;
 }
 
+/** 没有职业时的门槛。 */
 export const POWER_TIER_THRESHOLDS: readonly number[] = derivePowerTierThresholds();
+
+const CLASS_THRESHOLDS: ReadonlyMap<ClassId, readonly number[]> = new Map(CLASS_IDS.map((id) => [id, derivePowerTierThresholds(id)]));
+
+/** 自己该用哪一套门槛；没有职业就是原来那一套。 */
+export function classPowerTierThresholds(classId: ClassId | undefined): readonly number[] {
+  return (classId === undefined ? undefined : CLASS_THRESHOLDS.get(classId)) ?? POWER_TIER_THRESHOLDS;
+}
 
 export interface PowerTierInfo {
   /** 威名下标 0～4。 */

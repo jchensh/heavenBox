@@ -3,31 +3,30 @@
  * 不需要引擎、不开窗口、不构建；Node 22.18+ / 24 能直接读 assets/sim 里的 .ts 文件。
  *
  *   node tools/match-stats.mjs                                         # 种子 1～64，打印指标表
- *   node tools/match-stats.mjs --seeds 1001-1064 --workers 4           # 换一批种子；最多用几个线程（默认 4，上限 6）
+ *   node tools/match-stats.mjs --seeds 1001-1064 --workers 4           # 换一批种子；最多用几个线程（默认 4，上限 12）
+ *   node tools/match-stats.mjs --classes                               # 每个人都有职业，多打印职业的几张表
+ *   node tools/match-stats.mjs --classes --set CLASSES.mist.q.damageMultiplier=2 CLASS_SYSTEM.favourWeight=4   # 临时改数，不动 config.ts
  *   node tools/match-stats.mjs --out before.json --label 改前           # 把每局的原始记录存下来
  *   node tools/match-stats.mjs --sim <另一份 assets/sim 目录>           # 量另一个版本的规则（比如从旧提交导出来的）
- *   node tools/match-stats.mjs --compare before.json after.json        # 把存下来的几批结果并排成一张表（不重新跑）
+ *   node tools/match-stats.mjs --compare before.json after.json        # 把存下来的几批结果并排成一张表（不重新跑；有职业和没有职业的可以一起比）
  *
  * 想比较“改规则前后”：先把旧提交的规则导出来，再用同一批种子各跑一遍：
  *   git archive --format=tar --output old.tar <旧提交> assets/sim ，解压后用 --sim 指过去。
- * 指标的口径写在 tools/match-stats/collect.mjs（怎么量）和 summarize.mjs（怎么汇总）里。
+ * 指标的口径写在 tools/match-stats/collect.mjs（怎么量）和 summarize.mjs（怎么汇总）里，职业的在 class-collect.mjs 和 class-summary.mjs。
+ * 职业胜率的误差：64 局约 ±5%，1000 局约 ±1.3%。
  */
 import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isMainThread, workerData } from 'node:worker_threads';
+import { parseOptions } from './match-stats/args.mjs';
+import { classReport } from './match-stats/class-summary.mjs';
 import { collectMatch } from './match-stats/collect.mjs';
+import { runJobs, serveJobs } from './match-stats/pool.mjs';
+import { DEFAULT_SIM, describeChanges, loadConfig, loadSim } from './match-stats/sim.mjs';
 import { markdownTable, summarize } from './match-stats/summarize.mjs';
 
-const SELF = fileURLToPath(import.meta.url);
-const DEFAULT_SIM = resolve(dirname(SELF), '../assets/sim');
-/** 线程上限：这台机器上常常同时在跑别的东西，不把核占满。 */
-const MAX_WORKERS = 6;
-
-async function loadSim(dir) {
-  const url = (file) => pathToFileURL(resolve(dir, file)).href;
-  return { api: await import(url('index.ts')), config: await import(url('config.ts')) };
-}
+const DEFAULTS = { seeds: '1-64', workers: 4, sim: DEFAULT_SIM, classes: false, set: [], out: '', label: '', compare: [] };
 
 /** "1-64" / "1,5,9" / "1-8,42" → 种子数组。 */
 export function parseSeeds(text) {
@@ -42,69 +41,31 @@ export function parseSeeds(text) {
   return seeds;
 }
 
-function parseArgs(argv) {
-  const options = { seeds: '1-64', workers: 4, sim: DEFAULT_SIM, out: '', label: '', compare: [] };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === '--compare') {
-      while (i + 1 < argv.length && !argv[i + 1].startsWith('--')) options.compare.push(argv[++i]);
-    } else if (arg.startsWith('--') && Object.hasOwn(options, arg.slice(2)) && i + 1 < argv.length) {
-      options[arg.slice(2)] = argv[++i];
-    } else {
-      throw new Error(`不认识的参数：${arg}`);
-    }
-  }
-  options.workers = Math.min(MAX_WORKERS, Math.max(1, Math.floor(Number(options.workers)) || 1));
-  return options;
-}
-
-/** 把种子一局一局派给几个线程（谁空了谁拿下一局），结果按种子原来的顺序返回。 */
-function runAll(simDir, seeds, workerCount) {
-  return new Promise((done, fail) => {
-    const results = new Array(seeds.length);
-    let next = 0;
-    let left = seeds.length;
-    const workers = Array.from({ length: Math.min(workerCount, seeds.length) }, () => new Worker(SELF, { workerData: { simDir } }));
-    const feed = (worker) => (next < seeds.length ? worker.postMessage({ index: next, seed: seeds[next++] }) : worker.postMessage(null));
-    for (const worker of workers) {
-      worker.on('message', (m) => {
-        if (m.ready !== true) {
-          results[m.index] = m.record;
-          left--;
-          if (left === 0) done(results);
-        }
-        feed(worker);
-      });
-      worker.on('error', fail);
-    }
-  });
-}
-
-async function workerMain() {
-  const sim = await loadSim(workerData.simDir);
-  parentPort.on('message', (job) => {
-    if (job === null) parentPort.close();
-    else parentPort.postMessage({ index: job.index, record: collectMatch(sim, job.seed) });
-  });
-  parentPort.postMessage({ ready: true });
+/** 几批结果的表：原来的指标表，有职业的批次后面再加职业的表。groups = [{ label, records }]。 */
+function report(groups, config) {
+  console.log(markdownTable(groups.map((g) => ({ label: g.label, rows: summarize(g.records) }))));
+  const classes = classReport(groups, config);
+  if (classes !== '') console.log(`\n${classes}`);
 }
 
 async function main() {
-  const options = parseArgs(process.argv.slice(2));
+  const options = parseOptions(process.argv.slice(2), DEFAULTS);
+  const simDir = resolve(options.sim);
+  const { config, changes } = await loadConfig(simDir, options.set);
   if (options.compare.length > 0) {
-    const groups = options.compare.map((file) => {
-      const saved = JSON.parse(readFileSync(file, 'utf8'));
-      return { label: saved.label, rows: summarize(saved.records) };
-    });
-    console.log(markdownTable(groups));
+    report(options.compare.map((file) => JSON.parse(readFileSync(file, 'utf8'))), config);
     return;
   }
   const seeds = parseSeeds(options.seeds);
   const label = options.label || `种子 ${options.seeds}`;
   const t0 = performance.now();
-  const records = await runAll(resolve(options.sim), seeds, options.workers);
-  if (options.out) writeFileSync(options.out, JSON.stringify({ label, seeds: options.seeds, records }));
-  console.log(markdownTable([{ label, rows: summarize(records) }]));
+  const records = await runJobs(fileURLToPath(import.meta.url), { simDir, sets: options.set, classes: options.classes }, seeds, options.workers);
+  const saved = { label, seeds: options.seeds, records };
+  if (changes.length > 0) saved.set = changes;
+  if (options.out) writeFileSync(options.out, JSON.stringify(saved));
+  if (options.classes && records[0].players === undefined) console.error('这份规则没有职业（或总开关关着），按没有职业量。');
+  if (changes.length > 0) console.log(describeChanges(changes));
+  report([saved], config);
   console.log(`\n${records.length} 局，用时 ${((performance.now() - t0) / 1000).toFixed(0)} 秒，${options.workers} 个线程`);
   const unfinished = records.filter((r) => !r.finished).map((r) => r.seed);
   if (unfinished.length > 0) {
@@ -114,4 +75,7 @@ async function main() {
 }
 
 if (isMainThread) await main();
-else await workerMain();
+else {
+  const sim = await loadSim(workerData.simDir, workerData.sets);
+  serveJobs((seed) => collectMatch(sim, seed, workerData.classes));
+}

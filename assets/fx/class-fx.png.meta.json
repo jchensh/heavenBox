@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0.0",
+  "kind": "external-asset-package",
+  "importer": "image",
+  "source": "class-fx.png",
+  "importSettings": {
+    "colorSpace": "linear",
+    "mipmap": true,
+    "compressionMode": "none",
+    "addressMode": "repeat",
+    "filterMode": "linear"
+  },
+  "subAssets": [
+    {
+      "guid": "01a2ad3a-ae57-7e17-8d64-80dff74f5d6d",
+      "sourceIndex": 0,
+      "kind": "texture",
+      "sourceKey": "image:texture"
+    }
+  ]
+}

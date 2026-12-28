@@ -1,16 +1,19 @@
 /**
  * 对局主流程：开一局（createMatch）和推进一步（stepMatch）。
  * 一步里的顺序是固定的（确定性的一部分）：
- *   冷却和眩晕倒数 → 缩圈（只剩两人时改走王冠决战，见 showdown.ts）→ AI 出输入 → 搜刮 → 玩家移动 → 怪物行动 → 互相挤开 → 玩家出手 → 凋零风暴掉血 → 脱战回血 → 怪物重生
+ *   冷却和眩晕倒数（职业状态、护盾、空格充能也在这里）→ 缩圈（只剩两人时改走王冠决战，见 showdown.ts）→ AI 出输入 → 搜刮 → 玩家移动 → 怪物行动 → 互相挤开 → 玩家出手 → 凋零风暴掉血 → 脱战回血 → 怪物重生
  *   → 首领换代（只在缩圈刚缩完的那一步）→ 超时判定
  *（第 3 轮起没有“自动拾取”这一步；搜刮的规则在 looting.ts）
  */
 import { computeBotInput } from './bots.ts';
 import { createCircle, stepCircle } from './circle.ts';
+import { healFighter, landDash, tickClassState } from './class-rules.ts';
+import { assignClasses, emptyClassState, styleTier } from './classes.ts';
 import { stepFighterCombat } from './combat.ts';
 import {
   AUTO_DISMANTLE_DEFAULT,
   BOT_NAMES,
+  CLASS_SYSTEM,
   DT,
   FIGHTER_COUNT,
   MATCH_HARD_LIMIT_SECONDS,
@@ -24,7 +27,7 @@ import { computePower, computeStats } from './gear.ts';
 import { stepLooting } from './looting.ts';
 import { invalidateMonsterGrid, rebuildMonsterGrid } from './monster-grid.ts';
 import { respawnBossAfterShrink, spawnMonsters, stepMonsterRespawn, stepMonsters } from './monsters.ts';
-import { moveFighters, resolveUnitCollisions } from './movement.ts';
+import { moveFighters, resolveUnitCollisions, settleGust } from './movement.ts';
 import { nextInt, seedToState } from './rng.ts';
 import { beginShowdown, stepShowdown } from './showdown.ts';
 import type { CreateMatchOptions, Fighter, FighterInput, MatchState } from './types.ts';
@@ -81,6 +84,9 @@ export function createMatch(options: CreateMatchOptions): MatchState {
     slots[j] = tmp;
   }
 
+  // 职业用另一份随机数分（assignClasses），不动对局的随机数：有没有职业，同一个种子的出生点和怪都一样。
+  const classes = CLASS_SYSTEM.enabled && options.classes === 'auto' ? assignClasses(seed, FIGHTER_COUNT, options.humanClasses?.slice(0, humanCount)) : null;
+
   const spawnPoints = state.map.spawnPoints;
   for (let id = 0; id < FIGHTER_COUNT; id++) {
     const slot = slots[id]!;
@@ -102,11 +108,17 @@ export function createMatch(options: CreateMatchOptions): MatchState {
       name = options.humanNames?.[id] ?? `玩家${id + 1}`;
     }
     const gear: Fighter['gear'] = [null, null, null, null];
-    const stats = computeStats(gear, 0);
+    const classId = classes === null ? null : classes[id]!;
+    const stats = computeStats(gear, 0, classId);
+    const cls = emptyClassState(classId);
+    cls.tier = styleTier(stats, classId);
     state.fighters.push({
       id,
       name,
       isBot,
+      classId,
+      cls,
+      autoKeepMain: true,
       alive: true,
       x,
       z,
@@ -114,7 +126,7 @@ export function createMatch(options: CreateMatchOptions): MatchState {
       moveSpeed: 0,
       hp: stats.maxHp,
       stats,
-      power: computePower(stats),
+      power: computePower(stats, classId),
       gear,
       exp: 0,
       realmLevel: 0,
@@ -158,6 +170,15 @@ export function createMatch(options: CreateMatchOptions): MatchState {
         routeX: x,
         routeZ: z,
         routeTick: 0,
+        dodgeKey: -1,
+        dodgeTick: -1,
+        ultIdleTick: 0,
+        ultHoldTick: 0,
+        orbit: id % 2 === 0 ? 1 : -1,
+        keepTick: 0,
+        fleeX: 0,
+        fleeZ: 0,
+        fleeTick: 0,
       },
     });
   }
@@ -167,7 +188,7 @@ export function createMatch(options: CreateMatchOptions): MatchState {
   return state;
 }
 
-/** 技能和普攻冷却、冲刺剩余步数、眩晕和眩晕免疫各减一步。 */
+/** 技能和普攻冷却、冲刺剩余步数、眩晕和眩晕免疫、职业状态各减一步。 */
 function tickCooldowns(state: MatchState): void {
   const fighters = state.fighters;
   for (let i = 0; i < fighters.length; i++) {
@@ -175,11 +196,15 @@ function tickCooldowns(state: MatchState): void {
     if (!f.alive) continue;
     if (f.attackCdTicks > 0) f.attackCdTicks--;
     // 冲刺剩余步数在这里（移动之前）减：发动那一步不减，所以冲刺位移和免疫都是完整的 DASH_TICKS 步。
+    const landed = f.dashTicks === 1;
     if (f.dashTicks > 0) f.dashTicks--;
     if (f.skillCdTicks[0] > 0) f.skillCdTicks[0]--;
     if (f.skillCdTicks[1] > 0) f.skillCdTicks[1]--;
     if (f.stunTicks > 0) f.stunTicks--;
     if (f.stunImmuneTicks > 0) f.stunImmuneTicks--;
+    tickClassState(state, f);
+    // 冲刺刚结束 = 落地：压步 / 雾步的窗口从这一步算起，所以放在倒数后面。
+    if (landed) landDash(f);
   }
   // 怪物的眩晕和眩晕免疫也在这里倒数（只有刚被晕过的怪才有数，绝大多数直接跳过）。
   const monsters = state.monsters;
@@ -191,7 +216,7 @@ function tickCooldowns(state: MatchState): void {
   }
 }
 
-/** 凋零风暴：圈外的人每秒掉最大生命的一定百分比（冲刺也躲不掉）。 */
+/** 凋零风暴：圈外的人每秒掉最大生命的一定百分比（冲刺也躲不掉，护盾也挡不住）。 */
 function applyCircleDamage(state: MatchState): void {
   const c = state.circle;
   const fighters = state.fighters;
@@ -225,8 +250,7 @@ function applyRegen(state: MatchState): void {
     const f = fighters[i]!;
     if (!f.alive || f.hp >= f.stats.maxHp) continue;
     if (tick - f.lastCombatTick < REGEN_DELAY_TICKS) continue;
-    f.hp += f.stats.maxHp * fraction;
-    if (f.hp > f.stats.maxHp) f.hp = f.stats.maxHp;
+    healFighter(f, f.stats.maxHp * fraction);
   }
 }
 
@@ -302,6 +326,7 @@ function stepRunning(state: MatchState, inputs: readonly (FighterInput | undefin
   stepMonsters(state);
   if (state.phase !== 'running') return;
   resolveUnitCollisions(state);
+  settleGust(state);
   stepFighterCombat(state, resolvedInputs);
   if (state.phase !== 'running') return;
   applyCircleDamage(state);

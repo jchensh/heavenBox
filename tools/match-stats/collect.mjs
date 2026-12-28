@@ -6,6 +6,7 @@
  * sim = { api: assets/sim/index.ts 的导出, config: assets/sim/config.ts 的导出 }，由调用方按目录加载，
  * 所以同一份统计代码既能量现在的规则，也能量另一个目录里“改之前”的规则。
  */
+import { watchClasses } from './class-collect.mjs';
 
 /** 每整分钟记一次战力排名，最多记到第 14 分钟（15 分钟是硬上限）。 */
 export const RANK_MINUTES = Array.from({ length: 14 }, (_, i) => i + 1);
@@ -23,11 +24,12 @@ function livingByPower(state) {
   return state.fighters.filter((f) => f.alive).sort((a, b) => b.power - a.power);
 }
 
-/** 跑一局并返回原始记录。 */
-export function collectMatch(sim, seed) {
+/** 跑一局并返回原始记录。classes = true：每个人都有职业，记录里多一项 players（见 class-collect.mjs）。 */
+export function collectMatch(sim, seed, classes = false) {
   const { createMatch, stepMatch } = sim.api;
   const { TICKS_PER_SECOND, BOSS_TIER, MATCH_HARD_LIMIT_SECONDS } = sim.config;
-  const state = createMatch({ seed, humanCount: 0 });
+  const state = createMatch(classes ? { seed, humanCount: 0, classes: 'auto' } : { seed, humanCount: 0 });
+  const watch = watchClasses(sim, state);
   const sec = () => state.tick / TICKS_PER_SECOND;
   const hardTicks = (MATCH_HARD_LIMIT_SECONDS + 1) * TICKS_PER_SECOND;
 
@@ -50,6 +52,7 @@ export function collectMatch(sim, seed) {
 
   while (state.phase === 'running' && state.tick < hardTicks) {
     stepMatch(state, []);
+    watch?.step();
     for (const e of state.events) {
       if (e.type === 'attack') {
         if (e.attackerKind === 'fighter' && e.targetKind === 'fighter' && e.damage > 0) {
@@ -164,5 +167,6 @@ export function collectMatch(sim, seed) {
     firstBossAttack,
     loot,
     duel,
+    ...(watch === null ? {} : { players: watch.players() }),
   };
 }

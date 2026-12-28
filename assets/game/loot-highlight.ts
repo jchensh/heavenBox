@@ -9,6 +9,8 @@ import type { EntityHandle, World } from '@forgeax/engine/ecs';
 import { MeshFilter, MeshRenderer, ShadowParticipation, Visibility, VisibilityStateValue } from '@forgeax/engine/render';
 import { Transform } from '@forgeax/engine/scene';
 import type { AssetHandle } from '@forgeax/engine/types';
+import { groundTilt } from './blob-shadow.ts';
+import { mulQuat } from './class-mount.ts';
 import { popIn } from './fx-shapes.ts';
 import { reachRingKit } from './loot-meshes.ts';
 import type { RoyaleMaterials } from './materials.ts';
@@ -67,7 +69,8 @@ export class LootHighlight {
     this.world
       .set(this.entity, Transform, {
         pos: [mark.x, this.field.sample(mark.x, mark.z) + 0.12, mark.z],
-        quat: [0, Math.sin(spin / 2), 0, Math.cos(spin / 2)],
+        // 贴着坡面躺，不然坡高的那一边会埋进地里。
+        quat: mulQuat(groundTilt(this.field, mark.x, mark.z), [0, Math.sin(spin / 2), 0, Math.cos(spin / 2)]),
         scale: [size, 1, size],
       })
       .unwrap();

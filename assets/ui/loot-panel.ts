@@ -5,10 +5,12 @@
  *  - 右栏逐行带箭头：换上以后这一项最终属性涨（绿 ↑）还是跌（红 ↓）、变多少；身上那件有、这件没有的属性也列出来（数值写“—”，红色）。
  *  - 下面那行大字是选“替换”以后战力变多少；两个按钮各写着按下去的完整结果：战力变多少、得多少余烬、会不会晋升到哪一阶。
  *    这些都算上了“旧装备分解的余烬可能让自己当场晋升”，是引擎用真正的结算规则预演出来的（HudLooting.outcomes）。
+ *  - 有职业时：评分把本职业的主词条多算一份（和战力一样，不然评分低的反而推荐替换）；本职业主词条那一行带标记（main）；换上以后流派会升级 / 掉级的，单独写一行（style）。
  */
-import { EXP_NAME, LOOT_BAG_NAME, LOOT_KEYS } from '../sim/config.ts';
-import type { EquippedRarity, Item } from '../sim/types.ts';
+import { CLASS_SYSTEM, CLASSES, EXP_NAME, LOOT_BAG_NAME, LOOT_KEYS, POWER_WEIGHTS } from '../sim/config.ts';
+import type { ClassId, EquippedRarity, Item } from '../sim/types.ts';
 import type { HudLooting, HudLootOutcome } from '../shared/royale-protocol.ts';
+import { styleChange, type StyleChange } from './class-format.ts';
 import { formatPower } from './hud-format.ts';
 import {
   deltaDir, formatStatDelta, formatStatValue, itemStat, itemStatKeys, slotName, statName, STAT_KEYS, type DeltaDir, type StatKey,
@@ -24,6 +26,8 @@ export interface LootRow {
   /** 右栏才有：换上以后这项最终属性的走向和变化量（左栏恒为 same / 空串）。 */
   dir: DeltaDir;
   delta: string;
+  /** 本职业的主词条。 */
+  main?: true;
 }
 
 export interface LootColumn {
@@ -65,6 +69,8 @@ export interface LootPanelModel {
   /** 选“替换”以后：“战力 +132 ↑” / “战力 −40 ↓” / “战力 不变”（已含晋升）。 */
   powerText: string;
   powerDir: DeltaDir;
+  /** 换上以后流派等级会变：“失去 暴击流一级” / “达成 暴击流二级”；不变、没有职业为 null。 */
+  style: StyleChange | null;
   replace: LootChoiceButton;
   dismantle: LootChoiceButton;
   /** false = 防误触时间里，按钮画成不可点。 */
@@ -79,13 +85,20 @@ export const LOOT_EMPTY_TEXT = '空';
 
 const int = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 0);
 
-function column(heading: string, item: Item | null, slot: Item['slot'], rows: LootRow[]): LootColumn {
+/** 装备上写的评分不认职业；有职业时本职业的主词条按 mainPowerFactor 算（公式同 sim/gear.ts 的 computePower，不含流派成型的加分）。 */
+function classScore(item: Item, classId: ClassId | undefined): number {
+  if (classId === undefined) return item.score;
+  const kind = CLASSES[classId].mainAffix;
+  return item.score + itemStat(item, kind) * POWER_WEIGHTS[kind] * (CLASS_SYSTEM.mainPowerFactor - 1);
+}
+
+function column(heading: string, item: Item | null, slot: Item['slot'], rows: LootRow[], classId: ClassId | undefined): LootColumn {
   if (item === null) {
     return { heading, empty: true, rarity: -1, rarityName: LOOT_EMPTY_TEXT, slotName: slotName(slot), score: '', rows: [] };
   }
   return {
     heading, empty: false, rarity: item.rarity, rarityName: rarityStyle(item.rarity).name, slotName: slotName(item.slot),
-    score: `评分 ${int(item.score)}`, rows,
+    score: `评分 ${int(classScore(item, classId))}`, rows,
   };
 }
 
@@ -134,8 +147,10 @@ function outcomeLines(outcome: HudLootOutcome | undefined): Pick<LootChoiceButto
   return { power: power.text, powerDir: power.dir, realm: lootRealmText(outcome) };
 }
 
-export function lootPanelModel(looting: HudLooting): LootPanelModel {
-  const { item, equipped } = looting;
+/** classId = 自己的职业；没有职业不传。 */
+export function lootPanelModel(looting: HudLooting, classId?: ClassId): LootPanelModel {
+  const { item, equipped, styleTier } = looting;
+  const main = classId === undefined ? null : CLASSES[classId].mainAffix;
   const oldRows: LootRow[] = equipped === null ? [] : itemStatKeys(equipped).map((key) => ({
     key, name: statName(key), value: `+${formatStatValue(key, itemStat(equipped, key))}`, dir: 'same', delta: '',
   }));
@@ -149,6 +164,7 @@ export function lootPanelModel(looting: HudLooting): LootPanelModel {
     if (own === 0 && had === 0 && dir === 'same') continue;
     nextRows.push({
       key, name: statName(key), value: own === 0 ? '—' : `+${formatStatValue(key, own)}`, dir, delta: formatStatDelta(key, d),
+      ...(key === main ? { main: true as const } : {}),
     });
   }
   const power = lootPowerText(looting.outcomes?.replace.powerDelta ?? looting.powerDelta);
@@ -157,10 +173,11 @@ export function lootPanelModel(looting: HudLooting): LootPanelModel {
     uid: item.uid,
     title: lootTitle(looting),
     countText: lootCountText(looting.remaining),
-    old: column('身上', equipped, item.slot, oldRows),
-    next: column(looting.sourceKind === 'bag' ? LOOT_BAG_NAME : '地上', item, item.slot, nextRows),
+    old: column('身上', equipped, item.slot, oldRows, classId),
+    next: column(looting.sourceKind === 'bag' ? LOOT_BAG_NAME : '地上', item, item.slot, nextRows, classId),
     powerText: power.text,
     powerDir: power.dir,
+    style: classId === undefined || styleTier === undefined ? null : styleChange(classId, styleTier.now, styleTier.replace),
     replace: {
       label: `${LOOT_KEYS.replace.name} [${LOOT_KEYS.replace.label}]`,
       sub: replaceExp > 0 ? `旧装备分解 +${replaceExp} ${EXP_NAME}` : '',

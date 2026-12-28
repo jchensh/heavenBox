@@ -1,5 +1,5 @@
 /** 测试用的示例数据：HudState（开局第 30 秒，8 人存活，自己满血、没装备、扈从初阶）、装备、对比窗口、头顶标签。 */
-import type { HudLabel, HudLooting, HudLootPrompt, HudState, HudStatDelta } from '../../shared/royale-protocol.ts';
+import type { HudClassState, HudLabel, HudLooting, HudLootPrompt, HudState, HudStatDelta } from '../../shared/royale-protocol.ts';
 import type { Affix, Item, Rarity, Slot } from '../../sim/types.ts';
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends readonly unknown[] ? T[K] : T[K] extends object | null ? DeepPartial<T[K]> : T[K] };
@@ -78,4 +78,12 @@ export function makeLooting(over: Partial<HudLooting> = {}): HudLooting {
 
 export function makePrompt(over: Partial<HudLootPrompt> = {}): HudLootPrompt {
   return { sourceKind: 'loot', rarity: 3, slot: 'weapon', bagOwner: '', count: 1, bestRarity: 3, willAutoDismantle: false, ...over };
+}
+
+/** 造一份职业面板：默认裁锋、流派一级（暴击 23.8%，再 6.2% 到二级）、战意六成、什么都没在放。 */
+export function makeClass(over: Partial<HudClassState> = {}): HudClassState {
+  return {
+    id: 'cleaver', tier: 1, mainValue: 0.238, nextTierAt: 0.3, ultUnlocked: true, fury: 0.6, ultReady: false,
+    dashCharges: 1, dashMax: 1, nextChargeSec: 0, casting: null, pips: { value: 0, max: 3, ready: false }, shield: 0, effects: [], ...over,
+  };
 }

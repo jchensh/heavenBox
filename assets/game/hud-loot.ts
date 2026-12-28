@@ -3,7 +3,7 @@
  * 所有“算数”都调模拟层的纯函数（currentLootItem / previewReplace / previewChoice / lootReach），这里只做相减和取整，不写规则。
  */
 import { LOOT_HIT_FLASH_SECONDS, TICKS_PER_SECOND } from '../sim/config.ts';
-import { currentLootItem, lootReach, previewChoice, previewReplace } from '../sim/index.ts';
+import { currentLootItem, hasMainAffix, lootReach, previewChoice, previewReplace, styleTier } from '../sim/index.ts';
 import type { ChoicePreview, Fighter, LootReach, MatchState, Rarity, Stats } from '../sim/types.ts';
 import type { HudAttrs, HudLooting, HudLootLabel, HudLootOutcome, HudLootPrompt, HudStatDelta } from '../shared/royale-protocol.ts';
 import { bestRarity } from './rarity-look.ts';
@@ -15,9 +15,9 @@ export const LOOT_LABEL_LIMIT = 8;
 /** 标签画在掉落物上方多高（米）。 */
 const LOOT_LABEL_HEIGHT = 1.7;
 
-const round1 = (v: number) => Math.round(v * 10) / 10;
-const round2 = (v: number) => Math.round(v * 100) / 100;
-const round3 = (v: number) => Math.round(v * 1000) / 1000;
+export const round1 = (v: number) => Math.round(v * 10) / 10;
+export const round2 = (v: number) => Math.round(v * 100) / 100;
+export const round3 = (v: number) => Math.round(v * 1000) / 1000;
 
 /** 十项属性的变化量（后 − 前）：攻防血取整，移速两位小数，六个战斗属性三位小数。“+ 0” 把 -0 变成 0。 */
 export function statDelta(before: Stats, after: Stats): HudStatDelta {
@@ -74,6 +74,7 @@ export function buildLooting(state: MatchState, f: Fighter, reach: LootReach = l
     replaceExp: preview.replaceExp,
     dismantleExp: preview.dismantleExp,
     outcomes: { replace: outcome(previewChoice(f, item, 'replace')), dismantle: outcome(previewChoice(f, item, 'dismantle')) },
+    ...(f.classId === null ? {} : { styleTier: { now: styleTier(preview.statsBefore, f.classId), replace: styleTier(preview.statsAfter, f.classId) } }),
     remaining: Math.max(0, reach.count - 1),
     handled: looting.handled,
     ready: state.tick >= looting.decideTick,
@@ -93,7 +94,8 @@ export function buildLootPrompt(f: Fighter, reach: LootReach): HudLootPrompt | n
     bagOwner: nearest.ownerName,
     count: reach.count,
     bestRarity: (reach.bestRarity < 0 ? nearest.item.rarity : reach.bestRarity) as Rarity,
-    willAutoDismantle: nearest.item.rarity < f.autoDismantleBelow,
+    // 带本职业主词条的会留下来开窗口比（见 Fighter.autoKeepMain）。
+    willAutoDismantle: nearest.item.rarity < f.autoDismantleBelow && !(f.autoKeepMain && hasMainAffix(nearest.item, f.classId)),
   };
 }
 

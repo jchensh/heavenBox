@@ -5,18 +5,18 @@
 import { MeshFilter, MeshRenderer, Visibility, VisibilityStateValue } from '@forgeax/engine/render';
 import { Transform } from '@forgeax/engine/scene';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BOSS_TIER, CIRCLE_PHASES, RAINBOW_RARITY, RARITY_COUNT, REALMS, SHRINK_DURATION_SECONDS, TICKS_PER_SECOND } from '../../sim/config.ts';
+import { BOSS_TIER, CIRCLE_PHASES, CLASS_IDS, RAINBOW_RARITY, RARITY_COUNT, REALMS, SHRINK_DURATION_SECONDS, TICKS_PER_SECOND } from '../../sim/config.ts';
 import { computePower, computeStats, createMatch, refreshFighterStats } from '../../sim/index.ts';
-import type { Rarity, SimEvent } from '../../sim/types.ts';
+import type { ClassId, Rarity, SimEvent } from '../../sim/types.ts';
 import { BEAM_TINTS, beamRgba, beamTint } from '../beam-tint.ts';
 import { haloKit, pillarKit, slashKit } from '../fx-meshes.ts';
 import {
   BOSS_FX_RARITY, BOSS_OMEN_SECONDS, BOSS_SPAWN_RADIUS, BOSS_SPAWN_RADIUS_MAX, bossSpawnRadius, FxView, HALO_STRENGTH, REALM_FX_RARITY, slashSize, NOVA_RADIUS,
 } from '../fx.ts';
 import { createMaterials } from '../materials.ts';
-import { AURA_THRESHOLDS, auraKits, auraRarity, auraRealmScale, auraTier, fullSet, PowerAuraView, powerRange } from '../power-aura.ts';
+import { AURA_THRESHOLDS, auraKits, auraRarity, auraRealmScale, auraTier, classPowerRange, fullSet, PowerAuraView, powerRange } from '../power-aura.ts';
 import { RAINBOW_CYCLE } from '../rarity-look.ts';
-import { createHeightField } from '../terrain-mesh.ts';
+import { createHeightField, type HeightField } from '../terrain-mesh.ts';
 import { assetWorld } from './asset-world.ts';
 import { beamTintOf } from './beam-mesh.ts';
 import { attackEvent, newItem, wear, wearSet } from './loot-fixtures.ts';
@@ -95,6 +95,20 @@ describe('战力光环：档位和颜色（纯计算）', () => {
     expect(auraRealmScale(99)).toBe(auraRealmScale(REALMS.length - 1));
   });
 
+  it('有职业：四个职业共用一套门槛，光身都没有光环，一身粗铁都有，一身紫晶都是 2 档，参考的强者都是 3 档', () => {
+    const range = classPowerRange();
+    const power = (id: ClassId, gear: ReturnType<typeof fullSet>, realm = 0) => computePower(computeStats(gear, realm, id), id);
+    for (const id of CLASS_IDS) {
+      expect(auraTier(power(id, [null, null, null, null]), range), id).toBe(0);
+      expect(auraTier(power(id, fullSet(0)), range), id).toBe(1);
+      expect(auraTier(power(id, fullSet(3)), range), id).toBe(2);
+      expect(auraTier(power(id, fullSet(5), 5), range), id).toBe(3);
+    }
+    // 职业自带的加成把战力抬高了，两头都得跟着高，否则光着身子就有光环。
+    expect(range.base).toBeGreaterThan(powerRange().base);
+    expect(range.max).toBeGreaterThan(powerRange().max);
+  });
+
   it('颜色 = 身上装备的平均品质（0～7）', () => {
     const state = createMatch({ seed: 7 });
     const gear = (...rarities: number[]) => rarities.map((r) => (r < 0 ? null : newItem(state, 'weapon', r))) as ReturnType<typeof fullSet>;
@@ -118,6 +132,38 @@ describe('战力光环：档位和颜色（纯计算）', () => {
 });
 
 describe('战力光环：实体', () => {
+  it('开局光着身子：有职业、没有职业都没有光环；同样的战力，有没有职业各按各的门槛', () => {
+    const { auras } = setup();
+    for (const classes of [undefined, 'auto'] as const) {
+      const state = createMatch({ seed: 7, ...(classes === undefined ? {} : { classes }) });
+      const anchors = state.fighters.map((f) => ({ x: f.x, y: 1, z: f.z }));
+      auras.update(state, anchors, 1);
+      expect(state.fighters.map((_, i) => auras.tierOf(i)), String(classes)).toEqual(state.fighters.map(() => 0));
+      for (const f of state.fighters) f.power = 450;
+      auras.update(state, anchors, 2);
+      expect(auras.tierOf(0), String(classes)).toBe(classes === undefined ? 1 : 0);
+    }
+  });
+
+  it('站在坡上：光环贴着坡面躺，一圈都在地面以上；平放的话高的那一边会埋进地里，缺一块', () => {
+    const { world, assets, materials } = setup(), slope = { sample: (x: number, z: number) => x * 0.3 - z * 0.15 } as unknown as HeightField;
+    const auras = new PowerAuraView(world, assets, materials, slope), state = createMatch({ seed: 7 }), f = state.fighters[0]!;
+    cleanups.push(() => auras.dispose());
+    Object.assign(f, { x: 10, z: -4, power: 99999 });
+    const anchors = state.fighters.map((m) => ({ x: m.x, y: slope.sample(m.x, m.z), z: m.z }));
+    for (let now = 1; now < 30; now += 7.3) {
+      auras.update(state, anchors, now);
+      const { pos, quat: [qx, qy, qz, qw], scale } = world.get((auras as unknown as { slots: { entity: number }[] }).slots[0]!.entity as never, Transform).unwrap() as unknown as { pos: number[]; quat: [number, number, number, number]; scale: number[] };
+      for (let i = 0; i < 24; i += 1) {
+        const a = (i / 24) * Math.PI * 2, v = [Math.sin(a) * scale[0]!, 0, Math.cos(a) * scale[2]!];
+        // v 绕四元数转：v + 2q × (q × v + w v)。
+        const c = [qy * v[2]! - qz * v[1]! + qw * v[0]!, qz * v[0]! - qx * v[2]! + qw * v[1]!, qx * v[1]! - qy * v[0]! + qw * v[2]!];
+        const p = [v[0]! + 2 * (qy * c[2]! - qz * c[1]!), v[1]! + 2 * (qz * c[0]! - qx * c[2]!), v[2]! + 2 * (qx * c[1]! - qy * c[0]!)];
+        expect(pos[1]! + p[1]! - slope.sample(pos[0]! + p[0]!, pos[2]! + p[2]!)).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it('每个玩家 1 个实体；穿上装备后出现、换档 / 换品质都是换网格（材质一直是 beam）；升大阶位变大；死了消失', () => {
     const { world, materials, auras, tintOf } = setup();
     const state = createMatch({ seed: 7 });

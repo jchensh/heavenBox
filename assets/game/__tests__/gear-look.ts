@@ -7,6 +7,7 @@ import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import type { World } from '@forgeax/engine/ecs';
 import { MeshFilter, MeshRenderer } from '@forgeax/engine/render';
 import { expect } from 'vitest';
+import { CLASS_IDS } from '../../sim/config.ts';
 import { WEAPON_GLOW } from '../materials.ts';
 import type { ModelInstance } from '../model-instance.ts';
 import { tintColor, type ModelRegistry } from '../model-registry.ts';
@@ -23,6 +24,12 @@ export interface GearLookContext {
   readonly registry: ModelRegistry;
 }
 
+/** 一个装备节点用的两个材质：职业自己的那几件（weapon_gale……）用职业自己的，其余用公共的。 */
+function gearMaterials(name: string): [metal: string, trim: string] {
+  const own = CLASS_IDS.find((id) => name.endsWith(`_${id}`)), tail = own === undefined ? '' : `_${own}`;
+  return [`gear_metal${tail}`, `gear_trim${tail}`];
+}
+
 /**
  * 核对装备节点 name 现在是“第 tier 档”的样子：
  *  - 网格是这个节点第 tier 档的那份带色副本（不是模型自带的那张）；
@@ -32,18 +39,18 @@ export interface GearLookContext {
  * 主角（0 号）挂的是提亮的那一份：每个顶点色都再乘 SELF_LOOK.gain，其余一样。
  */
 export function expectGearLook({ world, assets, registry }: GearLookContext, model: ModelInstance, name: string, tier: number): void {
-  const entity = model.nodes.get(name)!;
+  const entity = model.nodes.get(name)!, [metalName, trimName] = gearMaterials(name);
   const colors = nodeSlotColors(world, assets, entity);
-  expect(colors.map((c) => c.slot)).toEqual(['gear_metal', 'gear_trim']);
+  expect(colors.map((c) => c.slot)).toEqual([metalName, trimName]);
   const mesh = (world.get(entity, MeshFilter).unwrap() as { assetHandle: number }).assetHandle;
   const own = mesh === registry.peekTintedMesh(SLOT, name, `r${tier}.self`), shade = own ? lit : (rgb: readonly number[]) => rgb;
   expect(mesh).toBe(registry.peekTintedMesh(SLOT, name, own ? `r${tier}.self` : `r${tier}`));
   expect(mesh).not.toBe(model.nodeMesh(name)!.mesh);
   const [metal, trim] = [...(world.get(entity, MeshRenderer).unwrap() as { materials: readonly number[] }).materials];
-  expect(metal).toBe(registry.baseMaterial(SLOT, 'gear_metal'));
+  expect(metal).toBe(registry.baseMaterial(SLOT, metalName));
   expect(colors[0]!.color).toEqual(asVertexColor(shade(tintColor('rarity-metal', tier))));
-  expect(registry.peekTint(SLOT, 'gear_metal', 'rarity-metal', tier)).toBeNull();
-  const lent = registry.peekTint(SLOT, 'gear_trim', 'rarity-trim', tier);
+  expect(registry.peekTint(SLOT, metalName, 'rarity-metal', tier)).toBeNull();
+  const lent = registry.peekTint(SLOT, trimName, 'rarity-trim', tier);
   if (WEAPON_GLOW[tier]! > 0) {
     expect(lent).not.toBeNull();
     expect(trim).toBe(lent);
@@ -54,7 +61,7 @@ export function expectGearLook({ world, assets, registry }: GearLookContext, mod
     expect(values.emissiveIntensity).toBe(WEAPON_GLOW[tier]);
   } else {
     expect(lent).toBeNull();
-    expect(trim).toBe(registry.baseMaterial(SLOT, 'gear_trim'));
+    expect(trim).toBe(registry.baseMaterial(SLOT, trimName));
     expect(colors[1]!.color).toEqual(asVertexColor(shade(tintColor('rarity-trim', tier))));
   }
 }

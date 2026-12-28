@@ -6,16 +6,17 @@
  *  - 按钮点了发 HudCommand 'loot-choice'（带当前这件的 uid），然后立刻失焦（焦点留在界面里引擎收不到键盘）；
  *  - ready = false（刚换到这一件的防误触时间）时按钮是灰的，点了不发命令；
  *  - 挨打时边框闪红，窗口不关；被别人先拿走时显示“已被 某某 拿走”：只盖住窗口的标题那一行，不挡属性对比（窗口随即跳到下一件或关掉，这句话多留一会儿）。
+ *  - 有职业时：主词条那一行标出来；换上会让流派升级 / 掉级时，按钮上面多一行（掉级红、升级金）。
  */
 import type { HudCommand, HudLooting } from '../shared/royale-protocol.ts';
 import { blurButton, makeEl, replayAnimation, setText } from './dom-util.ts';
 import { betterChoice, lootPanelModel, lootTakenText, type LootChoiceButton, type LootColumn, type LootPanelModel } from './loot-panel.ts';
-import type { Slot } from '../sim/types.ts';
+import type { ClassId, Slot } from '../sim/types.ts';
 import { applyRarity } from './rarity-style.ts';
 import { trackHover, type UiPointerTracker } from './ui-pointer.ts';
 
 export const LOOT_PARTS = [
-  'loot', 'loot-title', 'loot-count', 'loot-old', 'loot-new', 'loot-power', 'loot-replace', 'loot-dismantle', 'loot-notice',
+  'loot', 'loot-title', 'loot-count', 'loot-old', 'loot-new', 'loot-power', 'loot-style', 'loot-style-title', 'loot-style-detail', 'loot-replace', 'loot-dismantle', 'loot-notice',
 ] as const;
 
 export type LootPartName = (typeof LOOT_PARTS)[number];
@@ -24,8 +25,8 @@ export type LootPartName = (typeof LOOT_PARTS)[number];
 export const LOOT_NOTICE_MS = 1800;
 
 export interface LootPanelView {
-  /** 按最新状态刷新（null = 关窗）。 */
-  update(looting: HudLooting | null): void;
+  /** 按最新状态刷新（null = 关窗）；classId = 自己的职业，没有不传。 */
+  update(looting: HudLooting | null, classId?: ClassId): void;
   /** 正在看的那件被别人先拿走了。 */
   taken(byName: string, nowMs: number): void;
   /** 推进“已被拿走”的计时；还在显示返回 true。 */
@@ -68,7 +69,7 @@ function fillColumn(host: HTMLElement, col: LootColumn, slot: Slot, was: LootCol
   } else {
     nodes.push(makeEl(host, 'span', 'loot-score', col.score));
     for (const row of was === null ? [] : col.rows) {
-      const line = makeEl(host, 'div', `loot-row ${row.dir}`);
+      const line = makeEl(host, 'div', `loot-row ${row.dir}${row.main ? ' main' : ''}`);
       line.append(
         makeEl(host, 'span', 'loot-row-name', row.name),
         makeEl(host, 'span', 'loot-row-old', was?.rows.find((r) => r.key === row.key)?.value ?? '—'),
@@ -95,6 +96,9 @@ export function createLootPanelView(
   const newCol = part('loot-new');
   const power = part('loot-power');
   const notice = part('loot-notice');
+  const style = part('loot-style');
+  const styleTitle = part('loot-style-title');
+  const styleDetail = part('loot-style-detail');
   const button = (name: 'loot-replace' | 'loot-dismantle'): ChoiceButton => {
     const el = part(name);
     const label = makeEl(el, 'strong', 'loot-btn-label');
@@ -139,7 +143,7 @@ export function createLootPanelView(
   };
 
   return {
-    update(looting) {
+    update(looting, classId) {
       if (looting === null) {
         if (model !== null) {
           model = null;
@@ -150,7 +154,7 @@ export function createLootPanelView(
         }
         return;
       }
-      const next = lootPanelModel(looting);
+      const next = lootPanelModel(looting, classId);
       const changedItem = model === null || model.uid !== next.uid;
       const wasOpen = model !== null;
       model = next;
@@ -169,6 +173,15 @@ export function createLootPanelView(
       setText(power, next.powerText);
       power.classList.toggle('up', next.powerDir === 'up');
       power.classList.toggle('down', next.powerDir === 'down');
+      style.classList.toggle('on', next.style !== null);
+      // 属性行多、又多出流派这一行时，小窗口里放不下：标成 tight，由样式收掉次要的字。
+      panel.classList.toggle('tight', next.style !== null && next.next.rows.length >= 8);
+      style.classList.toggle('up', next.style?.dir === 'up');
+      style.classList.toggle('down', next.style?.dir === 'down');
+      if (next.style !== null) {
+        setText(styleTitle, next.style.title);
+        setText(styleDetail, next.style.detail);
+      }
       fillButton(replace, next.replace);
       fillButton(dismantle, next.dismantle);
       // 战力涨得多的那个按钮烧热；一样多（或者都不涨）就都是冷铁。

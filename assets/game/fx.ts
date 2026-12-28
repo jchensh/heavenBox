@@ -15,7 +15,10 @@
  *   crit    暴击：一颗八角的黄色大星芒 + 一圈环（命中星和刀光也跟着放大）
  *   whiff   闪避：被打的人身上一左一右两道淡蓝的月牙和几团小烟，没有命中星（这一下没打中）
  *   heal    吸血：出手的人身上几颗往上飘的绿色水滴
+ *   proc    职业机制触发（必暴 / 满层风势 / 反隙 / 落空）：头顶上方一个小小的骨白记号，四种形状；借用 crit 的池子，只多四张网格
  * 连击多打的那一下：刀光斜着再来一道，和第一道交叉；反击的那一下：刀光是红色的、更大；打晕：头顶再炸一颗大星。
+ *
+ * 职业技能的特效（剑影、血涡、风带、分身……）不在这里，在 class-ult.ts；有职业的人放钢刃回旋时，这里的那圈刃光也让给它。
  *
  * 首领换代（不新建池子，借用上面的 pillar / halo / nova，所以不多占实体）：
  *   预兆  首领死着、离下一代出现还剩 BOSS_OMEN_SECONDS 秒以内：出现的位置每秒一圈往里收的红色地面光环，越近越大越密；
@@ -29,10 +32,11 @@ import { Transform } from '@forgeax/engine/scene';
 import type { AssetHandle } from '@forgeax/engine/types';
 import { monsterTierSlot, REALMS, SKILL_WHIRLWIND, TICKS_PER_SECOND } from '../sim/config.ts';
 import { bossMonster, bossRespawnTicks } from '../sim/index.ts';
-import type { MatchState, SimEvent } from '../sim/types.ts';
+import type { ClassProc, MatchState, SimEvent } from '../sim/types.ts';
 import { beamTint, beamTintKits } from './beam-tint.ts';
-import { burstKit, critKit, haloKit, healKit, pillarKit, puffKit, slashKit, sparkKit, whiffKit, whirlKit } from './fx-meshes.ts';
+import { burstKit, critKit, evadeKit, gustKit, haloKit, healKit, openingKit, pillarKit, puffKit, riposteKit, slashKit, sparkKit, whiffKit, whirlKit } from './fx-meshes.ts';
 import { popIn, popOut } from './fx-shapes.ts';
+import { bladeLag, hitLag, skillWeight } from './impact.ts';
 import type { MaterialHandle, RoyaleMaterials } from './materials.ts';
 import type { MeshKit } from './mesh-kit.ts';
 import { MONSTERS } from './palette.ts';
@@ -86,6 +90,9 @@ interface FxSpec {
  * 所有环形特效都不超过它——特效不能盖住一屏的人（docs/art-direction.md 第 14 节）。
  */
 export const NOVA_RADIUS = 3.2;
+/** 机制触发的四种记号在 crit 池子里是第几张网格（第 0 张是暴击星芒）。 */
+const PROC_VARIANT: Readonly<Record<ClassProc, number>> = { opening: 1, gust: 2, riposte: 3, evade: 4 };
+
 /** 命中星最大放到几倍（星的半径 0.62 米 × 它）。 */
 export const SPARK_MAX_SIZE = 1.8;
 /** 跨大阶位时光柱 / 光环比平时大多少。 */
@@ -176,7 +183,7 @@ export interface EmitOptions {
 
 export class FxView {
   private readonly pools: Record<FxKind, { slots: FxSlot[]; next: number; material: MaterialHandle; meshes: AssetHandle<'mesh'>[] }>;
-  readonly meshEntityCount: number;
+  private readonly poolEntityCount: number;
   /** 玩家角色的画面位置（由 royale.pack.ts 接上）：刀光的方向和跟随特效要用。 */
   private anchors: readonly FxAnchor[] = [];
   /** 每种特效累计放了多少次（给测试看）。 */
@@ -219,11 +226,15 @@ export class FxView {
       pillar: build('pillar', beamTintKits(pillarKit), materials.beam),
       halo: build('halo', beamTintKits(() => haloKit(HALO_STRENGTH, 8, 0.13)), materials.beam),
       nova: build('nova', beamTintKits(() => haloKit(HALO_STRENGTH, 12, 0.07)), materials.beam),
-      crit: build('crit', [critKit()], materials.glowAdd),
+      crit: build('crit', [critKit(), openingKit(), gustKit(), riposteKit(), evadeKit()], materials.glowAdd),
       whiff: build('whiff', [whiffKit()], materials.glowSoft),
       heal: build('heal', [healKit()], materials.glowAdd),
     };
-    this.meshEntityCount = KINDS.reduce((sum, kind) => sum + SPECS[kind].pool, 0);
+    this.poolEntityCount = KINDS.reduce((sum, kind) => sum + SPECS[kind].pool, 0);
+  }
+
+  get meshEntityCount(): number {
+    return this.poolEntityCount;
   }
 
   /** 接上玩家角色的画面位置（数组下标 = 玩家 id）。 */
@@ -284,6 +295,13 @@ export class FxView {
     this.emit('nova', x, z, 0.12, now, { variant });
   }
 
+  /** 机制记号画在谁头顶（落空 = 自己，其余 = 正在打的目标），那个人放大了几倍。 */
+  private procScale(event: Extract<SimEvent, { type: 'class-proc' }>, state?: MatchState): number {
+    const f = state?.fighters[event.fighterId];
+    if (event.proc === 'evade') return bodyScale(event.fighterId);
+    return f?.targetKind === 'fighter' ? bodyScale(f.targetId) : 1;
+  }
+
   /** 把模拟事件翻译成特效。state 用来查出手的人拿着什么品质的武器。 */
   onEvent(event: SimEvent, now: number, state?: MatchState): void {
     switch (event.type) {
@@ -310,7 +328,8 @@ export class FxView {
               ...(tint >= 0 ? { material: this.materials.beam, variant: 1 + beamTint(tint) } : {}),
             });
           }
-          if (event.lifesteal > 0) {
+          // 赤潮的每一跳有血珠飞回来，绿色的光丝减半，别抢。
+          if (event.lifesteal > 0 && !(attacker?.classId === 'bloodpact' && event.skill && event.targetId % 2 === 1)) {
             const x = from?.x ?? attacker?.x ?? event.x, z = from?.z ?? attacker?.z ?? event.z;
             this.emit('heal', x, z, 1.3 * bodyScale(event.attackerId), now, from === undefined ? {} : { follow: from });
           }
@@ -321,12 +340,17 @@ export class FxView {
           break;
         }
         // 命中星最大不超过 SPARK_MAX_SIZE 倍（技能 + 暴击 + 高品质武器叠起来也一样）：再大就把挨打的人整个盖住了。
-        this.emit('spark', event.x, event.z, 1.1, now, { size: Math.min(SPARK_MAX_SIZE, size * (event.skill ? 1.6 : 1) * (event.crit ? 1.35 : 1)), yaw: fling });
-        if (event.crit) this.emit('crit', event.x, event.z, 1.3, now, { size: Math.min(1.4, size), yaw: now * 5 });
-        if (event.stun) this.emit('spark', event.x, event.z, 2.3, now, { size: 1.5 });
+        // 雾影的雾刃还在飞：等刃尖碰到人再亮（hitLag），人跑开了就亮在他那时候站的地方。
+        const delay = state === undefined ? 0 : hitLag(event, state), hurt = delay > 0 && event.targetKind === 'fighter' ? this.anchors[event.targetId] : undefined;
+        const late = hurt === undefined ? { delay } : { delay, trail: hurt };
+        this.emit('spark', event.x, event.z, 1.1, now, { ...late, size: Math.min(SPARK_MAX_SIZE, size * (event.skill && (state === undefined || skillWeight(event, state) !== 'light') ? 1.6 : 1) * (event.crit ? 1.35 : 1)), yaw: fling });
+        if (event.crit) this.emit('crit', event.x, event.z, 1.3, now, { ...late, size: Math.min(1.4, size), yaw: now * 5 });
+        if (event.stun) this.emit('spark', event.x, event.z, 2.3, now, { ...late, size: 1.5 });
         break;
       }
       case 'whirlwind':
+        // 血契的钢刃回旋有自己的一套（class-ult-bloodpact.ts），不放两遍。
+        if ((state?.fighters[event.fighterId]?.classId ?? null) !== null) break;
         this.emit('ring', event.x, event.z, 0, now, { yaw: event.fighterId * 0.9 });
         break;
       case 'dash': {
@@ -335,11 +359,18 @@ export class FxView {
         const runner = this.anchors[event.fighterId];
         if (runner === undefined) break;
         for (const [delay, size] of DASH_TRAIL) this.emit('puff', event.x, event.z, 0.4, now, { size, delay, trail: runner });
+        // 压步：剑刃亮一下，跟着人走。血影冲和雾步留在路上的痕迹在 class-ult.ts。
+        if (state?.fighters[event.fighterId]?.classId === 'cleaver') this.emit('spark', event.x, event.z, 1.2 * bodyScale(event.fighterId), now, { size: 0.8, delay: 0.08, follow: runner });
         break;
       }
+      case 'class-proc':
+        this.emit('crit', event.x, event.z, 2.45 * this.procScale(event, state), now, { variant: PROC_VARIANT[event.proc] });
+        break;
       case 'monster-death': {
         const slot = monsterTierSlot(event.tier, MONSTERS.length);
-        this.emit('burst', event.x, event.z, 0.5, now, { size: BURST_SIZE[slot] ?? 1.95, yaw: event.monsterId * 1.3, variant: slot });
+        // 雾刃当场打死的，等刃尖到了再爆开，和命中的火花同一帧：不然是怪先炸了、刀才飞到。
+        const delay = state === undefined ? 0 : bladeLag(event.killerFighterId, event.x, event.z, state);
+        this.emit('burst', event.x, event.z, 0.5, now, { size: BURST_SIZE[slot] ?? 1.95, yaw: event.monsterId * 1.3, variant: slot, delay });
         break;
       }
       case 'boss-spawn': {
@@ -358,7 +389,8 @@ export class FxView {
         break;
       }
       case 'fighter-death':
-        this.emit('puff', event.x, event.z, 0.9, now, { size: 1.3 });
+        // 自己倒下时只在腰腿边扬一小团：要看得清自己是怎么倒的，不能把头和上半身罩住。
+        this.emit('puff', event.x, event.z, event.fighterId === 0 ? 0.2 : 0.9, now, { size: event.fighterId === 0 ? 0.8 : 1.3, delay: state === undefined || event.killerKind !== 'fighter' ? 0 : bladeLag(event.killerId, event.x, event.z, state) });
         break;
       case 'loot-replace':
         // 替换上了更强的装备：光柱 + 带星的地面光环，品质色（烬冠档取这一刻轮到的颜色），跟着这个人走。战力没涨不放。
@@ -459,7 +491,8 @@ export class FxView {
           case 'crit':
             // 暴击星芒：弹得更过头，边放边转。
             sx = sy = sz = spec.scaleTo * popOut(t, 0.35) * slot.size;
-            yaw = slot.yaw + t * 1.6;
+            // 机制触发的记号靠形状认，不转。
+            yaw = slot.yaw + (slot.variant === 0 ? t * 1.6 : 0);
             break;
           case 'burst':
             // 噗：烟球弹开，同时压扁一点（落地感），最后缩没。

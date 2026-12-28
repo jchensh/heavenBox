@@ -6,7 +6,9 @@
  *  - 不能走出地图圆
  * 障碍物用一张均匀网格加速查询：每个单位只看自己所在格子里登记的障碍物。
  */
-import { DT, FIGHTER_RADIUS, MAP_RADIUS, SKILL_DASH, TICKS_PER_SECOND } from './config.ts';
+import { gainGust, isCastBusy, isSkimming, startDash, stepBloodDash } from './class-rules.ts';
+import { effectiveSpeed } from './classes.ts';
+import { CLASS_PUSH_OUT_STEP, DT, FIGHTER_RADIUS, MAP_RADIUS, TICKS_PER_SECOND } from './config.ts';
 import { isMonsterGridFresh, monsterGridMaxRadius, monsterQuery, queryMonstersNear } from './monster-grid.ts';
 import type { Fighter, FighterInput, GameMap, MatchState, Monster, Obstacle } from './types.ts';
 import { pushOutOfWater } from './world-water.ts';
@@ -131,15 +133,17 @@ export function clampToMap(unit: Positioned, radius: number): void {
   }
 }
 
-const DASH_TICKS = Math.round(SKILL_DASH.durationSeconds * TICKS_PER_SECOND);
-const DASH_COOLDOWN_TICKS = Math.round(SKILL_DASH.cooldownSeconds * TICKS_PER_SECOND);
-const DASH_STEP = SKILL_DASH.distance / DASH_TICKS;
+/** 这一步自己走路的人：从哪出发、走了多远（0 = 没在走路）。挤开之后才知道实际挪了多少，风势到那时再记（settleGust）。 */
+const walkFromX: number[] = [];
+const walkFromZ: number[] = [];
+const walked: number[] = [];
 
-/** 所有活着的玩家按输入走一步（含发动冲刺）。inputs[i] 缺省 = 不动。 */
+/** 所有活着的玩家按输入走一步（含发动冲刺、掠风斩的位移）。inputs[i] 缺省 = 不动。 */
 export function moveFighters(state: MatchState, inputs: readonly (FighterInput | undefined)[]): void {
   const fighters = state.fighters;
   for (let i = 0; i < fighters.length; i++) {
     const f = fighters[i]!;
+    walked[i] = 0;
     if (!f.alive) continue;
     // 搜刮中（窗口开着）和眩晕中的人不动，冲刺输入也无效。
     const input = f.looting !== null || f.stunTicks > 0 ? undefined : inputs[i];
@@ -163,8 +167,8 @@ export function moveFighters(state: MatchState, inputs: readonly (FighterInput |
     const ox = f.x;
     const oz = f.z;
 
-    // 发动冲刺：朝移动方向，没在动就朝面向。
-    if (input !== undefined && input.dash && f.skillCdTicks[0] === 0 && f.dashTicks === 0) {
+    // 发动冲刺：朝移动方向，没在动就朝面向。前摇和掠风斩位移中按了没用。
+    if (input !== undefined && input.dash && f.skillCdTicks[0] === 0 && f.dashTicks === 0 && !isCastBusy(f, state.tick)) {
       let dx = mx;
       let dz = mz;
       const len = Math.sqrt(dx * dx + dz * dz);
@@ -175,24 +179,24 @@ export function moveFighters(state: MatchState, inputs: readonly (FighterInput |
         dx = Math.sin(f.yaw);
         dz = Math.cos(f.yaw);
       }
-      f.dashDx = dx * DASH_STEP;
-      f.dashDz = dz * DASH_STEP;
-      f.dashTicks = DASH_TICKS;
-      f.skillCdTicks[0] = DASH_COOLDOWN_TICKS;
+      startDash(f, dx, dz);
       f.yaw = Math.atan2(dx, dz);
       state.events.push({ type: 'dash', fighterId: f.id, x: f.x, z: f.z });
     }
 
-    if (f.dashTicks > 0) {
+    let walking = false;
+    if (f.dashTicks > 0 || isSkimming(f, state.tick)) {
       // dashTicks 不在这里减，而是下一步开头（match.ts 的 tickCooldowns）才减：
       // 这样最后一步冲刺位移所在的那一步，出手/怪物结算时仍算“冲刺中”，免疫正好覆盖全部冲刺步数。
       f.x += f.dashDx;
       f.z += f.dashDz;
     } else if (mx !== 0 || mz !== 0) {
-      const step = f.stats.speed * DT;
+      const step = effectiveSpeed(f) * DT;
       f.x += mx * step;
       f.z += mz * step;
-      f.yaw = Math.atan2(mx, mz);
+      // 前摇中方向已经锁死，走动不转身。
+      if (f.cls.cast === null) f.yaw = Math.atan2(mx, mz);
+      walking = true;
     }
 
     if (f.x !== ox || f.z !== oz) {
@@ -200,10 +204,27 @@ export function moveFighters(state: MatchState, inputs: readonly (FighterInput |
       clampToMap(f, FIGHTER_RADIUS);
       const ddx = f.x - ox;
       const ddz = f.z - oz;
-      f.moveSpeed = Math.sqrt(ddx * ddx + ddz * ddz) * TICKS_PER_SECOND;
+      const moved = Math.sqrt(ddx * ddx + ddz * ddz);
+      f.moveSpeed = moved * TICKS_PER_SECOND;
+      if (walking) {
+        walkFromX[i] = ox;
+        walkFromZ[i] = oz;
+        walked[i] = moved;
+      }
     } else {
       f.moveSpeed = 0;
     }
+    if (f.dashTicks > 0 && f.classId === 'bloodpact') stepBloodDash(state, f, ox, oz);
+  }
+}
+
+/** 挤开之后记风势：按“自己走出去的”和“实际挪动的”里小的那个算，所以顶着怪或人原地跑不攒，被别人推着走也不攒。 */
+export function settleGust(state: MatchState): void {
+  const fighters = state.fighters;
+  for (let i = 0; i < fighters.length; i++) {
+    const f = fighters[i]!;
+    if (!f.alive || walked[i] === 0) continue;
+    gainGust(f, Math.min(walked[i]!, Math.hypot(f.x - walkFromX[i]!, f.z - walkFromZ[i]!)));
   }
 }
 
@@ -263,22 +284,33 @@ function pushOutOfMonsters(state: MatchState, a: Fighter): boolean {
   return moved;
 }
 
+/** 从 (x, z) 被怪推到了现在的位置：这一步只算 CLASS_PUSH_OUT_STEP 米，方向不变，剩下的下一步接着推。 */
+function limitPush(a: Fighter, x: number, z: number): void {
+  const dx = a.x - x;
+  const dz = a.z - z;
+  const d2 = dx * dx + dz * dz;
+  if (d2 <= CLASS_PUSH_OUT_STEP * CLASS_PUSH_OUT_STEP) return;
+  const k = CLASS_PUSH_OUT_STEP / Math.sqrt(d2);
+  a.x = x + dx * k;
+  a.z = z + dz * k;
+}
+
 /**
  * 单位之间互相挤开：
  *  - 玩家和玩家：各让一半
- *  - 玩家和怪物：玩家让（怪物块头大，推不动）
- * 冲刺中的玩家可以从别人身上穿过去。挤完后再做一次障碍物/地图边界修正。
+ *  - 玩家和怪物：玩家让（怪物块头大，推不动）；有职业的人陷得深时分几步挤出来（见 CLASS_PUSH_OUT_STEP）
+ * 冲刺中（和掠风斩位移中）的玩家可以从别人身上穿过去。挤完后再做一次障碍物/地图边界修正。
  */
 export function resolveUnitCollisions(state: MatchState): void {
   const fighters = state.fighters;
   const monsters = state.monsters;
   for (let i = 0; i < fighters.length; i++) {
     const a = fighters[i]!;
-    if (!a.alive || a.dashTicks > 0) continue;
+    if (!a.alive || a.dashTicks > 0 || isSkimming(a, state.tick)) continue;
     let moved = false;
     for (let j = i + 1; j < fighters.length; j++) {
       const b = fighters[j]!;
-      if (!b.alive || b.dashTicks > 0) continue;
+      if (!b.alive || b.dashTicks > 0 || isSkimming(b, state.tick)) continue;
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const min = FIGHTER_RADIUS * 2;
@@ -301,7 +333,12 @@ export function resolveUnitCollisions(state: MatchState): void {
       clampToMap(b, FIGHTER_RADIUS);
       moved = true;
     }
-    if (pushOutOfMonsters(state, a)) moved = true;
+    const px = a.x;
+    const pz = a.z;
+    if (pushOutOfMonsters(state, a)) {
+      if (a.classId !== null) limitPush(a, px, pz);
+      moved = true;
+    }
     if (moved) {
       resolveObstacles(state.map, a, FIGHTER_RADIUS);
       clampToMap(a, FIGHTER_RADIUS);

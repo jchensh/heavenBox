@@ -22,7 +22,7 @@ import type { AssetRegistry } from '@forgeax/engine/assets-runtime';
 import type { AssetHandle } from '@forgeax/engine/types';
 import { IMPACT } from './impact.ts';
 import { WEAPON_GLOW } from './materials.ts';
-import type { Rgb } from './mesh-kit.ts';
+import { hex, type Rgb } from './mesh-kit.ts';
 import { tintMeshBySlot, type SlotTint } from './mesh-tint.ts';
 import type { NodeMesh } from './model-instance.ts';
 import type { ModelSlotId, TintRule, TintSource } from './model-slots.ts';
@@ -41,7 +41,7 @@ export interface NodeTintPlan {
   readonly tinted: boolean;
 }
 
-/** 闪白网格的变体名：都从它开头（主角那一份后面还有 .self）。 */
+/** 闪白网格的变体名：都从它开头（主角那一份后面还有 .self / .cloth）。 */
 const FLASH_VARIANT = 'flash';
 
 /**
@@ -57,6 +57,21 @@ export function flashPlan(id: ModelSlotId, rules: readonly TintRule[], slots: re
     colored: true,
     tinted: true,
   };
+}
+
+/**
+ * 没装备武器时，手上那把职业武器的颜色：磨旧的铁。
+ * 武器的贴图是给品质色乘的浅钢灰，原样画会比装备了还亮，像把新的；所以钢面压暗、偏褐，镶边压成同一个调子，不像开了刃的新家伙。
+ */
+export const BARE_IRON: Readonly<Record<Exclude<TintSource, 'team'>, Rgb>> = { 'rarity-metal': hex('#756d62'), 'rarity-trim': hex('#8a8175') };
+
+/** 没装备的职业武器怎么写顶点色（不占材质，所有人共用一份网格）。 */
+export function barePlan(rules: readonly TintRule[], slots: readonly string[]): NodeTintPlan {
+  const tints = slots.map((name): SlotTint => {
+    const by = rules.find((rule) => rule.material === name)?.by ?? 'team';
+    return by === 'team' ? null : BARE_IRON[by];
+  });
+  return { variant: 'bare', tints, viaMaterial: slots.map(() => null), colored: true, tinted: true };
 }
 
 /** 排队预建的一份染色网格。 */
@@ -100,6 +115,8 @@ export class VertexTintBook {
   private readonly meshes = new Map<string, MeshHandle | null>();
   private readonly facts = new Map<string, BaseFacts>();
   private readonly queue: TintedMeshJob[] = [];
+  /** 正排着队的键（同一份不排两次）。 */
+  private readonly waiting = new Set<string>();
   /** 不合规格、走不了顶点色的染色材质（键 = 槽位|材质）。 */
   private readonly blocks = new Map<string, TintBlock>();
   private failed = 0;
@@ -277,13 +294,18 @@ export class VertexTintBook {
   }
 
   /**
-   * 把一批会用到的染色网格排进预建的队（已经建过 / 排过的照样可以再排，到时候发现账本上有就跳过）。
+   * 把一批会用到的染色网格排进预建的队（已经建过 / 排着队的跳过）。
    * 一份都没有也照样记“该报一次汇总”：一个要染色的槽位排出来是空的，正说明它的材质全都走不了顶点色，这种时候最需要那一行。
    * report = false：闪白用的，不算染色，不用报。
    */
   enqueue(jobs: readonly TintedMeshJob[], report = true): void {
     if (this.disposed) return;
-    this.queue.push(...jobs);
+    for (const job of jobs) {
+      const key = VertexTintBook.key(job.id, job.node, job.variant);
+      if (this.meshes.has(key) || this.waiting.has(key)) continue;
+      this.waiting.add(key);
+      this.queue.push(job);
+    }
     this.reportDue ||= report;
   }
 
@@ -295,8 +317,9 @@ export class VertexTintBook {
     if (this.disposed) return 0;
     let built = 0;
     while (built < max && this.queue.length > 0) {
-      const job = this.queue.shift()!;
-      if (this.meshes.has(VertexTintBook.key(job.id, job.node, job.variant))) continue;
+      const job = this.queue.shift()!, key = VertexTintBook.key(job.id, job.node, job.variant);
+      this.waiting.delete(key);
+      if (this.meshes.has(key)) continue;
       this.mesh(job.id, job.node, job.source, job.variant, job.tints);
       built += 1;
     }
@@ -312,7 +335,8 @@ export class VertexTintBook {
   forget(id: ModelSlotId): void {
     const keep = this.queue.filter((job) => job.id !== id);
     this.queue.length = 0;
-    this.queue.push(...keep);
+    this.waiting.clear();
+    this.enqueue(keep, false);
     for (const [key, handle] of this.meshes) {
       if (!key.startsWith(`${id}|`)) continue;
       if (handle !== null) this.assets.release(handle);
@@ -326,6 +350,7 @@ export class VertexTintBook {
     if (this.disposed) return;
     this.disposed = true;
     this.queue.length = 0;
+    this.waiting.clear();
     for (const handle of this.meshes.values()) if (handle !== null) this.assets.release(handle);
     this.meshes.clear();
     this.facts.clear();

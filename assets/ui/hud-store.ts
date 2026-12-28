@@ -7,7 +7,7 @@
  *      a) 小局号的状态包，比赛时间还在开头（≤ RESYNC_EARLY_SECONDS）；
  *      b) 同一个小局号的状态包连续来了 RESYNC_STALE_STATES 条，中间没有任何当前局的消息；
  *      c) 局号没变，但比赛时间明显倒退了（同一局里比赛时间只会往前走）。
- *  - 击杀播报最多留 5 条、装备提示（换上 / 自动分解 / 拾取中断 / 稀有掉落）最多 3 条，过一段时间自动过期。
+ *  - 击杀播报最多留 5 条、装备提示（换上 / 自动分解 / 拾取中断 / 稀有掉落 / 流派成型和掉级）最多 3 条，过一段时间自动过期。
  *    自动分解的提示很低调，而且连着来的会并进同一条（“自动分解 ×3，余烬 +42”），不刷屏。
  *  - 记录“战力涨了多少”，界面用它闪一下战力数字。
  *  - 首领（烬冠古龙）会换代：新一代出现（'boss-spawn'）和被打死都进击杀播报，用醒目的“首领”样式。
@@ -19,8 +19,10 @@
 import type { HudEvent, HudMessage, HudState } from '../shared/royale-protocol.ts';
 import { BOSS_TIER } from '../sim/config.ts';
 import {
-  autoDismantleToastText, bossKillFeedText, bossSpawnFeedText, killFeedText, lootCloseText, rareDropText, rarityColor, replaceToastText,
+  autoDismantleToastText, bossKillFeedText, bossSpawnFeedText, killFeedParts, killFeedText, lootCloseText, rareDropText, rarityColor, replaceToastText,
+  type FeedPart,
 } from './hud-format.ts';
+import { styleTierText } from './class-format.ts';
 import { rarityStyle } from './rarity-style.ts';
 import { showdownFeedText } from './showdown-format.ts';
 
@@ -28,6 +30,8 @@ export const FEED_MAX = 5;
 export const FEED_TTL_MS = 7000;
 export const TOAST_MAX = 3;
 export const TOAST_TTL_MS = 3500;
+/** “流派成型”那条提示的颜色：和顶部的金色横幅是一回事，借用辉金那一档的金色。 */
+const STYLE_UP_COLOR = rarityColor(4);
 /** 过期前这么久开始变淡。 */
 export const FADE_MS = 1000;
 /** 小局号的状态包，比赛时间不超过这么多秒就直接认作新会话。 */
@@ -46,6 +50,8 @@ export interface FeedEntry {
   circle: boolean;
   /** 全场大事（首领新一代出现 / 被打死，王冠决战开始）：用醒目的样式。 */
   boss: boolean;
+  /** 名字旁边要画职业图标时，这句话拆成的几段（合起来就是 text）。 */
+  parts?: FeedPart[];
   bornMs: number;
 }
 
@@ -205,7 +211,8 @@ export function applyMessage(store: HudStore, message: HudMessage, nowMs: number
   }
 
   if (message.kind === 'kill') {
-    pushFeed(store, { text: killFeedText(message), self: message.selfInvolved, circle: message.byCircle, boss: false }, nowMs);
+    const parts = killFeedParts(message);
+    pushFeed(store, { text: killFeedText(message), self: message.selfInvolved, circle: message.byCircle, boss: false, ...(parts === null ? {} : { parts }) }, nowMs);
   } else if (message.kind === 'boss-spawn') {
     pushFeed(store, { text: bossSpawnFeedText(message.generation, message.maxHp, message.atk), self: false, circle: false, boss: true }, nowMs);
   } else if (message.kind === 'showdown') {
@@ -235,6 +242,10 @@ export function applyMessage(store: HudStore, message: HudMessage, nowMs: number
         pushToast(store, { text: autoDismantleToastText(1, message.exp), color: null, equipped: false, rainbow: false, auto: { count: 1, exp: message.exp } }, nowMs);
       }
     }
+  } else if (message.kind === 'style-tier') {
+    // 升级除了顶部横幅（hud-view）再留一条金色提示：横幅可能被首领 / 决战的压住或马上被别的顶掉；掉级只出一条普通提示。
+    const up = message.to > message.from;
+    if (message.to !== message.from) pushToast(store, { text: styleTierText(message.classId, message.from, message.to), color: up ? STYLE_UP_COLOR : null, equipped: up, rainbow: false, auto: null }, nowMs);
   } else if (message.kind === 'loot-close') {
     const text = lootCloseText(message.reason);
     if (text !== '') pushToast(store, { text, color: null, equipped: false, rainbow: false, auto: null }, nowMs);

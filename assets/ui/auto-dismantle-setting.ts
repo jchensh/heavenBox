@@ -45,26 +45,35 @@ export function autoDismantleOptions(): AutoDismantleOption[] {
   return out;
 }
 
-/** 读出上次存的门槛；没存过 / 读不了 / 存的不是数返回 null。 */
-export function loadAutoDismantle(storage: StorageLike | null | undefined): number | null {
-  if (!storage) return null;
+/** 从本地存储读一个字符串；没存过 / 读不了返回 null。 */
+export function readStored(storage: StorageLike | null | undefined, key: string): string | null {
   try {
-    const raw = storage.getItem(AUTO_DISMANTLE_STORAGE_KEY);
-    if (raw === null || raw.trim() === '') return null;
-    const n = Number(raw);
-    return Number.isFinite(n) ? clampAutoDismantle(n) : null;
+    return storage?.getItem(key) ?? null;
   } catch {
     return null;
   }
 }
 
-/** 存下门槛；存不了返回 false（不影响这一局生效）。 */
-export function saveAutoDismantle(storage: StorageLike | null | undefined, below: number): boolean {
+/** 往本地存储写一个字符串；存不了返回 false（不影响这一局生效）。 */
+export function writeStored(storage: StorageLike | null | undefined, key: string, value: string): boolean {
   if (!storage) return false;
   try {
-    storage.setItem(AUTO_DISMANTLE_STORAGE_KEY, String(clampAutoDismantle(below)));
+    storage.setItem(key, value);
     return true;
   } catch {
     return false;
   }
+}
+
+/** 读出上次存的门槛；没存过 / 读不了 / 存的不是数返回 null。 */
+export function loadAutoDismantle(storage: StorageLike | null | undefined): number | null {
+  const raw = readStored(storage, AUTO_DISMANTLE_STORAGE_KEY);
+  if (raw === null || raw.trim() === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? clampAutoDismantle(n) : null;
+}
+
+/** 存下门槛；存不了返回 false。 */
+export function saveAutoDismantle(storage: StorageLike | null | undefined, below: number): boolean {
+  return writeStored(storage, AUTO_DISMANTLE_STORAGE_KEY, String(clampAutoDismantle(below)));
 }

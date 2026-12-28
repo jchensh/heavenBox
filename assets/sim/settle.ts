@@ -29,6 +29,7 @@ export function settleChoice(out: EventSink, f: Fighter, item: Item, choice: 're
   const replaced = f.gear[i]!;
   const powerBefore = f.power;
   const statsBefore = copyStats(f.stats);
+  const tierBefore = f.cls.tier;
   f.gear[i] = item;
   // 换装备保持血量百分比（不是把多出来的最大生命直接加到当前生命上）：搜刮不能当成挨打时的回血手段。
   refreshFighterStats(f, 'ratio');
@@ -37,6 +38,8 @@ export function settleChoice(out: EventSink, f: Fighter, item: Item, choice: 're
     type: 'loot-replace', fighterId: f.id, sourceKind: kind, sourceId: id, item, replaced, expGained,
     powerBefore, powerAfter: f.power, statsBefore, statsAfter: copyStats(f.stats),
   });
+  // 流派只看六个属性，升阶位不动它们，所以只有换装备会变。
+  if (f.cls.tier !== tierBefore) out.events.push({ type: 'style-tier', fighterId: f.id, from: tierBefore, to: f.cls.tier });
   if (replaced !== null) grantExp(out, f, expGained, 'replace');
 }
 
@@ -46,7 +49,7 @@ export function settleChoice(out: EventSink, f: Fighter, item: Item, choice: 're
  */
 export function previewChoice(f: Fighter, item: Item, choice: 'replace' | 'dismantle'): ChoicePreview {
   // 结算会改的东西都换成替身自己的一份：装备栏、属性（余烬、阶位、战力、生命是数字，抄过来就是独立的）。
-  const double: Fighter = { ...f, gear: [...f.gear] as Gear, stats: copyStats(f.stats) };
+  const double: Fighter = { ...f, gear: [...f.gear] as Gear, stats: copyStats(f.stats), cls: { ...f.cls } };
   const events: SimEvent[] = [];
   settleChoice({ events }, double, item, choice, 'loot', -1);
   return {

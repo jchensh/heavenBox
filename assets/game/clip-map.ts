@@ -18,11 +18,17 @@
  *   hit 缺        → 保持当前动作
  *   stun / loot 缺→ 用 idle（头顶的眩晕 / 搜刮标记照常）
  *   roar / arrive 缺 → 不进这两种状态（只有古龙有；没有 arrive 的首领照旧“从地里拔起来”）
+ *   cleave / sweep 缺 → 借 attack（前摇时举着不动，放出来那一刻劈下去）；再缺就保持站 / 跑
+ *   cast 缺       → 保持站 / 跑
  *   death 缺      → 停在 idle 的姿势，由代码把整个模型向后放倒（codeTilt）
  */
 
+import type { ClassSkillId } from '../sim/types.ts';
+
 export const ANIM_STATES = ['idle', 'run', 'attack', 'hit', 'death', 'dash', 'whirlwind', 'loot', 'stun', 'roar', 'arrive'] as const;
-export type AnimState = (typeof ANIM_STATES)[number];
+/** 职业技能专用的三种动作：直劈 / 横扫 / 施法。只有战士有，缺了就安静地走退路，不算在 missingStates 里。 */
+export const SKILL_STATES = ['cleave', 'sweep', 'cast'] as const;
+export type AnimState = (typeof ANIM_STATES)[number] | (typeof SKILL_STATES)[number];
 
 /** 每种状态默认找的片段名（按 docs/asset-list.md 的命名）。写了多个的会轮换着播。 */
 export const DEFAULT_CLIP_NAMES: Readonly<Record<AnimState, readonly string[]>> = {
@@ -37,6 +43,9 @@ export const DEFAULT_CLIP_NAMES: Readonly<Record<AnimState, readonly string[]>> 
   stun: ['stun'],
   roar: ['roar'],
   arrive: ['arrive'],
+  cleave: ['skill_cleave'],
+  sweep: ['skill_sweep'],
+  cast: ['skill_cast'],
 };
 /** 搜刮的进入动作（播完接 loot 的循环段）；没有就直接进循环段。 */
 export const LOOT_INTRO_CLIP = 'loot_in';
@@ -44,6 +53,7 @@ export const LOOT_INTRO_CLIP = 'loot_in';
 /** 循环播放的状态；其余的播一遍停在最后一帧。 */
 const LOOPING: Readonly<Record<AnimState, boolean>> = {
   idle: true, run: true, attack: false, hit: false, death: false, dash: false, whirlwind: false, loot: true, stun: true, roar: false, arrive: false,
+  cleave: false, sweep: false, cast: false,
 };
 
 /** 没有片段时退到哪个状态；'base' = 保持站 / 跑。 */
@@ -59,10 +69,13 @@ const FALLBACK: Readonly<Record<AnimState, AnimState | 'base' | 'none'>> = {
   stun: 'idle',
   roar: 'base',
   arrive: 'idle',
+  cleave: 'attack',
+  sweep: 'attack',
+  cast: 'base',
 };
 
 /** 没有片段可参考时，各个一次性动作按多长算（秒）。 */
-export const DEFAULT_ONE_SHOT_SECONDS = { attack: 0.5, whirlwind: 0.5, hit: 0.3, death: 0.7, dash: 0.25, roar: 0, arrive: 0 } as const;
+export const DEFAULT_ONE_SHOT_SECONDS = { attack: 0.5, whirlwind: 0.5, hit: 0.3, death: 0.7, dash: 0.25, roar: 0, arrive: 0, cleave: 0, sweep: 0, cast: 0 } as const;
 /** 交叉淡入淡出的时长（秒）。 */
 export const BLEND_SECONDS = 0.1;
 /**
@@ -90,7 +103,7 @@ export function buildClipTable(clips: readonly ClipInfo[], overrides: Readonly<P
   const index = new Map<string, number>();
   clips.forEach((clip, i) => index.set(clip.name, i));
   const byState = {} as Record<AnimState, number[]>;
-  for (const state of ANIM_STATES) {
+  for (const state of [...ANIM_STATES, ...SKILL_STATES]) {
     const names = overrides[state] ?? DEFAULT_CLIP_NAMES[state];
     byState[state] = names.map((name) => index.get(name) ?? -1).filter((i) => i >= 0);
   }
@@ -103,11 +116,69 @@ export function missingStates(table: ClipTable): AnimState[] {
 }
 
 /** 一个一次性动作有多长：有片段用片段的（多个取最长），没有用默认值。 */
-export function oneShotSeconds(table: ClipTable, state: 'attack' | 'whirlwind' | 'hit' | 'death' | 'dash' | 'roar' | 'arrive'): number {
+export function oneShotSeconds(table: ClipTable, state: keyof typeof DEFAULT_ONE_SHOT_SECONDS): number {
   let best = 0;
   for (const i of table.byState[state]) best = Math.max(best, table.clips[i]!.duration);
   return best > 0 ? best : DEFAULT_ONE_SHOT_SECONDS[state];
 }
+
+/** 正在放、或者刚放出来的职业技能。 */
+export interface SkillFacts {
+  readonly id: ClassSkillId;
+  /** 前摇走了几成（0～1）；已经放出来了为 -1。 */
+  readonly windup: number;
+  /** 放出来多久了（秒）；还在前摇时不用。 */
+  readonly age: number;
+}
+
+/**
+ * 每个技能用哪种动作、打中的姿势在片段的第几秒。
+ * 血契的钢刃回旋播横扫：前摇由代码把身子往反方向拧（whirlTwist），放出来以后停在“斧子挥到正前方”的姿势，由代码带着整个人转一圈（whirlTurn），转完再收招。
+ * 不用现有的 skill_whirl：那一段是回旋踢，人横在空中、斧子停在另一边，和扫一圈的刀光对不上。没有职业的人照旧播它（whirlAge 管）。
+ */
+export const SKILL_MOVES: Readonly<Record<ClassSkillId, { readonly state: 'cleave' | 'sweep' | 'cast'; readonly hit: number }>> = {
+  verdict: { state: 'cleave', hit: 0.35 },
+  finale: { state: 'cleave', hit: 0.35 },
+  skim: { state: 'sweep', hit: 0.25 },
+  'mist-blade': { state: 'sweep', hit: 0.25 },
+  'crimson-tide': { state: 'cast', hit: 0.3 },
+  'long-gale': { state: 'cast', hit: 0.3 },
+  'thousand-mist': { state: 'cast', hit: 0.3 },
+  whirl: { state: 'sweep', hit: 0.25 },
+};
+/** 借用普通攻击的片段时，打中的姿势在第几秒（普攻片段一开头就是命中帧，见 docs/asset-list.md 3.2）。 */
+const ATTACK_HIT = 0.05;
+
+/**
+ * 技能动作现在该播哪种、播到第几秒：前摇里把“开头到命中帧”拉伸到前摇那么长，放出来那一刻正好在命中帧，之后按原速收招。
+ * 钢刃回旋放出来以后先停在命中帧，等整个人转完那一圈（WHIRL_SPIN_SECONDS）再收招；没有横扫片段的模型不借普攻，照旧播回旋斩（whirlAge 管）。
+ * 播完了、或者没有能用的片段返回 null（照平时的站 / 跑 / 攻击走）。
+ */
+export function skillAction(skill: SkillFacts, table: ClipTable): { readonly state: AnimState; readonly time: number } | null {
+  const move = SKILL_MOVES[skill.id];
+  const own = table.byState[move.state].length > 0, spin = skill.id === 'whirl';
+  if (!own && (spin || move.state === 'cast' || table.byState.attack.length === 0)) return null;
+  const state = own ? move.state : 'attack', hit = own ? move.hit : ATTACK_HIT;
+  const time = skill.windup >= 0 ? skill.windup * hit : hit + (spin ? Math.max(0, skill.age - WHIRL_SPIN_SECONDS) : skill.age);
+  return time < 0 || time >= oneShotSeconds(table, state) ? null : { state, time };
+}
+
+/** 钢刃回旋的前摇：身子往反方向拧这么多弧度蓄力，放出来以后这么多秒内松开。 */
+const WHIRL_WIND = 1.05;
+const WHIRL_UNWIND_SECONDS = 0.1;
+export function whirlTwist(skill: SkillFacts | null): number {
+  if (skill === null || skill.id !== 'whirl') return 0;
+  const k = skill.windup >= 0 ? skill.windup : 1 - skill.age / WHIRL_UNWIND_SECONDS, t = Math.min(1, Math.max(0, k));
+  return t === 0 ? 0 : -WHIRL_WIND * t * t * (3 - 2 * t);
+}
+
+/** 血契的钢刃回旋：放出来以后整个人用多少秒转完一圈。 */
+export const WHIRL_SPIN_SECONDS = 0.25;
+/**
+ * 放出来 seconds 秒时，整个人比面朝的方向多转了多少弧度：从蓄力拧着的角度开始，松开的同时转满一整圈（方位角变大，和横扫挥的方向一致），转完停在 2π。
+ * 刀光（class-ult-bloodpact.ts）的刀头也用这个函数，转圈时面朝的方向又停着不变（actor-view.ts 的 updateFighter），所以放完接着跑动，斧子和刀光也在同一个方向。seconds 要用真实经过的时间，不扣“顿”，不然人会落在刀光后面。
+ */
+export const whirlTurn = (seconds: number): number => (seconds < 0 ? 0 : whirlTwist({ id: 'whirl', windup: -1, age: seconds }) + Math.PI * 2 * Math.min(1, seconds / WHIRL_SPIN_SECONDS));
 
 /** 画面层从规则状态里读出来的“这个单位现在在干什么”。时间都是秒；没发生过的填一个大数（如 9）。 */
 export interface AnimFacts {
@@ -125,6 +196,8 @@ export interface AnimFacts {
   readonly arriveAge?: number;
   /** 移动速度（米 / 秒）。 */
   readonly moveSpeed: number;
+  /** 职业技能；没有职业的人不填。 */
+  readonly skill?: SkillFacts | null;
 }
 
 export interface AnimChoice {
@@ -139,7 +212,8 @@ export interface AnimChoice {
 export const RUN_THRESHOLD = 0.3;
 
 /**
- * 按优先级选状态：从天而降 > 倒地 > 眩晕 > 搜刮 > 回旋斩 > 突进 > 攻击 > 怒吼 > 受击 > 跑 > 站。
+ * 按优先级选状态：从天而降 > 倒地 > 眩晕 > 搜刮 > 职业技能 > 回旋斩 > 突进 > 攻击 > 怒吼 > 受击 > 跑 > 站。
+ * 职业技能放出来以后的收招，会被接着来的突进和普攻打断（前摇里规则本来就不让做这两件事）；钢刃回旋转圈的那 0.25 秒不打断。
  * 从天而降排在倒地前面：那时规则层里这只首领还算死着（下一步才活过来）。
  * 没有 hit 片段时不进 hit 状态（否则会打断跑步循环却什么也不演）。
  */
@@ -149,7 +223,15 @@ export function pickAnimState(facts: AnimFacts, table: ClipTable): AnimChoice {
   if (facts.deadFor >= 0) return { state: 'death', age: facts.deadFor, base: 'idle' };
   if (facts.stunned) return { state: 'stun', age: -1, base: 'idle' };
   if (facts.looting) return { state: 'loot', age: -1, base: 'idle' };
-  if (facts.whirlAge >= 0 && facts.whirlAge < oneShotSeconds(table, 'whirlwind')) return { state: 'whirlwind', age: facts.whirlAge, base };
+  const skill = facts.skill ?? null;
+  const spinning = skill !== null && skill.id === 'whirl' && skill.windup < 0 && skill.age < WHIRL_SPIN_SECONDS;
+  if (skill !== null && (skill.windup >= 0 || spinning || !(facts.dashing || (facts.attackAge >= 0 && facts.attackAge < skill.age - 0.02)))) {
+    const action = skillAction(skill, table);
+    if (action !== null) return { state: action.state, age: action.time, base };
+  }
+  // 有职业的人、模型又有横扫片段：回旋在上面演过了，收招被打断时不能再掉进回旋踢。
+  const kick = skill === null || table.byState.sweep.length === 0;
+  if (kick && facts.whirlAge >= 0 && facts.whirlAge < oneShotSeconds(table, 'whirlwind')) return { state: 'whirlwind', age: facts.whirlAge, base };
   if (facts.dashing) return { state: 'dash', age: -1, base: 'run' };
   if (facts.attackAge >= 0 && facts.attackAge < oneShotSeconds(table, 'attack')) return { state: 'attack', age: facts.attackAge, base };
   if (facts.roarAge !== undefined && facts.roarAge >= 0 && facts.roarAge < oneShotSeconds(table, 'roar')) return { state: 'roar', age: facts.roarAge, base };

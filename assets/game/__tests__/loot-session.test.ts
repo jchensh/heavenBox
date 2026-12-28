@@ -354,6 +354,8 @@ describe('预算和清理', () => {
     const state = h.driver.state;
     for (let i = 0; i < 250; i += 1) placeLoot(state, self.x + ((i % 25) - 12) * 1.2, self.z + (Math.floor(i / 25) - 5) * 1.2, 'helmet', i % 8);
     for (let i = 1; i < state.fighters.length; i += 1) placeBag(state, self.x + i * 2 - 8, self.z + 9, state.fighters[i]!, [['weapon', i], ['armor', 7 - i], ['boots', 3]]);
+    // 遗物不再当帧就是完整大小，等它们长出来再数。
+    await h.frame(75);
     for (const m of state.monsters) m.stunTicks = 600;
     state.fighters[0]!.stunTicks = 30;
     await h.frame(12);

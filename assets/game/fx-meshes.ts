@@ -65,6 +65,54 @@ export function whiffKit(): MeshKit {
   return kit;
 }
 
+/**
+ * 职业机制触发的提示：都很小（半径 0.45 米以内）、骨白色，靠形状分——颜色已经被品质和队伍占满了。竖着正对镜头，+Z = 屏幕上方。
+ *   必暴  一道斜着的利口，劈开一个缺了口的环（“破绽”）
+ *   风势  三道朝一边叠着的弯钩
+ *   反隙  两道利口折成一个尖角（打过来、还回去）
+ *   落空  一圈断开的虚线（“这儿没人”）
+ */
+const PROC: Rgb = shade(hex(FX.hitHot), 1.9);
+const PROC_TIP: Rgb = shade(PROC, 0.25);
+/** 两头尖的一道利口：从 (x0, z0) 到 (x1, z1)，最宽 width。 */
+function sliver(kit: MeshKit, x0: number, z0: number, x1: number, z1: number, width: number): void {
+  const dx = x1 - x0, dz = z1 - z0, l = Math.hypot(dx, dz), nx = (-dz / l) * (width / 2), nz = (dx / l) * (width / 2);
+  const mx = x0 + dx * 0.45, mz = z0 + dz * 0.45;
+  const a = kit.vert([x0, 0, z0], UP, PROC_TIP, 0.2), b = kit.vert([mx + nx, 0, mz + nz], UP, PROC, 1), c = kit.vert([x1, 0, z1], UP, PROC_TIP, 0.2), d = kit.vert([mx - nx, 0, mz - nz], UP, PROC, 1);
+  kit.indices.push(a, b, d, b, c, d);
+}
+/** 一段圆弧，中间粗、两头尖。from / to 是方位角（0 = +Z）。 */
+function hook(kit: MeshKit, cx: number, cz: number, radius: number, from: number, to: number, width: number): void {
+  const first = kit.vertexCount, segments = 8;
+  for (let i = 0; i <= segments; i += 1) {
+    const t = i / segments, a = from + (to - from) * t, w = width * Math.sin(t * Math.PI);
+    for (const r of [radius - w / 2, radius + w / 2]) kit.vert([cx + Math.sin(a) * r, 0, cz + Math.cos(a) * r], UP, PROC, 0.3 + 0.7 * Math.sin(t * Math.PI));
+  }
+  for (let i = 0; i < segments; i += 1) kit.indices.push(first + i * 2, first + i * 2 + 1, first + i * 2 + 3, first + i * 2, first + i * 2 + 3, first + i * 2 + 2);
+}
+export function openingKit(): MeshKit {
+  const kit = new MeshKit();
+  hook(kit, 0, 0, 0.36, 1.15, Math.PI * 2 + 0.35, 0.09);
+  sliver(kit, -0.4, -0.42, 0.46, 0.48, 0.11);
+  return kit;
+}
+export function gustKit(): MeshKit {
+  const kit = new MeshKit();
+  for (let i = 0; i < 3; i += 1) hook(kit, -0.42 + i * 0.26, 0, 0.3, 0.35, Math.PI - 0.35, 0.1);
+  return kit;
+}
+export function riposteKit(): MeshKit {
+  const kit = new MeshKit();
+  sliver(kit, -0.42, 0.4, 0.02, -0.3, 0.13);
+  sliver(kit, 0.44, 0.46, -0.02, -0.3, 0.13);
+  return kit;
+}
+export function evadeKit(): MeshKit {
+  const kit = new MeshKit();
+  for (let i = 0; i < 6; i += 1) hook(kit, 0, 0, 0.38, (i / 6) * Math.PI * 2, ((i + 0.55) / 6) * Math.PI * 2, 0.07);
+  return kit;
+}
+
 /** 吸血：三颗往上飘的绿色水滴（圆头朝上）+ 一颗小星。 */
 export function healKit(): MeshKit {
   const kit = new MeshKit();

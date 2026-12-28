@@ -3,9 +3,10 @@
  * 数据在 hud-store.ts（纯逻辑）里；这里只负责把列表同步成 DOM：
  * 每条播报一个节点（按 id 对应），新来的追加在下面，过期的移除，快过期的加 fade 类淡出；
  * 文字每次都对一遍（没变不写）：自动分解的提示会原地累加。
+ * 有职业的人名字前面画职业图标：这种播报拆成几段，建的时候填一次（内容不会再变）。
  * 播报一局也就十几条，所以不用池。
  */
-import { setStyle, setText } from './dom-util.ts';
+import { makeEl, setStyle, setText } from './dom-util.ts';
 import { RAINBOW_CLASS } from './rarity-style.ts';
 import { FEED_TTL_MS, isFading, TOAST_TTL_MS, type FeedEntry, type HudStore, type ToastEntry } from './hud-store.ts';
 
@@ -62,12 +63,19 @@ export interface KillfeedView {
   render(store: Pick<HudStore, 'feed' | 'toasts'>, nowMs: number): void;
 }
 
+function fillFeed(el: HTMLElement, entry: FeedEntry): void {
+  if (entry.parts === undefined) setText(el, entry.text);
+  else if (el.children.length === 0) {
+    el.append(...entry.parts.map((p) => makeEl(el, 'span', p.classId === undefined ? 'feed-text' : `feed-name c-${p.classId}`, p.text)));
+  }
+}
+
 export function createKillfeedView(feedEl: HTMLElement, toastsEl: HTMLElement): KillfeedView {
   const feedRows = new Map<number, Row>();
   const toastRows = new Map<number, Row>();
   return {
     render(store, nowMs) {
-      syncRows(feedEl, feedRows, store.feed, (el, e) => setText(el, e.text), (e) => feedRowClass(e, nowMs));
+      syncRows(feedEl, feedRows, store.feed, fillFeed, (e) => feedRowClass(e, nowMs));
       syncRows(
         toastsEl,
         toastRows,

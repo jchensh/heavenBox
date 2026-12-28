@@ -1,0 +1,106 @@
+// 长期试玩服务（tools/play-server.mjs、play-publish.mjs）：发得对、换版本不断、别人连不到别的文件。
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+// @ts-expect-error 工具脚本是纯 .mjs，没有类型声明
+import { createPlayServer, currentRelease, parseRange } from '../../../tools/play-server.mjs';
+// @ts-expect-error 同上
+import { publish, staleReleases } from '../../../tools/play-publish.mjs';
+
+let base = '';
+let root = '';
+let dist = '';
+let close: (() => void) | undefined;
+
+function build(mark: string): void {
+  rmSync(dist, { recursive: true, force: true });
+  mkdirSync(join(dist, 'assets'), { recursive: true });
+  writeFileSync(join(dist, 'index.html'), `<!doctype html>${mark}`);
+  writeFileSync(join(dist, 'assets', `app-${mark}.js`), `// ${mark}`);
+  writeFileSync(join(dist, 'assets', 'clip.webm'), '0123456789');
+}
+async function serve(): Promise<string> {
+  const server = createPlayServer(root);
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  close = () => { server.closeAllConnections(); server.close(); };
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+const at = (second: number): Date => new Date(2026, 11, 28, 15, 0, second);
+
+beforeEach(() => {
+  base = mkdtempSync(join(tmpdir(), 'play-'));
+  root = join(base, '.play');
+  dist = join(base, 'dist');
+});
+afterEach(() => {
+  close?.();
+  close = undefined;
+  rmSync(base, { recursive: true, force: true });
+});
+
+describe('长期试玩服务', () => {
+  it('发首页和文件，带上多线程要的两条响应头；没有的文件是 404，不拿首页糊弄', async () => {
+    build('one');
+    publish({ dist, root, label: 'one', now: at(1) });
+    const url = await serve();
+    const home = await fetch(`${url}/?class=mist`);
+    expect(await home.text()).toContain('one');
+    expect(home.headers.get('cross-origin-opener-policy')).toBe('same-origin');
+    expect(home.headers.get('cross-origin-embedder-policy')).toBe('require-corp');
+    const script = await fetch(`${url}/assets/app-one.js`);
+    expect(script.headers.get('content-type')).toBe('text/javascript');
+    expect(script.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
+    expect((await fetch(`${url}/assets/none.js`)).status).toBe(404);
+    const again = await fetch(`${url}/assets/app-one.js`, { headers: { 'if-none-match': script.headers.get('etag')! } });
+    expect(again.status).toBe(304);
+  });
+
+  it('换版本不用重启：首页立刻是新的，开着旧网页的人还拿得到旧文件', async () => {
+    build('one');
+    publish({ dist, root, label: 'one', now: at(1) });
+    const url = await serve();
+    build('two');
+    publish({ dist, root, label: 'two', now: at(2) });
+    expect(await (await fetch(url)).text()).toContain('two');
+    expect((await fetch(`${url}/assets/app-one.js`)).status).toBe(200);
+    expect((await (await fetch(`${url}/__play`)).json()).release).toBe('20261228-150002-two');
+  });
+
+  it('视频按段取：206 和正确的那一段；超出范围 416', async () => {
+    build('one');
+    publish({ dist, root, label: 'one', now: at(1) });
+    const url = await serve();
+    const part = await fetch(`${url}/assets/clip.webm`, { headers: { range: 'bytes=2-4' } });
+    expect(part.status).toBe(206);
+    expect(part.headers.get('content-range')).toBe('bytes 2-4/10');
+    expect(await part.text()).toBe('234');
+    expect((await fetch(`${url}/assets/clip.webm`, { headers: { range: 'bytes=99-' } })).status).toBe(416);
+    expect(parseRange('bytes=-3', 10)).toEqual([7, 9]);
+    expect(parseRange(undefined, 10)).toBeNull();
+  });
+
+  it('拿不到发布目录以外的文件，也不能写', async () => {
+    build('one');
+    publish({ dist, root, label: 'one', now: at(1) });
+    writeFileSync(join(base, 'secret.txt'), 'secret');
+    const url = await serve();
+    for (const path of ['/..%2f..%2f..%2fsecret.txt', '/..%5c..%5c..%5csecret.txt', '/%2e%2e/%2e%2e/%2e%2e/secret.txt', '/../../current.json', '/%00', '/%']) {
+      expect((await fetch(url + path)).status, path).toBe(404);
+    }
+    expect((await fetch(url, { method: 'POST', body: 'x' })).status).toBe(405);
+  });
+
+  it('发布：没构建过就报错、不动现在这一版；只留最近几份，正在发的那份永远不删', () => {
+    expect(() => publish({ dist, root, label: 'none' })).toThrow('forgeax project build');
+    expect(currentRelease(root)).toBeNull();
+    for (const [i, mark] of ['a1', 'b2', 'c3', 'd4'].entries()) {
+      build(mark);
+      publish({ dist, root, label: mark, keep: 2, now: at(i) });
+    }
+    expect(readdirSync(join(root, 'releases')).sort()).toEqual(['20261228-150002-c3', '20261228-150003-d4']);
+    expect(readFileSync(join(root, 'server.mjs'), 'utf8')).toContain('createPlayServer');
+    expect(staleReleases(['20261228-150001-a', '20261228-150002-b', '别人的目录'], '20261228-150001-a', 1)).toEqual(['20261228-150002-b']);
+  });
+});

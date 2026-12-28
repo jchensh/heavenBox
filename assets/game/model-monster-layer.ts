@@ -122,7 +122,8 @@ export interface MonsterPuppetLike {
   prevZ: number;
   yaw: number;
   hitAt: number;
-  /** 闪白到什么时候；正在“顿”的那一下（impact.ts）。不给 = 没有。 */
+  /** 闪白从什么时候到什么时候；正在“顿”的那一下（impact.ts）。不给 = 没有。 */
+  readonly flashFrom?: number;
   readonly flashUntil?: number;
   readonly hold?: Hold;
   wasAlive: boolean;
@@ -414,7 +415,7 @@ export class MonsterModelLayer {
       if (m.alive && bornAge >= 0 && bornAge < boss.spawnSeconds && !entry.flew) size *= Math.max(0.02, popIn(bornAge / boss.spawnSeconds));
       if (entry.heat !== boss.level) this.dressHeat(slotId, entry, boss);
     }
-    instance.setFlash(now < (p.flashUntil ?? 0) ? (node, source) => this.flashMesh(slotId, node, source) : null);
+    instance.setFlash(now >= (p.flashFrom ?? -9) && now < (p.flashUntil ?? 0) ? (node, source) => this.flashMesh(slotId, node, source) : null);
     instance.setShown(true);
     instance.place(p.x, p.y, p.z, p.yaw, tilt, size);
     if (boss !== undefined) this.bossActs(entry, table, choice, p, size);

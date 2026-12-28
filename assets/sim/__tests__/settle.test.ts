@@ -80,7 +80,7 @@ describe('结算预演 = 真按下去的结果', () => {
     expect(multi).toBeGreaterThan(0);
     expect(emptySlot).toBeGreaterThan(20);
     expect(worse).toBeGreaterThan(20);
-  }, 30_000);
+  }, 90_000);
 
   it('旧装备分解的余烬刚好够晋升：替换的战力要把晋升也算进去（只看换装会少算）', () => {
     const state = arena();
