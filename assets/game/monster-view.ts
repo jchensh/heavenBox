@@ -418,8 +418,8 @@ export class MonsterView {
   }
 
   /** 每帧在 update 之前调：把闪白用到的着色器和网格在 (x, y, z) 的地底下先画一遍（见 model-monster-layer.ts）。 */
-  warmFlash(x: number, y: number, z: number): void {
-    this.tierModels.warmFlash(x, y, z);
+  warmUp(x: number, y: number, z: number): void {
+    this.tierModels.warmUp(x, y, z);
   }
 
   /**

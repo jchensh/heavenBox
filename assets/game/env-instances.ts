@@ -17,7 +17,6 @@ import { checkInstanceTransforms } from './env-fit.ts';
 import type { KitNode } from './env-kit-nodes.ts';
 import type { PropBatch } from './env-plan-obstacles.ts';
 import type { EnvSlotId } from './env-rules.ts';
-import { type SampleSpot, withSample } from './first-sight.ts';
 
 interface Entry {
   readonly entity: EntityHandle;
@@ -38,9 +37,8 @@ export class EnvInstances {
   /**
    * 让场景里的实例实体和这一组批次对上：批次里有、场景里没有的新建；都有的只换矩阵；批次里没有的删掉。
    * resolve = 查一个节点的网格和材质（查不到就抛错：批次里不该出现用不了的节点）。同一种节点至多一个实体。
-   * sample = 每种摆设在这里的地下多摆一个看不见的小样，免得走近了第一次看见时整个画面卡住（见 first-sight.ts）；它不算进 instanceCount。
    */
-  sync(batches: readonly PropBatch[], resolve: (slot: EnvSlotId, node: string) => KitNode | null, sample: SampleSpot | null = null): void {
+  sync(batches: readonly PropBatch[], resolve: (slot: EnvSlotId, node: string) => KitNode | null): void {
     if (this.disposed) return;
     const world = this.world;
     // 先整组核对一遍、再动手：有一批不合格就整组拒收，不会留下“前几批已经建了实体”的半截状态。
@@ -56,7 +54,7 @@ export class EnvInstances {
     }
     for (const batch of batches) {
       const key = keyOf(batch.slot, batch.node);
-      const node = keep.get(key)!, transforms = withSample(batch.transforms, sample);
+      const node = keep.get(key)!;
       let entry = this.entries.get(key);
       if (entry !== undefined && (entry.node !== node || entry.castShadow !== batch.castShadow)) {
         world.despawn(entry.entity).unwrap();
@@ -69,13 +67,13 @@ export class EnvInstances {
             { component: Transform, data: { pos: [0, 0, 0] } },
             { component: MeshFilter, data: { assetHandle: node.mesh } },
             { component: MeshRenderer, data: { materials: [...node.materials] } },
-            { component: Instances, data: { transforms } },
+            { component: Instances, data: { transforms: batch.transforms } },
             { component: ShadowParticipation, data: { cast: batch.castShadow, receive: true } },
           )
           .unwrap();
         this.entries.set(key, { entity, node, castShadow: batch.castShadow, count: batch.transforms.length / 16 });
       } else {
-        world.set(entry.entity, Instances, { transforms }).unwrap();
+        world.set(entry.entity, Instances, { transforms: batch.transforms }).unwrap();
         entry.count = batch.transforms.length / 16;
       }
     }

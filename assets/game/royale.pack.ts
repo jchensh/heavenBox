@@ -151,11 +151,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       const clouds = createCloudSea(world, assets, materials.scenery);
       yield () => clouds.dispose();
       // 场景摆设的总管：障碍、地面装饰和地标的立体构件。环境套件（env.*）到货的部分用美术模型画，其余用代码拼的占位（见 env-props.ts）。
-      const props = createEnvProps(world, assets, materials.scenery, field.ground, driver.state.map.obstacles, landmark, WORLD_STYLE, () => {
-        // 换装那一刻镜头在谁身上（开局 = 自己的出生点）。
-        const self = driver.state.fighters[0];
-        return self === undefined ? null : [self.x, field.ground.sample(self.x, self.z), self.z];
-      });
+      const props = createEnvProps(world, assets, materials.scenery, field.ground, driver.state.map.obstacles, landmark, WORLD_STYLE);
       yield () => props.dispose();
       /** 树挡住人时变半透明：这一帧要露出来的是谁（见 tree-fade.ts）。 */
       const treeFade = new TreeFade(props);
@@ -537,7 +533,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           // 用滚轮想要的距离和当前距离里较大的那个：拉远的过程中不会有怪在画面边上晚一拍才出现。
           viewRange = visibleGroundRadius(Math.max(rig.distance, rig.distanceGoal), aspect);
           actors.update(state, alpha, time.delta, time.elapsed, afterEnd);
-          monsters.warmFlash(focus.x, field.ground.sample(focus.x, focus.z), focus.z);
+          monsters.warmUp(focus.x, field.ground.sample(focus.x, focus.z), focus.z);
           monsters.update(state, alpha, time.delta, time.elapsed, focus.x, focus.z, afterEnd, viewRange);
           for (const cue of monsters.takeBossCues()) {
             fx.bossCue(cue, time.elapsed);
