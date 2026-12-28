@@ -5,6 +5,7 @@
  *  - embers 从裂纹里飘起来的火星：一张点网格，1 个实体，位置是时间的函数（不存状态），每帧重写一遍；
  *  - cracks 裂纹两边被烤红的光晕（贴地、叠加发光），1 个实体，和更亮的火光；
  *  - mood   走进山顶时太阳变成偏红的残阳、天光压暗、轮廓光变冷变亮——在 environment.ts 里，这里只给出“离得多近”。
+ * 体积雾第一次出现时引擎要现编一套着色器，那半秒整个画面定住：所以开头 VOLUME_SAMPLE_SECONDS 秒先在镜头旁边放一团淡到看不见的（见 first-sight.ts）。
  * 材质一个都不新建（借公共的 glowAdd）；带网格的实体 +2。体积雾和聚光灯只在镜头靠近山顶时才存在，别处不花钱。
  * 只是画面，不碰规则。数值集中在 THRONE_LOOK，对着截图调。
  */
@@ -57,6 +58,12 @@ export const THRONE_LOOK = {
   coreWidth: 0.085,
   coreColor: [4.4, 0.92, 0.09],
 } as const;
+
+/** 开头多少秒里放着那团看不见的雾：要盖过加载和选职业的那一段（引擎编着色器的时候不画，游戏的时间照走）。 */
+export const VOLUME_SAMPLE_SECONDS = 20;
+/** 这团雾多大（半宽，米）、多淡（真雾的几千分之一，画面上一个色阶都不到）。 */
+const VOLUME_SAMPLE_SIZE = 6;
+const VOLUME_SAMPLE_EXTINCTION = 1e-6;
 
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -231,6 +238,9 @@ export class ThroneMood {
   private mist: EntityHandle | null = null;
   private beam: { readonly light: EntityHandle; readonly dust: EntityHandle } | null = null;
   private shown = { embers: true, cracks: true };
+  /** 开头那团看不见的雾（见 VOLUME_SAMPLE_SECONDS），和它从什么时候开始放的。 */
+  private sample: EntityHandle | null = null;
+  private sampleFrom = Number.NaN;
 
   constructor(private readonly world: World, private readonly assets: AssetRegistry, material: MaterialHandle, field: HeightField, private readonly sun: EntityHandle) {
     this.y0 = field.sample(0, 0);
@@ -297,6 +307,8 @@ export class ThroneMood {
       ]).unwrap();
     }
     const wantMist = near && this.has('mist');
+    if (Number.isNaN(this.sampleFrom)) this.sampleFrom = elapsed;
+    this.showSample(!wantMist && this.has('mist') && elapsed - this.sampleFrom < VOLUME_SAMPLE_SECONDS, focusX, focusZ);
     if (wantMist && this.mist === null) {
       const R = THRONE_LOOK.mistRadius;
       this.mist = world.spawn({
@@ -324,6 +336,25 @@ export class ThroneMood {
       world.despawn(this.beam.light).unwrap();
       this.beam = null;
     }
+  }
+
+  private showSample(on: boolean, x: number, z: number): void {
+    const { world, y0 } = this, s = VOLUME_SAMPLE_SIZE;
+    if (!on) {
+      if (this.sample !== null) world.despawn(this.sample).unwrap();
+      this.sample = null;
+      return;
+    }
+    const box = { boundsMin: [x - s, y0 - 30, z - s] as [number, number, number], boundsMax: [x + s, y0 + 10, z + s] as [number, number, number] };
+    if (this.sample !== null) {
+      world.set(this.sample, VolumetricFog, box).unwrap();
+      return;
+    }
+    const thin = VOLUME_SAMPLE_EXTINCTION;
+    this.sample = world.spawn({
+      component: VolumetricFog,
+      data: { light: this.sun, density: this.mistTexture, sampling: VolumetricFogSamplingValue.density, ...box, extinction: [thin, thin, thin], albedo: [...THRONE_LOOK.mistAlbedo], emission: [0, 0, 0], anisotropy: THRONE_LOOK.mistAnisotropy, maxDistance: 120 },
+    }).unwrap();
   }
 
   private spawnBeam(): { light: EntityHandle; dust: EntityHandle } {
@@ -357,6 +388,8 @@ export class ThroneMood {
       world.despawn(this.beam.light).unwrap();
     }
     if (this.mist !== null) world.despawn(this.mist).unwrap();
+    if (this.sample !== null) world.despawn(this.sample).unwrap();
+    this.sample = null;
     this.beam = null;
     this.mist = null;
   }

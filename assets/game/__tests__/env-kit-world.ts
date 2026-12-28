@@ -13,7 +13,8 @@ import { readFileSync } from 'node:fs';
 import { vi } from 'vitest';
 import { MODEL_MANIFEST } from '../../models/manifest.ts';
 import { generateMap } from '../../sim/map.ts';
-import { createEnvProps } from '../env-props.ts';
+import { CLASSIC_STYLE, createEnvProps } from '../env-props.ts';
+import type { SampleSpot } from '../first-sight.ts';
 import { createLandmark } from '../landmark.ts';
 import { createMaterials } from '../materials.ts';
 import { acquireModelRegistry } from '../model-registry.ts';
@@ -58,6 +59,8 @@ export interface KitWorldOptions {
   readonly landmark?: boolean;
   /** 开局用哪张地图（不给 = KIT_SEED）。 */
   readonly seed?: number;
+  /** 每种摆设的小样埋在哪（见 first-sight.ts）；不给 = 不埋。 */
+  readonly sampleSpot?: () => SampleSpot | null;
 }
 
 /** 带引擎场景插件的 World + 只开了指定试验套件的模型登记处（角色槽位全部停用，见 character-slots.ts）。 */
@@ -98,7 +101,7 @@ export async function propsWorld(options: KitWorldOptions = {}) {
   const obstacles = generateMap(options.seed ?? KIT_SEED).obstacles;
   const landmark = options.landmark === true ? createLandmark(ctx.world, ctx.assets, ctx.materials, kitField) : null;
   if (landmark !== null) cleanups.push(() => landmark.dispose());
-  const props = createEnvProps(ctx.world, ctx.assets, ctx.materials.scenery, kitField, obstacles, landmark);
+  const props = createEnvProps(ctx.world, ctx.assets, ctx.materials.scenery, kitField, obstacles, landmark, CLASSIC_STYLE, options.sampleSpot);
   cleanups.push(() => props.dispose());
   return { ...ctx, obstacles, props, landmark };
 }

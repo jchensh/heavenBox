@@ -42,6 +42,7 @@ import { planRuins } from './env-plan-ruins.ts';
 import { ENV_ENTITY_CAP, ENV_SLOTS, FADE_RULES, isFadeNode, type EnvSlotId } from './env-rules.ts';
 import type { FadePoint } from './fade-cut.ts';
 import { FadeMaterials } from './fade-materials.ts';
+import type { SampleSpot } from './first-sight.ts';
 import { buildFadeOccluders, NO_OCCLUDERS, type FadeOccluders } from './fade-occluders.ts';
 import { planDecor, type DecorItem } from './ground-decor.ts';
 import type { LandmarkPartId } from './landmark-layout.ts';
@@ -132,6 +133,7 @@ export interface LandmarkClaimTarget {
 }
 
 /**
+ * sampleSpot = 镜头现在盯着的那块地面：每种摆设在那底下埋一个看不见的小样（见 first-sight.ts）；不传 = 不埋（只管规划的测试用）。
  * landmark = 占位地标（根插件建的那一个）：环境套件接管了哪几座立体构件，就让它不画哪几座。不传 = 这里不管地标（只管障碍和装饰的测试用）。
  */
 export function createEnvProps(
@@ -142,6 +144,7 @@ export function createEnvProps(
   firstObstacles: readonly Obstacle[],
   landmark: LandmarkClaimTarget | null = null,
   style: GroundStyle = CLASSIC_STYLE,
+  sampleSpot: () => SampleSpot | null = () => null,
 ): EnvProps {
   const models = acquireModelRegistry(world, assets);
   const registry = models.registry;
@@ -256,7 +259,7 @@ export function createEnvProps(
 
   /** 把实例实体、占位摆设和占位地标对上 next 这份规划。rebuildAll = 占位整套重建（换了地图）。 */
   const apply = (next: EnvPlan, rebuildAll: boolean) => {
-    backend.sync(next.batches, node);
+    backend.sync(next.batches, node, sampleSpot());
     // 新建的实体挂的是淡化材质；展台正在看自带材质的话换回去。
     if (!fadeShown) paintFade();
     if (rebuildAll) {
