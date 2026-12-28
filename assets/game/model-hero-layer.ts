@@ -80,7 +80,8 @@ export interface HeroPuppetLike {
   readonly z: number;
   readonly yaw: number;
   readonly hitAt: number;
-  /** 闪白到什么时候（画面时间，秒）；正在“顿”的那一下（impact.ts）。不给 = 没有。 */
+  /** 闪白从什么时候到什么时候（画面时间，秒）；正在“顿”的那一下（impact.ts）。不给 = 没有。 */
+  readonly flashFrom?: number;
   readonly flashUntil?: number;
   readonly hold?: Hold;
   /** 画面离“规则这一步走完”还差多少步（0～1）。不给 = 0。 */
@@ -239,7 +240,7 @@ export class HeroModelLayer {
     }
 
     // 挨打闪白：开始和结束各换一次网格。放在换装后面，刚穿上的那一件也一起闪。
-    instance.setFlash(now < (p.flashUntil ?? 0) ? (node, source) => this.flashMesh(node, source, hero!) : null);
+    instance.setFlash(now >= (p.flashFrom ?? -9) && now < (p.flashUntil ?? 0) ? (node, source) => this.flashMesh(node, source, hero!) : null);
 
     // “顿”住的时间从动作的进度里扣掉（人消失的时间在上面，按原来的算）。
     const hold = p.hold ?? NO_HOLD;

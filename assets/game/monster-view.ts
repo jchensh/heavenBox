@@ -34,7 +34,7 @@ import { bossMonster, bossRespawnTicks } from '../sim/index.ts';
 import type { MatchState, Monster, SimEvent } from '../sim/types.ts';
 import { angleDelta, eulerQuat } from './actor-view.ts';
 import { BLOB_SHADOW_LIFT, blobShadowKit, groundTilt } from './blob-shadow.ts';
-import { createHold, flashEnd, heldAge, heldStep, type Hold, requestHold } from './impact.ts';
+import { createHold, flashEnd, heldAge, heldStep, hitLag, type Hold, requestHold } from './impact.ts';
 import type { MaterialHandle, RoyaleMaterials } from './materials.ts';
 import { MonsterModelLayer, type BossBreath, type BossCue, type BossModelLook } from './model-monster-layer.ts';
 import { buildBoss } from './monster-boss.ts';
@@ -138,7 +138,8 @@ export interface MonsterPuppet {
   stride: number;
   /** 最近一次挨打的画面时间（秒）。 */
   hitAt: number;
-  /** 闪白到什么时候（画面时间，秒）；正在“顿”的那一下（impact.ts）。 */
+  /** 闪白从什么时候到什么时候（画面时间，秒；雾刃打中的要等刃尖飞到才开始）；正在“顿”的那一下（impact.ts）。 */
+  flashFrom: number;
   flashUntil: number;
   readonly hold: Hold;
   /** 上一帧是不是活着；最近一次重生的画面时间（秒），用来播“弹出来”。 */
@@ -192,6 +193,8 @@ export class MonsterView {
   private readonly shadowMesh: AssetHandle<'mesh'>;
   /** 排“谁离镜头近”用的分数（下标 = 怪物 id，越小越优先）。 */
   private rank = new Float64Array(0);
+  /** 正在画的这一局（算“雾刃的刃尖什么时候飞到”要看出手的人站在哪）。 */
+  private match: MatchState | null = null;
   /** 带网格的实体数量（给预算检查用）：只和身体池大小有关，不随怪物总数涨。 */
   meshEntityCount = 0;
   /** 上一帧画了几只怪（占位身体，不含美术模型画的）。 */
@@ -350,6 +353,7 @@ export class MonsterView {
    * （每档 = min(池子上限, 这一档的怪物数)；首领没有上限，每只一套）。
    */
   beginMatch(state: MatchState): void {
+    this.match = state;
     this.tierModels.reset();
     // 身体可能还停在上一局的位置、还显示着甚至闪着白：全部收回藏好，等新一局的怪进了画面再发出去。
     // 不这样做的话，上一局的模型会作为“幽灵”留在原地。
@@ -372,7 +376,7 @@ export class MonsterView {
     this.monsters.length = 0;
     for (const m of state.monsters) {
       this.monsters.push({
-        model: this.pools[this.poolIndex(m.tier)]!.source.model, pool: this.poolIndex(m.tier), drawn: false, body: null, prevX: m.x, prevZ: m.z, yaw: m.yaw, stride: 0, hitAt: -9, flashUntil: -9, hold: createHold(),
+        model: this.pools[this.poolIndex(m.tier)]!.source.model, pool: this.poolIndex(m.tier), drawn: false, body: null, prevX: m.x, prevZ: m.z, yaw: m.yaw, stride: 0, hitAt: -9, flashFrom: -9, flashUntil: -9, hold: createHold(),
         wasAlive: true, bornAt: -9, x: m.x, y: this.field.sample(m.x, m.z), z: m.z, resting: false, stale: false, fresh: true,
       });
     }
@@ -387,6 +391,7 @@ export class MonsterView {
 
   /** 模拟走一步之前调用：记下这一步之前的位置，画面在两步之间插值。 */
   captureBeforeStep(state: MatchState): void {
+    this.match = state;
     const count = Math.min(this.monsters.length, state.monsters.length);
     for (let i = 0; i < count; i += 1) {
       const m = state.monsters[i]!, p = this.monsters[i]!;
@@ -400,8 +405,10 @@ export class MonsterView {
     if (event.type !== 'attack' || event.targetKind !== 'monster' || event.dodged) return;
     const p = this.monsters[event.targetId];
     if (p === undefined) return;
-    p.hitAt = now;
-    p.flashUntil = flashEnd(now, event.crit);
+    const at = now + (this.match === null ? 0 : hitLag(event, this.match));
+    p.hitAt = at;
+    p.flashFrom = at;
+    p.flashUntil = flashEnd(at, event.crit);
   }
 
   /** 这只怪的动作和朝向“顿”一下（见 impact.ts 的 requestHold）。 */
@@ -627,7 +634,7 @@ export class MonsterView {
     p.fresh = false;
     p.stale = false;
     this.show(body, true);
-    this.flash(body, deadFor >= 0 || now < p.flashUntil);
+    this.flash(body, deadFor >= 0 || (now >= p.flashFrom && now < p.flashUntil));
 
     const run = Math.min(1, moveSpeed / Math.max(1, m.speed));
     // stretch = 保持体积的竖向拉伸（< 1 压扁变宽，> 1 拉长变瘦）；sx / sy / sz 是在它之上额外乘的。

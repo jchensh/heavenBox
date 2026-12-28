@@ -5,6 +5,7 @@
  * 分身是气氛不是骗术：本尊始终是实心的，脚下还有一圈细的冷白光，真人在哪永远看得清（技能照样打得中他，对手得能瞄）。
  */
 import { CLASSES } from '../sim/config.ts';
+import { bladeAngle, BLADES, tipAt } from './blade-flight.ts';
 import { TAU, type UltCanvas } from './class-ult-canvas.ts';
 import { type Act, type Body, clamp01, easeIn, easeOut, fogCell, type Layer, lerp, MIST, MIST_DARK, MIST_EDGE, rnd, smooth01, window01 } from './class-ult-common.ts';
 import { type Cell, CELLS } from './class-ult-sheet.ts';
@@ -34,8 +35,7 @@ export function bladeWindup(c: UltCanvas, layer: Layer, body: Body, dirX: number
   }
 }
 
-/** 雾刃放出来：五片，隔 0.02 秒一片，飞 0.2 秒到边。 */
-const BLADES = 5, FLY = 0.2;
+/** 雾刃放出来：五片从左到右依次飞出去（怎么飞在 blade-flight.ts，命中的火花也照它算）。 */
 export function mistBlades(x: number, z: number, dirX: number, dirZ: number): Act {
   const heading = Math.atan2(dirX, dirZ);
   return (c, layer, age) => {
@@ -49,13 +49,13 @@ export function mistBlades(x: number, z: number, dirX: number, dirZ: number): Ac
         c.disc(fogCell(i % 3), x + Math.sin(a) * far, z + Math.cos(a) * far, size, i + t * 0.5, 3, i % 2 === 0 ? MIST : MIST_DARK, 0.6 * window01(t, 0, 0.2, 0.35, 1));
       }
     } else {
-      for (let i = 0; i < BLADES; i += 1) {
-        const t = (age - i * 0.02) / FLY;
+      for (let i = 0; i < BLADES.count; i += 1) {
+        const t = (age - i * BLADES.apart) / BLADES.seconds;
         if (t <= 0) continue;
         // 从左到右（按他面朝的方向）；到边以后不再走，0.12 秒里散掉。
-        const a = heading + lerp(0.8, -0.8, i / (BLADES - 1)) * HALF, k = clamp01(t), dx = Math.sin(a), dz = Math.cos(a), out = clamp01((t - 1) / 0.6);
+        const a = heading + bladeAngle(i), k = clamp01(t), dx = Math.sin(a), dz = Math.cos(a), out = clamp01((t - 1) / 0.6);
         if (out >= 1) continue;
-        const tip = lerp(1.1, FAN.radius - 0.05, 0.35 * k + 0.65 * easeOut(k)), long = Math.min(tip - 0.35, 2.5), half = 0.5 * (1 - 0.6 * out), sx = dz * half, sz = -dx * half;
+        const tip = tipAt(k), long = Math.min(tip - 0.35, 2.5), half = 0.5 * (1 - 0.6 * out), sx = dz * half, sz = -dx * half;
         const point = (d: number, s: number): [number, number, number] => {
           const px = x + dx * d + sx * s, pz = z + dz * d + sz * s;
           return [px, c.ground(px, pz) + 0.55 - 0.35 * out, pz];
@@ -68,9 +68,9 @@ export function mistBlades(x: number, z: number, dirX: number, dirZ: number): Ac
       }
       // 到边碎成的小片往外溅一点点。
       for (let i = 0; i < 15; i += 1) {
-        const t = (age - FLY - Math.floor(i / 3) * 0.02) / 0.28;
+        const t = (age - BLADES.seconds - Math.floor(i / 3) * BLADES.apart) / 0.28;
         if (t <= 0 || t >= 1) continue;
-        const a = heading + (lerp(0.8, -0.8, Math.floor(i / 3) / (BLADES - 1)) + (rnd(i, 15) - 0.5) * 0.3) * HALF, r = FAN.radius - 1.1 + 0.95 * easeOut(t) * rnd(i, 16), px = x + Math.sin(a) * r, pz = z + Math.cos(a) * r;
+        const a = heading + bladeAngle(Math.floor(i / 3)) + (rnd(i, 15) - 0.5) * 0.3 * HALF, r = FAN.radius - 1.1 + 0.95 * easeOut(t) * rnd(i, 16), px = x + Math.sin(a) * r, pz = z + Math.cos(a) * r;
         c.shard(px, c.ground(px, pz) + 0.5 - 0.35 * t, pz, Math.sin(a + 0.4) * 0.17, 0.06, Math.cos(a + 0.4) * 0.17, 0.055, i % 2 === 0 ? MIST_EDGE : MIST_DARK, 0.95 * (1 - t));
       }
     }

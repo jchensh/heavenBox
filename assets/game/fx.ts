@@ -36,7 +36,7 @@ import type { ClassProc, MatchState, SimEvent } from '../sim/types.ts';
 import { beamTint, beamTintKits } from './beam-tint.ts';
 import { burstKit, critKit, evadeKit, gustKit, haloKit, healKit, openingKit, pillarKit, puffKit, riposteKit, slashKit, sparkKit, whiffKit, whirlKit } from './fx-meshes.ts';
 import { popIn, popOut } from './fx-shapes.ts';
-import { skillWeight } from './impact.ts';
+import { hitLag, skillWeight } from './impact.ts';
 import type { MaterialHandle, RoyaleMaterials } from './materials.ts';
 import type { MeshKit } from './mesh-kit.ts';
 import { MONSTERS } from './palette.ts';
@@ -340,9 +340,12 @@ export class FxView {
           break;
         }
         // 命中星最大不超过 SPARK_MAX_SIZE 倍（技能 + 暴击 + 高品质武器叠起来也一样）：再大就把挨打的人整个盖住了。
-        this.emit('spark', event.x, event.z, 1.1, now, { size: Math.min(SPARK_MAX_SIZE, size * (event.skill && (state === undefined || skillWeight(event, state) !== 'light') ? 1.6 : 1) * (event.crit ? 1.35 : 1)), yaw: fling });
-        if (event.crit) this.emit('crit', event.x, event.z, 1.3, now, { size: Math.min(1.4, size), yaw: now * 5 });
-        if (event.stun) this.emit('spark', event.x, event.z, 2.3, now, { size: 1.5 });
+        // 雾影的雾刃还在飞：等刃尖碰到人再亮（hitLag），人跑开了就亮在他那时候站的地方。
+        const delay = state === undefined ? 0 : hitLag(event, state), hurt = delay > 0 && event.targetKind === 'fighter' ? this.anchors[event.targetId] : undefined;
+        const late = hurt === undefined ? { delay } : { delay, trail: hurt };
+        this.emit('spark', event.x, event.z, 1.1, now, { ...late, size: Math.min(SPARK_MAX_SIZE, size * (event.skill && (state === undefined || skillWeight(event, state) !== 'light') ? 1.6 : 1) * (event.crit ? 1.35 : 1)), yaw: fling });
+        if (event.crit) this.emit('crit', event.x, event.z, 1.3, now, { ...late, size: Math.min(1.4, size), yaw: now * 5 });
+        if (event.stun) this.emit('spark', event.x, event.z, 2.3, now, { ...late, size: 1.5 });
         break;
       }
       case 'whirlwind':

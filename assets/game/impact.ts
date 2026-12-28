@@ -10,6 +10,7 @@
 import { skillConfig } from '../sim/classes.ts';
 import { BOSS_TIER } from '../sim/config.ts';
 import type { Fighter, MatchState, SimEvent } from '../sim/types.ts';
+import { bladeDelay } from './blade-flight.ts';
 import type { Rgb } from './mesh-kit.ts';
 
 export const IMPACT = {
@@ -78,7 +79,7 @@ export function heldStep(hold: Hold, now: number, dt: number): number {
   return Math.max(0, dt - lag(hold, now, -Infinity) + lag(hold, now - dt, -Infinity));
 }
 
-/** 闪白到什么时候为止（画面时间，秒）。 */
+/** 闪白到什么时候为止（画面时间，秒）。now = 从什么时候开始闪。 */
 export const flashEnd = (now: number, crit: boolean): number => now + (crit ? IMPACT.flash.critSeconds : IMPACT.flash.seconds);
 
 const smooth = (t: number): number => t * t * (3 - 2 * t);
@@ -153,6 +154,18 @@ export function skillWeight(event: AttackEvent, state: MatchState): 'light' | 's
   const { lastSkill, lastSkillTick } = f.cls;
   if (lastSkill === '' || lastSkillTick !== state.tick) return 'light';
   return skillConfig(lastSkill).ult ? 'ult' : 'skill';
+}
+
+/**
+ * 命中的画面（火花、暴击星、闪白、挨打的动作）要比规则晚多少秒：规则在放出来那一步就结算了伤害，而雾影的雾刃还在飞，等刃尖碰到人再亮。
+ * 只有雾刃要等，别的都是 0。伤害数字、掉血和“顿”不等。
+ */
+export function hitLag(event: AttackEvent, state: MatchState): number {
+  if (!event.skill || event.attackerKind !== 'fighter') return 0;
+  const f = state.fighters[event.attackerId];
+  if (f === undefined || f.classId !== 'mist' || f.cls.lastSkill !== 'mist-blade' || skillWeight(event, state) !== 'skill') return 0;
+  const dx = event.x - f.x, dz = event.z - f.z, side = Math.atan2(dx, dz) - f.yaw;
+  return bladeDelay(Math.hypot(dx, dz), Math.atan2(Math.sin(side), Math.cos(side)));
 }
 
 /** 古龙这一下打中主角之后，多久以内的砸地算“波及主角”（秒）。 */
