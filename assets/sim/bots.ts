@@ -1094,8 +1094,9 @@ function setRotateGoal(state: MatchState, f: Fighter, cdx: number, cdz: number, 
   const k = distC > 1e-6 ? targetR / distC : 0;
   f.goal = 'rotate';
   b.goalId = -1;
-  b.goalX = cdx * k;
-  b.goalZ = cdz * k;
+  // + 0：圈收到 0 时会算出“负零”，存成 JSON 再读回来就变成 0，和原来的状态对不上。
+  b.goalX = cdx * k + 0;
+  b.goalZ = cdz * k + 0;
   settleGoal(state, f);
 }
 
@@ -1710,7 +1711,9 @@ function tryCast(state: MatchState, f: Fighter, input: FighterInput, foe: Fighte
       // 现在和放出来的时候都得在范围里：光赌他会走进来，多半落空。
       if (skillReaches(cfg, x, z, dirX, dirZ, tx, tz, FIGHTER_RADIUS / 2) && skillReaches(cfg, x, z, dirX, dirZ, foe.x, foe.z, FIGHTER_RADIUS) && goodOnFoe(state, f, foe, cfg, dist)) {
         sweepMonsters(state, f, cfg, x, z);
-        if (swept.wakesBoss || (rush > 0 && !landsSafe(state, f, rush))) return false;
+        // 决战场到位以后，首领就睡在脚边，躲不开它：大招照放，吵醒就吵醒（憋着等于白攒）；Q 常有，还是避开它。
+        const wake = swept.wakesBoss && !(cfg.ult && state.showdown !== null && isArenaReady(state.showdown));
+        if (wake || (rush > 0 && !landsSafe(state, f, rush))) return false;
         if (target === null) {
           input.moveX = dirX;
           input.moveZ = dirZ;

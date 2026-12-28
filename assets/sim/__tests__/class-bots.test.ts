@@ -340,6 +340,39 @@ describe('大招留给谁', () => {
   });
 });
 
+describe('王冠决战', () => {
+  /** 决战场里贴身对砍 8 秒，首领趴在对手身后睡着：AI 起手过哪些技能，首领醒了没有。stage = 决战走到哪一步。 */
+  function besideBoss(me: ClassId, stage: 'shrink' | 'hold', ult: boolean): { used: ClassSkillId[]; woke: boolean } {
+    const { s, f, o } = duel(me);
+    const t = s.tick;
+    const holdTick = stage === 'hold' ? t - 60 : t + 1200;
+    s.showdown = { startTick: t - 1800, fighterIds: [0, 1], stage, fromRadius: 90, arenaRadius: 18, shrinkTick: t - 1200, holdTick, closeTick: holdTick + 1200, closedTick: holdTick + 2100 };
+    Object.assign(f, { x: 5.6, z: 0 });
+    Object.assign(o, { x: 3.4, z: 0 });
+    noDash(f, o);
+    if (ult) charge(f);
+    f.hp = f.stats.maxHp / 2;
+    const boss = dummy(s, s.monsters.length - 1, 0, 0);
+    boss.x = boss.homeX = 0;
+    const used: ClassSkillId[] = [];
+    let woke = false;
+    for (let i = 0; i < ticks(8) && used.length === 0; i++) {
+      used.push(...skills(run(s, 1)));
+      woke ||= boss.targetFighterId >= 0;
+    }
+    return { used, woke };
+  }
+
+  it('决战场到位以后，首领睡在旁边也照放大招；Q 还是避开它', () => {
+    for (const id of ['cleaver', 'bloodpact'] as const) {
+      expect(besideBoss(id, 'hold', true).used, id).toEqual([CLASSES[id].ult.id]);
+      expect(besideBoss(id, 'hold', false), id).toEqual({ used: [], woke: false });
+      // 风暴还在收拢：先不去惊动它。
+      expect(besideBoss(id, 'shrink', true), id).toEqual({ used: [], woke: false });
+    }
+  });
+});
+
 describe('清怪不误伤路人', () => {
   it('路人站在怪旁边：10 秒里一下技能都没挨到；他走了就放 Q', () => {
     for (const id of CLASS_IDS) {
