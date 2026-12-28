@@ -30,6 +30,8 @@ const HERO_TINTS: readonly TintRule[] = [
 const CLASS_DRESS: ClassDressRule = {
   ids: ['cleaver', 'bloodpact', 'gale', 'mist'],
   sign: 'sign_{class}',
+  // 雾影的斗篷是整个人最大的一块布，用自己的贴图（512，画着领口细褶和下摆压线）；别人的标志件用公共的 team_cloth。
+  cloth: { mist: 'team_cloth_mist' },
   gear: { weapon: 'weapon_{class}', helmet: 'helmet_{class}', armor: 'armor_{class}' },
   always: ['weapon'],
   tints: [
@@ -80,7 +82,7 @@ export const MODEL_MANIFEST: ModelManifest = {
   },
   slots: {
     // ── 人类战士（8 个战士共用）。
-    // 现在用的是 hero_warrior 第 4 版（2026-12-25，就是 _test/hero_warrior_v4.glb 原样拷过来的）：第 3 版后面接了四个职业的装束，盾从队伍布里拆成单独的节点，别的没动。
+    // 现在用的是 hero_warrior 第 5 版（2026-12-28，就是 _test/hero_warrior_v5.glb 原样拷过来的）：第 4 版后面接了逐风飘带的 6 根骨骼（ribbon_l1～3 / ribbon_r1～3）和它们的动作，雾影的斗篷换成带细褶的布，别的没动。
     // 怎么做出来的见 README.md 第 8 节。
     // 这一版是按约定做的：米、身高 1.80、脸朝 +Z、原点在两脚中间的地面上、骨骼小写——所以不用写 scale / yawDeg / offset。
     // 文件里有：身体（body）、裙片（team，染队伍色）、左臂的盾（shield，没有职业的人才带）、四个职业各 4 件（sign_ / weapon_ / helmet_ / armor_<职业>，见上面的 CLASS_DRESS）、甲套装备 4 件（weapon_a 短剑 / helmet_a 头盔 / armor_a 铠甲 / boots_a 靴子，
