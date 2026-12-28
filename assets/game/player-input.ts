@@ -4,6 +4,7 @@
  *  - 按住鼠标左键 = 朝指针指着的地面走（暗黑式）；松开后会走到最后指的那一点再停；键盘一按就以键盘为准；
  *    松开后如果被树、石头、地图边缘挡住走不过去（约半秒没有靠近目的地），就自动停下，不会一直顶着障碍原地跑；
  *  - 技能键（空格 / Q；有职业时是本职业的空格，和 Q 或大招）是“按下那一下”，画面帧和模拟步不是一一对应的，所以先记在 latch 里，等下一个模拟步取走；
+ *    有职业的人手快时，冲刺 / 前摇 / 掠风斩里按的键先在 latch 里留一会儿（最多 KEY_HOLD_TICKS 步，见 keyWait），能用了再交；规则层自己不排队；
  *  - 搜刮的三个键（键位取自 config 的 LOOT_KEYS）也是“按下那一下”：F = 拾取，1 = 替换，2 = 分解。
  *    按 F 的那一步会取消“朝指针走”的目的地（否则之前点地板留下的目的地会让人接着走，把刚开的窗口关掉）。
  *    按 F 时左键还按着（按住走过去、不松手就按 F）：根插件 royale.pack.ts 会让这一次“按住”不再设目的地，
@@ -11,7 +12,8 @@
  *    窗口没有“关闭”键：有新的移动输入就关（规则在模拟层）。
  */
 import { LOOT_KEYS } from '../sim/config.ts';
-import type { FighterInput, LootChoice } from '../sim/types.ts';
+import { isCastBusy } from '../sim/index.ts';
+import type { Fighter, FighterInput, LootChoice } from '../sim/types.ts';
 import { SCREEN_RIGHT, SCREEN_UP } from './royale-camera.ts';
 
 /** 输入快照里键盘的那两个方法（引擎的 InputSnapshot.keyboard 满足它，测试里用假键盘）。 */
@@ -37,6 +39,9 @@ export const KEYS = {
 export interface InputLatch {
   dash: boolean;
   whirlwind: boolean;
+  /** 空格 / Q 已经留了几步（手快时先留着，见 keyWait）；又按一下就从 0 重新数。 */
+  dashHeld: number;
+  whirlwindHeld: number;
   restart: boolean;
   /** 按了 F（拾取）。 */
   interact: boolean;
@@ -45,18 +50,24 @@ export interface InputLatch {
 }
 
 export function createLatch(): InputLatch {
-  return { dash: false, whirlwind: false, restart: false, interact: false, lootChoice: 'none' };
+  return { dash: false, whirlwind: false, dashHeld: 0, whirlwindHeld: 0, restart: false, interact: false, lootChoice: 'none' };
 }
 
-/** 记着的按键全部作废（选职业时按的键不能留到开打那一步）。 */
+/** 记着的按键全部作废（选职业时按的、上一局留着的，都不能带到新的一局）。 */
 export function clearLatch(latch: InputLatch): void {
   Object.assign(latch, createLatch());
 }
 
 /** 每个画面帧调用：把这一帧新按下的键记进 latch。 */
 export function latchKeys(keyboard: KeyReader, latch: InputLatch): void {
-  if (keyboard.justPressedCode(KEYS.dash)) latch.dash = true;
-  if (keyboard.justPressedCode(KEYS.whirlwind)) latch.whirlwind = true;
+  if (keyboard.justPressedCode(KEYS.dash)) {
+    latch.dash = true;
+    latch.dashHeld = 0;
+  }
+  if (keyboard.justPressedCode(KEYS.whirlwind)) {
+    latch.whirlwind = true;
+    latch.whirlwindHeld = 0;
+  }
   if (keyboard.justPressedCode(KEYS.restart)) latch.restart = true;
   if (keyboard.justPressedCode(KEYS.interact)) latch.interact = true;
   if (keyboard.justPressedCode(KEYS.replace)) latch.lootChoice = 'replace';
@@ -154,12 +165,42 @@ export function goalMove(goal: MoveGoal, selfX: number, selfZ: number): { x: num
   return { x: dx * k, z: dz * k };
 }
 
+/** 手快时一个键最多留这么多个模拟步（0.3 秒），过期作废：再久就不像“刚按的那一下”了。 */
+export const KEY_HOLD_TICKS = 18;
+
+/** 这一步哪些键交上去会被规则层直接忽略、但马上就能用（那就先留着）。 */
+export interface KeyWait {
+  /** 空格：正在冲刺、前摇或掠风斩里滑着。 */
+  readonly dash: boolean;
+  /**
+   * Q：正在冲刺。前摇和掠风斩里不留：战意满时连点两下 Q，大招放完会自己再跟一个普通 Q，白白用掉冷却。
+   */
+  readonly whirlwind: boolean;
+  /** 这一步交空格就会冲出去。规则先冲刺、后看 Q，所以同一步的 Q 也会被忽略，要一起留着（连按“空格 空格 Q”时会碰到）。 */
+  readonly dashStarts: boolean;
+}
+
+const NO_WAIT: KeyWait = { dash: false, whirlwind: false, dashStarts: false };
+
+/**
+ * 看自己走这一步之前的状态，算哪些键要先留着；tick = 这一步之前的 state.tick。
+ * 没有职业的人从来不留（和加职业以前一样）；眩晕、搜刮窗口开着、已经淘汰时也不留，按了就作废。
+ */
+export function keyWait(self: Fighter | undefined, tick: number): KeyWait {
+  if (self === undefined || self.classId === null || !self.alive || self.stunTicks > 0 || self.looting !== null) return NO_WAIT;
+  // 规则每一步开头先把冲刺的剩余步数减 1：现在剩 1，这一步里就已经落地，按什么都有用。
+  const dashing = self.dashTicks > 1;
+  const busy = isCastBusy(self, tick + 1);
+  return { dash: dashing || busy, whirlwind: dashing, dashStarts: !dashing && !busy && self.skillCdTicks[0] <= 1 };
+}
+
 /**
  * 取走 latch 里的技能键和搜刮键，合成这一步的输入。
  * 键盘有方向就用键盘（并取消“朝指针走”）；否则朝 goal 走；都没有就不动。
  * 这一步按了 F：先取消“朝指针走”，再算移动（键盘方向照常给：模拟层自己决定按 F 的这一步不走）。
+ * wait（keyWait 算的）说要先留着的空格 / Q 不交、也不清，下一步再看；其余的取走就清。
  */
-export function takeFighterInput(keyboard: KeyReader | undefined, latch: InputLatch, goal?: MoveGoal, selfX = 0, selfZ = 0): FighterInput {
+export function takeFighterInput(keyboard: KeyReader | undefined, latch: InputLatch, goal?: MoveGoal, selfX = 0, selfZ = 0, wait: KeyWait = NO_WAIT): FighterInput {
   if (latch.interact && goal !== undefined) clearMoveGoal(goal);
   const axes = keyboard === undefined ? { horizontal: 0, vertical: 0 } : readAxes(keyboard);
   let move: { x: number; z: number };
@@ -169,11 +210,16 @@ export function takeFighterInput(keyboard: KeyReader | undefined, latch: InputLa
   } else {
     move = goal === undefined ? { x: 0, z: 0 } : goalMove(goal, selfX, selfZ);
   }
+  const holdDash = latch.dash && wait.dash && latch.dashHeld < KEY_HOLD_TICKS;
+  const dash = latch.dash && !holdDash;
+  const holdWhirlwind = latch.whirlwind && (wait.whirlwind || (dash && wait.dashStarts)) && latch.whirlwindHeld < KEY_HOLD_TICKS;
   const input: FighterInput = {
-    moveX: move.x, moveZ: move.z, dash: latch.dash, whirlwind: latch.whirlwind, interact: latch.interact, lootChoice: latch.lootChoice,
+    moveX: move.x, moveZ: move.z, dash, whirlwind: latch.whirlwind && !holdWhirlwind, interact: latch.interact, lootChoice: latch.lootChoice,
   };
-  latch.dash = false;
-  latch.whirlwind = false;
+  latch.dash = holdDash;
+  latch.dashHeld = holdDash ? latch.dashHeld + 1 : 0;
+  latch.whirlwind = holdWhirlwind;
+  latch.whirlwindHeld = holdWhirlwind ? latch.whirlwindHeld + 1 : 0;
   latch.interact = false;
   latch.lootChoice = 'none';
   return input;

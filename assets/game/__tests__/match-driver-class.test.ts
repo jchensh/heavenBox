@@ -118,7 +118,7 @@ describe('对局驱动：选职业', () => {
   });
 
   it('clearLatch 把记着的键全部清掉', () => {
-    const latch = { dash: true, whirlwind: true, restart: true, interact: true, lootChoice: 'replace' as const };
+    const latch = { dash: true, whirlwind: true, dashHeld: 5, whirlwindHeld: 9, restart: true, interact: true, lootChoice: 'replace' as const };
     clearLatch(latch);
     expect(latch).toEqual(createLatch());
   });
@@ -181,6 +181,34 @@ describe('根插件：选职业界面', () => {
     await h.frame(10);
     expect(h.read().moveGoal).not.toBeNull();
     expect(Math.hypot(h.read().self.x - at.x, h.read().self.z - at.z)).toBeGreaterThan(0.2);
+  });
+
+  it('手快：冲刺里按的 Q 落地就起手；留着的键不带进下一局', async () => {
+    const press = async (h: Harness, code: string) => {
+      h.keyboard.pressed.add(code);
+      await h.frame(1);
+    };
+    const start = async () => {
+      const h = open();
+      h.send(select('cleaver'));
+      await h.frame(2);
+      quiet(h.driver.state);
+      await press(h, 'Space');
+      await h.frame(3);
+      expect(h.driver.state.fighters[0]!.dashTicks).toBeGreaterThan(4);
+      await press(h, 'KeyQ');
+      expect(h.read().self.casting).toBeNull();
+      return h;
+    };
+    const plain = await start();
+    await plain.frame(12);
+    expect(plain.read().self.casting?.skill).toBe('verdict');
+    // 同样的开头，Q 还留着的时候重开一局：新的一局里人不会自己放技能。
+    const again = await start();
+    again.send(command('restart'));
+    await again.frame(20);
+    expect(again.read()).toMatchObject({ matchId: 3, self: { casting: null } });
+    expect(hudEvents(again).some((e) => e.matchId === 3 && (e.kind === 'cast' || e.kind === 'skill'))).toBe(false);
   });
 
   it('按 R 再来一局沿用职业；换职业当帧回到选职业界面', async () => {

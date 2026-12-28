@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { LOOT_KEYS } from '../../sim/config.ts';
+import { CLASS_IDS, CLASS_SYSTEM, LOOT_KEYS } from '../../sim/config.ts';
+import { createMatch, stepMatch } from '../../sim/index.ts';
+import type { ClassId, FighterInput, MatchState, SimEvent } from '../../sim/types.ts';
+import { classArena, dummy } from '../../sim/__tests__/class-arena.ts';
+import { inp, makeItem, placeLoot } from '../../sim/__tests__/helpers.ts';
 import {
-  createLatch, createMoveGoal, GOAL_STALL_TICKS, GOAL_STOP_RADIUS, goalMove, KEYS, latchKeys, type MoveGoal, screenMove, setMoveGoal, takeFighterInput,
+  createLatch, createMoveGoal, KEY_HOLD_TICKS, keyWait, GOAL_STALL_TICKS, GOAL_STOP_RADIUS, goalMove, KEYS, latchKeys, type MoveGoal, screenMove, setMoveGoal, takeFighterInput,
 } from '../player-input.ts';
 import { CAMERA_FOV, createCameraRig, stepCamera } from '../royale-camera.ts';
 import { createProjector } from '../screen-projection.ts';
@@ -137,6 +141,125 @@ describe('搜刮按键：F 拾取，1 替换，2 分解', () => {
     choice.lootChoice = 'replace';
     expect(takeFighterInput(new FakeKeyboard(), choice, walking, 0, 0).moveX).toBeCloseTo(1);
     expect(walking.active).toBe(true);
+  });
+});
+
+describe('手快时先留住按键（只对有职业的人）', () => {
+  type Press = Record<number, readonly ('Space' | 'KeyQ')[]>;
+  interface Options { ticks?: number; code?: string; each?: (s: MatchState, t: number) => void }
+  /** 真的走规则：第 t 步按下 press[t] 那些键，一直按着 D；返回自己每一步收到的输入和发生的“冲出去 / 起手”。 */
+  function play(s: MatchState, press: Press, { ticks = 60, code = 'KeyD', each }: Options = {}) {
+    const latch = createLatch();
+    const sent: FighterInput[] = [];
+    const log: string[] = [];
+    for (let t = 0; t < ticks; t += 1) {
+      each?.(s, t);
+      const keyboard = keys(code);
+      for (const key of press[t] ?? []) keyboard.pressed.add(key);
+      latchKeys(keyboard, latch);
+      const self = s.fighters[0]!;
+      const input = takeFighterInput(keyboard, latch, undefined, self.x, self.z, keyWait(self, s.tick));
+      sent.push(input);
+      stepMatch(s, [input, ...Array.from({ length: 7 }, () => inp())]);
+      for (const e of s.events as SimEvent[]) {
+        if (e.type === 'dash' && e.fighterId === 0) log.push(`冲@${t}`);
+        if (e.type === 'cast-start' && e.fighterId === 0) log.push(`${e.skill}@${t}`);
+      }
+    }
+    return { log, sent, latch };
+  }
+  const names = (log: readonly string[]) => log.map((x) => x.split('@')[0]);
+  const at = (x: string | undefined) => Number(x?.split('@')[1]);
+
+  it.each(CLASS_IDS)('%s：空格后 50～250 毫秒按 Q，落地的那一步就起手', (id) => {
+    const landed = classArena([id]);
+    play(landed, { 0: ['Space'] }, { ticks: 1 });
+    const land = landed.fighters[0]!.dashTicks;
+    expect(land).toBeGreaterThan(6);
+    for (const gap of [3, 6, 9, 11]) {
+      const { log } = play(classArena([id]), { 0: ['Space'], [gap]: ['KeyQ'] });
+      expect(names(log), `${id} 隔 ${gap} 步`).toEqual(['冲', expect.not.stringMatching('冲')]);
+      expect(at(log[1]), `${id} 隔 ${gap} 步`).toBe(Math.max(gap, land));
+    }
+  });
+
+  it('同一步里一起按下空格和 Q：先冲，落地放 Q', () => {
+    expect(names(play(classArena(['cleaver']), { 0: ['Space', 'KeyQ'] }).log)).toEqual(['冲', 'verdict']);
+  });
+
+  it('逐风：100 毫秒内连点两下空格冲两次；后面再跟一下 Q 也接得上', () => {
+    for (const gap of [3, 6, 11]) expect(names(play(classArena(['gale']), { 0: ['Space'], [gap]: ['Space'] }).log), String(gap)).toEqual(['冲', '冲']);
+    expect(names(play(classArena(['gale']), { 0: ['Space'], 6: ['Space'], 9: ['KeyQ'] }).log)).toEqual(['冲', '冲', 'skim']);
+  });
+
+  it('前摇里、掠风斩滑着的时候按空格：放完马上冲', () => {
+    // 逐风：前摇 12 步 + 滑 15 步；在前摇末尾和滑行中按都接得上。
+    for (const gap of [11, 15, 26]) expect(names(play(classArena(['gale']), { 0: ['KeyQ'], [gap]: ['Space'] }).log), String(gap)).toEqual(['skim', '冲']);
+    for (const gap of [6, 15, 20]) expect(names(play(classArena(['cleaver']), { 0: ['KeyQ'], [gap]: ['Space'] }).log), String(gap)).toEqual(['verdict', '冲']);
+  });
+
+  it('战意满着连点两下 Q：只放大招，后面不会自己再跟一个普通 Q', () => {
+    for (const id of CLASS_IDS) {
+      for (const gap of [3, 6, 12]) {
+        const s = classArena([id]);
+        const f = s.fighters[0]!;
+        f.realmLevel = CLASS_SYSTEM.ultRealmLevel;
+        f.cls.fury = CLASS_SYSTEM.furyMax;
+        expect(play(s, { 0: ['KeyQ'], [gap]: ['KeyQ'] }, { ticks: 90 }).log, `${id} 隔 ${gap} 步`).toHaveLength(1);
+      }
+    }
+  });
+
+  it('最多留 0.3 秒，过期作废：大招前摇刚开始就按的空格不会过了半秒才冲出去', () => {
+    expect(KEY_HOLD_TICKS).toBe(18);
+    const s = classArena(['cleaver']);
+    s.fighters[0]!.realmLevel = CLASS_SYSTEM.ultRealmLevel;
+    s.fighters[0]!.cls.fury = CLASS_SYSTEM.furyMax;
+    const { log, latch } = play(s, { 0: ['KeyQ'], 3: ['Space'] }, { ticks: 90 });
+    expect(names(log)).toEqual(['finale']);
+    expect(latch).toEqual(createLatch());
+    // 留着的时候又按了一下：从新的这一下算起。
+    const again = classArena(['cleaver']);
+    again.fighters[0]!.realmLevel = CLASS_SYSTEM.ultRealmLevel;
+    again.fighters[0]!.cls.fury = CLASS_SYSTEM.furyMax;
+    expect(names(play(again, { 0: ['KeyQ'], 10: ['Space'], 25: ['Space'] }, { ticks: 90 }).log)).toEqual(['finale', '冲']);
+  });
+
+  it('眩晕、搜刮窗口开着、已经淘汰：当场清掉，不留', () => {
+    const cases: [string, (s: MatchState) => void][] = [
+      ['眩晕', (s) => { s.fighters[0]!.stunTicks = 9; }],
+      ['搜刮', (s) => { placeLoot(s, 20, 0, makeItem('helmet', 2)); stepMatch(s, [inp({ interact: true })]); expect(s.fighters[0]!.looting).not.toBeNull(); }],
+      ['淘汰', (s) => { s.fighters[0]!.alive = false; }],
+    ];
+    for (const [name, set] of cases) {
+      const s = classArena(['cleaver']);
+      set(s);
+      const { sent, latch, log } = play(s, { 0: ['Space', 'KeyQ'] }, { ticks: 1, code: 'none' });
+      expect(sent[0], name).toMatchObject({ dash: true, whirlwind: true });
+      expect(latch, name).toEqual(createLatch());
+      expect(log, name).toEqual([]);
+    }
+    // 前摇里留着的空格，被晕的那一下也清掉。
+    const s = classArena(['cleaver']);
+    const stunned = play(s, { 0: ['KeyQ'], 10: ['Space'] }, { ticks: 60, each: (m, t) => { if (t === 12) { m.fighters[0]!.cls.cast = null; m.fighters[0]!.stunTicks = 12; } } });
+    expect(names(stunned.log)).toEqual(['verdict']);
+  });
+
+  it('打怪时也一样（有目标，方向朝目标）', () => {
+    const s = classArena(['bloodpact']);
+    dummy(s, 0, 6, 0);
+    expect(names(play(s, { 0: ['Space'], 6: ['KeyQ'] }).log)).toEqual(['冲', 'whirl']);
+  });
+
+  it('没有职业的人一步都不留：每一步交上去的和以前一样', () => {
+    const plain = () => {
+      const s = createMatch({ seed: 11, humanCount: 8 });
+      for (const m of s.monsters) m.alive = false;
+      return s;
+    };
+    const { sent } = play(plain(), { 0: ['Space'], 4: ['Space', 'KeyQ'], 30: ['KeyQ'] }, { ticks: 40 });
+    expect(sent.flatMap((x, t) => (x.dash ? [`空格@${t}`] : []))).toEqual(['空格@0', '空格@4']);
+    expect(sent.flatMap((x, t) => (x.whirlwind ? [`Q@${t}`] : []))).toEqual(['Q@4', 'Q@30']);
   });
 });
 

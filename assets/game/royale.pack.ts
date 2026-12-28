@@ -61,7 +61,7 @@ import { acquireModelRegistry } from './model-registry.ts';
 import { MatchDriver } from './match-driver.ts';
 import { minimapTerrainMessage } from './minimap-terrain.ts';
 import { MonsterView } from './monster-view.ts';
-import { clearLatch, clearMoveGoal, createLatch, createMoveGoal, latchKeys, setMoveGoal, takeFighterInput, type KeyReader } from './player-input.ts';
+import { clearLatch, clearMoveGoal, createLatch, createMoveGoal, keyWait, latchKeys, setMoveGoal, takeFighterInput, type KeyReader } from './player-input.ts';
 import { PowerAuraView } from './power-aura.ts';
 import { CAMERA_FOV, CAMERA_YAW_SIM, type CameraShake, chooseCameraTarget, createCameraRig, framedView, resetCamera, shakeOffset, startShake, stepCamera, visibleGroundRadius } from './royale-camera.ts';
 import { COVER_LOOK_NAMES, COVER_STAGE, DRAGON_STAGE, MOTION_STAGE, Showcase, showcaseDistance, type CoverLook } from './showcase.ts';
@@ -284,6 +284,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         shake.at = -9;
         hits.reset();
         clearMoveGoal(goal);
+        // 上一局留着没用掉的空格 / Q 不带进新的一局。
+        clearLatch(latch);
         holdBlocked = false;
         rig.targetId = 0;
         resetCamera(rig);
@@ -447,7 +449,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             goal.stalledTicks = 0;
             goal.best = Infinity;
           }
-          driver.step(takeFighterInput(keyboard(), latch, goal, self?.x ?? 0, self?.z ?? 0), {
+          driver.step(takeFighterInput(keyboard(), latch, goal, self?.x ?? 0, self?.z ?? 0, keyWait(self, driver.state.tick)), {
             beforeStep: (state) => {
               actors.captureBeforeStep(state);
               monsters.captureBeforeStep(state);
