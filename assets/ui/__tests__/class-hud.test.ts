@@ -411,6 +411,21 @@ describe('声音', () => {
     port.deliver(hit);
     expect(played.map(([n]) => n)).toEqual(['whirl-hit', 'hit']);
   });
+  it('赤潮期间又放回旋打中人：响回旋的命中声；下一跳又回到最轻的', () => {
+    const { port, played, clock } = setup();
+    const hit = ev({ kind: 'damage', amount: 30, dealtBySelf: true, sx: 0.5, sy: 0.5, skill: true, crit: false, dodged: false, combo: false, counter: false, stun: false, heal: 0 });
+    clock.t = 5000;
+    port.deliver(makeState({ self: { cls: makeClass({ id: 'bloodpact', effects: [{ kind: 'crimson-tide', secondsLeft: 3 }] }) } }));
+    port.deliver(ev({ kind: 'skill', skill: 1, classId: 'bloodpact', cast: 'whirl', ult: false }));
+    port.deliver(hit);
+    port.deliver(hit);
+    clock.t += 300;
+    port.deliver(hit);
+    // 空格不算放技能。
+    port.deliver(ev({ kind: 'skill', skill: 0, classId: 'bloodpact' }));
+    port.deliver(hit);
+    expect(played.map(([n]) => n)).toEqual(['blood-whirl', 'whirl-hit', 'whirl-hit', 'hit', 'blood-dash', 'hit']);
+  });
   it('雾影躲开一下就响闪避声，不管靠的是哪种闪避；打别人被闪、别的职业躲开都不响', () => {
     const { port, played } = setup();
     const dodge = (dealtBySelf: boolean) => ev({ kind: 'damage', amount: 0, dealtBySelf, sx: 0.5, sy: 0.5, skill: false, crit: false, dodged: true, combo: false, counter: false, stun: false, heal: 0 });

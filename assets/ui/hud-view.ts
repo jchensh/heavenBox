@@ -108,8 +108,12 @@ export const SHOWDOWN_BANNER_HOLD_MS = 2500;
  * 不让的话玩家看不到成型给了什么。只让这一种：别的横幅照旧能顶掉它，它也照旧顶不掉首领 / 决战的横幅。
  */
 export const STYLE_BANNER_KEEP_MS = 2500;
+/** 自己放出 Q / 大招以后这么久以内的技能伤害算那一招打的（毫秒）：放出来和打中在同一步，赤潮的跳隔 500 毫秒，不会认错。 */
+const CAST_HIT_MS = 60;
 /** 顶部横幅的样子：plain = 象牙白，gold = 金色（好事），boss = 龙焰色、停留更久（首领的消息）。 */
 export type BannerTone = 'plain' | 'gold' | 'boss';
+
+const hasTide = (cls: HudState['self']['cls']): boolean => cls?.effects.some((e) => e.kind === 'crimson-tide') === true;
 
 interface KeyTarget {
   addEventListener(type: string, listener: (event: never) => void, options?: unknown): void;
@@ -263,6 +267,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
   let seenPulse = 0;
   let prevHpFraction = 1;
   let wonPlayedFor = -1;
+  /** 自己上一次放出 Q / 大招的时刻：用来分清这一下伤害是刚放的那一招，还是赤潮每半秒的一跳。 */
+  let castAt = -Infinity;
 
   /** 这个时刻之前，不带 holdMs 的横幅不显示（首领横幅正亮着）。 */
   let bannerHoldUntil = -Infinity;
@@ -395,7 +401,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
         }
         if (event.dealtBySelf) {
           // 技能一下打中好几个：只用 'whirl-hit' 这一声，由 sfx.ts 按数量加重；赤潮每半秒一跳，用最轻的那一声。
-          const tide = store.hud?.self.cls?.effects.some((e) => e.kind === 'crimson-tide') === true;
+          // 赤潮期间自己又放了 Q：放出来的播报就在这一步的伤害前面，刚响过就还是 'whirl-hit'。
+          const tide = hasTide(store.hud?.self.cls) && now() - castAt > CAST_HIT_MS;
           sfx?.play(event.skill ? (tide ? 'hit' : 'whirl-hit') : event.crit ? 'crit' : 'hit');
         } else {
           const fraction = damageFraction(event.amount, store.hud?.self.maxHp);
@@ -484,6 +491,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
         break;
       }
       case 'skill':
+        if (event.skill === 1) castAt = now();
         if (event.skill === 0) sfx?.play(event.classId === undefined ? 'dash' : CLASS_DASH_SFX[event.classId]);
         else sfx?.play(event.cast === undefined ? 'whirlwind' : CLASS_CAST_SFX[event.cast]);
         break;
@@ -539,6 +547,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
       wonPlayedFor = -1;
       bannerHoldUntil = -Infinity;
       styleBannerAt = -Infinity;
+      castAt = -Infinity;
       skills.reset();
       prevHpFraction = 1;
       foot.clear();
