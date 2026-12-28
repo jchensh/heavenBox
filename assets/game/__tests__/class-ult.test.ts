@@ -332,10 +332,21 @@ describe('持续型大招', () => {
         canvas.ring = real;
         return seen[0] ?? 0;
       };
-      const rims = [0, 0.05, 0.11].map((age) => edge(() => void tideOutro(canvas, 'ground', age, who)));
-      expect(rims[0]).toBeCloseTo(edge(() => tide(canvas, 'ground', who, long - 0.001, 0.001)), 1);
-      expect(rims[1]).toBeCloseTo(rims[0]! / 2, 1);
-      expect(rims[2]).toBe(0);
+      /** 圈里那层暗底有多浓：从脚边 0.9 米铺到圈边的那一圈。 */
+      const floor = (fill: () => void): number => {
+        const seen: number[] = [], real = canvas.ring;
+        canvas.ring = (...a: Parameters<UltCanvas['ring']>): void => void (a[3][0]!.r === 0.9 && seen.push(a[3].at(-1)!.alpha));
+        fill();
+        canvas.ring = real;
+        return seen[0] ?? 0;
+      };
+      for (const [name, measure] of [['滴的血', edge], ['暗底', floor]] as const) {
+        const [first, half, gone] = [0, 0.05, 0.11].map((age) => measure(() => void tideOutro(canvas, 'ground', age, who))), kept = measure(() => tide(canvas, 'ground', who, long - 0.001, 0.001));
+        expect(kept, name).toBeGreaterThan(0.2);
+        expect(first! / kept, name).toBeCloseTo(1, 1);
+        expect(half! / first!, name).toBeCloseTo(0.5, 1);
+        expect(gone, name).toBe(0);
+      }
     }
   });
 
@@ -366,6 +377,29 @@ describe('持续型大招', () => {
         before = { man, ring: at.ring };
       }
     }
+  });
+
+  it('千雾结束那一刻碎着的分身：整套走下来也不会一帧冒出来（收尾要知道谁碎着）', async () => {
+    /** 结束后第一帧，画布上最浓的分身有多浓。 */
+    const first = async (shattered: boolean): Promise<number> => {
+      const { ults, state, send, run } = await stage(['mist']), f = state.fighters[1]!, enemy = state.fighters[2]!, canvas = ults.canvasOf(1)!;
+      const men: number[] = [], figure = canvas.figure.bind(canvas);
+      canvas.figure = (...a: Parameters<UltCanvas['figure']>): void => {
+        men.push(a[6]);
+        figure(...a);
+      };
+      send(cast(state, f, 'thousand-mist'));
+      run(CLASSES.mist.ult.durationSeconds - 0.25);
+      // 替他挡的那个人影 0.17 秒就没了，补上要 0.35 秒：结束时正好碎着。
+      if (shattered) for (let i = 0; i < DECOYS; i += 1) send(attackEvent({ attackerKind: 'fighter', attackerId: enemy.id, targetKind: 'fighter', targetId: f.id, dodged: true, x: f.x, z: f.z }));
+      run(0.25 - 1 / 60);
+      men.length = 0;
+      run(1 / 60);
+      expect(f.cls.mistTicks).toBe(0);
+      return Math.max(0, ...men);
+    };
+    expect(await first(false)).toBeGreaterThan(0.3);
+    expect(await first(true)).toBeLessThan(0.1);
   });
 
   it('赤潮：每半秒一圈浪，从脚下推到边，共 8 圈', async () => {

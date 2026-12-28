@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { FIGHTER_COUNT, LOOT_HIT_FLASH_SECONDS, RAINBOW_COLORS, RAINBOW_RARITY, RARITY_COUNT, TICKS_PER_SECOND } from '../../sim/config.ts';
 import { createMatch } from '../../sim/index.ts';
 import type { Gear, MatchState } from '../../sim/types.ts';
-import { BAG_GEMS, BAG_GROW, BAG_PEEK, BAG_POOL, BAG_WAIT, BagView } from '../bag-view.ts';
+import { BAG_GEMS, BAG_PEEK, BAG_POOL, BagView } from '../bag-view.ts';
 import { LootHighlight } from '../loot-highlight.ts';
 import { bagGlowKit, bagKit, beamKit, iconKits, rainbowBeamKit } from '../loot-meshes.ts';
 import { LOOT_POOL, lootDrawPriority, LootView } from '../loot-view.ts';
@@ -365,21 +365,29 @@ describe('遗物', () => {
     for (const close of [false, true]) {
       const { bags, hidden, transformOf } = setup(), state = createMatch({ seed: 9 }), bag = placeBag(state, 3, 3, state.fighters[1]!, [['weapon', 6], ['boots', 2]]);
       const focus = { kind: 'bag', id: bag.id } as const, slot = (): BagSlotView => bagSlots(bags).find((s) => s.bagId === bag.id)!;
+      /** 星陨（6）的光环和宝石长满时多大。 */
+      const GLOW_FULL = 0.85 + BEAM_WIDTH[6]! * 0.25, GEM_FULL = 1 + 6 * 0.08;
       /** 离掉出来 age 秒：袋子、光环、宝石各多大（藏着算 0），取完整大小的几成。 */
       const full = 1.25, size = (age: number, reach: boolean): number => {
         bags.update(state.bags, 10 + age, reach ? focus : undefined);
         expect(bags.shown).toBe(1);
         const s = slot(), parts = [s.body, s.glow, s.gems[0]!];
         expect(new Set(parts.map((e) => hidden(e))).size).toBe(1);
-        return hidden(s.body) ? 0 : transformOf(s.body).scale[0]! / full;
+        if (hidden(s.body)) return 0;
+        // 袋子落地时会压扁，体积不变，所以按体积算大小；光环自己会轻轻呼吸（上下 6%）。
+        const [body, glow, gem] = parts.map((e) => transformOf(e).scale) as readonly ArrayLike<number>[], grown = Math.cbrt(body![0]! * body![1]! * body![2]!) / full;
+        expect(Math.abs(glow![0]! / GLOW_FULL / grown - 1), `第 ${age.toFixed(2)} 秒，光环和袋子一样长到几成`).toBeLessThan(0.07);
+        expect(gem![0]! / GEM_FULL / grown, `第 ${age.toFixed(2)} 秒，宝石和袋子一样长到几成`).toBeCloseTo(1, 6);
+        return grown;
       };
       let last = size(0, close);
       expect(last).toBeCloseTo(close ? BAG_PEEK : 0, 1);
       for (let k = 1; k <= 90; k += 1) {
         const age = k / 60, at = size(age, close && age < 0.2);
-        if (age < BAG_WAIT) expect(at, `第 ${age.toFixed(2)} 秒`).toBeLessThan(0.5);
-        if (age < BAG_WAIT) expect(at > 0).toBe(close);
-        if (age > BAG_WAIT + BAG_GROW + 0.02) expect(at).toBeGreaterThan(0.95);
+        // 秒数写死，不拿 BAG_WAIT 当标准：人在 0.3～0.8 秒跪着、1 秒才趴平，这段时间里袋子不许盖住他。
+        if (age <= 0.8) expect(at, `第 ${age.toFixed(2)} 秒`).toBeLessThan(0.5);
+        if (age <= 0.8) expect(at > 0, `第 ${age.toFixed(2)} 秒`).toBe(close);
+        if (age >= 1.3) expect(at, `第 ${age.toFixed(2)} 秒`).toBeCloseTo(1, 6);
         expect(Math.abs(at - last), `第 ${age.toFixed(2)} 秒`).toBeLessThan(0.2);
         last = at;
       }
