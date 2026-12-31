@@ -24,7 +24,7 @@ import { IMPACT } from './impact.ts';
 import { hex, type Rgb } from './mesh-kit.ts';
 import { FX, GROUND, PROPS } from './palette.ts';
 import { BREATH_FADE, BREATH_FROM, BREATH_TO, type BossBreath, type BossCue } from './model-monster-layer.ts';
-import { SELF_ID } from './self-look.ts';
+import { selfId } from './self-id.ts';
 import type { HeightField } from './terrain-mesh.ts';
 
 export const GLOW_LOOK = {
@@ -204,18 +204,19 @@ export class GlowLights {
   /** 模拟事件：暴击、钢刃回旋、升阶位各闪一下。now = 画面时间（秒）。 */
   onEvent(event: SimEvent, now: number): void {
     let flash: Omit<Flash, 'rank'> | null = null, own = false;
+    const me = selfId();
     if (event.type === 'attack' && event.crit && !event.dodged) {
-      own = (event.attackerKind === 'fighter' && event.attackerId === SELF_ID) || (event.targetKind === 'fighter' && event.targetId === SELF_ID);
+      own = (event.attackerKind === 'fighter' && event.attackerId === me) || (event.targetKind === 'fighter' && event.targetId === me);
       flash = { x: event.x, y: 1.2, z: event.z, color: hex(FX.crit), peak: GLOW_LOOK.critFlash, range: 6, start: now, seconds: GLOW_LOOK.flashSeconds };
     } else if (event.type === 'whirlwind') {
-      own = event.fighterId === SELF_ID;
+      own = event.fighterId === me;
       flash = { x: event.x, y: 1.4, z: event.z, color: hex(FX.hitHot), peak: GLOW_LOOK.whirlFlash, range: 7, start: now, seconds: GLOW_LOOK.flashSeconds * 1.5 };
     } else if (event.type === 'cast-release' && event.skill !== 'whirl') {
       // 钢刃回旋自己有 whirlwind 事件，上面已经闪过了。
-      own = event.fighterId === SELF_ID;
+      own = event.fighterId === me;
       flash = { x: event.x, y: 1.4, z: event.z, color: hex(FX.hitHot), peak: event.ult ? GLOW_LOOK.ultFlash : GLOW_LOOK.whirlFlash, range: event.ult ? 9 : 7, start: now, seconds: GLOW_LOOK.flashSeconds * (event.ult ? 2 : 1.5) };
     } else if (event.type === 'realm-up') {
-      own = event.fighterId === SELF_ID;
+      own = event.fighterId === me;
       flash = { x: event.x, y: 1.8, z: event.z, color: hex(FX.levelUp), peak: GLOW_LOOK.realmFlash * (event.major ? 1.5 : 1), range: 10, start: now, seconds: GLOW_LOOK.realmSeconds };
     }
     if (flash !== null) this.push(flash, own);

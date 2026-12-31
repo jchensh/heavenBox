@@ -8,7 +8,7 @@
  *    边跑边砍 / 边跑边挨打时腿继续跑、上半身播攻击 / 受击（清单里的 overlay，见 model-instance.ts 的遮罩）；
  *    攻击片段从“出手那一刻”（规则层结算伤害的同一拍）开始播，所以片段的命中帧必须在最开头（docs/asset-list.md 3.2）；
  *    职业技能有前摇：前摇里播到命中帧为止，放出来那一刻正好打下去（clip-map.ts 的 skillAction）；血契的钢刃回旋放出来以后整个人转一圈；
- *  - 队伍色：team_cloth 材质（裙片、盾、职业的标志件；雾影的斗篷是它自己那块 team_cloth_mist）染成这个战士的队伍色，8 个人 8 种颜色，玩家自己（0 号）也染；
+ *  - 队伍色：team_cloth 材质（裙片、盾、职业的标志件；雾影的斗篷是它自己那块 team_cloth_mist）染成这个战士的队伍色，8 个人 8 种颜色，玩家自己（单机是 0 号，联机见 self-id.ts）也染；
  *  - 装备：四个部位各按品质显示对应那一套的节点（没穿就全藏；该用的那一套文件里还没有就退到低一套），金属 / 镶边按品质染色，烬冠档慢慢轮换颜色；
  *  - 职业：有职业的人穿自己职业的武器、头盔、铠甲，标志件和武器一直显示（没装备武器就画成旧铁色），不带盾；规则在清单的 classes（model-slots.ts 的 ClassDressRule）。
  *    别的职业的节点整个收起来（model-instance.ts 的 stowNodes），不占实体；换了职业当帧重新配。文件里没有职业节点时，和没有职业的人一样；
@@ -37,6 +37,7 @@ import { barePlan, type NodeTintPlan } from './model-vertex-tint.ts';
 import { dressNodeFor, GEAR_SLOT_KEYS, type ModelSlotId, type ResolvedSlot, type TintSource, wardrobeOf } from './model-slots.ts';
 import { createHold, heldAge, type Hold } from './impact.ts';
 import { gearRarity, wornRarity } from './rarity-look.ts';
+import { selfId } from './self-id.ts';
 import { bodyScale, brighten, standsOut } from './self-look.ts';
 
 const SLOT: ModelSlotId = 'character.hero';
@@ -99,6 +100,8 @@ interface Hero {
   readonly team: number;
   /** 是不是玩家自己：身上整个提亮（self-look.ts）。 */
   readonly self: boolean;
+  /** 建这个实例时他是不是“自己”（self-id.ts）：提亮是建的时候定的，联机时两局之间自己换了号，对不上就拆掉重建（见 drive）。 */
+  readonly own: boolean;
   /** 身上这一套是按哪个职业配的（null = 没有职业；undefined = 刚建好，还没配）。下面两项跟着它变，只由 outfit 改。 */
   classId: ClassId | null | undefined;
   /** 穿了才显示的装备节点（职业武器不在里面：没装备也显示）。 */
@@ -188,13 +191,21 @@ export class HeroModelLayer {
     const slot = registry.resolved(SLOT)!;
     const table = registry.clipTable(SLOT)!;
     let hero = this.heroes.get(f.id);
+    // “自己”换了号（只会在两局之间换）：原来的主角和新的主角都按新的身份重建——提亮的网格、预建的那一套都是建实例时定的。
+    // 和上面槽位失效走同一条路：借着的品质色先还，实例拆掉，下面马上建新的。单机永远是 0 号，这里从不进来。
+    if (hero !== undefined && hero.own !== (f.id === selfId())) {
+      this.releaseGear(hero);
+      hero.instance.dispose();
+      this.heroes.delete(f.id);
+      hero = undefined;
+    }
     if (hero === undefined) {
       const instance = registry.create(SLOT);
       if (instance === null) return false;
       const socket = instance.nodes.get(BACK_SOCKET);
       hero = {
         instance, root: null, placeholderShown: null, classId: undefined, gearNodes: new Set(), bareNodes: new Set(), clothNodes: new Set(), signed: false,
-        team: tintCompare ? f.id - (f.id % 2) : f.id, materialOnly: tintCompare && f.id % 2 === 1, self: standsOut(f.id) && !tintCompare,
+        team: tintCompare ? f.id - (f.id % 2) : f.id, materialOnly: tintCompare && f.id % 2 === 1, self: standsOut(f.id) && !tintCompare, own: f.id === selfId(),
         node: GEAR_SLOT_KEYS.map(() => null), tint: GEAR_SLOT_KEYS.map(() => -9), borrowed: GEAR_SLOT_KEYS.map(() => []), attackTick: -1, attackCount: 0,
         overlay: instance.overlayStates.length > 0 ? [...instance.overlayStates, ...SKILL_STATES] : [],
         back: socket === undefined ? null : restMount(this.world, socket, instance.root),
@@ -302,7 +313,8 @@ export class HeroModelLayer {
     for (const name of steady) this.paint(hero, name, -1);
     // 这个人会用到的染色网格和闪白网格排进预建的队（自己再加提亮的那一份），换装备、挨打时不用在战斗里现建。几个人要同一份时只建一份。
     const also = hero.self ? (plan: NodeTintPlan, node: string) => brighten(plan, hero.clothNodes.has(node)) : undefined;
-    registry.prebuildTintedMeshes(SLOT, instance, { who: `${fighterId}|${classId ?? ''}`, team: hero.team, rarities: WORN_RARITIES, also });
+    // 同一个人当“自己”和当别人各排一次（自己多一套提亮的）：联机时两局之间自己可能换成他。
+    registry.prebuildTintedMeshes(SLOT, instance, { who: `${fighterId}|${classId ?? ''}${hero.own ? '|own' : ''}`, team: hero.team, rarities: WORN_RARITIES, also });
     registry.prebuildFlash(SLOT, instance, also);
   }
 

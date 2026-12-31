@@ -40,6 +40,7 @@ import { BODY_WARM_FRAMES, FLASH_WARM_FRAMES, MonsterModelLayer, WARM_DEPTH, WAR
 import { buildBoss } from './monster-boss.ts';
 import { buildMergedMonsterModels, mergeModel, type MonsterModel } from './monster-models.ts';
 import { inGroundView } from './royale-camera.ts';
+import { selfId } from './self-id.ts';
 import type { HeightField } from './terrain-mesh.ts';
 import { popIn, smoothstep as smooth } from './toon-motion.ts';
 
@@ -439,7 +440,7 @@ export class MonsterView {
    * range = 离焦点多远以内算“画面里”（米）；圆里但在画面上下边缘以外的（见 inGroundView）也不算。
    *
    * 分两遍：第一遍扫全部怪（每只只做几次比较），定下这一帧哪些怪要画，不画的把身体收回池子；
-   * 第二遍按档位发身体（池子不够时近的优先；0 号玩家正在打的那只排在最前，它的身体不会被抢走）并摆姿势。
+   * 第二遍按档位发身体（池子不够时近的优先；自己（self-id.ts）正在打的那只排在最前，它的身体不会被抢走）并摆姿势。
    */
   update(state: MatchState, alpha: number, dt: number, now: number, focusX: number, focusZ: number, afterEnd = 0, range = MONSTER_VIEW_RANGE): void {
     const frozen = state.phase !== 'running';
@@ -451,7 +452,7 @@ export class MonsterView {
     for (const pool of this.pools) pool.wanted.length = 0;
     const count = Math.min(this.monsters.length, state.monsters.length);
     // 自己正在打的那只怪：池子再挤也要画（它头上还挂着血条）。
-    const self = state.fighters[0];
+    const self = state.fighters[selfId()];
     const targetId = self !== undefined && self.alive && self.targetKind === 'monster' ? self.targetId : -1;
     /** 第 i 只怪这一帧不由美术模型画：记下要不要占位身体（要的进 wanted，第二遍再发）。inView = 在不在画面里。 */
     const placeholder = (i: number, inView: boolean): void => {

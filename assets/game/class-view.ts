@@ -22,7 +22,8 @@ import { GroundPatch, type PatchField, type PatchShape, shapeLayout, shapeReach 
 import { ClassUlts, OVER_FADE } from './class-ult.ts';
 import type { FxAnchor } from './fx.ts';
 import type { RoyaleMaterials } from './materials.ts';
-import { bodyScale, SELF_ID, SELF_LOOK, standsOut } from './self-look.ts';
+import { selfId } from './self-id.ts';
+import { bodyScale, SELF_LOOK, standsOut } from './self-look.ts';
 
 /** 每个角色这一帧画在哪（下标 = 玩家 id，y 是脚底）。back = 背饰挂在哪（actor-view.ts 每帧给）；null = 模型自带职业标志件，不画背饰。 */
 export type ClassAnchor = FxAnchor & { readonly yaw: number; readonly shown: boolean; readonly back?: BackMount | null };
@@ -31,6 +32,8 @@ interface Back {
   readonly entity: EntityHandle;
   readonly parent: EntityHandle;
   readonly id: ClassId;
+  /** 建的时候这个人是不是自己（自己的背饰提亮过）：联机时两局之间“自己”换了号（self-id.ts），对不上就重建。 */
+  readonly own: boolean;
 }
 
 interface Slot {
@@ -96,7 +99,7 @@ export class ClassView {
     this.ults.onEvent(event, now, state);
   }
 
-  /** 每帧。anchors = 每个角色这一帧画在哪（下标 = 玩家 id）；simTime = 规则时间（秒，带插值）；focus = 镜头对着谁（特效先画近的，不给就是 0 号玩家）。 */
+  /** 每帧。anchors = 每个角色这一帧画在哪（下标 = 玩家 id）；simTime = 规则时间（秒，带插值）；focus = 镜头对着谁（特效先画近的，不给就是自己，见 self-id.ts）。 */
   update(state: MatchState, anchors: readonly ClassAnchor[], now: number, simTime: number, focus?: { readonly x: number; readonly z: number }): void {
     this.ensure(state);
     // 画面比规则晚不到一步：离“这一步走完”还差多少步（0～1）。比赛结束后 simTime 会一直往前走，按 0 算。
@@ -119,7 +122,7 @@ export class ClassView {
   private drawCast(slot: Slot, f: Fighter, at: ClassAnchor, lag: number): void {
     const { cast } = f.cls;
     if (cast === null) return slot.cast.hide();
-    const { shape } = skillConfig(cast.skill), threat = f.id !== SELF_ID;
+    const { shape } = skillConfig(cast.skill), threat = f.id !== selfId();
     const progress = Math.min(1, Math.max(0, 1 - (cast.ticks + lag) / Math.max(1, cast.totalTicks)));
     // 不打人的大招没有判定范围：只在脚边收一个淡淡的小圈，谁放都一样，免得被当成要躲的东西。
     const real: PatchShape = shape.kind === 'self' ? { kind: 'circle', radius: CAST_LOOK.selfRadius * bodyScale(f.id) } : shape;
@@ -131,12 +134,13 @@ export class ClassView {
   private drawTide(slot: Slot, f: Fighter, at: ClassAnchor, lag: number, keep: number): void {
     if (f.cls.tideTicks <= 0) return slot.aura.hide();
     const left = (f.cls.tideTicks + lag) / TICKS_PER_SECOND, age = Math.max(0, TIDE.durationSeconds - left), shape = TIDE.shape as PatchShape;
-    slot.aura.draw(at.x, at.z, 0, 1, shapeLayout(shape, TIDE_RIM, tideFront(age)), tidePaint(age, Math.min(left, CAST_LOOK.fadeOut * keep), f.id !== SELF_ID));
+    slot.aura.draw(at.x, at.z, 0, 1, shapeLayout(shape, TIDE_RIM, tideFront(age)), tidePaint(age, Math.min(left, CAST_LOOK.fadeOut * keep), f.id !== selfId()));
   }
 
-  /** 背饰直接挂在身体上（有骨骼挂点就挂骨骼），跟着动作、放大、倒地和隐藏走，不用每帧算位置。换职业、换身体（占位木偶 ↔ 美术模型）时重新挂。 */
+  /** 背饰直接挂在身体上（有骨骼挂点就挂骨骼），跟着动作、放大、倒地和隐藏走，不用每帧算位置。换职业、换身体（占位木偶 ↔ 美术模型）、“自己”换了号时重新挂。 */
   private dressBack(slot: Slot, fighterId: number, id: ClassId | null, mount: BackMount | null): void {
-    if (slot.back !== null && slot.back.id === id && slot.back.parent === mount?.parent) return;
+    const own = fighterId === selfId();
+    if (slot.back !== null && slot.back.id === id && slot.back.parent === mount?.parent && slot.back.own === own) return;
     this.undressBack(slot);
     if (id === null || mount === null) return;
     const kit = backKit(id);
@@ -155,7 +159,7 @@ export class ClassView {
       )
       .unwrap();
     this.assets.release(mesh).unwrap();
-    slot.back = { entity, parent: mount.parent, id };
+    slot.back = { entity, parent: mount.parent, id, own };
   }
 
   private undressBack(slot: Slot): void {

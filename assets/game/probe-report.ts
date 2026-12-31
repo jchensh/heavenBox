@@ -8,6 +8,7 @@ import type { MatchState } from '../sim/types.ts';
 import type { ProbeItem, ProbeKind } from '../shared/probe-message.ts';
 import type { LabelSources } from './hud-bridge.ts';
 import type { Projector, ScreenPoint } from './screen-projection.ts';
+import { selfId } from './self-id.ts';
 
 /** 一帧最多报这么多个（离镜头跟着的人近的优先）。量数用不着更多，消息也不至于太大。 */
 export const PROBE_LIMIT = 60;
@@ -57,7 +58,7 @@ export function buildProbeItems(state: MatchState, anchors: LabelSources, view: 
     const a = anchors.fighters[f.id];
     if (!f.alive || a === undefined) continue;
     const scale = view.bodyScale(f.id);
-    add(f.id === 0 ? 'self' : 'fighter', f.id, 0, false, a.x, a.y, a.z, a.model.height * scale, FIGHTER_RADIUS * scale);
+    add(f.id === selfId() ? 'self' : 'fighter', f.id, 0, false, a.x, a.y, a.z, a.model.height * scale, FIGHTER_RADIUS * scale);
   }
   for (const m of state.monsters) {
     const a = anchors.monsters[m.id];

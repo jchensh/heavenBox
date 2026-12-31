@@ -42,6 +42,7 @@ import type { MeshKit } from './mesh-kit.ts';
 import { MONSTERS } from './palette.ts';
 import { colorRarity, gearRarity, lookLevel } from './rarity-look.ts';
 import { CAMERA_PITCH } from './royale-camera.ts';
+import { selfId } from './self-id.ts';
 import { bodyScale } from './self-look.ts';
 import type { BossCue } from './model-monster-layer.ts';
 import type { HeightField } from './terrain-mesh.ts';
@@ -390,7 +391,7 @@ export class FxView {
       }
       case 'fighter-death':
         // 自己倒下时只在腰腿边扬一小团：要看得清自己是怎么倒的，不能把头和上半身罩住。
-        this.emit('puff', event.x, event.z, event.fighterId === 0 ? 0.2 : 0.9, now, { size: event.fighterId === 0 ? 0.8 : 1.3, delay: state === undefined || event.killerKind !== 'fighter' ? 0 : bladeLag(event.killerId, event.x, event.z, state) });
+        this.emit('puff', event.x, event.z, event.fighterId === selfId() ? 0.2 : 0.9, now, { size: event.fighterId === selfId() ? 0.8 : 1.3, delay: state === undefined || event.killerKind !== 'fighter' ? 0 : bladeLag(event.killerId, event.x, event.z, state) });
         break;
       case 'loot-replace':
         // 替换上了更强的装备：光柱 + 带星的地面光环，品质色（烬冠档取这一刻轮到的颜色），跟着这个人走。战力没涨不放。

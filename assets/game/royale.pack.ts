@@ -8,7 +8,7 @@
  *   画面帧 Update ：按模拟状态摆角色 / 散件 / 遗物 / 状态标记 / 凋零风暴 / 特效，更新镜头
  *   画面帧 Update ：约每秒 15 次把 HUD 状态发给前端
  *
- * 第 3 轮（手动搜刮）：没有自动拾取。F / 1 / 2 和 HUD 上的点击都变成 0 号玩家的输入交给模拟（见 match-driver.ts），
+ * 第 3 轮（手动搜刮）：没有自动拾取。F / 1 / 2 和 HUD 上的点击都变成自己（单机是 0 号玩家，联机时是几号见 self-id.ts）的输入交给模拟（见 match-driver.ts），
  * 这里不判断“能不能捡、换不换”——只负责把输入送进去、把结果画出来。
  *
  * 职业（config.classes = true）：加载完先停在选职业界面，画面照常画、模拟不走；HUD 发来 select-class 才开打（见 match-driver.ts）。
@@ -73,6 +73,7 @@ import { buildProbeItems } from './probe-report.ts';
 import { CAMERA_FOV, CAMERA_YAW_SIM, type CameraShake, chooseCameraTarget, createCameraRig, framedView, JUMP_DISTANCE, MAX_DISTANCE, MIN_DISTANCE, resetCamera, shakeOffset, startShake, stepCamera, visibleGroundRadius } from './royale-camera.ts';
 import { COVER_LOOK_NAMES, COVER_STAGE, DRAGON_STAGE, MOTION_STAGE, Showcase, showcaseDistance, type CoverLook } from './showcase.ts';
 import { createProjector, screenToGround, type CameraPose, type Projector } from './screen-projection.ts';
+import { selfId } from './self-id.ts';
 import { bodyScale } from './self-look.ts';
 import { StatusView } from './status-view.ts';
 import { spawnStaticKit } from './static-kit.ts';
@@ -274,7 +275,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       const hits = new HitCounter();
       let wheel = 0;
       let lastHud = -Infinity;
-      /** 这个固定步里 0 号玩家的对比窗口 / 阶位变了：步子走完立刻补发一包 HUD 状态。 */
+      /** 这个固定步里自己的对比窗口 / 阶位变了：步子走完立刻补发一包 HUD 状态。 */
       let hudDirty = false;
       /** 上一个固定步结束时，对比窗口是不是已经过了防误触时间（按钮可点）。 */
       let lootReady = false;
@@ -321,7 +322,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         clearLatch(latch);
         resetMoveControl(moveControl);
         holdBlocked = false;
-        rig.targetId = 0;
+        // “自己”是几号只在两局之间换（self-id.ts）：镜头从这里起跟新的自己；按身份建的模型和背饰下一帧自己重建。
+        rig.targetId = selfId();
         resetCamera(rig);
         lastHud = -Infinity;
         finishedAt = -1;
@@ -374,7 +376,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           if (!mouseDown) holdBlocked = cardPress = false;
           else if (driver.selecting) cardPress = true;
           if (!mouseDown || cardPress || position === undefined) return;
-          const self = driver.state.fighters[0];
+          const self = driver.state.fighters[selfId()];
           if (self === undefined || !self.alive || driver.autopilot || driver.state.phase !== 'running') return;
           // 开窗时就按着的这一次“按住”不算移动：松开再点才是走开（关窗）。窗口已经没了（处理完 / 没开成）就照常走。
           if (holdBlocked) {
@@ -385,7 +387,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           if (driver.uiPointerOver) return;
           const size = host.drawingBufferSize?.();
           if (size === undefined || size.width <= 0 || size.height <= 0) return;
-          const hit = screenToGround(pose, position.x / size.width, position.y / size.height, actors.fighters[0]?.y ?? 0);
+          const hit = screenToGround(pose, position.x / size.width, position.y / size.height, actors.fighters[selfId()]?.y ?? 0);
           if (hit === null) return;
           setMoveGoal(goal, hit.x, hit.z);
         },
@@ -486,7 +488,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           }
           // 停住：这一步什么都不走（按下的键留着，松开以后照常处理）。
           if (probeHold) return;
-          const self = driver.state.fighters[0];
+          const self = driver.state.fighters[selfId()];
           // HUD 上点了“按 F 拾取”：和按 F 一样，先取消“朝指针走”的目的地。
           if (driver.interactPending) clearMoveGoal(goal);
           // 这一步要送出“拾取”而左键还按着：这一次按住从现在起不再设目的地（见 holdBlocked）。
@@ -497,7 +499,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             goal.best = Infinity;
           }
           moveControl.feel = driver.moveFeel;
-          if (moveControl.feel === 2) collectAssistTargets(driver.state, 0, assistTargets);
+          if (moveControl.feel === 2) collectAssistTargets(driver.state, selfId(), assistTargets);
           driver.step(takeFighterInput(keyboard(), latch, goal, self?.x ?? 0, self?.z ?? 0, keyWait(self, driver.state.tick), moveControl, assistTargets), {
             beforeStep: (state) => {
               actors.captureBeforeStep(state);
@@ -521,7 +523,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           }
           // 窗口要跟手：这一步开窗 / 换了一件 / 关窗 / 升了阶位，不等每秒 15 次的节拍，马上发。
           // 防误触时间刚过（按钮从灰变亮）的那一步也补发一包，不然按钮会晚几帧才亮。
-          const looting = driver.state.fighters[0]?.looting ?? null;
+          const looting = driver.state.fighters[selfId()]?.looting ?? null;
           const ready = looting !== null && driver.state.tick >= looting.decideTick;
           if (ready && !lootReady) hudDirty = true;
           lootReady = ready;
@@ -567,7 +569,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           const afterEnd = running ? 0 : time.elapsed - finishedAt;
           const watching = rig.targetId;
           rig.targetId = chooseCameraTarget(state, watching, afterEnd);
-          const focus = state.fighters[rig.targetId] ?? state.fighters[0]!;
+          const focus = state.fighters[rig.targetId] ?? state.fighters[selfId()]!;
           if (rig.targetId !== watching && Math.hypot(focus.x - rig.look[0], focus.z - rig.look[2]) > JUMP_DISTANCE) rig.snap = true;
           const size = host.drawingBufferSize?.();
           const aspect = size !== undefined && size.height > 0 ? size.width / size.height : 16 / 9;
@@ -596,7 +598,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           fire.update(monsters.breath);
           auras.update(state, actors.fighters, time.elapsed);
           // 高亮“现在按 F 会先处理的那一件”；窗口开着时高亮窗口里正在看的那一件。AI 代打 / 死了 / 结束了不画。
-          const self = state.fighters[0];
+          const self = state.fighters[selfId()];
           let mark: ReachMark | null = null;
           lootFocus = NO_LOOT_FOCUS;
           if (self !== undefined && self.alive && running && !driver.autopilot && !driver.selecting) {
@@ -617,7 +619,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           classView.update(state, actors.fighters, time.elapsed, (state.tick - 1 + alpha) / TICKS_PER_SECOND + afterEnd, focus);
           landmark.update(time.elapsed, focus.x, focus.z);
           clouds.update(time.elapsed);
-          const target = actors.fighters[rig.targetId] ?? actors.fighters[0]!;
+          const target = actors.fighters[rig.targetId] ?? actors.fighters[selfId()]!;
           environment.setPulse(pulse.at(time.elapsed));
           environment.update(target.x, target.z, time.delta, rig.distance);
           cloudShadow.update(time.elapsed);
@@ -677,7 +679,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         description: '当前这一局的摘要：是不是停在选职业界面、步数、阶段、存活人数、自己的职业 / 流派等级 / 战意 / 正在前摇的技能、自己的血量 / 战力 / 位置 / 余烬 / 阶位 / 身上四件的品质 / 是否眩晕 / 自动分解门槛 / 对比窗口里正在看哪一件、圈的半径、镜头跟着谁和镜头距离、是否允许锁定鼠标（固定为否）、是否正在朝指针走、开窗时按着的左键是否暂不算移动、指针是否停在 HUD 能点的区域上、地上的散件和遗物（活着几个、画了几个、遗物上几颗宝石）、按 F 会先处理哪一件和提示圈是否显示、画了几个眩晕 / 搜刮标记、各种特效累计放了几次、比赛结束后过了几秒、怪物总数和这一帧更新了几只、怪物身体池（占了几个实体、这一帧画了几只、有几只因为池子满了没画、这一局每档同一帧最多想画几只、累计没画上多少“怪 × 帧”）、首领（活没活、第几代、有没有画出来、预兆和出场特效各放了几次），以及画面实体和材质的数量、环境套件接上了哪几个、有多少障碍和地面小件由美术模型画、实例实体和占位块各占几个实体。',
         read: () => {
           const state = driver.state;
-          const self = state.fighters[0]!;
+          const self = state.fighters[selfId()]!;
           let alive = 0;
           for (const f of state.fighters) if (f.alive) alive += 1;
           let lootAlive = 0;
@@ -726,7 +728,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             moveGoal: goal.active ? { x: goal.x, z: goal.z } : null,
             moveFeel: driver.moveFeel,
             mouseHoldBlocked: holdBlocked,
-            selfAuraTier: auras.tierOf(0),
+            selfAuraTier: auras.tierOf(selfId()),
             monsters: state.monsters.length,
             monsterWrites: monsters.lastWrites,
             monsterBodies: { meshEntities: monsters.meshEntityCount, shown: monsters.lastShown, overflow: monsters.lastOverflow, peakWanted: [...monsters.peakWanted], totalOverflow: monsters.totalOverflow },

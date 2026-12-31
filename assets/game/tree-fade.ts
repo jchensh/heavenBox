@@ -15,6 +15,7 @@ import { FIGHTER_FADE_RADIUS, FIGHTER_HEIGHT, fadeRadius, PRIMARY_RADIUS, type F
 import { coverDepth, coverShare, isCovered, type FadeOccluders } from './fade-occluders.ts';
 import { FadeTargets, type FadeBody, type FadeSlot } from './fade-targets.ts';
 import type { Projector } from './screen-projection.ts';
+import { selfId } from './self-id.ts';
 
 /** 怪物离镜头跟着的人多远以内才管（米）：再远的一时打不到，不值得占名额。 */
 export const FADE_MONSTER_RANGE = 18;
@@ -104,7 +105,7 @@ export class TreeFade {
     }
     this.frame = frame;
     const { state, fighters, monsters, targetId, loot } = frame;
-    const self = fighters[targetId] ?? fighters[0]!;
+    const self = fighters[targetId] ?? fighters[selfId()]!;
     const lead = state.fighters[targetId];
     this.fill(this.primary, bodyKey('fighter', targetId), self, FIGHTER_HEIGHT, PRIMARY_RADIUS);
     this.primary.goal = coverShare(coverDepth(trees, self.x, self.y, self.z, FIGHTER_HEIGHT, frame.eye));

@@ -3,7 +3,7 @@
  *  - 水平朝向固定看向 +Z（北），和“北朝上”的小地图一致；俯角约 57°；视角收窄，看起来接近等距视图；
  *  - 镜头只做两件事：平滑地跟着目标走、滚轮在一个范围里拉远拉近；鼠标不转镜头，指针永远是自由的；
  *  - 镜头位置 = 注视点 + 固定偏移，所以无论怎么跟、怎么缩放，角度都不变。
- * 跟谁：自己活着就跟自己；自己死了先看完倒地（约 1.5 秒，等结算界面盖满），再跟杀死自己的人（或离得最近的幸存者）；
+ * 跟谁（“自己”是几号见 self-id.ts）：自己活着就跟自己；自己死了先看完倒地（约 1.5 秒，等结算界面盖满），再跟杀死自己的人（或离得最近的幸存者）；
  * 正在看的人也死了，就接着看杀死他的人（或离他最近的幸存者）；比赛结束跟冠军（自己正好是最后倒下的那个，也先看完自己倒地）。
  * 新目标太远就直接切过去（JUMP_DISTANCE），不横穿地图。观战时角度同样不变。
  * 这里只有计算，真正把结果写进镜头实体的是 royale.pack.ts。
@@ -13,6 +13,7 @@
  */
 import { TICKS_PER_SECOND } from '../sim/config.ts';
 import type { Fighter, MatchState } from '../sim/types.ts';
+import { selfId } from './self-id.ts';
 
 /** 竖直视角：收窄到 30°，配合较远的距离，透视变形很小。 */
 export const CAMERA_FOV = (30 * Math.PI) / 180;
@@ -66,7 +67,7 @@ export function cameraOffset(distance: number): [number, number, number] {
 }
 
 export function createCameraRig(): CameraRig {
-  return { distance: DEFAULT_DISTANCE, distanceGoal: DEFAULT_DISTANCE, eye: cameraOffset(DEFAULT_DISTANCE), look: [0, 0, 0], snap: true, targetId: 0 };
+  return { distance: DEFAULT_DISTANCE, distanceGoal: DEFAULT_DISTANCE, eye: cameraOffset(DEFAULT_DISTANCE), look: [0, 0, 0], snap: true, targetId: selfId() };
 }
 
 /** 镜头抖动：古龙砸地 / 落地 / 怒吼、主角打出或挨到重的一下时轻轻抖一下（多重见 impact.ts），越远越轻，最远 SHAKE_REACH 米。只平移镜头，不改注视点的跟随逻辑，也不影响操作。 */
@@ -155,11 +156,11 @@ export function inGroundView(dx: number, dz: number, range: number): boolean {
 
 /** 镜头该跟谁（见文件开头的规则）。current = 现在跟着的人，尽量不来回换；afterEnd = 比赛结束后过了多少秒（结束后 state.tick 不再走，“刚死”要靠它接着算）。 */
 export function chooseCameraTarget(state: MatchState, current: number, afterEnd = 0): number {
-  const self = state.fighters[0];
-  if (self === undefined) return 0;
+  const me = selfId(), self = state.fighters[me];
+  if (self === undefined) return me;
   const justDied = (f: Fighter): boolean => !f.alive && f.deathTick >= 0 && state.tick - f.deathTick + afterEnd * TICKS_PER_SECOND < SPECTATE_DELAY_TICKS;
-  if (state.phase === 'finished' && state.winnerId >= 0) return current === 0 && justDied(self) ? 0 : state.winnerId;
-  if (self.alive) return 0;
+  if (state.phase === 'finished' && state.winnerId >= 0) return current === me && justDied(self) ? me : state.winnerId;
+  if (self.alive) return me;
   // 正在看的人（一开始就是自己）：还活着就不换；刚死就先停一会儿。
   const watched = state.fighters[current] ?? self;
   if (watched.alive) return watched.id;

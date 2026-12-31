@@ -7,6 +7,7 @@ import { skillConfig, skillReaches, ultReady, ultUnlocked } from '../sim/index.t
 import type { Fighter, MatchState, SimEvent } from '../sim/types.ts';
 import { CAST_ALERT_RANGE, type HudClassState, type HudEvent, type HudLabel } from '../shared/royale-protocol.ts';
 import { round1, round2, round3 } from './hud-loot.ts';
+import { selfId } from './self-id.ts';
 
 const seconds = (ticks: number) => round1(ticks / TICKS_PER_SECOND);
 const OPENING_KEEP_TICKS = CLASS_MECHANICS.opening.keepSeconds * TICKS_PER_SECOND;
@@ -85,7 +86,7 @@ export function classLabel(f: Fighter): Partial<HudLabel> {
   };
 }
 
-/** 这个事件是不是改了 0 号玩家的职业面板：是的话这个固定步结束时要立刻补发一包 HudState。 */
+/** 这个事件是不是改了自己（self-id.ts）的职业面板：是的话这个固定步结束时要立刻补发一包 HudState。 */
 export function selfClassEvent(event: SimEvent): boolean {
   switch (event.type) {
     case 'cast-start':
@@ -93,7 +94,7 @@ export function selfClassEvent(event: SimEvent): boolean {
     case 'cast-cancel':
     case 'ult-ready':
     case 'style-tier':
-      return event.fighterId === 0;
+      return event.fighterId === selfId();
     default:
       return false;
   }
@@ -101,10 +102,10 @@ export function selfClassEvent(event: SimEvent): boolean {
 
 type ClassEvent = Extract<SimEvent, { type: 'cast-start' | 'cast-release' | 'class-proc' | 'ult-ready' | 'style-tier' }>;
 
-/** 职业事件 → HUD 播报：前摇的预备音、放出来的那一声连附近别人的也发，其余只发 0 号的。 */
+/** 职业事件 → HUD 播报：前摇的预备音、放出来的那一声连附近别人的也发，其余只发自己的。 */
 export function classHudEvent(event: ClassEvent, state: MatchState, matchId: number): HudEvent | null {
-  const self = state.fighters[0]!;
-  const bySelf = event.fighterId === 0;
+  const me = selfId(), self = state.fighters[me]!;
+  const bySelf = event.fighterId === me;
   if (event.type === 'cast-start') {
     if (!self.alive || (!bySelf && Math.hypot(event.x - self.x, event.z - self.z) > CAST_ALERT_RANGE)) return null;
     const threat = !bySelf && skillReaches(skillConfig(event.skill), event.x, event.z, event.dirX, event.dirZ, self.x, self.z, FIGHTER_RADIUS);

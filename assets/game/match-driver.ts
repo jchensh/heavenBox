@@ -2,16 +2,19 @@
  * 对局驱动：拥有“当前这一局”的模拟状态，负责开新局、处理 HUD 发来的命令、每个固定步推进模拟。
  * 不碰引擎，所以可以单测。规则全在 assets/sim，这里只是调用它。
  *
- * AI 接管（autopilot）：开局时总是按 1 个真人创建，然后把 0 号玩家的 isBot 开关拨到当前设置。
+ * AI 接管（autopilot）：开局时总是按 1 个真人创建，然后把自己（self-id.ts；单机永远是 0 号）的 isBot 开关拨到当前设置。
  * 这是画面层唯一会改模拟状态的地方（一个调试 / 观战开关），名字和属性都不变。
  *
  * 搜刮相关的 HUD 命令（点“按 F 拾取”、点“替换 / 分解”、改自动分解门槛）不直接改模拟：
- * 先记在这里，下一个固定步并进 0 号玩家的输入（FighterInput）再交给模拟——和按键走同一条路，保证确定性。
+ * 先记在这里，下一个固定步并进自己的输入（FighterInput）再交给模拟——和按键走同一条路，保证确定性。
  *  - 自动分解门槛是玩家的“设置”：这里记住它（跨局保留），只在三种时候带进输入：
  *    收到命令后的下一步、每局的第一步、AI 接管关掉后的下一步（AI 代打时可能把它改掉了）；
  *  - “替换 / 分解”命令带着点的时候窗口里那件装备的 uid：和模拟里当前那件对不上（窗口已经跳到下一件）就丢弃；
  *  - 时间加速（一个固定步走多个模拟步）时，这些“按一下”的输入和技能键一样只进第一个模拟步。
  *  “带本职业主词条的不自动分解”也是设置，和自动分解门槛一起记、同样的时机带进输入。
+ *
+ * 这个驱动本身还是单机的：对局按 1 个真人建（humanCount: 1），输入表里只有 0 号那一格（stepMatch(state, [input])）。
+ * “自己是几号”只用在查状态上（能不能重开、窗口里是哪一件、AI 接管拨谁）；联机以后规则在服务器上跑，这两处由接对局的那一层换掉。
  *
  * 职业（构造时 classes = true 才有）：第一局先停在选职业界面（selecting）——对局已经建好、能画，但 step 不推进；
  * 收到 select-class 就用同一个种子、带上选的职业重建对局并开打。选过的职业记在这里，再来一局直接沿用；change-class 才会再停下来选。
@@ -21,6 +24,7 @@ import { createMatch, NO_INPUT, stepMatch } from '../sim/match.ts';
 import type { ClassId, FighterInput, MatchState, SimEvent } from '../sim/types.ts';
 import type { HudClassSelect, HudCommand } from '../shared/royale-protocol.ts';
 import { clampMoveFeel, MOVE_FEEL_DEFAULT, type MoveFeel } from './move-feel.ts';
+import { selfId } from './self-id.ts';
 
 export const MAX_TIMESCALE = 16;
 
@@ -94,7 +98,7 @@ export class MatchDriver {
   }
 
   private applyAutopilot(state: MatchState): void {
-    const self = state.fighters[0];
+    const self = state.fighters[selfId()];
     if (self === undefined) return;
     self.isBot = this.autopilot;
     if (!this.autopilot) self.goal = 'human';
@@ -117,7 +121,7 @@ export class MatchDriver {
 
   /** 自己已经死了或比赛结束了，才允许按 R 重开；选职业时不行。 */
   canRestart(): boolean {
-    return !this.selecting && (this.state.phase === 'finished' || this.state.fighters[0]?.alive !== true);
+    return !this.selecting && (this.state.phase === 'finished' || this.state.fighters[selfId()]?.alive !== true);
   }
 
   /** HUD 点了“按 F 拾取”，下一步会按一次 F（画面层据此取消“朝指针走”的目的地）。 */
@@ -187,18 +191,18 @@ export class MatchDriver {
   }
 
   /**
-   * 把键盘鼠标的输入和排队的 HUD 命令并成 0 号玩家这一步的输入（并清空队列）。
+   * 把键盘鼠标的输入和排队的 HUD 命令并成自己这一步的输入（并清空队列）。
    * 键盘优先：这一步键盘已经按了 1 / 2，就不看 HUD 的点击。
    */
   composeInput(input: FighterInput): FighterInput {
-    const self = this.state.fighters[0];
+    const self = this.state.fighters[selfId()];
     const merged: FighterInput = { ...input };
     if (this.interactQueued) merged.interact = true;
     const queued = this.choiceQueued;
     if (queued !== null && merged.lootChoice === 'none' && self?.looting?.itemUid === queued.itemUid) merged.lootChoice = queued.choice;
     this.interactQueued = false;
     this.choiceQueued = null;
-    // AI 代打时模拟不看 0 号玩家的输入：设置留到交还给玩家后再带。
+    // AI 代打时模拟不看自己的输入：设置留到交还给玩家后再带。
     if (this.settingDirty && !this.autopilot) {
       merged.autoDismantleBelow = this.autoDismantleBelow;
       if (this.classes) merged.autoKeepMain = this.autoKeepMain;

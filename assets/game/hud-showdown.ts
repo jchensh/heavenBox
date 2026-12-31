@@ -7,11 +7,13 @@
 import { TICKS_PER_SECOND } from '../sim/config.ts';
 import type { MatchState, SimEvent } from '../sim/types.ts';
 import type { HudEvent, HudShowdown } from '../shared/royale-protocol.ts';
+import { selfId } from './self-id.ts';
 
-/** 0 号玩家的对手的 id；0 号不在决战里为 -1。 */
+/** 自己（self-id.ts）的对手的 id；自己不在决战里为 -1。 */
 function opponentOfSelf(fighterIds: readonly [number, number]): number {
-  if (fighterIds[0] === 0) return fighterIds[1];
-  return fighterIds[1] === 0 ? fighterIds[0] : -1;
+  const me = selfId();
+  if (fighterIds[0] === me) return fighterIds[1];
+  return fighterIds[1] === me ? fighterIds[0] : -1;
 }
 
 /** 还没开始为 null。比赛结束以后照发（停在结束那一刻）：不然小地图会在分出胜负的那一瞬间突然缩回去、金圈消失。 */
@@ -20,7 +22,7 @@ export function buildHudShowdown(state: MatchState): HudShowdown | null {
   if (s === null) return null;
   const nameOf = (id: number) => state.fighters[id]?.name ?? '';
   const foe = state.fighters[opponentOfSelf(s.fighterIds)];
-  const self = state.fighters[0]!;
+  const self = state.fighters[selfId()]!;
   return {
     stage: s.stage,
     secondsLeft: Math.ceil(state.circle.ticksToNextChange / TICKS_PER_SECOND),

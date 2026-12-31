@@ -27,7 +27,8 @@ import { cutMark, doubleCut, gale, galeBurst, galeOutro, galeWindup, skim, skimW
 import { ankleFog, bladeWindup, DECOY_REST, decoyAt, DECOYS, mistBlades, mistDash, mistOutro, mistWindup, shatter, thousandMist } from './class-ult-mist.ts';
 import { UltSheet } from './class-ult-sheet.ts';
 import type { FxAnchor } from './fx.ts';
-import { bodyScale, SELF_ID } from './self-look.ts';
+import { selfId } from './self-id.ts';
+import { bodyScale } from './self-look.ts';
 
 /** 每个人这一帧画在哪（下标 = 玩家 id，y 是脚底）。 */
 export type UltAnchor = FxAnchor & { readonly yaw: number; readonly shown: boolean };
@@ -106,7 +107,7 @@ export class ClassUlts {
     while (this.slots.length < count) {
       this.slots.push({
         canvas: new UltCanvas(this.world, this.assets, material, this.field),
-        body: { id: this.slots.length, x: 0, y: 0, z: 0, yaw: 0, scale: 1, moveX: 0, moveZ: 1, speed: 0, attackAge: 99, own: this.slots.length === SELF_ID },
+        body: { id: this.slots.length, x: 0, y: 0, z: 0, yaw: 0, scale: 1, moveX: 0, moveZ: 1, speed: 0, attackAge: 99, own: this.slots.length === selfId() },
         acts: [], wind: { skill: '', dirX: 0, dirZ: 1, p: 0, at: -9 }, aura: '', broken: Array.from({ length: DECOYS }, () => -9), trail: new Float64Array(TRAIL * 3), head: 0, seen: false,
       });
     }
@@ -192,9 +193,9 @@ export class ClassUlts {
   }
 
   /**
-   * 每帧。lag = 画面离“规则这一步走完”还差多少步（0～1）；(focusX, focusZ) = 镜头对着哪，不给就按 0 号玩家算。
+   * 每帧。lag = 画面离“规则这一步走完”还差多少步（0～1）；(focusX, focusZ) = 镜头对着哪，不给就按自己（self-id.ts）算。
    */
-  update(state: MatchState, anchors: readonly UltAnchor[], now: number, lag: number, focusX = anchors[0]?.x ?? 0, focusZ = anchors[0]?.z ?? 0, keep = state.phase === 'running' ? 1 : 0): void {
+  update(state: MatchState, anchors: readonly UltAnchor[], now: number, lag: number, focusX = anchors[selfId()]?.x ?? 0, focusZ = anchors[selfId()]?.z ?? 0, keep = state.phase === 'running' ? 1 : 0): void {
     // 换了一局：画面时间倒退，或者停了很久。
     const dt = now - this.lastNow;
     if (dt < 0 || dt > 1) this.reset();
@@ -247,6 +248,8 @@ export class ClassUlts {
     body.z = at.z;
     body.yaw = at.yaw;
     body.scale = bodyScale(f.id);
+    // 每帧现问：联机时两局之间“自己”可能换成别的号（self-id.ts），画布是跨局留着的。
+    body.own = f.id === selfId();
     body.attackAge = f.lastAttackTick < 0 ? 99 : Math.max(0, (tick - lag - f.lastAttackTick) / TICKS_PER_SECOND);
     slot.head = (slot.head + 1) % TRAIL;
     trail[slot.head * 3] = at.x;

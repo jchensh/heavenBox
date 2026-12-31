@@ -12,6 +12,7 @@ import { BOSS_TIER } from '../sim/config.ts';
 import type { Fighter, MatchState, SimEvent } from '../sim/types.ts';
 import { bladeDelay } from './blade-flight.ts';
 import type { Rgb } from './mesh-kit.ts';
+import { selfId } from './self-id.ts';
 
 export const IMPACT = {
   /** 挨打闪白：普通 / 暴击多少秒；底色乘多少（偏暖白，保留贴图细节）。队伍布和装备的贴图本来就是浅色的，再乘 pale，不然会糊成一片白。 */
@@ -141,8 +142,6 @@ export interface ImpactSinks {
   pulse(size: number, seconds: number): void;
 }
 
-const SELF = 0;
-
 type AttackEvent = Extract<SimEvent, { type: 'attack' }>;
 /**
  * 技能打中的这一下有多重：light = 赤潮后面的跳（当普通命中），skill = 钢刃回旋和各职业的 Q，ult = 大招放出来的那一下。
@@ -172,7 +171,7 @@ export const hitLag = (event: AttackEvent, state: MatchState): number => (event.
 /** 古龙这一下打中主角之后，多久以内的砸地算“波及主角”（秒）。 */
 const SLAM_WINDOW = 0.4;
 
-/** 把模拟事件翻译成“顿 / 抖 / 推近 / 瞬亮”。只认主角打出的和主角挨到的。 */
+/** 把模拟事件翻译成“顿 / 抖 / 推近 / 瞬亮”。只认主角打出的和主角挨到的（主角是几号见 self-id.ts）。 */
 export class Impacts {
   private bossId = -1;
   private bossHitAt = -9;
@@ -180,11 +179,11 @@ export class Impacts {
   constructor(private readonly out: ImpactSinks) {}
 
   onEvent(event: SimEvent, now: number, state: MatchState): void {
-    const { hold, shake } = IMPACT;
+    const { hold, shake } = IMPACT, me = selfId();
     if (event.type === 'attack') {
       if (event.dodged) return;
-      const dealt = event.attackerKind === 'fighter' && event.attackerId === SELF;
-      const taken = event.targetKind === 'fighter' && event.targetId === SELF;
+      const dealt = event.attackerKind === 'fighter' && event.attackerId === me;
+      const taken = event.targetKind === 'fighter' && event.targetId === me;
       if (!dealt && !taken) return;
       const boss = event.attackerKind === 'monster' && state.monsters[event.attackerId]?.tier === BOSS_TIER;
       if (boss) {
@@ -203,18 +202,18 @@ export class Impacts {
       if (dealt && weight === 'ult') this.out.shake(...shake.kill);
       else if (dealt && event.skill) this.out.shake(...shake.whirl);
       else if (dealt && event.crit) this.out.shake(...shake.crit);
-      const maxHp = state.fighters[SELF]?.stats.maxHp ?? Infinity;
+      const maxHp = state.fighters[me]?.stats.maxHp ?? Infinity;
       if (taken && (event.crit || event.damage >= maxHp * IMPACT.hurtShare)) this.out.shake(...shake.hurt);
-    } else if (event.type === 'monster-death' && event.killerFighterId === SELF) {
+    } else if (event.type === 'monster-death' && event.killerFighterId === me) {
       this.kill('monster', event.monsterId);
-    } else if (event.type === 'fighter-death' && event.killerKind === 'fighter' && event.killerId === SELF && event.fighterId !== SELF) {
+    } else if (event.type === 'fighter-death' && event.killerKind === 'fighter' && event.killerId === me && event.fighterId !== me) {
       this.kill('fighter', event.fighterId);
-    } else if (event.type === 'realm-up' && event.fighterId === SELF && event.major) {
+    } else if (event.type === 'realm-up' && event.fighterId === me && event.major) {
       this.out.punch();
       this.out.pulse(...IMPACT.pulse.realm);
-    } else if (event.type === 'cast-release' && event.ult && event.fighterId === SELF) {
+    } else if (event.type === 'cast-release' && event.ult && event.fighterId === me) {
       // 自己开大：不管打没打中人，出手这一下就是最重的一档。
-      this.out.hold('fighter', SELF, hold.kill, hold.castContact);
+      this.out.hold('fighter', me, hold.kill, hold.castContact);
       this.out.shake(...shake.kill);
       this.out.punch();
     } else if (event.type === 'class-proc' && event.proc !== 'evade') {
@@ -226,8 +225,8 @@ export class Impacts {
   private proc(fighterId: number, state: MatchState): void {
     const f = state.fighters[fighterId], { hold, shake } = IMPACT;
     if (f === undefined || f.targetKind === 'none') return;
-    const taken = f.targetKind === 'fighter' && f.targetId === SELF;
-    if (fighterId !== SELF && !taken) return;
+    const taken = f.targetKind === 'fighter' && f.targetId === selfId();
+    if (fighterId !== selfId() && !taken) return;
     this.out.hold('fighter', fighterId, hold.crit, hold.contact);
     this.out.hold(f.targetKind, f.targetId, hold.crit, hold.contact);
     if (taken) this.out.shake(...shake.hurt);
@@ -241,7 +240,7 @@ export class Impacts {
 
   private kill(kind: 'fighter' | 'monster', id: number): void {
     const { hold, shake } = IMPACT;
-    this.out.hold('fighter', SELF, hold.kill, hold.contact);
+    this.out.hold('fighter', selfId(), hold.kill, hold.contact);
     this.out.hold(kind, id, hold.kill, hold.contact);
     this.out.shake(...shake.kill);
     this.out.punch();
@@ -252,7 +251,7 @@ export class Impacts {
     if (now - this.bossHitAt > SLAM_WINDOW) return;
     this.bossHitAt = -9;
     this.out.hold('monster', this.bossId, IMPACT.hold.slam, 0);
-    this.out.hold('fighter', SELF, IMPACT.hold.slam, 0);
+    this.out.hold('fighter', selfId(), IMPACT.hold.slam, 0);
   }
 
   reset(): void {

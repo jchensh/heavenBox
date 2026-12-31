@@ -2,7 +2,7 @@
  * 引擎 → HUD 的消息组装（按 shared/royale-protocol.ts 的格式）。
  * - buildHudState：每秒约 15 次的整包状态（血量、战力、六个属性、装备、余烬和阶位、对比窗口、拾取提示、圈、小地图、标签、结算）；
  * - toHudEvent：把模拟事件翻译成即时播报（击杀、替换 / 分解 / 被拿走 / 关窗、升阶位、稀有掉落、杀怪、飘字、缩圈、放技能）；
- * - selfLootEvent：这个事件是不是让 0 号玩家的对比窗口 / 阶位变了（是的话画面层要立刻补发一包状态，窗口才跟手）；
+ * - selfLootEvent：这个事件是不是让自己（单机是 0 号玩家，联机时是几号见 self-id.ts）的对比窗口 / 阶位变了（是的话画面层要立刻补发一包状态，窗口才跟手）；
  * - bossKillEvent：首领被打死时【额外】发的一条全场播报（谁杀的、第几代、下一代还有几秒）；
  * - bossChangeEvent：这个事件是不是让 HudState.boss 变了（首领死了 / 新一代出现了：也要立刻补发一包状态）。
  * 头顶标签的屏幕位置在这里用镜头投影算好，HUD 只管画。搜刮那几块数据的组装在 hud-loot.ts，王冠决战的在 hud-showdown.ts，职业的在 hud-class.ts。
@@ -17,6 +17,7 @@ import { buildLooting, buildLootPrompt, hudAttrs, statDelta } from './hud-loot.t
 import { buildHudShowdown, showdownHudEvent } from './hud-showdown.ts';
 import { bestRarity } from './rarity-look.ts';
 import { viewGroundCorners, type Projector } from './screen-projection.ts';
+import { selfId } from './self-id.ts';
 import { bodyScale } from './self-look.ts';
 
 /**
@@ -69,7 +70,7 @@ const round3 = (v: number) => Math.round(v * 1000) / 1000;
  * 这不会裁掉目标和首领——首领不走身体池，正在打的那只在池子里永远排第一（monster-view.ts）。
  */
 export function buildLabels(state: MatchState, anchors: LabelSources, project: Projector, skipFighterId: number, range = LABEL_RANGE): HudLabel[] {
-  const self = state.fighters[0];
+  const me = selfId(), self = state.fighters[me];
   const focus = anchors.fighters[skipFighterId] ?? state.fighters[skipFighterId] ?? self;
   const fx = focus?.x ?? 0, fz = focus?.z ?? 0;
   const opening = self === undefined ? null : openingOf(state, self);
@@ -116,11 +117,11 @@ export function buildLabels(state: MatchState, anchors: LabelSources, project: P
   const labels = ranked.slice(0, LABEL_LIMIT).map((r) => r.label);
   const view = project.pose === undefined ? null : viewGroundCorners(project.pose, anchors.fighters[skipFighterId]?.y ?? 0);
   if (view !== null) labelViews.set(labels, view.map(round1));
-  const me = anchors.fighters[0];
-  if (project.pose !== undefined && me !== undefined && self?.alive === true) {
+  const feet = anchors.fighters[me];
+  if (project.pose !== undefined && feet !== undefined && self?.alive === true) {
     const { eye, look } = project.pose;
     const bx = eye[0] - look[0], bz = eye[2] - look[2], k = FOOT_OFFSET / (Math.hypot(bx, bz) || 1);
-    const p = project(me.x + bx * k, me.y, me.z + bz * k);
+    const p = project(feet.x + bx * k, feet.y, feet.z + bz * k);
     if (p.onScreen) selfScreens.set(labels, { sx: round3(p.sx), sy: round3(p.sy) });
   }
   return labels;
@@ -152,14 +153,14 @@ export function buildHudState(
   lootLabels: (reach: ReturnType<typeof lootReach>) => HudLootLabel[] = () => [],
   classSelect?: HudClassSelect,
 ): HudState {
-  const self = state.fighters[0]!;
+  const me = selfId(), self = state.fighters[me]!;
   const finished = state.phase === 'finished';
   const fighters: number[] = [];
   let alive = 0;
   for (const f of state.fighters) {
     if (!f.alive) continue;
     alive += 1;
-    if (f.id !== 0) fighters.push(round1(f.x), round1(f.z), f.power);
+    if (f.id !== me) fighters.push(round1(f.x), round1(f.z), f.power);
   }
   const monsters: number[] = [];
   for (const m of state.monsters) if (m.alive) monsters.push(round1(m.x), round1(m.z), m.tier);
@@ -239,8 +240,8 @@ export function buildHudState(
       !finished && self.alive
         ? null
         : {
-            rank: self.rank > 0 ? self.rank : finished && state.winnerId === 0 ? 1 : self.rank,
-            won: finished && state.winnerId === 0,
+            rank: self.rank > 0 ? self.rank : finished && state.winnerId === me ? 1 : self.rank,
+            won: finished && state.winnerId === me,
             winnerName: winner?.name ?? '',
             kills: self.kills,
             monsterKills: self.monsterKills,
@@ -252,7 +253,7 @@ export function buildHudState(
   };
 }
 
-/** 这个事件是不是改了 0 号玩家的对比窗口 / 阶位：是的话这个固定步结束时要立刻补发一包 HudState。 */
+/** 这个事件是不是改了自己的对比窗口 / 阶位：是的话这个固定步结束时要立刻补发一包 HudState。 */
 export function selfLootEvent(event: SimEvent): boolean {
   switch (event.type) {
     case 'loot-open':
@@ -261,7 +262,7 @@ export function selfLootEvent(event: SimEvent): boolean {
     case 'loot-taken-by-other':
     case 'loot-close':
     case 'realm-up':
-      return event.fighterId === 0;
+      return event.fighterId === selfId();
     default:
       return false;
   }
@@ -286,7 +287,7 @@ export function bossKillEvent(event: SimEvent, state: MatchState, matchId: numbe
     type: 'br-event', matchId, kind: 'boss-kill',
     generation: boss?.generation ?? 1,
     killer: state.fighters[event.killerFighterId]?.name ?? '',
-    selfInvolved: event.killerFighterId === 0,
+    selfInvolved: event.killerFighterId === selfId(),
     secondsToReturn: ticks < 0 ? -1 : Math.ceil(ticks / TICKS_PER_SECOND),
   };
 }
@@ -294,7 +295,7 @@ export function bossKillEvent(event: SimEvent, state: MatchState, matchId: numbe
 /**
  * 一个模拟事件 → 0 或 1 条 HUD 播报。project 用来给飘字定屏幕位置；groundAt 查地面高度；
  * takeHits(怪物 id) = 自己打了这只怪几下（见 hit-counter.ts），不给就按 1 下算。
- * 除了击杀、缩圈、首领出场，和附近别人的前摇和放出，只转和 0 号玩家有关的（首领被打死的全场播报见 bossKillEvent）；loot-open / bag-drop / exp-gain / cast-cancel 不转（HUD 看 HudState）。
+ * 除了击杀、缩圈、首领出场，和附近别人的前摇和放出，只转和自己有关的（首领被打死的全场播报见 bossKillEvent）；loot-open / bag-drop / exp-gain / cast-cancel 不转（HUD 看 HudState）。
  */
 export function toHudEvent(
   event: SimEvent,
@@ -304,6 +305,7 @@ export function toHudEvent(
   groundAt: (x: number, z: number) => number,
   takeHits: (monsterId: number) => number = () => 1,
 ): HudEvent | null {
+  const me = selfId();
   switch (event.type) {
     case 'fighter-death': {
       const victim = state.fighters[event.fighterId];
@@ -316,14 +318,14 @@ export function toHudEvent(
         victim: victim?.name ?? '',
         byCircle: event.killerKind === 'circle',
         byMonster: event.killerKind === 'monster',
-        selfInvolved: event.fighterId === 0 || (event.killerKind === 'fighter' && event.killerId === 0),
+        selfInvolved: event.fighterId === me || (event.killerKind === 'fighter' && event.killerId === me),
         aliveLeft,
         ...(killerClass ? { killerClass } : {}),
         ...(victim?.classId ? { victimClass: victim.classId } : {}),
       };
     }
     case 'loot-replace':
-      if (event.fighterId !== 0) return null;
+      if (event.fighterId !== me) return null;
       // 换装前后的战力和属性差：战力涨了 HUD 才播“变强了”，没涨只播一条普通提示。
       return {
         type: 'br-event', matchId, kind: 'loot-replace', slot: event.item.slot, rarity: event.item.rarity,
@@ -336,36 +338,36 @@ export function toHudEvent(
         expGained: event.expGained,
       };
     case 'loot-dismantle':
-      if (event.fighterId !== 0) return null;
+      if (event.fighterId !== me) return null;
       return { type: 'br-event', matchId, kind: 'loot-dismantle', slot: event.item.slot, rarity: event.item.rarity, exp: event.exp, auto: event.auto };
     case 'loot-taken-by-other':
-      if (event.fighterId !== 0) return null;
+      if (event.fighterId !== me) return null;
       return { type: 'br-event', matchId, kind: 'loot-taken', byName: state.fighters[event.byFighterId]?.name ?? '', slot: event.item.slot, rarity: event.item.rarity };
     case 'loot-close':
-      return event.fighterId === 0 ? { type: 'br-event', matchId, kind: 'loot-close', reason: event.reason } : null;
+      return event.fighterId === me ? { type: 'br-event', matchId, kind: 'loot-close', reason: event.reason } : null;
     case 'realm-up':
-      if (event.fighterId !== 0) return null;
+      if (event.fighterId !== me) return null;
       return {
         type: 'br-event', matchId, kind: 'realm-up', level: event.level, name: REALMS[event.level]?.name ?? '', major: event.major,
         powerBefore: event.powerBefore, powerAfter: event.powerAfter, delta: statDelta(event.statsBefore, event.statsAfter),
       };
     case 'loot-drop': {
       // 稀有掉落：只播自己打死的怪掉的星陨及以上。
-      if (event.killerFighterId !== 0 || event.item.rarity < RARE_DROP_ANNOUNCE_RARITY) return null;
+      if (event.killerFighterId !== me || event.item.rarity < RARE_DROP_ANNOUNCE_RARITY) return null;
       const p = project(event.x, groundAt(event.x, event.z) + 1.2, event.z);
       return { type: 'br-event', matchId, kind: 'rare-drop', slot: event.item.slot, rarity: event.item.rarity, sx: round3(p.sx), sy: round3(p.sy) };
     }
     case 'monster-death': {
       // 只播自己杀的怪：HUD 用它做连杀计数和“一刀秒”。
-      if (event.killerFighterId !== 0) return null;
+      if (event.killerFighterId !== me) return null;
       const p = project(event.x, groundAt(event.x, event.z) + 1.2, event.z);
       return { type: 'br-event', matchId, kind: 'monster-kill', tier: event.tier, hits: takeHits(event.monsterId), sx: round3(p.sx), sy: round3(p.sy) };
     }
     case 'attack': {
-      const dealtBySelf = event.attackerKind === 'fighter' && event.attackerId === 0;
-      const takenBySelf = event.targetKind === 'fighter' && event.targetId === 0;
+      const dealtBySelf = event.attackerKind === 'fighter' && event.attackerId === me;
+      const takenBySelf = event.targetKind === 'fighter' && event.targetId === me;
       if (!dealtBySelf && !takenBySelf) return null;
-      const p = project(event.x, groundAt(event.x, event.z) + 1.8 * (takenBySelf ? bodyScale(0) : 1), event.z);
+      const p = project(event.x, groundAt(event.x, event.z) + 1.8 * (takenBySelf ? bodyScale(me) : 1), event.z);
       if (!p.front) return null;
       return {
         type: 'br-event', matchId, kind: 'damage', amount: Math.round(event.damage), dealtBySelf, sx: round3(p.sx), sy: round3(p.sy), skill: event.skill,
@@ -383,12 +385,12 @@ export function toHudEvent(
     case 'showdown':
       return showdownHudEvent(event, state, matchId);
     case 'dash': {
-      const classId = state.fighters[0]?.classId;
-      return event.fighterId === 0 ? { type: 'br-event', matchId, kind: 'skill', skill: 0, ...(classId ? { classId } : {}) } : null;
+      const classId = state.fighters[me]?.classId;
+      return event.fighterId === me ? { type: 'br-event', matchId, kind: 'skill', skill: 0, ...(classId ? { classId } : {}) } : null;
     }
     case 'whirlwind':
       // 有职业的人放 Q / 大招以 cast-release 为准（血契的 Q 两个事件都发，这里不重复播）。
-      return event.fighterId === 0 && !state.fighters[0]?.classId ? { type: 'br-event', matchId, kind: 'skill', skill: 1 } : null;
+      return event.fighterId === me && !state.fighters[me]?.classId ? { type: 'br-event', matchId, kind: 'skill', skill: 1 } : null;
     case 'cast-start':
     case 'cast-release':
     case 'class-proc':

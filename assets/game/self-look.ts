@@ -1,12 +1,10 @@
 /**
- * “自己”（0 号玩家）在画面上怎么更显眼（制作人 2026-12-24：主角太不明显，要大一点、颜色更跳）。
+ * “自己”（单机是 0 号玩家；联机时是几号见 self-id.ts）在画面上怎么更显眼（制作人 2026-12-24：主角太不明显，要大一点、颜色更跳）。
  * 只管画面：碰撞、攻击距离和规则都不变，其他 7 个玩家也不变。另一半是跟着主角的两盏灯，在 glow-lights.ts（heroIntensity / heroRim…）。
  */
 import type { Rgb } from './mesh-kit.ts';
 import type { NodeTintPlan } from './model-vertex-tint.ts';
-
-/** 自己永远是 0 号。 */
-export const SELF_ID = 0;
+import { selfId } from './self-id.ts';
 
 export const SELF_LOOK = {
   /** 模型放大几倍。1.3 在平时的镜头距离（36 米）里还是不够显眼；1.4 仍明显小于兽人、禁卫和古龙。 */
@@ -23,13 +21,13 @@ export const SELF_LOOK = {
 } as const;
 
 let enabled = true;
-/** 只给测试用：关掉以后 0 号和别人一样，好量模型原本的尺寸和颜色（只影响之后新建的模型）。 */
+/** 只给测试用：关掉以后自己和别人一样，好量模型原本的尺寸和颜色（只影响之后新建的模型）。 */
 export function setSelfLook(on: boolean): void {
   enabled = on;
 }
 
 /** 这个玩家是不是要特别画得显眼。 */
-export const standsOut = (fighterId: number): boolean => enabled && fighterId === SELF_ID;
+export const standsOut = (fighterId: number): boolean => enabled && fighterId === selfId();
 
 /** 这个玩家在画面上放大几倍。 */
 export const bodyScale = (fighterId: number): number => (standsOut(fighterId) ? SELF_LOOK.scale : 1);

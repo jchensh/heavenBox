@@ -8,6 +8,7 @@ import type { ChoicePreview, Fighter, LootReach, MatchState, Rarity, Stats } fro
 import type { HudAttrs, HudLooting, HudLootLabel, HudLootOutcome, HudLootPrompt, HudStatDelta } from '../shared/royale-protocol.ts';
 import { bestRarity } from './rarity-look.ts';
 import type { Projector } from './screen-projection.ts';
+import { selfId } from './self-id.ts';
 
 /** 掉落物小标签：只发自己这么多米以内的，最多这么多个。 */
 export const LOOT_LABEL_RANGE = 12;
@@ -104,7 +105,7 @@ export function buildLootPrompt(f: Fighter, reach: LootReach): HudLootPrompt | n
  * inReach 只标“现在按 F 会先处理的那一个”（reach.nearest）。自己死了就不发。
  */
 export function buildLootLabels(state: MatchState, reach: LootReach, project: Projector, groundAt: (x: number, z: number) => number): HudLootLabel[] {
-  const self = state.fighters[0];
+  const self = state.fighters[selfId()];
   if (self === undefined || !self.alive) return [];
   interface Near {
     readonly kind: 'loot' | 'bag';
