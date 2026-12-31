@@ -32,15 +32,15 @@ export function findChrome() {
   throw new Error(`在 ${pwRoot} 下找不到 Chrome for Testing（chromium-<版本>\\chrome-win64\\chrome.exe）`);
 }
 
-/** 启动无界面 Chrome。返回 { browser, chromePath }；用完要自己 browser.close()。 */
-export async function launchHeadless() {
+/** 启动无界面 Chrome。返回 { browser, chromePath }；用完要自己 browser.close()。extraArgs = 额外的启动参数（比如验证局域网入口时不验自签证书）。 */
+export async function launchHeadless(extraArgs = []) {
   const require = createRequire(import.meta.url);
   const { chromium } = require(findPlaywrightCore());
   const chromePath = findChrome();
   const browser = await chromium.launch({
     executablePath: chromePath,
     headless: true, // 写死：绝不打开可见窗口
-    args: CHROME_ARGS,
+    args: [...CHROME_ARGS, ...extraArgs],
   });
   return { browser, chromePath };
 }

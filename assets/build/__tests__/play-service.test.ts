@@ -1,13 +1,16 @@
 // 长期试玩服务（tools/play-server.mjs、play-publish.mjs）：发得对、换版本不断、别人连不到别的文件。
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 // @ts-expect-error 工具脚本是纯 .mjs，没有类型声明
 import { createPlayServer, currentRelease, parseRange } from '../../../tools/play-server.mjs';
 // @ts-expect-error 同上
 import { publish, staleReleases } from '../../../tools/play-publish.mjs';
+// @ts-expect-error 同上
+import { certificateCovers, lanAddresses } from '../../../tools/play-lan.mjs';
 
 let base = '';
 let root = '';
@@ -28,6 +31,16 @@ async function serve(): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 const at = (second: number): Date => new Date(2026, 11, 28, 15, 0, second);
+/** 不经整理地把路径原样发出去，返回状态码。 */
+function rawStatus(port: number, path: string): Promise<number> {
+  return new Promise((done, fail) => {
+    const socket = connect(port, '127.0.0.1', () => socket.write(`GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`));
+    let text = '';
+    socket.on('data', (chunk) => { text += chunk.toString('latin1'); });
+    socket.on('end', () => done(Number(text.split(' ')[1])));
+    socket.on('error', fail);
+  });
+}
 
 beforeEach(() => {
   base = mkdtempSync(join(tmpdir(), 'play-'));
@@ -90,6 +103,10 @@ describe('长期试玩服务', () => {
       expect((await fetch(url + path)).status, path).toBe(404);
     }
     expect((await fetch(url, { method: 'POST', body: 'x' })).status).toBe(405);
+    // 直接放在 releases 底下的散文件（不属于哪一版）也拿不到；要发原始请求，fetch 会自己把 /./ 整理掉。
+    writeFileSync(join(root, 'releases', 'aaa-notes.txt'), 'secret');
+    const port = Number(new URL(url).port);
+    for (const path of ['/./', '//', '/%5c', '/%2e/', '/assets/app-one.js/']) expect(await rawStatus(port, path), path).toBe(404);
   });
 
   it('发布：没构建过就报错、不动现在这一版；只留最近几份，正在发的那份永远不删', () => {
@@ -101,6 +118,26 @@ describe('长期试玩服务', () => {
     }
     expect(readdirSync(join(root, 'releases')).sort()).toEqual(['20261228-150002-c3', '20261228-150003-d4']);
     expect(readFileSync(join(root, 'server.mjs'), 'utf8')).toContain('createPlayServer');
+    // 局域网入口的副本靠旁边这一份提供 playHandler。
+    expect(readFileSync(join(root, 'server.mjs'), 'utf8')).toContain('export function playHandler');
     expect(staleReleases(['20261228-150001-a', '20261228-150002-b', '别人的目录'], '20261228-150001-a', 1)).toEqual(['20261228-150002-b']);
+  });
+
+  it('局域网入口：只认真网卡的地址；发布时拷一份到服务目录，那一份加载得起来（找得到旁边的 server.mjs，里面有它要的函数）', () => {
+    const card = (address: string, internal = false) => ({ address, family: 'IPv4', internal });
+    expect(lanAddresses({
+      以太网: [card('172.18.69.7'), { address: 'fe80::1', family: 'IPv6', internal: false }],
+      'vEthernet (WSL)': [card('172.30.0.1')],
+      'Loopback Pseudo-Interface 1': [card('127.0.0.1', true)],
+      没插网线: [card('169.254.3.4')],
+    })).toEqual(['172.18.69.7']);
+    // 读不出来的证书一律算“没写这个地址”，下一次启动会重做。
+    expect(certificateCovers('不是证书', ['172.18.69.7'])).toBe(false);
+    build('one');
+    publish({ dist, root, label: 'one', now: at(1) });
+    const urls = (file: string): string => execFileSync(process.execPath, [file, '--urls', '--port', '9443'], { encoding: 'utf8' });
+    const installed = urls(join(root, 'lan.mjs'));
+    expect(installed).toBe(urls(resolve('tools/play-lan.mjs')));
+    for (const line of installed.split('\n').filter(Boolean)) expect(line).toMatch(/^https:\/\/\d+\.\d+\.\d+\.\d+:9443\/$/);
   });
 });

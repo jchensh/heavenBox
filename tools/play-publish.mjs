@@ -47,6 +47,8 @@ export function publish({ dist, root, keep = 3, label, now = new Date() }) {
   for (const [path, size] of from) if (to.get(path) !== size) throw new Error(`拷贝不完整：${path}`);
   renameSync(staging, target);
   copyFileSync(join(TOOLS, 'play-server.mjs'), join(root, 'server.mjs'));
+  // 局域网入口的副本（装成后台服务时跑的是它，见 play-lan.mjs）：和 server.mjs 一起换，免得一新一旧对不上。
+  copyFileSync(join(TOOLS, 'play-lan.mjs'), join(root, 'lan.mjs'));
   const next = join(root, 'current.next.json');
   writeFileSync(next, `${JSON.stringify({ release: name, publishedAt: now.toISOString() })}\n`);
   renameSync(next, join(root, 'current.json'));

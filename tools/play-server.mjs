@@ -45,7 +45,8 @@ export function currentRelease(root) {
 
 function fileIn(dir, path) {
   const file = normalize(join(dir, path));
-  if (!file.startsWith(dir + sep)) return null;
+  // 结尾带分隔符的不认：Windows 上“文件名 + 斜杠”照样打得开那个文件，/./ 这样的网址会借此拿到 dir 旁边的东西。
+  if (!file.startsWith(dir + sep) || file.endsWith(sep)) return null;
   try {
     const stat = statSync(file);
     return stat.isFile() ? { file, stat } : null;
@@ -71,7 +72,8 @@ export function resolveFile(root, urlPath) {
   if (hit !== null) return hit;
   let others = [];
   try {
-    others = readdirSync(releases).filter((name) => name !== current && !name.startsWith('.'));
+    // 只认目录：直接放在 releases 底下的散文件不是哪一版的东西，不发。
+    others = readdirSync(releases, { withFileTypes: true }).filter((entry) => entry.isDirectory() && entry.name !== current && !entry.name.startsWith('.')).map((entry) => entry.name);
   } catch { /* 目录没了就当没有 */ }
   for (const name of others) {
     const old = fileIn(join(releases, name), path);
@@ -89,8 +91,9 @@ export function parseRange(header, size) {
   return start > end || start >= size ? 'bad' : [start, end];
 }
 
-export function createPlayServer(root) {
-  return createServer((req, res) => {
+/** 处理一个请求的函数：本机的 http 服务和局域网的 https 入口（tools/play-lan.mjs）用同一个。 */
+export function playHandler(root) {
+  return (req, res) => {
     const path = (req.url ?? '/').split('?')[0];
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, ISOLATION).end();
@@ -130,7 +133,11 @@ export function createPlayServer(root) {
     stream.on('error', () => res.destroy());
     res.on('close', () => stream.destroy());
     stream.pipe(res);
-  });
+  };
+}
+
+export function createPlayServer(root) {
+  return createServer(playHandler(root));
 }
 
 function main(argv) {

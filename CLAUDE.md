@@ -15,6 +15,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **运行和预览只走 forgeax MCP 工具**：`forgeax_run_current_game`，`target_dir` 填 `D:\天宫引擎\tiangong-royale`。拿到 `preview.status: ready` 和它自己的 `preview_url` 才算预览成功；不要自己起服务器，也不要复用别的 localhost 端口。
 - **长期试玩网址 `http://localhost:8800/`**（制作人 2026-12-28 要的）：给人玩的固定地址，登录 Windows 自动在后台跑、没有窗口、意外退出 1 分钟内自己起来。它发的是 `.play/releases/` 里拷好的成品，和工作副本无关，构建、删副本都不影响它。
   更新：构建并验过以后 `node tools/play-publish.mjs`（工作副本里要加 `--root <主目录>/.play`），刷新网页就是新版，不用重启。开关：`pwsh tools/play-service.ps1 install | status | uninstall`。开发时自己验证仍然走上一条的预览工具，没验过的版本不要发布上去。
+- **局域网试玩入口 `https://<这台电脑的地址>:8843/`**（制作人 2026-12-31 要的）：同一个局域网里的同事用浏览器直接玩，发的和上一条是同一份成品。也是登录自启、没有窗口、掉了 1 分钟内自己起来，和 8800 各装各的：`pwsh tools/play-service.ps1 install -Lan | status -Lan | uninstall -Lan`（`status -Lan` 会打印同事该打开的网址）。
+  必须是 https（浏览器只在 localhost 或 https 下才给用显卡），证书是自己签的，放在 `.play/lan/`、不进仓库：同事第一次打开点“高级 → 继续前往”，**不要把证书导入系统**。这台电脑换了地址，下次启动自动按新地址重做证书。跑的是拷进 `.play` 的副本 `lan.mjs`（靠旁边的 `server.mjs` 发文件），`play-publish.mjs` 每次发布把两份一起换。
+  不改防火墙：同事连不上先 `status -Lan`，再查防火墙和公司网络。验证它用 `node tools/headless-shot.mjs <目录> --url https://<地址>:8843/ --insecure --query "class=auto"`。装着它 = 这台电脑开着就一直对局域网开着 8843 端口，不用了就 `uninstall -Lan`。
 - **绝不打开可见窗口**：不运行 `forgeax dev start`、`project play`、`project capture`、`project view`（有显示器时会弹出浏览器），不移动或聚焦窗口，不往桌面发按键。看画面只用 `tools/headless-shot.mjs`（无界面 Chrome）。
 - **Claude 桌面应用的内置浏览器跑不了这个游戏**（不能从 blob Worker 里再创建 Worker，会报 `render-worker-failed`）。验证画面用无界面 Chrome，真人试玩用前台 Chrome。
 - **测试只认 `assets/**/*.test.ts`**（`vitest.config.ts` 的 `include`）。去掉这个限制会扫到 `skills/` 里引擎自带的测试而大面积失败；新测试必须放在 `assets/` 下。
@@ -46,6 +49,7 @@ node tools/make-env-probe-glb.mjs                           # 重新生成 4 个
 node tools/make-env-probe-glb.mjs --check                   # 只核对磁盘上的试验套件和生成器是不是同样的字节（不一样时退出码 1）
 node tools/headless-shot.mjs <输出目录> --url <preview_url>  # 无界面截图（见下）
 node tools/play-publish.mjs                                 # 把构建好的 dist 发布到长期试玩网址 http://localhost:8800/
+node tools/play-lan.mjs --urls                              # 打印局域网里的同事该打开的网址（局域网入口装没装、在不在跑看 pwsh tools/play-service.ps1 status -Lan）
 node tools/readability.mjs <输出目录> --url <preview_url>   # 可读性量数：角色、怪、掉落物和地面的明暗差（改画面前后对照，见 docs/ground-detail.md）
 node tools/fps-read.mjs --url <preview_url> --query "showcase=4&seed=11"   # 无界面读帧率
 node tools/match-stats.mjs --classes --seeds 3001-4000      # 全 AI 整局统计，按职业出胜率 / 名次（调平衡用，见“职业系统”；不写 --classes 就是没有职业的对局）

@@ -27,6 +27,7 @@ const USAGE = `用法：node tools/headless-shot.mjs <输出目录> --url <previ
   --height <像素>       画面高，默认 900
   --ready-timeout <秒>  最多等多久算加载完成，默认 90；超时后照样按 --times 截图
   --hide-ui             截图前把界面藏起来（只看场景时用）
+  --insecure            不验证书（验证局域网入口 https://<地址>:8843/ 时用，它的证书是自己签的）
   --on <正则>           秒数改成从“控制台出现这句话”算起（例如展台换阶段的那一行），用来拍一闪就没的特效；
                         这句话每出现一次就接着拍还没拍的时刻，一次拍不完等下一轮；最多等 --on-timeout 秒（默认 240）
   --help                显示这段说明
@@ -45,7 +46,7 @@ const options = {};
 const positional = [];
 for (let i = 0; i < argv.length; i++) {
   const arg = argv[i];
-  if (arg === '--hide-ui') {
+  if (arg === '--hide-ui' || arg === '--insecure') {
     options[arg] = true;
   } else if (VALUE_FLAGS.includes(arg)) {
     if (i + 1 >= argv.length) fail(`${arg} 后面缺少值`);
@@ -102,7 +103,7 @@ run.push(`地址：${targetUrl}`, `画面：${width}x${height}`, `截图时刻�
 let exitCode = 0;
 let shots = 0;
 try {
-  const { browser, chromePath } = await launchHeadless();
+  const { browser, chromePath } = await launchHeadless(options['--insecure'] ? ['--ignore-certificate-errors'] : []);
   note(`浏览器：${chromePath}`);
   try {
     const page = await browser.newPage({ viewport: { width, height } });
