@@ -8,6 +8,7 @@
  *  3) 合成音效（sfx.ts）：玩家第一次按键 / 点击后才出声。
  *  镜头是固定俯视角、鼠标不锁定：HUD 整层不拦鼠标（只有“再来一局 / 换职业”、对比窗口的两个按钮、拾取提示条和设置能点；选职业界面开着时整屏归它），点击会落到下面的游戏画面上。
  *  4) 把浏览器的 localStorage 交给 HUD 记“自动分解”的设置和上次选的职业（拿不到就不记）。
+ *  5) 局域网对战（网址带 vs=1）要报给服务器的两样页面上的东西也从这里给 HUD：窗口的宽高比、引擎宿主的页面（找页脚的版本号）。
  * 缺 uiRoot 或端口时直接报错，不悄悄跳过。
  */
 import type {} from '@forgeax/engine/app';
@@ -31,6 +32,8 @@ export const HUD_UI_GUID = '019fb7ce-3600-7000-8000-000000000001';
 type WindowLike = {
   location?: { search?: string };
   devicePixelRatio?: number;
+  innerWidth?: number;
+  innerHeight?: number;
   requestAnimationFrame?: (callback: () => void) => unknown;
   localStorage?: StorageLike;
   addEventListener?: (type: string, listener: (event: never) => void, options?: unknown) => void;
@@ -90,6 +93,8 @@ export const ui: Plugin.Object<{ readonly hud: string }> = {
         storage: safeStorage(win),
         pvSource: createClassPvSource((reference) => instance.resourceUrl(reference)),
         curtain: watchCurtain((root as { ownerDocument?: Document | null }).ownerDocument),
+        aspect: () => (win.innerWidth ?? Number.NaN) / (win.innerHeight ?? Number.NaN),
+        hostDocument: (root as { ownerDocument?: Document | null }).ownerDocument,
       });
       yield () => hud.dispose();
     }, 'tiangong-royale/ui');

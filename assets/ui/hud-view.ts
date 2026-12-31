@@ -26,6 +26,16 @@
  *    首领死着、还会有下一代时，风暴状态行后面接一句“烬冠古龙·三代 02:10 后降临”。战报里的首领消息见 hud-store.ts。
  *  - 顶部的风暴牌（storm-view.ts）把状态行拆成小字状态和大字倒计时；主角脚下另有一条小血条和两颗技能灯（foot-view.ts）。
  *  - 王冠决战（只剩两人）：状态行改成“王冠决战 00:08 后风暴收拢 · 对手 布兰德 43 米”，预告、收拢、合拢开始时出横幅、响一声（停留和合拢完毕只改状态行；文字见 showdown-format.ts）。
+ *  - 局域网对战（docs/lan-versus.md 第 5 节）。单机（网址不带 vs=1、状态包不带 net）时下面这些一样都不发生：
+ *    · 网址带 vs=1：页面打开后发一次 'net-join'（名字、窗口宽高比、页脚的版本号，见 net-join.ts）；
+ *      会动规则和节奏的调试参数（代打、加速、展台、看风景、定种子、量数的暂停）一律不认，只认手感档位和地表细节；
+ *      class= 只让卡片先停在那个职业上，不替玩家确认。引擎还没发来房间状态时，先按“正在进房间”画，不让玩家点。
+ *    · 状态包带着 net：选职业界面同时是房间（class-select-view.ts），确认职业 = 准备好了，房主才有“开战”（发 'net-start'）；
+ *      结算不给“重开 / 换职业”，这两条命令在对战里从不发出去（R 键本来就只归引擎管）；倒下以后结算收成一条窄带，
+ *      打完了房主点“再来一局”（发 'net-again'）；顶上多一行延迟，掉线时屏幕上压一条“正在重连”（net-status-view.ts）。
+ *    · 每局只发一次的那几条（设置重发等）在对战里是“开打以后”发，选职业和掉线的时候不发；什么算新的一局见 hud-store.ts。
+ *    · 对战里有一包状态没带 net：沿用上一包的房间状态（不会闪回“正在进房间”，也不会变回单机的结算）。
+ *    · 服务器定下来的自己的名字（名单里 self 那一行）记进 localStorage，下次进房间直接用。
  */
 import { BOSS_TIER, CLASSES } from '../sim/config.ts';
 import type { ClassId } from '../sim/types.ts';
@@ -34,10 +44,14 @@ import { clampAutoDismantle, loadAutoDismantle, saveAutoDismantle, type StorageL
 import { skillNames, styleTierText } from './class-format.ts';
 import type { ClassPvSource } from './class-pv.ts';
 import { createClassSelectView, PICK_PARTS } from './class-select-view.ts';
+import { netJoinCommand, type BuildStampSource } from './net-join.ts';
+import { lobbySelect, matchStarted, NET_CONNECTING } from './net-lobby.ts';
+import { loadName, saveName } from './net-setting.ts';
+import { createNetStatusView, NET_PARTS } from './net-status-view.ts';
 import { loadKeepMain, saveKeepMain } from './class-setting.ts';
 import { CLASS_STATUS_PARTS, createClassStatusView } from './class-status-view.ts';
 import { isMinimapTerrainImage, type MinimapTerrainRequest } from '../shared/minimap-terrain-message.ts';
-import { isHudMessage, type HudCommand, type HudEvent, type HudState } from '../shared/royale-protocol.ts';
+import { isHudMessage, type HudCommand, type HudEvent, type HudNet, type HudState } from '../shared/royale-protocol.ts';
 import { isImpactMessage, type ImpactKind } from '../shared/impact-message.ts';
 import { isProbeReport, parseProbe } from '../shared/probe-message.ts';
 import { parseGroundDetail } from '../shared/ground-detail-message.ts';
@@ -73,7 +87,7 @@ import { createStormView, STORM_PARTS } from './storm-view.ts';
 import { createStreakView, STREAK_PARTS } from './streak-view.ts';
 import { createUiPointerTracker, trackHover } from './ui-pointer.ts';
 import { createUpgradeBannerView, UPGRADE_PARTS } from './upgrade-banner-view.ts';
-import { isUnattended, parseClassOption, parseUrlOptions } from './url-options.ts';
+import { isUnattended, isVersus, parseClassCard, parseClassOption, parseUrlOptions, versusSearch } from './url-options.ts';
 import { parseShowcaseSpot, parseShowcaseStage, type ShowcaseMessage } from '../shared/showcase-message.ts';
 import { parseLightLab } from '../shared/light-lab-message.ts';
 import { parseTerrainTour, type TerrainTourMessage } from '../shared/terrain-tour-message.ts';
@@ -88,7 +102,7 @@ export const HUD_PARTS = [
   'self-name', 'hp-lag', 'hp-fill', 'hp-text',
   ...SLOT_PARTS,
   ...SKILL_PARTS, ...CLASS_STATUS_PARTS,
-  ...RESULT_PARTS, ...PICK_PARTS,
+  ...RESULT_PARTS, ...PICK_PARTS, ...NET_PARTS,
 ] as const;
 
 /** 一下掉了这么多血（占最大生命的比例）以上，血槽闪一下。 */
@@ -144,6 +158,10 @@ export interface HudEnv {
   curtain?: Curtain;
   /** 系统有没有设“减少动态效果”；不给就问浏览器。 */
   reducedMotion?: () => boolean;
+  /** 现读窗口的宽 ÷ 高（进对战时报给服务器算视野）；不给就按 16:9。 */
+  aspect?: () => number;
+  /** 引擎宿主的页面（进对战时在页脚里找版本号）；不给就报空串。 */
+  hostDocument?: BuildStampSource | null;
 }
 
 function prefersReducedMotion(): boolean {
@@ -156,22 +174,26 @@ export interface HudHandle {
 
 export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}): HudHandle {
   const now = env.now ?? (() => Date.now());
-  const options = parseUrlOptions(env.search ?? '');
-  /** 不停在选职业界面、直接替玩家选的职业（null = 让玩家选）。玩家自己点过“换职业”以后就作废，不然一点又选回原来那个。 */
-  let presetClass = parseClassOption(env.search ?? '');
+  /** 局域网对战的页面（网址带 vs=1）。 */
+  const versus = isVersus(env.search ?? '');
+  /** 下面各个参数都从这里读：对战里只留不动规则的那几个（versusSearch），代打、加速、展台、看风景、定种子、量数的暂停都读不到。 */
+  const search = versus ? versusSearch(env.search ?? '') : (env.search ?? '');
+  const options = parseUrlOptions(search);
+  /** 不停在选职业界面、直接替玩家选的职业（null = 让玩家选）。玩家自己点过“换职业”以后就作废，不然一点又选回原来那个。对战里从不替玩家选。 */
+  let presetClass = versus ? null : parseClassOption(search);
   /** 没人看着的页面（代打 / 展台 / 看风景）：每次都得自动选，不能卡在选职业界面。 */
-  const unattended = isUnattended(env.search ?? '');
+  const unattended = isUnattended(search);
   /** 看画面用的调试参数 ?showcase=N（0 = 关）和 &spot=K（那一档里的第几个站位，不写 = 0）。 */
-  const showcaseStage = parseShowcaseStage(env.search ?? '');
-  const showcaseSpot = parseShowcaseSpot(env.search ?? '');
+  const showcaseStage = parseShowcaseStage(search);
+  const showcaseSpot = parseShowcaseSpot(search);
   /** 看风景的调试参数 ?tour=K（-1 = 关）。 */
-  const tourSpot = parseTerrainTour(env.search ?? '');
+  const tourSpot = parseTerrainTour(search);
   /** 比光影效果用的调试参数 ?seed=N&light=…（null = 没写）；整个页面只发一次。 */
-  let lightLab = parseLightLab(env.search ?? '');
+  let lightLab = parseLightLab(search);
   /** 量画面的调试参数 ?probe=1[&dist=N]（null = 没写，什么都不发、收到也不理）。 */
-  const probe = parseProbe(env.search ?? '');
+  const probe = parseProbe(search);
   /** 对比地表细节的调试参数 ?ground=0～1（null = 没写，什么都不发）。 */
-  const groundDetail = parseGroundDetail(env.search ?? '');
+  const groundDetail = parseGroundDetail(search);
   const sfx = env.sfx;
   const part = (name: (typeof HUD_PARTS)[number]) => requirePart(root, name);
   const send = (command: HudCommand) => port.postMessage(command);
@@ -209,6 +231,11 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
   const gear = createGearSlotsView(part);
   const skills = createSkillsView(part);
   const classStatus = createClassStatusView(part);
+  const netStatus = createNetStatusView(part);
+  /** 最近一包状态里的房间（单机为 undefined）；网址带 vs=1、引擎还没发来时是“正在进房间”。 */
+  let netNow: HudNet | undefined = versus ? NET_CONNECTING : undefined;
+  /** 浏览器里存着的自己的名字（对战用）。 */
+  let savedName = loadName(env.storage);
   // 自动分解门槛：玩家选过的值（null = 从没选过，用引擎的默认值，不主动发）。
   let autoPref = loadAutoDismantle(env.storage);
   const sendAutoDismantle = () => {
@@ -233,7 +260,11 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
   const picker = createClassSelectView(part, (id) => {
     sfx?.play('class-pick');
     pickClass(id);
-  }, pointer, env.keyTarget, env.storage, env.pvSource, env.curtain);
+  }, pointer, env.keyTarget, env.storage, env.pvSource, env.curtain, {
+    onStart: () => send({ type: 'br-command', kind: 'net-start' }),
+    now,
+    prefer: versus ? parseClassCard(search) : null,
+  });
   /** 这次打开已经替玩家选过了（引擎还没来得及开打时不重复发）。 */
   let presetSent = false;
 
@@ -258,7 +289,9 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
   };
 
   let lastRestartMs = -Infinity;
-  const newMatch = (kind: 'restart' | 'change-class') => {
+  const newMatch = (kind: 'restart' | 'change-class' | 'net-again') => {
+    // 对战里谁也不能自己重开、换职业，只有房主的“再来一局”；单机没有“再来一局”这条命令。
+    if ((netNow !== undefined) !== (kind === 'net-again')) return;
     const t = now();
     if (t - lastRestartMs < RESTART_GUARD_MS) return;
     lastRestartMs = t;
@@ -267,7 +300,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     // 焦点留在界面里引擎会收不到键盘：点完把焦点放掉。
     ((root as ShadowRoot).activeElement as HTMLElement | null)?.blur?.();
   };
-  const result = createResultView(root, () => newMatch('restart'), () => newMatch('change-class'));
+  const result = createResultView(root, () => newMatch('restart'), () => newMatch('change-class'), () => newMatch('net-again'));
   const untrackResult = [trackHover(pointer, 'restart', part('result-restart')), trackHover(pointer, 'change', part('result-change'))];
 
   /** 结算界面收起来时，浏览器不一定给 pointerleave：替它补上。 */
@@ -301,7 +334,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     return true;
   };
 
-  const renderState = (state: HudState) => {
+  const renderState = (state: HudState, net: HudNet | undefined) => {
     const self = state.self;
     const cls = self.cls;
     const circle = state.circle;
@@ -364,7 +397,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     attrs.update(self.attrs, cls === undefined ? undefined : CLASSES[cls.id].mainAffix);
     realm.update(self);
     settings.update(self.autoDismantleBelow ?? 0, self.autoKeepMain);
-    if (self.autoKeepMain !== undefined && keepMainSentFor !== state.matchId) {
+    // 对战里和别的“每局发一次”的命令一样，等开打了再发：选职业时那一包里可能还带着上一局的设置。
+    if (self.autoKeepMain !== undefined && keepMainSentFor !== state.matchId && (net === undefined || matchStarted(net))) {
       keepMainSentFor = state.matchId;
       sendKeepMain();
     }
@@ -396,12 +430,21 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     labels.update(state.labels, self.power);
 
     const wasVisible = result.visible;
-    if (result.update(state) && !wasVisible && state.result?.won && wonPlayedFor !== state.matchId) {
+    if (result.update(state, net, store.netStage) && !wasVisible && state.result?.won && wonPlayedFor !== state.matchId) {
       wonPlayedFor = state.matchId;
       sfx?.play('win');
     }
-    // “再来一局”按钮跟着结算界面一起消失时，浏览器不一定给 pointerleave。
-    if (!result.visible) leaveResult();
+    // “再来一局”按钮跟着结算界面一起消失（对战里还有收成窄带、换成“等房主”）时，浏览器不一定给 pointerleave。
+    if (!result.clickable) leaveResult();
+
+    // 对战：延迟、掉线横幅；服务器定下来的自己的名字存起来，下次进房间直接用。
+    netStatus.update(net, store.netStage);
+    const mine = net?.players.find((p) => p.self)?.name ?? '';
+    if (mine !== '' && mine !== savedName) {
+      // 存不了也只试这一次（隐私模式之类）：这次打开期间照样能玩，只是下次不记得。
+      savedName = mine;
+      saveName(env.storage, mine);
+    }
 
     expireEntries(store, now());
     killfeed.render(store, now());
@@ -585,15 +628,20 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
     if (r.kind === 'state') {
       if (lightLab !== null) port.postMessage(lightLab);
       lightLab = null;
-      const select = r.state.classSelect ?? null;
+      // 对战的房间状态：引擎给的；这一包没带就沿用上一包的（网址带 vs=1 而引擎还一次都没给过时，是开头那个“正在进房间”）。
+      const net = r.state.net ?? netNow;
+      netNow = net;
+      const select = net === undefined ? (r.state.classSelect ?? null) : lobbySelect(r.state.classSelect, store.netStage);
       if (select === null) presetSent = false;
-      else if (presetClass !== null && !presetSent) {
+      else if (net === undefined && presetClass !== null && !presetSent) {
         presetSent = true;
         pickClass(presetClass);
       }
-      picker.update(presetClass === null ? select : null);
+      picker.update(presetClass === null || net !== undefined ? select : null, net);
       // 每一局（含引擎重建后局号没变的新会话）发一次调试命令；选职业时世界停着，等开打了再发。
-      if (select === null && debugSentFor !== store.matchId) {
+      // 对战里“开打了”看房间的阶段：对局中 / 打完了才算，进房间、选职业、掉线的时候都不发。
+      const playing = net === undefined ? select === null : matchStarted(net);
+      if (playing && debugSentFor !== store.matchId) {
         debugSentFor = store.matchId;
         if (options.auto) send({ type: 'br-command', kind: 'autopilot', value: 1 });
         if (options.speed !== null) send({ type: 'br-command', kind: 'timescale', value: options.speed });
@@ -606,7 +654,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
         if (probe !== null) port.postMessage(probe);
         if (groundDetail !== null) port.postMessage(groundDetail);
       }
-      renderState(r.state);
+      renderState(r.state, net);
     } else {
       handleEvent(r.event);
     }
@@ -616,6 +664,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
 
   port.addEventListener('message', onMessage);
   port.start();
+  // 局域网对战：进房间，整个页面只发这一次。
+  if (versus) send(netJoinCommand(search, env.storage, env.aspect, env.hostDocument));
   // 量数工具截图前后叫对局停住 / 接着走（只在网址带 probe=1 时才挂这个入口）。
   if (probe !== null) installProbeHold((hold) => port.postMessage({ ...probe, hold }));
   // 量帧率的工具在同一个页面里来回切旧画法 / 新画法（只在网址带 ground= 时才挂这个入口）。

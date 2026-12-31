@@ -11,7 +11,7 @@
 import { BOSS_TIER, CIRCLE_PHASES, MAP_RADIUS, MONSTER_TIERS, RARE_DROP_ANNOUNCE_RARITY, REALMS, TICKS_PER_SECOND } from '../sim/config.ts';
 import { bossMonster, bossRespawnTicks, lootReach, realmProgress } from '../sim/index.ts';
 import type { Fighter, MatchState, SimEvent } from '../sim/types.ts';
-import type { HudClassSelect, HudEvent, HudLabel, HudLootLabel, HudState } from '../shared/royale-protocol.ts';
+import type { HudClassSelect, HudEvent, HudLabel, HudLootLabel, HudNet, HudState } from '../shared/royale-protocol.ts';
 import { buildClassState, classHudEvent, classLabel, openingOf } from './hud-class.ts';
 import { buildLooting, buildLootPrompt, hudAttrs, statDelta } from './hud-loot.ts';
 import { buildHudShowdown, showdownHudEvent } from './hud-showdown.ts';
@@ -147,11 +147,13 @@ function hudBoss(state: MatchState): HudState['boss'] {
  * lootLabels 不给：这一包里没有掉落物标签（没有镜头投影的场合，比如单测）；
  * 要标签就传一个函数，它会拿到这一包里已经算好的 lootReach（省得再扫一遍地上的东西）。
  * classSelect 给了 = 正停在选职业界面：不发拾取提示和掉落物标签。
+ * net 给了 = 局域网对战：原样放到 HudState.net 上（房间里有谁、自己是不是房主、连没连着，由接对局的那一层填）；单机不给，包里就没有这个字段。
  */
 export function buildHudState(
   state: MatchState, matchId: number, cameraYaw: number, labels: HudLabel[],
   lootLabels: (reach: ReturnType<typeof lootReach>) => HudLootLabel[] = () => [],
   classSelect?: HudClassSelect,
+  net?: HudNet,
 ): HudState {
   const me = selfId(), self = state.fighters[me]!;
   const finished = state.phase === 'finished';
@@ -232,6 +234,7 @@ export function buildHudState(
     boss: hudBoss(state),
     showdown: buildHudShowdown(state),
     ...(classSelect === undefined ? {} : { classSelect }),
+    ...(net === undefined ? {} : { net }),
     labels,
     lootLabels: classSelect === undefined ? lootLabels(reach) : [],
     // 视野框只在有镜头时才带（见 labelViews）。

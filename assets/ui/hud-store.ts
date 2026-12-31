@@ -15,8 +15,13 @@
  *      a) 状态包里 boss.alive 从 true 变 false（一定会有；带“下一代还有多久”）；
  *      b) 'boss-kill' 事件（带是谁打死的；引擎侧发了才有）；
  *      c) 自己打死首领时的 'monster-kill'（tier = BOSS_TIER；这时知道是自己打死的）。
+ *  - 局域网对战（状态包带着 net）：一局从头到尾不会倒带，所以不看“比赛时间倒退”——选职业时时间是 0、掉线时引擎可能发一包空的、
+ *    连回来又接上，这些都不是新的一局，认错了会把玩家已经确认的职业冲掉。改成看房间走到哪一段（NetStage）：
+ *    “还没开打”（进房间 / 选职业 / 进不去）和“开打以后”（对局中 / 打完等房主）之间每换一次，就是新的一段，按新一局处理
+ *    （清播报、收结算、每局只发一次的设置重发一次）。掉线（lost）算在它之前的那一段里；进过对局以后又报“正在进房间”
+ *    （connecting，重连时可能这么报）、或者中间有一包没带 net，也沿用之前那一段，不当成回到开打前。局号变大照旧算新一局。
  */
-import type { HudEvent, HudMessage, HudState } from '../shared/royale-protocol.ts';
+import type { HudEvent, HudMessage, HudNet, HudState } from '../shared/royale-protocol.ts';
 import { BOSS_TIER } from '../sim/config.ts';
 import {
   autoDismantleToastText, bossKillFeedText, bossSpawnFeedText, killFeedParts, killFeedText, lootCloseText, rareDropText, rarityColor, replaceToastText,
@@ -40,6 +45,15 @@ export const RESYNC_EARLY_SECONDS = 1;
 export const RESYNC_STALE_STATES = 8;
 /** 同一局号里比赛时间倒退超过这么多秒，认作新会话。 */
 export const RESYNC_REWIND_SECONDS = 0.5;
+
+/** 局域网对战走到哪一段：pre = 还没开打，match = 开打以后（含打完等房主）。 */
+export type NetStage = 'pre' | 'match';
+
+/** 这个阶段算哪一段；掉线、正在进房间（重连时可能这么报）沿用之前那一段（之前不知道就当还没开打）。 */
+export function netStageOf(phase: HudNet['phase'], before: NetStage | null): NetStage {
+  if (phase === 'lost' || phase === 'connecting') return before ?? 'pre';
+  return phase === 'playing' || phase === 'ended' ? 'match' : 'pre';
+}
 
 export interface FeedEntry {
   id: number;
@@ -97,6 +111,8 @@ export interface HudStore {
   staleStates: number;
   /** 最近一次“首领被打死”的播报；这一局还没有为 null。 */
   bossKill: BossKillNote | null;
+  /** 局域网对战走到哪一段；单机 / 还没收到过带 net 的状态包为 null。收到过以后，没带 net 的状态包不改它。 */
+  netStage: NetStage | null;
 }
 
 export type StoreResult =
@@ -106,7 +122,7 @@ export type StoreResult =
   | { kind: 'event'; newMatch: boolean; event: HudEvent };
 
 export function createHudStore(): HudStore {
-  return { matchId: -1, hud: null, feed: [], toasts: [], powerPulse: 0, powerGain: 0, nextId: 1, staleId: -1, staleStates: 0, bossKill: null };
+  return { matchId: -1, hud: null, feed: [], toasts: [], powerPulse: 0, powerGain: 0, nextId: 1, staleId: -1, staleStates: 0, bossKill: null, netStage: null };
 }
 
 function beginMatch(store: HudStore, matchId: number): void {
@@ -179,15 +195,21 @@ function pushToast(store: HudStore, toast: Omit<ToastEntry, 'id' | 'bornMs'>, no
 /** 处理一条消息（原地修改 store）。nowMs 由调用方给（测试里可控）。 */
 export function applyMessage(store: HudStore, message: HudMessage, nowMs: number): StoreResult {
   let newMatch = message.matchId > store.matchId;
+  // 局域网对战的状态包：这一包算哪一段（不是对战 / 不是状态包为 null）。已经在对战里、这一包却没带 net：沿用之前那一段。
+  const stage = message.type !== 'br-hud' ? null : message.net === undefined ? store.netStage : netStageOf(message.net.phase, store.netStage);
   if (message.matchId < store.matchId) {
     if (!isNewSession(store, message)) return { kind: 'stale' };
     newMatch = true;
+  } else if (stage !== null && store.netStage !== null) {
+    // 对战里不看时间倒退，只看房间换没换段。
+    if (stage !== store.netStage) newMatch = true;
   } else if (
     !newMatch && message.type === 'br-hud' && store.hud !== null &&
     message.timeSec < store.hud.timeSec - RESYNC_REWIND_SECONDS
   ) {
     newMatch = true;
   }
+  if (message.type === 'br-hud') store.netStage = stage;
   if (newMatch) beginMatch(store, message.matchId);
   else if (store.staleId !== -1) {
     // 当前局的消息还在来：之前那几条小局号确实只是残留。

@@ -1,8 +1,10 @@
 <section class="pick" data-ui-part="pick" aria-label="选职业" hidden>
   <h1 class="pick-h">选一个职业</h1>
+  <div class="pick-room" data-ui-part="pick-room" aria-label="房间里的人" hidden></div>
   <div class="pick-cards" data-ui-part="pick-cards"></div>
   <button type="button" tabindex="-1" class="restart" data-ui-part="pick-start">开战</button>
   <p class="pick-tip"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd> 选择　<kbd>空格</kbd> 或 <kbd>回车</kbd> 开战　双击卡片直接开战</p>
+  <p class="pick-note" data-ui-part="pick-note" aria-live="polite" hidden></p>
 </section>
 
 <div class="vignette" data-ui-part="vignette" aria-hidden="true"></div>
@@ -27,6 +29,7 @@
   </div>
   <div class="wing alive"><span class="key">存活</span><strong data-ui-part="alive">8/8</strong></div>
   <div class="wing clock"><strong data-ui-part="timer">00:00</strong><span class="dmg"><span class="key">风暴</span><b data-ui-part="circle-dmg">1%/秒</b></span></div>
+  <span class="net-ping" data-ui-part="net-ping" hidden></span>
   <div class="circle-line" data-ui-part="circle-line">第 1/7 轮  02:00 后风暴收拢</div>
   <div class="storm-note" data-ui-part="storm-note"></div>
   <div class="warn" data-ui-part="warn" aria-live="assertive">你在风暴里！</div>
@@ -217,6 +220,9 @@
       <button type="button" tabindex="-1" class="restart" data-ui-part="result-restart">再来一局 (R)</button>
       <button type="button" tabindex="-1" class="change" data-ui-part="result-change" hidden>换职业</button>
     </div>
+    <p class="result-wait" data-ui-part="result-wait" hidden></p>
     <p class="result-tip">用鼠标点上面的按钮，或者直接按 <kbd>R</kbd> 键</p>
   </div>
 </section>
+
+<div class="net-lost" data-ui-part="net-lost" aria-live="assertive" hidden></div>

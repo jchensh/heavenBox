@@ -15,7 +15,7 @@
  * 图片：都在 art/ 里（两倍图，WebP）。引擎的 UI 校验不认 border-image，所以铁框是九块小图拼的（搜“铁框”）；
  *   图标的品质色由程序染，图里不带文字。引擎打包时会自动收走样式里引用到的图，不用另外登记；选职业的 PV 短片（pv-*.webm）由代码播放，登记在 hud.ui.html.meta.json 里。
  * 层叠（都在挂载点这一个层叠上下文里，从下到上）：
- *   暗角 0 → 掉落物标签 / 脚下小血条 / 头顶标签 1 → 伤害飘字 2 → 各面板 3 → 升级横幅 4 → 对比窗口 / 拾取提示 / 设置按钮 5 → 设置面板 6 → 结算 10 → 选职业 11。
+ *   暗角 0 → 掉落物标签 / 脚下小血条 / 头顶标签 1 → 伤害飘字 2 → 各面板 3 → 升级横幅 4 → 对比窗口 / 拾取提示 / 设置按钮 5 → 设置面板 6 → 结算 10 → 选职业 11 → 掉线横幅 12（只有局域网对战有）。
  *   标签层和飘字层自带 z-index，各自是封闭的层叠上下文：标签节点上按距离写的 z-index（1～1000）只在层内排先后，盖不到面板上。
  * 鼠标：镜头是固定俯视角，鼠标不锁定。整层不接收鼠标（会继承），点击都落到下面的游戏画面上；
  *   能点的只有这几样：结算的“再来一局 / 换职业”、对比窗口的“替换 / 分解”两个按钮、拾取提示条、设置齿轮和设置面板；选职业界面开着时整个屏幕都归它。
@@ -1098,9 +1098,9 @@ kbd {
 .pick.on .pick-card:nth-child(2) { animation-delay: 0.06s; }
 .pick.on .pick-card:nth-child(3) { animation-delay: 0.12s; }
 .pick.on .pick-card:nth-child(4) { animation-delay: 0.18s; }
-.pick.on > .restart, .pick.on > .pick-tip { animation: fade-in 0.35s ease-out 0.26s backwards; }
+.pick.on > .restart, .pick.on > .pick-tip, .pick.on > .pick-room, .pick.on > .pick-note { animation: fade-in 0.35s ease-out 0.26s backwards; }
 /* 引擎的加载画面还盖着：先不演，等它撤掉 */
-.pick.wait .pick-h, .pick.wait .pick-cards::before, .pick.wait .pick-card, .pick.wait .pick-card.on::after, .pick.wait > .restart, .pick.wait > .pick-tip { animation-play-state: paused; }
+.pick.wait .pick-h, .pick.wait .pick-cards::before, .pick.wait .pick-card, .pick.wait .pick-card.on::after, .pick.wait > .restart, .pick.wait > .pick-tip, .pick.wait > .pick-room, .pick.wait > .pick-note { animation-play-state: paused; }
 /* 立绘：2:3 的图按卡片宽度铺、顶上对齐；往下淡到只剩一点影子，字压在淡掉的那一段上。--fx-glow = 人背后那团光，--fx-mote = 飘屑 */
 .pick-art { position: absolute; z-index: 0; left: calc(var(--fx-u) * 10); right: calc(var(--fx-u) * 10); top: calc(var(--fx-u) * 10); bottom: calc(var(--fx-u) * 10); overflow: hidden; border-radius: calc(var(--fx-u) * 10); opacity: 0.66; filter: saturate(0.6); transition: opacity 0.26s ease-out, filter 0.26s ease-out; }
 .pick-card.on .pick-art { opacity: 0.86; filter: saturate(0.9); }
@@ -1189,6 +1189,49 @@ kbd {
 @media (max-height: 830px), (max-width: 1476px) {
   .pick-facts { min-height: calc(5.4em + var(--fx-u) * 6); }
 }
+
+/* ---------- 局域网对战（docs/lan-versus.md 第 5 节）：只有状态包带着房间（net）时才用得上，单机时下面这些都不显示。
+   没有新图：名单的小条照战报那一种（深色底 + 一道竖线）画，职业图标借战报里名字前面那一个，按钮还是那块热铁牌。 ---------- */
+/* 选职业界面同时是房间：标题下面一行名单，按钮下面一行说明（顶替平时那行按键提示）。卡片会自己让出这点高度 */
+.pick-room { display: none; flex: none; flex-wrap: wrap; justify-content: center; gap: calc(var(--fx-u) * 4) calc(var(--fx-u) * 10); max-width: 97.6%; margin-top: calc(var(--fx-u) * 8); }
+.pick.net .pick-room { display: flex; }
+.room-player { display: flex; align-items: center; gap: calc(var(--fx-u) * 6); padding: calc(var(--fx-u) * 3) calc(var(--fx-u) * 22) calc(var(--fx-u) * 3) calc(var(--fx-u) * 10); border-left: calc(var(--fx-u) * 3) solid #5b5e67; background: linear-gradient(90deg, rgb(9 9 11 / 86%), rgb(9 9 11 / 58%) 70%, rgb(9 9 11 / 0%)); font-size: max(12px, calc(var(--fx-u) * 14)); white-space: nowrap; text-shadow: var(--fx-st1); }
+.room-player.ready { border-left-color: var(--fx-ember); }
+.room-player.self { color: #ffe2b0; }
+/* 掉线的人：整条变淡 */
+.room-player.off { opacity: 0.45; }
+.room-mark { font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; color: var(--fx-dim); }
+.room-mark.host { color: #ffc27a; }
+.room-player.ready .room-mark.state { color: #8fe07a; }
+.pick-note { display: none; flex: none; min-height: 1.35em; margin: calc(var(--fx-u) * 11) 0 0; font-size: max(12px, calc(var(--fx-u) * 14)); font-weight: 400; color: #d9cfbb; text-align: center; overflow-wrap: anywhere; }
+.pick.net .pick-note { display: block; }
+.pick.net .pick-tip { display: none; }
+/* 现在什么都不能点（还没连上 / 掉线了 / 这一局已经开打了）：卡片压暗，按钮是灰的 */
+.pick.locked .pick-card, .pick.locked .pick-card.on { cursor: default; filter: brightness(0.45); }
+.pick.locked .restart, .pick.net.sent .restart { cursor: default; opacity: 0.6; }
+/* 房主确认以后按钮变成“开战”：重新烧亮 */
+.pick.net.go .restart { cursor: pointer; opacity: 1; }
+/* 进不去：整屏只剩一句原因 */
+.pick.refused .pick-h, .pick.refused .pick-room, .pick.refused .pick-cards, .pick.refused > .restart { display: none; }
+.pick.refused .pick-note { max-width: 80%; margin: 0; font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 26)); font-weight: 700; letter-spacing: 0.06em; color: var(--fx-bone); text-shadow: var(--fx-st2); }
+/* 顶部右翼下面的延迟 */
+.net-ping { position: absolute; left: calc(100% + var(--fx-u) * 6); top: calc(var(--fx-u) * 53); display: none; font-size: max(12px, calc(var(--fx-u) * 12)); font-weight: 400; color: var(--fx-dim); text-shadow: var(--fx-st1); }
+.net-ping.on { display: block; }
+/* 掉线：屏幕中间偏上压一条，盖在所有界面上面，不拦鼠标 */
+.net-lost { position: absolute; left: 50%; top: 28%; z-index: 12; display: none; transform: translate(-50%, 0); padding: calc(var(--fx-u) * 6) calc(var(--fx-u) * 80) calc(var(--fx-u) * 8); background: linear-gradient(90deg, rgb(8 7 8 / 0%), rgb(8 7 8 / 88%) 22%, rgb(8 7 8 / 88%) 78%, rgb(8 7 8 / 0%)); font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 24)); font-weight: 700; letter-spacing: 0.08em; white-space: nowrap; color: #ffc27a; text-shadow: var(--fx-st2); }
+.net-lost.on { display: block; animation: fade-in 0.16s ease-out; }
+/* 结算：对战里不提 R 键；不是房主的是一行“等房主开下一局” */
+.result.net .result-tip { display: none; }
+.result-wait { display: none; margin: 0; font-family: var(--fx-title); font-size: max(12px, calc(var(--fx-u) * 21)); font-weight: 700; letter-spacing: 0.1em; color: #d9cfbb; text-shadow: var(--fx-st1); }
+.result-wait.on { display: block; }
+/* 这一局自己没有座位（中途进来等下一局的人）：打完以后只有一句话和“再来一局 / 等房主”，没有王冠和数据格 */
+.result.bare .result-crown, .result.bare .result-grid { display: none; }
+/* 自己倒下了、比赛还在打：结算收成顶部那一摞下面的一条窄带（名次 + 被谁击败），不压暗画面、没有按钮，接着看别人打 */
+.result.slim { top: calc(var(--fx-u) * 190); height: auto; background: none; }
+.result.slim .result-card { width: auto; padding: calc(var(--fx-u) * 4) calc(var(--fx-u) * 80) calc(var(--fx-u) * 7); background: linear-gradient(90deg, rgb(8 7 8 / 0%), rgb(8 7 8 / 80%) 22%, rgb(8 7 8 / 80%) 78%, rgb(8 7 8 / 0%)); }
+.result.slim .result-crown, .result.slim .result-grid, .result.slim .result-btns, .result.slim .result-wait { display: none; }
+.result.slim h1 { font-size: max(12px, calc(var(--fx-u) * 26)); letter-spacing: 0.06em; }
+.result.slim .result-sub { min-height: 0; margin: 0; font-size: max(12px, calc(var(--fx-u) * 14)); }
 
 /* ---------- 动画（a / b 两份一样的：换类名就能重新播放）。出现 = 淡入 + 4px 位移，没有弹跳和抖动 ---------- */
 @keyframes pulse { from { opacity: 1; } to { opacity: 0.62; } }
@@ -1479,7 +1522,7 @@ kbd {
   .pick-card.on .pick-figure { animation: none; }
   .pick-card.on .pick-motes { display: none; }
   .pick-video { display: none; }
-  .pick.on .pick-h, .pick.on .pick-cards::before, .pick.on .pick-card, .pick.on > .restart, .pick.on > .pick-tip, .pick-card.on::after { animation: none; }
+  .pick.on .pick-h, .pick.on .pick-cards::before, .pick.on .pick-card, .pick.on > .restart, .pick.on > .pick-tip, .pick.on > .pick-room, .pick.on > .pick-note, .pick-card.on::after { animation: none; }
   .pick-cards::before { transition: none; }
   .hurt-edge { background: radial-gradient(ellipse at center, rgb(190 24 12 / 0%) 62%, rgb(190 24 12 / 8%) 71%, rgb(190 24 12 / 24%) 100%); }
   .hurt-edge.ha, .hurt-edge.hb { animation-duration: 0.6s; }

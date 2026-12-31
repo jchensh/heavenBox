@@ -197,6 +197,32 @@ export interface HudShowdown {
   opponent: { name: string; distance: number } | null;
 }
 
+/**
+ * 局域网对战的房间状态；单机时 HudState 上没有 net。
+ * 填这个字段的那一层（接对局的驱动）要守的几条，HUD 是照着它们画的：
+ *  - 对战的页面里每一包 HudState 都带着 net。偶尔漏了一包，HUD 沿用上一包的，不会当成回到单机。
+ *  - 进过对局以后重连，报 'lost'。报成 'connecting' 时 HUD 也当掉线处理（压“断开了”的横幅，不收对局画面、不清战报），
+ *    只有还没开打的那一段里 'connecting' 才是“正在进房间”。
+ *  - HUD 认“新的一局”靠的是 lobby ↔ playing / ended 之间的切换（connecting、lost 不算切换），局号变不变都行。
+ *  - waiting 只在“别人那一局还在打”的时候是 true。那一局打完了，等着的人也要报 phase 'ended'（他们没有结算数据，
+ *    HUD 给一张只有一句话的简版）：房主照样看到“再来一局”、发 'net-again'。房主正好是等着的人时，不这样报就没人能开下一局。
+ *  - 房主的“开战”要等 players 里自己那一行的 ready 变成 true 才能点（players 里还没有自己那一行时只看他本地点没点过确认）。
+ */
+export interface HudNet {
+  /** connecting 正在进房间 · lobby 选职业等开战 · playing 对局中 · ended 打完了等房主 · lost 掉线了正在重连 · refused 进不去（原因在 notice 里） */
+  phase: 'connecting' | 'lobby' | 'playing' | 'ended' | 'lost' | 'refused';
+  /** 自己是不是房主。 */
+  host: boolean;
+  /** 对局进行中才进来的人：这一局只能等，waiting 为 true（phase 是 lobby）。 */
+  waiting: boolean;
+  /** 房间里的人，按进房间的先后。 */
+  players: { name: string; classId: ClassId | null; ready: boolean; connected: boolean; host: boolean; self: boolean }[];
+  /** 给玩家看的一句话（被拒的原因、掉线的说明），没有就是空串。服务器给的字，一律当纯文本显示。 */
+  notice: string;
+  /** 往返延迟，毫秒；还不知道是 -1。 */
+  pingMs: number;
+}
+
 export interface HudState {
   type: 'br-hud';
   /** 每开一局加 1，HUD 用来丢掉上一局的过期消息。 */
@@ -287,6 +313,8 @@ export interface HudState {
   showdown?: HudShowdown | null;
   /** 正在等玩家选职业（世界停着）；没在选不带。 */
   classSelect?: HudClassSelect;
+  /** 局域网对战的房间状态；单机不带（带着时 HUD 不发 'restart' / 'change-class'，结算和选职业界面按房间的规矩走）。 */
+  net?: HudNet;
   labels: HudLabel[];
   /** 自己附近的掉落物标签（最多 8 个）。 */
   lootLabels: HudLootLabel[];
@@ -399,6 +427,8 @@ export const CAST_ALERT_RANGE = 16;
 /**
  * 前端 → 引擎的命令。
  * 搜刮相关的命令不直接改模拟：引擎侧把它们变成 0 号玩家下一个模拟步的输入（FighterInput），保证确定性。
+ * 局域网对战（HudState.net 带着）：'select-class' 的意思是“我选好了、准备好了”（由接对局的那一层转给服务器），
+ * HUD 不发 'restart' / 'change-class'，房间的三条命令是 'net-join' / 'net-start' / 'net-again'。
  */
 export type HudCommand =
   | { type: 'br-command'; kind: 'restart' }
@@ -429,7 +459,17 @@ export type HudCommand =
   /** 结算界面点了“换职业”：开新的一局，停在选职业界面。 */
   | { type: 'br-command'; kind: 'change-class' }
   /** 设置：带本职业主词条的装备不自动分解（1 开 0 关）。跨局保留。 */
-  | { type: 'br-command'; kind: 'auto-keep-main'; on: 0 | 1 };
+  | { type: 'br-command'; kind: 'auto-keep-main'; on: 0 | 1 }
+  /**
+   * 局域网对战：进房间。网址带 vs=1 时，页面打开后只发一次。
+   * name = 想用的名字（网址的 name 参数 → 浏览器里存的 → 空串，空串由服务器起名）；aspect = 当时窗口的宽 ÷ 高（服务器按它算视野）；
+   * build = 页脚里的 12 位版本号（“Game xxxxxxxxxxxx”），找不到是空串。
+   */
+  | { type: 'br-command'; kind: 'net-join'; name: string; aspect: number; build: string }
+  /** 局域网对战：房主在选职业界面点了“开战”。 */
+  | { type: 'br-command'; kind: 'net-start' }
+  /** 局域网对战：打完以后房主点了“再来一局”（所有人回到选职业）。 */
+  | { type: 'br-command'; kind: 'net-again' };
 
 export type HudMessage = HudState | HudEvent;
 
@@ -441,4 +481,17 @@ export function isHudMessage(data: unknown): data is HudMessage {
 
 export function isHudCommand(data: unknown): data is HudCommand {
   return typeof data === 'object' && data !== null && (data as { type?: unknown }).type === 'br-command';
+}
+
+/** HudState.net 的六个阶段（校验用）。 */
+export const HUD_NET_PHASES = ['connecting', 'lobby', 'playing', 'ended', 'lost', 'refused'] as const satisfies readonly HudNet['phase'][];
+
+/**
+ * 是不是一条写对了的“进房间”命令：名字和版本号是字符串，宽高比是正的有限数。
+ * 这三样都是页面给的，接对局的那一层转给服务器之前先过一遍。
+ */
+export function isNetJoin(data: unknown): data is Extract<HudCommand, { kind: 'net-join' }> {
+  if (!isHudCommand(data) || data.kind !== 'net-join') return false;
+  const c = data as { name?: unknown; aspect?: unknown; build?: unknown };
+  return typeof c.name === 'string' && typeof c.build === 'string' && typeof c.aspect === 'number' && Number.isFinite(c.aspect) && c.aspect > 0;
 }
