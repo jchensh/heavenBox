@@ -27,7 +27,11 @@
  *   remoteAddress         对方的地址
  *
  * onClose 收到的 code：对方先说关 = 它给的（没给是 1005）；这边先关 = 这边给的（包括下面几种自动关）；线直接断了 = 1006。
- * 自动关：不守协议 1002、文字不是合法的 UTF-8 1007、消息太大 1009、对方太久不收 1013（这一种直接断线，对方那边看到的是 1006）。
+ * 自动关：不守协议 1002、文字不是合法的 UTF-8 1007、发得太猛 1008（见下面三个“一秒最多”）、消息太大 1009、
+ * 对方太久不收 1013（这一种直接断线，对方那边看到的是 1006）。
+ *
+ * 对方发来的 ping：一块数据里连着好几个时只答最后一个（协议允许），而且先攒着，等这一块读完、或者轮到交一条消息之前才答。
+ * 不这样的话，一条连接每秒发十几万个 6 字节的 ping，这边就要一个一个地答、一次一次地写网络，别的事全排不上。
  *
  * 选项（都可以不写）：
  *   path            只接这个路径（和网址问号前面那段一字不差），别的回 404；不写就哪个路径都接。
@@ -37,6 +41,9 @@
  *   maxPayload      一条消息最多多少字节，默认 1 MiB；超了不等它发完、也不先留地方，直接按 1009 关
  *   maxBuffered     压着没发出去的超过这么多就丢掉这条连接，默认 4 MiB：卡住不收的客户端不能把服务的内存越撑越大
  *   pingIntervalMs  每隔这么久问一声，上一声到现在没人答就断线（1006）；默认 0 = 不问
+ *   maxPingsPerSecond    对方一秒最多发几个 ping，默认 20；超了按 1008 关。浏览器自己不会发 ping，正常的客户端一秒到不了一个
+ *   maxControlPerSecond  对方一秒最多发几个控制帧（ping 和 pong 合起来），默认 200；超了按 1008 关
+ *   maxBytesPerSecond    对方一秒最多发多少字节（什么帧都算），默认 0 = 不限；超了按 1008 关。知道自己的消息有多大的服务应该给一个数
  *   closeTimeoutMs  说了要关以后最多等多久，默认 2000
  */
 import { createHash } from 'node:crypto';
@@ -44,6 +51,8 @@ import { createHash } from 'node:crypto';
 export const DEFAULT_MAX_PAYLOAD = 1024 * 1024;
 export const DEFAULT_MAX_BUFFERED = 4 * 1024 * 1024;
 const DEFAULT_CLOSE_TIMEOUT_MS = 2000;
+export const DEFAULT_MAX_PINGS_PER_SECOND = 20;
+export const DEFAULT_MAX_CONTROL_PER_SECOND = 200;
 
 /** 协议规定的固定字符串：和客户端给的钥匙拼在一起算摘要，证明“这边真的懂 WebSocket”。 */
 const HANDSHAKE_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -176,7 +185,7 @@ function catchLater(result, onError) {
 
 /** 握手已经过了：在这条线上收发帧。 */
 function createConnection(socket, settings) {
-  const { maxPayload, maxBuffered, pingIntervalMs, closeTimeoutMs } = settings;
+  const { maxPayload, maxBuffered, pingIntervalMs, closeTimeoutMs, maxPingsPerSecond, maxControlPerSecond, maxBytesPerSecond } = settings;
   const remoteAddress = socket.remoteAddress;
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
@@ -207,6 +216,13 @@ function createConnection(socket, settings) {
   let messageOpcode = 0;
   let message = null;
   let messageLength = 0;
+  // 对方发得猛不猛：按秒数（从 windowStart 起的一秒里来了几个 ping、几个控制帧、多少字节）。
+  let windowStart = 0;
+  let pingsInWindow = 0;
+  let controlInWindow = 0;
+  let bytesInWindow = 0;
+  /** 还没答的那个 ping 的内容（只留最后一个）；null = 没有要答的。 */
+  let pongDue = null;
 
   function record(code, reason) {
     if (closeCode === undefined) {
@@ -356,18 +372,29 @@ function createConnection(socket, settings) {
     armKill();
   }
 
+  /** 把攒着的那个 ping 答掉。 */
+  function flushPong() {
+    if (pongDue === null) return;
+    const payload = pongDue;
+    pongDue = null;
+    if (open) sendFrame(frame(OP_PONG, payload));
+  }
+
   function endFrame() {
     inPayload = false;
     if (opcode === OP_CLOSE) return onCloseFrame(control);
-    if (opcode === OP_PING) {
-      if (open) sendFrame(frame(OP_PONG, control));
-      return;
-    }
-    if (opcode === OP_PONG) {
-      awaitingPong = false;
+    if (opcode >= OP_PING) {
+      controlInWindow += 1;
+      if (opcode === OP_PING) pingsInWindow += 1;
+      if (pingsInWindow > maxPingsPerSecond || controlInWindow > maxControlPerSecond) return fail(1008, '控制帧发得太多太快');
+      // ping 先攒着（只留最后一个），见文件开头。
+      if (opcode === OP_PING) pongDue = control;
+      else awaitingPong = false;
       return;
     }
     if (!fin) return;
+    // 排在这条消息前面的 ping 先答，先后不乱。
+    flushPong();
     const isBinary = messageOpcode === OP_BINARY;
     const body = message === null ? EMPTY : message.subarray(0, messageLength);
     messageOpcode = 0;
@@ -390,6 +417,21 @@ function createConnection(socket, settings) {
 
   /** 网络送来的一块字节：从哪里断开都行，一块里有好几帧也行。 */
   function feed(chunk) {
+    const now = performance.now();
+    if (now - windowStart >= 1000) {
+      windowStart = now;
+      pingsInWindow = controlInWindow = bytesInWindow = 0;
+    }
+    bytesInWindow += chunk.length;
+    if (maxBytesPerSecond > 0 && bytesInWindow > maxBytesPerSecond && !deaf) {
+      fail(1008, '发得太多太快');
+      return;
+    }
+    feedBytes(chunk);
+    flushPong();
+  }
+
+  function feedBytes(chunk) {
     let at = 0;
     while (at < chunk.length && !deaf) {
       if (!inPayload) {
@@ -506,6 +548,9 @@ export function acceptWebSocket(req, socket, head, options = {}) {
       maxBuffered: options.maxBuffered ?? DEFAULT_MAX_BUFFERED,
       pingIntervalMs: options.pingIntervalMs ?? 0,
       closeTimeoutMs: options.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS,
+      maxPingsPerSecond: options.maxPingsPerSecond ?? DEFAULT_MAX_PINGS_PER_SECOND,
+      maxControlPerSecond: options.maxControlPerSecond ?? DEFAULT_MAX_CONTROL_PER_SECOND,
+      maxBytesPerSecond: options.maxBytesPerSecond ?? 0,
     });
     // 跟着握手一起到的字节先处理，排在网络后面送来的前面；放到下一步，是等调用的人把处理函数挂上。
     if (head !== undefined && head.length > 0) process.nextTick(feed, head);

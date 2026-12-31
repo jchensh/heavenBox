@@ -13,6 +13,11 @@
  *
  * 职业（config.classes = true）：加载完先停在选职业界面，画面照常画、模拟不走；HUD 发来 select-class 才开打（见 match-driver.ts）。
  *
+ * 局域网对战（HUD 发来 net-join 以后；docs/lan-versus.md）：规则在服务器上算，固定步改成
+ *   处理 HUD 命令 → driver.syncNet()（连接和会话看一眼表；复制品换了 / 没了就让画面重新进场）→ 读输入 → driver.step()（发操作、打服务器发来的几步）
+ * 后面的事件分发、摆画面、发 HUD 状态和单机是同一套代码，只是读的状态换成了复制品。镜头跟谁由服务器说了算，每一包 HUD 状态都带房间（net）。
+ * 单机的调试入口（按 R 重开、展台、风景、定种子、量数用的暂停、加速、AI 代打）在对战里都不生效。
+ *
  * 镜头是暗黑式的固定俯视（royale-camera.ts）：不锁鼠标、不转镜头，指针永远自由，HUD 按钮随时能点。
  * 规则一条都不在这里：全部在 assets/sim，数值在 assets/sim/config.ts。
  */
@@ -26,6 +31,7 @@ import { PropagateTransforms, setTransformLookAt } from '@forgeax/engine/scene';
 import { ok } from '@forgeax/engine/types';
 import type { ImpactMessage } from '../shared/impact-message.ts';
 import { isMinimapTerrainRequest } from '../shared/minimap-terrain-message.ts';
+import { netTokenMessage } from '../shared/net-token-message.ts';
 import { isGroundDetailMessage } from '../shared/ground-detail-message.ts';
 import { isHudCommand, type HudCommand } from '../shared/royale-protocol.ts';
 import { isLightLabMessage, type LightLabMessage } from '../shared/light-lab-message.ts';
@@ -63,6 +69,7 @@ import { LootView, NO_LOOT_FOCUS, type LootFocus } from './loot-view.ts';
 import { createMaterials } from './materials.ts';
 import { acquireModelRegistry } from './model-registry.ts';
 import { MatchDriver } from './match-driver.ts';
+import type { NetEnv } from './net-client.ts';
 import { minimapTerrainMessage } from './minimap-terrain.ts';
 import { MonsterView } from './monster-view.ts';
 import { clearLatch, clearMoveGoal, createLatch, createMoveGoal, keyWait, latchKeys, setMoveGoal, takeFighterInput, type KeyReader } from './player-input.ts';
@@ -108,6 +115,8 @@ export interface RoyaleConfig {
   readonly seed?: number;
   /** 只给测试用：把对局驱动交出去，测试可以直接往这一局的模拟状态里摆掉落物（正式运行不传）。 */
   readonly debugDriver?: (driver: MatchDriver) => void;
+  /** 只给测试用：局域网对战的连接要用的假 WebSocket / 假地址 / 假表（正式运行不传，用引擎线程里真的那些；没进对战时用不到）。 */
+  readonly net?: NetEnv;
 }
 
 export const royale: Plugin.Object<RoyaleConfig | undefined> = {
@@ -134,8 +143,10 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
       const baseSeed = config?.seed ?? Date.now();
       /** 比光影效果时固定的种子（?seed=N）；null = 照常。 */
       let fixedSeed: number | null = null;
-      const driver = new MatchDriver(() => fixedSeed ?? (baseSeed + seedCounter++ * 7919) >>> 0, undefined, config?.classes);
+      const driver = new MatchDriver(() => fixedSeed ?? (baseSeed + seedCounter++ * 7919) >>> 0, undefined, config?.classes, config?.net);
       config?.debugDriver?.(driver);
+      // 局域网对战的连接跟着插件一起关（单机没有连接，这一行什么都不做）。
+      yield () => driver.dispose();
 
       // ── 场景和画面模块（建的顺序 = 拆的逆序）。
       const environment = createEnvironment(world, assets);
@@ -379,8 +390,9 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           const self = driver.state.fighters[selfId()];
           if (self === undefined || !self.alive || driver.autopilot || driver.state.phase !== 'running') return;
           // 开窗时就按着的这一次“按住”不算移动：松开再点才是走开（关窗）。窗口已经没了（处理完 / 没开成）就照常走。
+          // 局域网对战里窗口要晚几步才在自己这边显出来：F 发出去、结果还没回来的那几步也照“窗口开着”办（单机永远是 false）。
           if (holdBlocked) {
-            if (self.looting !== null) return;
+            if (self.looting !== null || driver.netPressPending('interact')) return;
             holdBlocked = false;
           }
           // 指针停在 HUD 能点的区域上（对比窗口的按钮等）：这一下是点界面，不是“朝指针走”。
@@ -406,6 +418,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             buildLabels(state, { fighters: actors.fighters, monsters: monsters.monsters }, project, rig.targetId, viewRange),
             (reach) => buildLootLabels(state, reach, project, field.sample),
             driver.classSelect,
+            driver.hudNet,
           ),
         );
       };
@@ -432,6 +445,21 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
         // 怪物会原地复活并沿用同一个 id：不管是谁杀的，死了就清掉计数，免得复活后“几刀”多算。
         if (event.type === 'monster-death') hits.take(event.monsterId);
       };
+      /**
+       * 局域网对战里落后太多、一口气追上时（切走窗口几秒再回来 / 网络卡了半秒以上），中间那些步的播报类事件：
+       * 特效、震屏、闪白、飘字都不放（不然几秒钟的动静挤在一帧里），只把该让玩家知道的那一行字交给 HUD。单机不会走到这里。
+       */
+      const onMissedEvent = (event: SimEvent) => {
+        hudDirty = true;
+        if (event.type === 'monster-death') hits.take(event.monsterId);
+        if (port === undefined) return;
+        const message = toHudEvent(event, driver.state, driver.matchId, project, field.sample, (id) => hits.take(id));
+        if (message !== null) post(message);
+        const bossKill = bossKillEvent(event, driver.state, driver.matchId);
+        if (bossKill !== null) post(bossKill);
+      };
+      /** 已经交给 HUD 的口令（局域网对战；见 shared/net-token-message.ts）。 */
+      let tokenPosted = '';
       const simSystem = defineSystem({
         name: 'royale-sim',
         queries: [],
@@ -441,10 +469,17 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           if (driver.selecting) {
             // 选职业时按的键全部作废（连同确认用的那一下），不然选完第一步人就冲出去了。
             clearLatch(latch);
-            // 展台和看风景（调试）要世界在走：不等人选，随便分一个。
-            if (showcaseWanted !== null || tourWanted >= 0) pending.push({ type: 'br-command', kind: 'select-class', classId: 'auto' });
+            // 展台和看风景（调试）要世界在走：不等人选，随便分一个。对战里没有这两样。
+            if ((showcaseWanted !== null || tourWanted >= 0) && !driver.networked) pending.push({ type: 'br-command', kind: 'select-class', classId: 'auto' });
           }
           for (const command of pending.splice(0)) restarted = driver.applyCommand(command) || restarted;
+          if (driver.networked) {
+            // 局域网对战：按 R 重开、展台、风景、量数用的暂停都不生效（这些会改对局状态或者让时间停下，对战里状态是服务器的）。
+            latch.restart = false;
+            showcaseWanted = null;
+            tourWanted = -1;
+            probeHold = false;
+          }
           if (latch.restart) {
             latch.restart = false;
             if (driver.canRestart()) {
@@ -455,7 +490,8 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           if (labWanted !== null) {
             throneMood.setParts(labWanted.parts);
             environment.setMood(throneMood.has('mood'));
-            if (labWanted.seed !== null) {
+            // 定种子重开只在单机里有：对战里地图是服务器定的，只换光影的开关。
+            if (labWanted.seed !== null && !driver.networked) {
               fixedSeed = labWanted.seed;
               driver.restart();
               restarted = true;
@@ -463,7 +499,16 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             labWanted = null;
           }
           // 选完职业是同一个种子重开：地图没变，摆设不用重建。lastHud 被清掉了，这一帧末尾就会发出新的一包。
-          if (restarted) enterMatch(driver.state.seed !== seedBefore);
+          // 局域网对战：连接和会话看一眼表；服务器发了新的底稿（开打 / 重连接上）或者回到了房间，画面同样重新进场（单机这一行返回 null）。
+          const netChange = driver.syncNet();
+          if (netChange !== null) enterMatch(netChange.rebuildScenery);
+          else if (restarted) enterMatch(driver.state.seed !== seedBefore);
+          // 服务器给了口令（或者换了一个）：交给页面存起来，刷新页面以后还认得回自己的座位（单机永远是 null）。
+          const netToken = driver.netToken;
+          if (netToken !== null && netToken !== tokenPosted) {
+            tokenPosted = netToken;
+            post(netTokenMessage(netToken));
+          }
           if (showcaseWanted !== null) {
             // 展台：把展品摆到主角身边，镜头拉到这一档规定的距离，直接跳过去。
             showcase.arrange(driver.state, showcaseWanted.stage, showcaseWanted.spot);
@@ -483,7 +528,7 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           if (probeWanted !== null) {
             probeOn = true;
             probeDistance = probeWanted.distance === null ? null : Math.min(MAX_DISTANCE, Math.max(MIN_DISTANCE, probeWanted.distance));
-            probeHold = probeWanted.hold === true;
+            probeHold = probeWanted.hold === true && !driver.networked;
             probeWanted = null;
           }
           // 停住：这一步什么都不走（按下的键留着，松开以后照常处理）。
@@ -500,12 +545,15 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           }
           moveControl.feel = driver.moveFeel;
           if (moveControl.feel === 2) collectAssistTargets(driver.state, selfId(), assistTargets);
-          driver.step(takeFighterInput(keyboard(), latch, goal, self?.x ?? 0, self?.z ?? 0, keyWait(self, driver.state.tick), moveControl, assistTargets), {
+          // 局域网对战里自己的状态是晚几步的复制品：刚按的空格 / Q 还没显出来的那几步，netKeyWait 照“正在冲刺 / 正在前摇”办（单机原样返回）。
+          const wait = driver.netKeyWait(self, keyWait(self, driver.state.tick));
+          driver.step(takeFighterInput(keyboard(), latch, goal, self?.x ?? 0, self?.z ?? 0, wait, moveControl, assistTargets), {
             beforeStep: (state) => {
               actors.captureBeforeStep(state);
               monsters.captureBeforeStep(state);
             },
             onEvent: onSimEvent,
+            onSkippedEvent: onMissedEvent,
           });
           // 首领出场前的预兆（地面上一圈圈往外长的红环）：只读模拟状态。
           fx.bossOmen(driver.state, world.getResource(Time).elapsed);
@@ -563,16 +611,20 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
           props.refresh();
           // 比赛结束后模拟不再走：位置用最后一步的，动作时间改由画面时钟接着往前走。
           const running = state.phase === 'running';
-          const alpha = running && !driver.selecting && !probeHold ? Math.min(1, Math.max(0, fixed.overstep / fixed.delta)) : 1;
+          // 局域网对战里上一个固定步没有新的一步可打（netStarved）：停在最新的位置上，不然同一段路会被从头再插一遍（单机永远是 false）。
+          const alpha = running && !driver.selecting && !probeHold && !driver.netStarved ? Math.min(1, Math.max(0, fixed.overstep / fixed.delta)) : 1;
           if (running) finishedAt = -1;
           else if (finishedAt < 0) finishedAt = time.elapsed;
           const afterEnd = running ? 0 : time.elapsed - finishedAt;
           const watching = rig.targetId;
-          rig.targetId = chooseCameraTarget(state, watching, afterEnd);
+          // 局域网对战：镜头跟谁由服务器说了算（它就是按那个人周围发细节的）；单机 netFocus 是 null，照原来的规则选。
+          rig.targetId = driver.netFocus ?? chooseCameraTarget(state, watching, afterEnd);
           const focus = state.fighters[rig.targetId] ?? state.fighters[selfId()]!;
           if (rig.targetId !== watching && Math.hypot(focus.x - rig.look[0], focus.z - rig.look[2]) > JUMP_DISTANCE) rig.snap = true;
           const size = host.drawingBufferSize?.();
           const aspect = size !== undefined && size.height > 0 ? size.width / size.height : 16 / 9;
+          // 局域网对战：窗口变了形状要告诉服务器（它按宽高比算这个人能看多远）；单机什么都不做。
+          if (size !== undefined && size.height > 0) driver.reportAspect(aspect);
           // 量画面的调试模式要求固定镜头距离时，每帧钉住（展台、重开都会改距离，钉在这里最省事）。
           if (probeDistance !== null) rig.distanceGoal = rig.distance = probeDistance;
           // 用滚轮想要的距离和当前距离里较大的那个：拉远的过程中不会有怪在画面边上晚一拍才出现。

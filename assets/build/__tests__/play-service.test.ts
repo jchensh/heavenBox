@@ -1,9 +1,11 @@
 // 长期试玩服务（tools/play-server.mjs、play-publish.mjs）：发得对、换版本不断、别人连不到别的文件。
+// 对战接进来以后（tools/play-host.mjs，整条线的测试在 play-host.test.ts）这里守着：不接对战时一切照旧；四个脚本在两种摆法下都找得到彼此；开关脚本拷的是一整套。
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 // @ts-expect-error 工具脚本是纯 .mjs，没有类型声明
 import { createPlayServer, currentRelease, parseRange } from '../../../tools/play-server.mjs';
@@ -68,6 +70,10 @@ describe('长期试玩服务', () => {
     expect((await fetch(`${url}/assets/none.js`)).status).toBe(404);
     const again = await fetch(`${url}/assets/app-one.js`, { headers: { 'if-none-match': script.headers.get('etag')! } });
     expect(again.status).toBe(304);
+    // 状态页：只发文件、没接对战的服务说 vs 是 false（浏览器靠它知道“这个地址没有对战服务”）。
+    const info = await fetch(`${url}/__play`);
+    expect(info.headers.get('cache-control')).toBe('no-store');
+    expect(await info.json()).toEqual({ release: '20261228-150001-one', pid: process.pid, upSeconds: expect.any(Number), vs: false });
   });
 
   it('换版本不用重启：首页立刻是新的，开着旧网页的人还拿得到旧文件', async () => {
@@ -120,6 +126,10 @@ describe('长期试玩服务', () => {
     expect(readFileSync(join(root, 'server.mjs'), 'utf8')).toContain('createPlayServer');
     // 局域网入口的副本靠旁边这一份提供 playHandler。
     expect(readFileSync(join(root, 'server.mjs'), 'utf8')).toContain('export function playHandler');
+    // 对战要用的两个脚本也一起拷了；每一版里带着服务器走的规则源码。
+    expect(readFileSync(join(root, 'host.mjs'), 'utf8')).toContain('export function attachHost');
+    expect(readFileSync(join(root, 'ws.mjs'), 'utf8')).toContain('export function acceptWebSocket');
+    expect(readdirSync(join(root, 'releases', '20261228-150003-d4', 'host')).sort()).toEqual(['net', 'package.json', 'shared', 'sim']);
     expect(staleReleases(['20261228-150001-a', '20261228-150002-b', '别人的目录'], '20261228-150001-a', 1)).toEqual(['20261228-150002-b']);
   });
 
@@ -139,5 +149,46 @@ describe('长期试玩服务', () => {
     const installed = urls(join(root, 'lan.mjs'));
     expect(installed).toBe(urls(resolve('tools/play-lan.mjs')));
     for (const line of installed.split('\n').filter(Boolean)) expect(line).toMatch(/^https:\/\/\d+\.\d+\.\d+\.\d+:9443\/$/);
+  });
+
+  it('脚本互相找：仓库里叫 play-<名>.mjs，服务目录里叫 <名>.mjs，三个脚本用的是一字不差的同一行；两种摆法下对战都接得上', () => {
+    const rule = (name: string): string => {
+      const lines = readFileSync(resolve('tools', name), 'utf8').split(/\r?\n/).filter((line) => line.startsWith('const sibling = '));
+      expect(lines, name).toHaveLength(1);
+      return lines[0]!;
+    };
+    expect(rule('play-lan.mjs')).toBe(rule('play-server.mjs'));
+    expect(rule('play-host.mjs')).toBe(rule('play-server.mjs'));
+    // 除了这一行，谁都不再自己拼旁边脚本的文件名。
+    for (const name of ['play-server.mjs', 'play-lan.mjs', 'play-host.mjs']) {
+      const code = readFileSync(resolve('tools', name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+      expect(code.match(/import\(/g)?.length ?? 0, name).toBe([...code.matchAll(/import\(sibling\('(server|host|ws)'\)\)/g)].length + (name === 'play-host.mjs' ? 3 : 0));
+    }
+    build('one');
+    publish({ dist, root, label: 'one', now: at(1) });
+    // 各起一个 Node 装载：对战脚本要回头用 server、还要找 ws，哪一个找不到都会是 null。
+    const probe = join(base, 'probe.mjs');
+    writeFileSync(probe, "const { loadVersus } = await import(process.argv[2]); const versus = await loadVersus({ error() {} }); process.stdout.write(String(versus !== null && typeof versus.attachHost === 'function' && versus.versusReady(process.argv[3]) === false));");
+    const load = (file: string): string => execFileSync(process.execPath, [probe, pathToFileURL(file).href, root], { encoding: 'utf8' });
+    expect(load(join(root, 'server.mjs'))).toBe('true');
+    expect(load(resolve('tools/play-server.mjs'))).toBe('true');
+    // 旁边的对战脚本没了（只拷了一半）：服务照常起得来，只是没有对战。
+    rmSync(join(root, 'host.mjs'));
+    expect(load(join(root, 'server.mjs'))).toBe('false');
+  });
+
+  it('开关脚本：带着 BOM（Windows PowerShell 靠它认中文）；install 拷的是一整套四个脚本；说明里写着局域网对战的两个网址', () => {
+    const bytes = readFileSync(resolve('tools/play-service.ps1'));
+    expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    const text = bytes.toString('utf8');
+    expect(text).toContain("foreach ($name in 'server', 'lan', 'ws', 'host')");
+    expect(text).toContain('Copy-Item (Join-Path $PSScriptRoot "play-$name.mjs") (Join-Path $Root "$name.mjs") -Force');
+    // 拷脚本不分本机入口还是局域网入口：那几行不在 if ($Lan) 里面。
+    expect(text).not.toMatch(/if \(\$Lan\) \{\s*(#.*\s*)*(foreach|Copy-Item)/);
+    expect(text).toContain('https://<这台电脑的地址>:8843/?vs=1');
+    expect(text).toContain('https://localhost:8843/?vs=1');
+    // 停服务只停自己的：听着这个端口、命令行里是服务目录里那个入口文件的进程；别的程序占着端口就报错，不动它。
+    expect(text).toContain("if ($command -like \"*$entry*\" -and $command -like '*.play*') { Stop-Process -Id $id -Force -Confirm:$false }");
+    expect(text.match(/Stop-Process/g)).toHaveLength(1);
   });
 });

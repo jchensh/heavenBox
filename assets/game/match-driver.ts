@@ -13,18 +13,35 @@
  *  - 时间加速（一个固定步走多个模拟步）时，这些“按一下”的输入和技能键一样只进第一个模拟步。
  *  “带本职业主词条的不自动分解”也是设置，和自动分解门槛一起记、同样的时机带进输入。
  *
- * 这个驱动本身还是单机的：对局按 1 个真人建（humanCount: 1），输入表里只有 0 号那一格（stepMatch(state, [input])）。
- * “自己是几号”只用在查状态上（能不能重开、窗口里是哪一件、AI 接管拨谁）；联机以后规则在服务器上跑，这两处由接对局的那一层换掉。
+ * 这里自己算规则的那条路是单机的：对局按 1 个真人建（humanCount: 1），输入表里只有 0 号那一格（stepMatch(state, [input])）。
+ * “自己是几号”只用在查状态上（能不能重开、窗口里是哪一件、AI 接管拨谁）；局域网对战时规则在服务器上跑，走的是下面“局域网对战”那一段。
  *
  * 职业（构造时 classes = true 才有）：第一局先停在选职业界面（selecting）——对局已经建好、能画，但 step 不推进；
  * 收到 select-class 就用同一个种子、带上选的职业重建对局并开打。选过的职业记在这里，再来一局直接沿用；change-class 才会再停下来选。
+ *
+ * 局域网对战（docs/lan-versus.md；只有收到 HUD 的 net-join 才进，进了以后这个页面一直是对战，net 不再是 null）：
+ *  - 规则在服务器上算。这里的 state 换成会话手里的“复制品”（net-driver.ts / assets/net/net-replica.ts），只读，绝不交给 stepMatch；
+ *    每个固定步把自己的操作发上去，再把服务器发来的几步打上去，前后调的钩子和单机走一步时一样。
+ *  - 没在对局里的时候（正在进房间、选职业等开战、这一局没有自己、进不去）：画面垫着一局本地建的、时间不走的对局，
+ *    和单机停在选职业界面时一模一样（selecting 为 true）。
+ *  - select-class = 我选好了、准备好了（转给服务器）；net-start / net-again 是房主的开战和再来一局。
+ *    restart、change-class、autopilot、timescale 一律不理，canRestart() 永远是 false。搜刮和设置那几条照旧并进自己的操作。
+ *  - “自己是几号”（self-id.ts）在复制品换了的那一刻、画面重新进场之前改成服务器给的座位号；回到房间时改回 0。
+ *  - 复制品比服务器晚几步：自己刚按的空格 / Q / F 还没在复制品上显出来的那三五步里，画面层要问 netKeyWait / netPressPending，
+ *    不能只照复制品判断（不然空格后马上按的 Q 会被服务器忽略、按着左键按 F 开的窗口一闪就关）。单机里这两个都是原样返回 / false。
+ *  单机（从没收到过 net-join）走的还是原来那几条路：下面每一处联网的分支都先看 net 是不是 null。
  */
+import { nextCast } from '../sim/classes.ts';
 import { AUTO_DISMANTLE_DEFAULT, AUTO_DISMANTLE_MAX, CLASS_IDS, CLASS_SYSTEM } from '../sim/config.ts';
+import { isCastBusy } from '../sim/index.ts';
 import { createMatch, NO_INPUT, stepMatch } from '../sim/match.ts';
-import type { ClassId, FighterInput, MatchState, SimEvent } from '../sim/types.ts';
-import type { HudClassSelect, HudCommand } from '../shared/royale-protocol.ts';
+import type { ClassId, Fighter, FighterInput, MatchState, SimEvent } from '../sim/types.ts';
+import { isNetJoin, type HudClassSelect, type HudCommand, type HudNet } from '../shared/royale-protocol.ts';
 import { clampMoveFeel, MOVE_FEEL_DEFAULT, type MoveFeel } from './move-feel.ts';
-import { selfId } from './self-id.ts';
+import type { NetEnv } from './net-client.ts';
+import { NetPlay, type PressKind } from './net-driver.ts';
+import type { KeyWait } from './player-input.ts';
+import { selfId, setSelfId } from './self-id.ts';
 
 export const MAX_TIMESCALE = 16;
 
@@ -33,6 +50,11 @@ export interface StepHooks {
   beforeStep?(state: MatchState): void;
   /** 每个模拟事件。 */
   onEvent?(event: SimEvent, state: MatchState): void;
+  /**
+   * 只在局域网对战里有：落后太多、一口气追上的时候，中间那些步里的播报类事件（谁倒下了、缩圈、自己的装备提示……）。
+   * 这些步不调 beforeStep，别的事件（特效、飘字）不给。见 net-driver.ts。
+   */
+  onSkippedEvent?(event: SimEvent, state: MatchState): void;
 }
 
 /** 时间加速倍数：取整并限制在 1～16。 */
@@ -73,9 +95,16 @@ export class MatchDriver {
   private choiceQueued: { choice: 'replace' | 'dismantle'; itemUid: number } | null = null;
   /** 下一步要把自动分解的设置带进输入。 */
   private settingDirty = true;
+  /** 局域网对战的连接和会话：收到 net-join 才建，之后一直在；单机永远是 null。 */
+  net: NetPlay | null = null;
+  /** 这一步照复制品算出来的“哪些键要先留着”（netKeyWait 记下，stepNet 用完就清）。 */
+  private netBaseWait: KeyWait | null = null;
 
-  /** nextSeed：每次开局向外面要一个新种子（模拟本身不许用时间 / 随机数）。 */
-  constructor(private readonly nextSeed: () => number, private readonly playerName = '玩家', classes = false) {
+  /**
+   * nextSeed：每次开局向外面要一个新种子（模拟本身不许用时间 / 随机数）。
+   * netEnv：局域网对战的连接要用到的外面的东西（WebSocket、地址、时钟），正式运行不给，测试里换成假的；没进对战时用不到它。
+   */
+  constructor(private readonly nextSeed: () => number, private readonly playerName = '玩家', classes = false, private readonly netEnv: NetEnv = {}) {
     this.classes = classes && CLASS_SYSTEM.enabled;
     this.selecting = this.classes;
     this.state = this.create(this.nextSeed() >>> 0);
@@ -109,19 +138,188 @@ export class MatchDriver {
     return this.pick === 'auto' ? null : this.pick;
   }
 
-  /** HudState.classSelect：正在等玩家选职业时才有。 */
+  /**
+   * HudState.classSelect：正在等玩家选职业时才有。
+   * 局域网对战：垫着本地那一局、而且房间还在“正在进房间 / 选职业”时才有（选职业界面同时是房间）；
+   * 卡片停在哪由 HUD 自己记，这里不给。别人那一局打完了、自己在等的时候不带，不然选职业界面会盖在结算上。
+   */
   get classSelect(): HudClassSelect | undefined {
+    if (this.net !== null) {
+      if (!this.selecting) return undefined;
+      const phase = this.net.session.phase;
+      return phase === 'lobby' || phase === 'connecting' ? { chosen: null } : undefined;
+    }
     return this.selecting ? { chosen: this.chosen } : undefined;
   }
 
-  /** 开一局新的（职业沿用上次选的；正停在选职业界面就换张地图继续停着）。 */
+  /** 开一局新的（职业沿用上次选的；正停在选职业界面就换张地图继续停着）。局域网对战里不起作用。 */
   restart(): void {
+    if (this.net !== null) return;
     this.state = this.create(this.nextSeed() >>> 0);
   }
 
-  /** 自己已经死了或比赛结束了，才允许按 R 重开；选职业时不行。 */
+  /** 自己已经死了或比赛结束了，才允许按 R 重开；选职业时不行；局域网对战里永远不行（下一局由房主开）。 */
   canRestart(): boolean {
+    if (this.net !== null) return false;
     return !this.selecting && (this.state.phase === 'finished' || this.state.fighters[selfId()]?.alive !== true);
+  }
+
+  // ── 局域网对战 ──
+
+  /** 是不是局域网对战（收到过 net-join）。 */
+  get networked(): boolean {
+    return this.net !== null;
+  }
+
+  /** HudState.net：局域网对战时每一包都带；单机是 undefined（包里就没有这个字段）。 */
+  get hudNet(): HudNet | undefined {
+    return this.net === null ? undefined : this.net.session.hudNet();
+  }
+
+  /**
+   * 局域网对战、画面照着复制品时：镜头该跟着几号（服务器定的：活着是自己，倒下以后是它替这个人选的观战对象，
+   * 它就是按这个人周围发细节的）。单机、或者垫着本地那一局时是 null，镜头照原来的规则自己选。
+   */
+  get netFocus(): number | null {
+    const net = this.net;
+    if (net === null || net.shown === null || net.shown !== this.state) return null;
+    const focus = net.session.focus;
+    return focus >= 0 && focus < this.state.fighters.length ? focus : null;
+  }
+
+  /** 局域网对战里上一个固定步一条补丁都没打（见 net-driver.ts 的“插值”）：画面停在最新的位置上。单机永远是 false。 */
+  get netStarved(): boolean {
+    return this.net !== null && this.net.shown !== null && this.net.starved;
+  }
+
+  /** 画面这一帧的宽 ÷ 高（局域网对战时变了 2% 以上会报给服务器，它按这个算视野；单机什么都不做）。 */
+  reportAspect(aspect: number): void {
+    this.net?.reportAspect(aspect);
+  }
+
+  /** 页面要拆了：关掉对战的连接（单机什么都不做）。 */
+  dispose(): void {
+    this.net?.dispose();
+  }
+
+  /** 局域网对战里服务器给这个页面的口令（交给 HUD 存起来，刷新页面后认回座位用）；还没有、或者是单机，为 null。 */
+  get netToken(): string | null {
+    const token = this.net?.session.token ?? '';
+    return token === '' ? null : token;
+  }
+
+  /**
+   * 局域网对战里：自己刚按的那一下（空格 / Q / F）发出去了，结果还没到复制品上（见 net-driver.ts）。单机永远是 false。
+   * 画面层用它：按着左键按 F 开窗以后，窗口在复制品上显出来之前，不能因为“窗口没开”就把这一次按住重新当成移动。
+   */
+  netPressPending(kind: PressKind): boolean {
+    const net = this.net;
+    return net !== null && net.shown !== null && net.pressPending(kind);
+  }
+
+  /**
+   * 这一步哪些键要先留着：base 是照自己现在的状态算的（player-input.ts 的 keyWait）。单机原样返回。
+   * 局域网对战里状态是复制品，比服务器晚几步：刚发出去的空格还没显出“在冲刺”、刚发出去的 Q 还没显出“在前摇”的那几步，
+   * 按单机里“正在冲刺 / 正在前摇”的规矩办——后按的键先留着，等复制品跟上以后照常处理。
+   * 不这样的话，空格后两三帧里按的 Q 会被当成“现在能用”发上去，而服务器上那个人正在冲刺，规则直接不理，这一下就白按了。
+   */
+  netKeyWait(self: Fighter | undefined, base: KeyWait): KeyWait {
+    const net = this.net;
+    if (net === null || net.shown === null) return base;
+    this.netBaseWait = base;
+    // 没有职业、倒下了、被晕着：从来不留键（和 keyWait 一样）。
+    if (self === undefined || self.classId === null || !self.alive || self.stunTicks > 0) return base;
+    const dashing = net.pressPending('dash');
+    if (!dashing && !net.pressPending('whirlwind')) return base;
+    return { dash: true, whirlwind: base.whirlwind || dashing, dashStarts: false, window: base.window };
+  }
+
+  /** 收到 net-join：从现在起是局域网对战。画面垫一局时间不走的本地对局（已经停在选职业界面就用现成的那一局）。 */
+  private enterNet(command: Extract<HudCommand, { kind: 'net-join' }>): void {
+    this.net = new NetPlay({ name: command.name, aspect: command.aspect, build: command.build, token: command.token }, this.netEnv);
+    // 调试开关在对战里不生效：已经开着的先关掉。
+    this.autopilot = false;
+    this.timescale = 1;
+    if (this.selecting) {
+      this.applyAutopilot(this.state);
+      return;
+    }
+    this.selecting = true;
+    this.state = this.create(this.nextSeed() >>> 0);
+  }
+
+  /**
+   * 局域网对战，每个固定步开头调一次（处理完 HUD 命令以后、走这一步之前）：
+   * 先让连接和会话看一眼表，再看会话手里的复制品换没换。
+   *  - 换了一份（服务器发了新的底稿：开了新的一局，或者断线重连接上了）：先把“自己是几号”改成服务器给的座位，再把 state 换成复制品；
+   *  - 没了（房主点了再来一局、回到选职业；或者这一局已经没有自己）：state 换回一局新建的、时间不走的本地对局。
+   * 返回 null = 没变；否则画面要重新进场，rebuildScenery = 地图换了（同一局重连接上的不用重建摆设）。
+   * 单机永远返回 null。
+   */
+  syncNet(): { rebuildScenery: boolean } | null {
+    const net = this.net;
+    if (net === null) return null;
+    net.update();
+    const session = net.session;
+    const replica = session.replica;
+    if (replica !== null) {
+      const seat = session.seat;
+      if (replica === net.shown || seat === null || replica.fighters[seat] === undefined) return null;
+      try {
+        setSelfId(seat);
+      } catch {
+        // 座位号超出了这一版能画的人数（两边不是同一版）：这份底稿不能用，留在原来的画面上。
+        return null;
+      }
+      const sameMatch = net.shown !== null && net.shownMatchId === session.matchId;
+      net.shown = replica;
+      net.shownMatchId = session.matchId;
+      net.starved = false;
+      this.state = replica;
+      this.selecting = false;
+      // 没用掉的点击作废（和单机开新的一局一样；断线前点的也不留到接上以后）。
+      this.interactQueued = false;
+      this.choiceQueued = null;
+      net.forgetPresses();
+      if (!sameMatch) {
+        // 新的一局：局号加 1（HUD 靠它丢掉上一局的过期消息），自动分解的设置第一步带一次，指针状态复位。
+        // 同一局重连接上的都不动：局号不加、战报不清；掉线时电脑代打改过的设置由服务器自己恢复，断线期间改的还记着没发（settingDirty）。
+        this.matchId += 1;
+        this.settingDirty = true;
+        this.uiPointerOver = false;
+      }
+      return { rebuildScenery: !sameMatch };
+    }
+    if (net.shown === null) return null;
+    // 回到房间：垫一局新的。自己的号改回 0（本地这一局里真人是 0 号）。
+    net.shown = null;
+    net.shownMatchId = null;
+    net.starved = false;
+    net.forgetPresses();
+    setSelfId(0);
+    this.selecting = true;
+    this.state = this.create(this.nextSeed() >>> 0);
+    return { rebuildScenery: true };
+  }
+
+  /** 局域网对战的一个固定步：发操作 → 打服务器发来的几步。垫着本地那一局时什么都不做（这一步的输入作废）。 */
+  private stepNet(net: NetPlay, input: FighterInput, hooks: StepHooks): void {
+    const state = this.state;
+    const base = this.netBaseWait;
+    this.netBaseWait = null;
+    if (net.shown === null || net.shown !== state) return;
+    const merged = this.composeInput(input);
+    const self = state.fighters[selfId()];
+    // 窗口里正在看的那一件：服务器靠它核对“替换 / 分解”点的是不是眼前这一件（和 composeInput 里比的是同一个 uid）。
+    const lootUid = self?.looting?.itemUid ?? 0;
+    // 照复制品看，这一步的空格 / Q 会不会真的放出来（冷却没好、正在前摇的那种，服务器本来就不理，不用记“还在路上”）。
+    const starts = {
+      dash: base === null || base.dashStarts,
+      whirlwind: self !== undefined && self.classId !== null && !isCastBusy(self, state.tick) && nextCast(self) !== null,
+    };
+    // 没发出去（没连着 / 已经打完）：这一步的按键作废；带着的设置下次再带。
+    if (!net.send(merged, lootUid, starts) && (merged.autoDismantleBelow !== undefined || merged.autoKeepMain !== undefined)) this.settingDirty = true;
+    net.advance(state, hooks);
   }
 
   /** HUD 点了“按 F 拾取”，下一步会按一次 F（画面层据此取消“朝指针走”的目的地）。 */
@@ -131,7 +329,36 @@ export class MatchDriver {
 
   /** 处理 HUD 命令；返回 true 表示开了新局（画面层要重建场景）。 */
   applyCommand(command: HudCommand): boolean {
+    const net = this.net;
+    if (net !== null) {
+      // 局域网对战：房间的三条命令转给会话（该不该发由会话判断）；单机的重开、换职业和调试开关一律不理。
+      switch (command.kind) {
+        case 'select-class':
+          // 'auto' 是单机无界面验收用的；对战里没选的人开战时由服务器随机发。
+          if (command.classId !== 'auto' && CLASS_IDS.includes(command.classId)) net.session.pick(command.classId);
+          return false;
+        case 'net-start':
+          net.session.start();
+          return false;
+        case 'net-again':
+          net.session.again();
+          return false;
+        case 'restart':
+        case 'change-class':
+        case 'autopilot':
+        case 'timescale':
+        case 'net-join':
+          return false;
+        default:
+          // 搜刮和设置那几条和单机一样：落到下面，并进自己下一步的操作。
+      }
+    }
     switch (command.kind) {
+      case 'net-join':
+        // 进房间（网址带 vs=1 时 HUD 只发一次）。写得不对的不理。返回 true：画面跟着重新进场，调试用的展台 / 风景也随之收掉。
+        if (!isNetJoin(command)) return false;
+        this.enterNet(command);
+        return true;
       case 'restart':
         if (this.selecting) return false;
         this.restart();
@@ -212,11 +439,16 @@ export class MatchDriver {
   }
 
   /**
-   * 推进一个固定步（时间加速时连走 timescale 个模拟步）。
+   * 推进一个固定步（时间加速时连走 timescale 个模拟步）。局域网对战时改成“发操作、打服务器发来的几步”，调之前先调 syncNet()。
    * 技能键、F、替换 / 分解、自动分解设置只在第一个模拟步生效，避免加速时一次按键被当成好几次。
    * 停在选职业界面时什么都不做（这一步的输入作废）。
    */
   step(input: FighterInput, hooks: StepHooks = {}): void {
+    // 局域网对战：不在这里算规则，照服务器发来的走（见 stepNet）。
+    if (this.net !== null) {
+      this.stepNet(this.net, input, hooks);
+      return;
+    }
     if (this.selecting) return;
     const state = this.state;
     const first = this.composeInput(input);

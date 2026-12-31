@@ -124,6 +124,24 @@ describe('进房间：net-join', () => {
     });
     expect(broken.port.sent).toEqual([{ type: 'br-command', kind: 'net-join', name: '', aspect: 1.778, build: '' }]);
   });
+  it('口令：引擎交过来就存进这个标签页；页面刷新（重新装一遍 HUD）以后 net-join 带着它；单机不存也不带', () => {
+    const tab = { data: {} as Record<string, string>, getItem: (k: string) => tab.data[k] ?? null, setItem: (k: string, v: string) => { tab.data[k] = v; } };
+    const token = 'a1b2c3d4'.repeat(6);
+    const first = setup('?vs=1&name=老王', {}, { tabStorage: tab });
+    expect(first.port.sent).toEqual([{ type: 'br-command', kind: 'net-join', name: '老王', aspect: 1.778, build: '' }]);
+    first.port.deliver({ type: 'br-net-token', token });
+    first.port.deliver({ type: 'br-net-token', token: '不像 口令' });
+    expect(Object.values(tab.data)).toEqual([token]);
+    // 口令不进 localStorage（那是所有标签页共用的，两个标签页会互相顶）。
+    expect(JSON.stringify(first.storage.data)).not.toContain(token);
+    const second = setup('?vs=1&name=老王', {}, { tabStorage: tab });
+    expect(second.port.sent).toEqual([{ type: 'br-command', kind: 'net-join', name: '老王', aspect: 1.778, build: '', token }]);
+    // 没有 sessionStorage 的环境：照常进房间，只是不带口令。
+    const bare = setup('?vs=1');
+    bare.port.deliver({ type: 'br-net-token', token });
+    expect(bare.port.sent).toEqual([{ type: 'br-command', kind: 'net-join', name: '', aspect: 1.778, build: '' }]);
+    expect(setup('', {}, { tabStorage: tab }).port.sent).toEqual([]);
+  });
   it('vs 只认 1', () => {
     for (const search of ['?vs=0', '?vs=true', '?vs=', '?name=老王']) expect(setup(search).port.sent, search).toEqual([]);
   });

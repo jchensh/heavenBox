@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { isHudCommand, isNetJoin } from '../../shared/royale-protocol.ts';
 import { BUILD_STAMP_ID, DEFAULT_ASPECT, findBuildStamp, netJoinCommand, safeAspect } from '../net-join.ts';
 import { cleanName, loadName, NAME_MAX_CHARS, NAME_STORAGE_KEY, saveName } from '../net-setting.ts';
+import { loadToken, saveToken, TOKEN_STORAGE_KEY } from '../net-token.ts';
+import { isNetTokenMessage, netTokenMessage } from '../../shared/net-token-message.ts';
 import { isVersus, parseClassCard, parseClassOption, parseNameOption, parseUrlOptions, versusSearch } from '../url-options.ts';
 import { parseGroundDetail } from '../../shared/ground-detail-message.ts';
 import { parseLightLab } from '../../shared/light-lab-message.ts';
@@ -70,6 +72,40 @@ describe('名字', () => {
     expect(netJoinCommand('?vs=1', storage, undefined, null).name).toBe('存的');
     expect(netJoinCommand('?vs=1', memory(), undefined, null).name).toBe('');
     expect(netJoinCommand('?vs=1', null, undefined, null)).toEqual({ type: 'br-command', kind: 'net-join', name: '', aspect: 1.778, build: '' });
+  });
+});
+
+describe('口令（刷新页面后认回座位）', () => {
+  const TOKEN = '0123456789abcdef0123456789abcdef0123456789abcdef';
+  it('存在这个标签页里：存了读得回来；不像口令的不存、读出来不像口令的不用；存储坏了当没存过', () => {
+    const tab = memory();
+    expect(loadToken(tab)).toBe('');
+    expect(saveToken(tab, TOKEN)).toBe(true);
+    expect(tab.data[TOKEN_STORAGE_KEY]).toBe(TOKEN);
+    expect(loadToken(tab)).toBe(TOKEN);
+    for (const bad of ['', 'has space', '带中文', 'x'.repeat(65), 7, null, undefined]) expect(saveToken(tab, bad)).toBe(false);
+    expect(loadToken(tab)).toBe(TOKEN);
+    expect(loadToken(memory({ [TOKEN_STORAGE_KEY]: '<script>' }))).toBe('');
+    expect(loadToken(null)).toBe('');
+    const broken = { getItem: () => { throw new Error('坏了'); }, setItem: () => { throw new Error('坏了'); } };
+    expect(loadToken(broken)).toBe('');
+    expect(saveToken(broken, TOKEN)).toBe(false);
+  });
+  it('进房间时带上存着的口令；没存过就没有这个字段（和以前一模一样）', () => {
+    const tab = memory({ [TOKEN_STORAGE_KEY]: TOKEN });
+    const withToken = netJoinCommand('?vs=1&name=老王', null, () => 2, null, tab);
+    expect(withToken).toEqual({ type: 'br-command', kind: 'net-join', name: '老王', aspect: 2, build: '', token: TOKEN });
+    expect(isNetJoin(withToken)).toBe(true);
+    expect('token' in netJoinCommand('?vs=1', null, undefined, null, memory())).toBe(false);
+    expect('token' in netJoinCommand('?vs=1', null, undefined, null)).toBe(false);
+    expect(isNetJoin({ ...withToken, token: 7 })).toBe(false);
+  });
+  it('引擎交过来的那条消息：只认写对了的', () => {
+    expect(netTokenMessage(TOKEN)).toEqual({ type: 'br-net-token', token: TOKEN });
+    expect(isNetTokenMessage(netTokenMessage(TOKEN))).toBe(true);
+    for (const bad of [null, 'br-net-token', { type: 'br-net-token' }, { type: 'br-net-token', token: '' }, { type: 'br-net-token', token: 'a b' }, { type: 'br-hud', token: TOKEN }]) {
+      expect(isNetTokenMessage(bad)).toBe(false);
+    }
   });
 });
 

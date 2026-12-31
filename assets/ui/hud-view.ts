@@ -36,6 +36,7 @@
  *    · 每局只发一次的那几条（设置重发等）在对战里是“开打以后”发，选职业和掉线的时候不发；什么算新的一局见 hud-store.ts。
  *    · 对战里有一包状态没带 net：沿用上一包的房间状态（不会闪回“正在进房间”，也不会变回单机的结算）。
  *    · 服务器定下来的自己的名字（名单里 self 那一行）记进 localStorage，下次进房间直接用。
+ *    · 引擎交过来的口令（'br-net-token'）记进 sessionStorage，'net-join' 带回去：对局中刷新页面还是自己那个座位。
  */
 import { BOSS_TIER, CLASSES } from '../sim/config.ts';
 import type { ClassId } from '../sim/types.ts';
@@ -47,10 +48,12 @@ import { createClassSelectView, PICK_PARTS } from './class-select-view.ts';
 import { netJoinCommand, type BuildStampSource } from './net-join.ts';
 import { lobbySelect, matchStarted, NET_CONNECTING } from './net-lobby.ts';
 import { loadName, saveName } from './net-setting.ts';
+import { saveToken } from './net-token.ts';
 import { createNetStatusView, NET_PARTS } from './net-status-view.ts';
 import { loadKeepMain, saveKeepMain } from './class-setting.ts';
 import { CLASS_STATUS_PARTS, createClassStatusView } from './class-status-view.ts';
 import { isMinimapTerrainImage, type MinimapTerrainRequest } from '../shared/minimap-terrain-message.ts';
+import { isNetTokenMessage } from '../shared/net-token-message.ts';
 import { isHudMessage, type HudCommand, type HudEvent, type HudNet, type HudState } from '../shared/royale-protocol.ts';
 import { isImpactMessage, type ImpactKind } from '../shared/impact-message.ts';
 import { isProbeReport, parseProbe } from '../shared/probe-message.ts';
@@ -152,6 +155,8 @@ export interface HudEnv {
   requestFrame?: (callback: () => void) => unknown;
   /** 浏览器的 localStorage（记住自动分解的设置和上次选的职业）；不给或读写失败就只在这次打开页面期间有效。 */
   storage?: StorageLike | null;
+  /** 浏览器的 sessionStorage（局域网对战的口令按标签页记在这里，见 net-token.ts）；不给 = 刷新页面以后是个新人。 */
+  tabStorage?: StorageLike | null;
   /** 选职业卡片里 PV 短片的来源；不给就一直是静态立绘。 */
   pvSource?: ClassPvSource;
   /** 引擎的加载画面；不给就当已经撤了。 */
@@ -586,6 +591,8 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
   const onMessage = (e: MessageEvent) => {
     const data: unknown = e.data;
     if (isMinimapTerrainImage(data)) minimap?.setTerrain(data);
+    // 局域网对战：服务器给的口令，存在这个标签页里（刷新页面后 net-join 带回去，认回自己的座位）。
+    if (isNetTokenMessage(data)) saveToken(env.tabStorage, data.token);
     if (isImpactMessage(data)) sfx?.play(IMPACT_SFX[data.kind], data.near);
     if (probe !== null && isProbeReport(data)) publishProbe(data);
     if (!isHudMessage(data)) return;
@@ -665,7 +672,7 @@ export function installHud(root: ParentNode, port: MessagePort, env: HudEnv = {}
   port.addEventListener('message', onMessage);
   port.start();
   // 局域网对战：进房间，整个页面只发这一次。
-  if (versus) send(netJoinCommand(search, env.storage, env.aspect, env.hostDocument));
+  if (versus) send(netJoinCommand(search, env.storage, env.aspect, env.hostDocument, env.tabStorage));
   // 量数工具截图前后叫对局停住 / 接着走（只在网址带 probe=1 时才挂这个入口）。
   if (probe !== null) installProbeHold((hold) => port.postMessage({ ...probe, hold }));
   // 量帧率的工具在同一个页面里来回切旧画法 / 新画法（只在网址带 ground= 时才挂这个入口）。

@@ -36,6 +36,7 @@ type WindowLike = {
   innerHeight?: number;
   requestAnimationFrame?: (callback: () => void) => unknown;
   localStorage?: StorageLike;
+  sessionStorage?: StorageLike;
   addEventListener?: (type: string, listener: (event: never) => void, options?: unknown) => void;
   removeEventListener?: (type: string, listener: (event: never) => void, options?: unknown) => void;
 };
@@ -44,6 +45,15 @@ type WindowLike = {
 function safeStorage(win: WindowLike): StorageLike | null {
   try {
     return win.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** 取 sessionStorage（局域网对战的口令按标签页记在这里）：同样一碰就抛错的当没有。 */
+function safeTabStorage(win: WindowLike): StorageLike | null {
+  try {
+    return win.sessionStorage ?? null;
   } catch {
     return null;
   }
@@ -91,6 +101,7 @@ export const ui: Plugin.Object<{ readonly hud: string }> = {
         sfx,
         requestFrame: typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame.bind(win) : undefined,
         storage: safeStorage(win),
+        tabStorage: safeTabStorage(win),
         pvSource: createClassPvSource((reference) => instance.resourceUrl(reference)),
         curtain: watchCurtain((root as { ownerDocument?: Document | null }).ownerDocument),
         aspect: () => (win.innerWidth ?? Number.NaN) / (win.innerHeight ?? Number.NaN),

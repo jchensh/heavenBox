@@ -6,12 +6,18 @@
  *
  * 目录长这样（根目录默认是本文件所在的目录，安装以后就是 <项目>/.play）：
  *   server.mjs            本文件的副本，开机自启跑的是它
+ *   host.mjs / ws.mjs     对战用的两个脚本（tools/play-host.mjs、play-ws.mjs 的副本）；lan.mjs 是局域网入口
  *   current.json          { "release": "<发布目录名>" }，换版本只改这一个文件
- *   releases/<目录名>/     一份完整的 dist
+ *   releases/<目录名>/     一份完整的 dist，外加 host/（对战时服务器走的规则源码，和这一版的网页是同一版）
+ *   replays/              对战的录像（只留在这台电脑上，本服务不发）
  *
  * 换版本时已经开着的网页还会来要旧版的文件（文件名带摘要，新版里没有）：在 current 里找不到就去别的 release 里找。
  *
- *   node server.mjs [--root <目录>] [--port 8800]
+ * 对战（网址带 ?vs=1）：浏览器连 /__vs，由旁边的 host 脚本接（见 play-host.mjs）。本机的两个监听（127.0.0.1 和 ::1）是同一个房间。
+ * 旁边没有 host 脚本、或者它装载不了：照常发文件，只是没有对战，/__play 里 vs 是 false。
+ *
+ *   node server.mjs [--root <目录>] [--port 8800] [--per-address <几个>]
+ *   --per-address：对战里同一个地址最多进几个人（默认 2；本机回环不受它限，见 play-host.mjs）。
  */
 import { createReadStream, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -19,6 +25,9 @@ import { dirname, extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const DEFAULT_PORT = 8800;
+
+/** 旁边的脚本：仓库里叫 play-<名>.mjs，拷进服务目录以后叫 <名>.mjs；自己是哪一种，旁边的就是哪一种。三个脚本里是同一行。 */
+const sibling = (name) => new URL(`${/\/play-[^/]*$/.test(import.meta.url) ? 'play-' : ''}${name}.mjs`, import.meta.url).href;
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
@@ -91,8 +100,26 @@ export function parseRange(header, size) {
   return start > end || start >= size ? 'bad' : [start, end];
 }
 
-/** 处理一个请求的函数：本机的 http 服务和局域网的 https 入口（tools/play-lan.mjs）用同一个。 */
-export function playHandler(root) {
+/**
+ * 装载旁边的对战脚本（play-host.mjs）。没有、太旧、装载不了都返回 null：记一行，服务照常发文件，只是没有对战。
+ * 用到的时候才装载，不写在文件开头：对战脚本也要用本文件的 currentRelease，两边在开头互相等会卡死。
+ */
+export async function loadVersus(logger = console) {
+  try {
+    const versus = await import(sibling('host'));
+    if (typeof versus.attachHost !== 'function' || typeof versus.versusReady !== 'function') throw new Error('旁边的对战脚本太旧');
+    return versus;
+  } catch (error) {
+    logger.error(`对战没接上（${error.message}），照常发文件。重跑一次 pwsh tools/play-service.ps1 install 把脚本换成一套。`);
+    return null;
+  }
+}
+
+/**
+ * 处理一个请求的函数：本机的 http 服务和局域网的 https 入口（tools/play-lan.mjs）用同一个。
+ * versus = loadVersus() 拿到的对战脚本；只用来回答 /__play 里的 vs（现在连对战进不进得去），不给就是 false。
+ */
+export function playHandler(root, versus = null) {
   return (req, res) => {
     const path = (req.url ?? '/').split('?')[0];
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -101,7 +128,7 @@ export function playHandler(root) {
     }
     if (path === '/__play') {
       res.writeHead(200, { ...ISOLATION, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify({ release: currentRelease(root), pid: process.pid, upSeconds: Math.round(process.uptime()) }));
+      res.end(JSON.stringify({ release: currentRelease(root), pid: process.pid, upSeconds: Math.round(process.uptime()), vs: versus !== null && versus.versusReady(root) === true }));
       return;
     }
     const hit = resolveFile(root, path);
@@ -136,27 +163,39 @@ export function playHandler(root) {
   };
 }
 
-export function createPlayServer(root) {
-  return createServer(playHandler(root));
+/** 一个发文件的服务。给了 versus（loadVersus() 拿到的）就把对战也接上；hostOptions 原样递给 attachHost（日志往哪记、测试用的数）。 */
+export function createPlayServer(root, versus = null, hostOptions = {}) {
+  const server = createServer(playHandler(root, versus));
+  if (versus !== null) versus.attachHost(server, { ...hostOptions, root });
+  return server;
 }
 
-function main(argv) {
+async function main(argv) {
   const option = (name, fallback) => {
     const at = argv.indexOf(name);
     return at < 0 ? fallback : argv[at + 1];
   };
   const root = realpathSync(option('--root', dirname(fileURLToPath(import.meta.url))));
   const port = Number(option('--port', DEFAULT_PORT));
+  const perAddress = Number(option('--per-address', 0));
+  const versus = await loadVersus();
   // 只听本机：别的电脑连不进来（浏览器也只在 localhost 或 https 下才给显卡用，局域网地址本来就玩不了）。
   for (const host of ['127.0.0.1', '::1']) {
-    const server = createPlayServer(root);
+    // 两个监听接的是同一个房间（对战脚本按根目录只开一个）。
+    const server = createPlayServer(root, versus, { perAddress });
     server.on('error', (error) => {
       console.error(`${host}:${port} 起不来：${error.message}`);
       // 端口被占 = 已经有一份在跑了，这一份退出就行；没有 IPv6 的机器只听 127.0.0.1。
       if (host === '127.0.0.1') process.exit(1);
     });
-    server.listen(port, host, () => console.log(`${host}:${port} → ${root}（现在是 ${currentRelease(root)}）`));
+    server.listen(port, host, () => console.log(`${host}:${server.address().port} → ${root}（现在是 ${currentRelease(root)}${versus !== null && versus.versusReady(root) ? '，带对战' : '，不带对战'}）`));
   }
 }
 
-if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) main(process.argv.slice(2));
+if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  // 不在这里等它：对战脚本装载时要回头用本文件，本文件要是还卡在这一行没读完，两边就互相等死了。
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}

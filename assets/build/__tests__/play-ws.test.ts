@@ -799,4 +799,62 @@ describe('WebSocket 服务端：乱来的客户端', () => {
     second.conn.close(1006, '不能发的码');
     expect(closeCode(await other.next())).toBe(1011);
   });
+
+  it('一块里连着好几个 ping：只答最后一个，而且排在后面那条消息的回话之前', async () => {
+    const server = await serve();
+    const peer = await raw(server.port);
+    await server.next();
+    const pings = Array.from({ length: 10 }, (_, i) => frame(OP.ping, `第${i}个`));
+    peer.socket.write(Buffer.concat([...pings, frame(OP.text, '说完了')]));
+    const got: Frame[] = [];
+    for (;;) {
+      const next = await peer.next();
+      if (next === null) throw new Error('线断了');
+      got.push(next);
+      if (next.opcode === OP.text) break;
+    }
+    expect(got.map((f) => [f.opcode, f.payload.toString()])).toEqual([[OP.pong, '第9个'], [OP.text, '说完了']]);
+  });
+
+  it('一秒里的 ping 超过上限 → 1008；这之前没有一个一个地答（一个脚本猛发 ping 卡不住服务）', async () => {
+    const server = await serve();
+    const peer = await raw(server.port);
+    const accepted = await server.next();
+    // 约 30 KB、5000 个 ping：改之前是答 5000 个 pong、各写一次网络。
+    peer.socket.write(Buffer.concat(Array.from({ length: 5000 }, () => frame(OP.ping))));
+    const got: Frame[] = [];
+    for (let next = await peer.next(); next !== null; next = await peer.next()) got.push(next);
+    expect(closeCode(got.at(-1) ?? null)).toBe(1008);
+    expect(got.filter((f) => f.opcode === OP.pong).length).toBeLessThanOrEqual(2);
+    expect((await accepted.closed)[0]).toBe(1008);
+    expect(accepted.closes).toHaveLength(1);
+  });
+
+  it('不用回话的 pong 发得太多也一样 → 1008；上限以内的不碍事', async () => {
+    await expectClosedWith(1008, Buffer.concat(Array.from({ length: 300 }, () => frame(OP.pong))));
+    const server = await serve({ maxPingsPerSecond: 3, maxControlPerSecond: 8 });
+    const peer = await raw(server.port);
+    const accepted = await server.next();
+    peer.socket.write(Buffer.concat([frame(OP.pong), frame(OP.pong), frame(OP.ping, 'a'), frame(OP.pong), frame(OP.text, '还在')]));
+    expect((await peer.next())?.payload.toString()).toBe('a');
+    expect((await peer.next())?.payload.toString()).toBe('还在');
+    expect(accepted.conn.open).toBe(true);
+    // 自己定的上限：第 4 个 ping 就关。
+    peer.socket.write(Buffer.concat([frame(OP.ping), frame(OP.ping), frame(OP.ping)]));
+    expect((await accepted.closed)[0]).toBe(1008);
+  });
+
+  it('给了“一秒最多多少字节”：超了 → 1008，那一块里的东西一条都不往上交；过了这一秒重新算', async () => {
+    const server = await serve({ maxBytesPerSecond: 2000 });
+    const peer = await raw(server.port);
+    const accepted = await server.next();
+    peer.socket.write(frame(OP.text, 'x'.repeat(900)));
+    expect((await peer.next())?.payload.length).toBe(900);
+    await sleep(1050);
+    peer.socket.write(frame(OP.text, 'y'.repeat(1500)));
+    expect((await peer.next())?.payload.length).toBe(1500);
+    peer.socket.write(frame(OP.text, 'z'.repeat(900)));
+    expect((await accepted.closed)[0]).toBe(1008);
+    expect(accepted.messages).toHaveLength(2);
+  });
 });

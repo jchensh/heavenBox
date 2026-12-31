@@ -6,7 +6,11 @@
  * 不要把这张证书导入系统的“受信任的根证书”：点“继续前往”就够了。证书本身也限定了只能给这个网站用，不能拿去签别的。
  * 发的东西和本机的 http://localhost:8800/ 是同一份（<根目录>/current.json 指着的那一版），用 tools/play-publish.mjs 更新，同事刷新就是新的。
  *
- *   node tools/play-lan.mjs [--root <项目>/.play] [--port 8843]     在这个窗口里跑，关窗口就停
+ * 局域网对战也开在这个入口上：同事打开 https://<这台电脑的地址>:8843/?vs=1 ，开房间的人自己从 https://localhost:8843/?vs=1 进，
+ * 大家就在同一个房间里（由旁边的 host 脚本接，见 play-host.mjs）。本机的 8800 是另一个进程、另一个房间，同事进不去。
+ *
+ *   node tools/play-lan.mjs [--root <项目>/.play] [--port 8843] [--per-address <几个>]     在这个窗口里跑，关窗口就停
+ *       --per-address：对战里同一个地址最多进几个人（默认 2；几个同事从同一个地址出来——比如隔着一层路由器——时调大）
  *   node tools/play-lan.mjs --urls                                  只打印同事该打开的网址，不启动
  *
  * 要它登录 Windows 就自己在后台跑：pwsh tools/play-service.ps1 install -Lan（跑的是拷进 <根目录> 的副本 lan.mjs，和工作副本无关）。
@@ -18,13 +22,15 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync }
 import { createServer } from 'node:https';
 import { hostname, networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
+/** 旁边的脚本：仓库里叫 play-<名>.mjs，拷进服务目录以后叫 <名>.mjs；自己是哪一种，旁边的就是哪一种。三个脚本里是同一行。 */
+const sibling = (name) => new URL(`${/\/play-[^/]*$/.test(import.meta.url) ? 'play-' : ''}${name}.mjs`, import.meta.url).href;
 const HERE = dirname(fileURLToPath(import.meta.url));
-/** 装好以后本文件是 <根目录>/lan.mjs，旁边的试玩服务叫 server.mjs；在仓库里它叫 play-server.mjs。 */
-const INSTALLED = !existsSync(join(HERE, 'play-server.mjs')) && existsSync(join(HERE, 'server.mjs'));
-const { currentRelease, playHandler } = await import(pathToFileURL(join(HERE, INSTALLED ? 'server.mjs' : 'play-server.mjs')).href);
-if (typeof playHandler !== 'function') {
+/** 装好以后本文件是 <根目录>/lan.mjs，根目录就是自己所在的目录；在仓库里是 tools/play-lan.mjs，根目录默认是 <项目>/.play。 */
+const INSTALLED = !sibling('lan').endsWith('/play-lan.mjs');
+const { currentRelease, playHandler, loadVersus } = await import(sibling('server'));
+if (typeof playHandler !== 'function' || typeof loadVersus !== 'function') {
   // 旁边那份 server.mjs 是旧版发布留下的（比如从旧提交发布过一次）：当场说清楚，不要等到启动才崩在看不见的后台里。
   console.error('旁边的 server.mjs 太旧，没有局域网入口要用的函数：重跑一次 pwsh tools/play-service.ps1 install -Lan');
   process.exit(1);
@@ -101,7 +107,7 @@ function certificate(dir, addresses) {
   return { key: readFileSync(key), cert: readFileSync(cert) };
 }
 
-function main(argv) {
+async function main(argv) {
   const option = (name, fallback) => {
     const at = argv.indexOf(name);
     return at < 0 ? fallback : argv[at + 1];
@@ -120,7 +126,10 @@ function main(argv) {
     console.error(`做不出证书：${error.message}（要装 openssl，Git for Windows 自带一份）`);
     process.exit(1);
   }
-  const server = createServer(options, playHandler(root));
+  // 对战接在同一个监听上；旁边的对战脚本装载不了时照常发文件（loadVersus 会说明原因）。
+  const versus = await loadVersus();
+  const server = createServer(options, playHandler(root, versus));
+  if (versus !== null) versus.attachHost(server, { root, perAddress: Number(option('--per-address', 0)) });
   server.on('error', (error) => {
     // 端口被占 = 已经有一份在跑了，这一份退出就行。
     console.error(`局域网入口起不来：${error.message}`);
@@ -129,7 +138,14 @@ function main(argv) {
   server.listen(port, '0.0.0.0', () => {
     console.log(`局域网入口在跑（现在是 ${currentRelease(root)}）：`);
     for (const address of addresses) console.log(`  https://${address}:${port}/`);
+    if (versus !== null && versus.versusReady(root)) console.log(`局域网对战：上面的网址后面加 ?vs=1；开房间的人自己从 https://localhost:${port}/?vs=1 进。`);
+    else console.log('这一版不带对战（用旧工具发布的，或者对战脚本没接上）。');
   });
 }
 
-if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) main(process.argv.slice(2));
+if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}

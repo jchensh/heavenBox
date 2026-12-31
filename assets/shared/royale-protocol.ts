@@ -207,6 +207,13 @@ export interface HudShowdown {
  *  - waiting 只在“别人那一局还在打”的时候是 true。那一局打完了，等着的人也要报 phase 'ended'（他们没有结算数据，
  *    HUD 给一张只有一句话的简版）：房主照样看到“再来一局”、发 'net-again'。房主正好是等着的人时，不这样报就没人能开下一局。
  *  - 房主的“开战”要等 players 里自己那一行的 ready 变成 true 才能点（players 里还没有自己那一行时只看他本地点没点过确认）。
+ * 2026-12-31 审查后补的两条：
+ *  - 'refused' 时 notice 里那句话原样显示，HUD 不要自己再加“请刷新页面”。被拒的原因除了版本对不上（刷新有用）还有：
+ *    房间满了、同一个地址进的人太多了、上一局还在用旧版本打（要等它打完）、连回来得太勤——后面这几种刷新没有用。
+ *    被拒以后引擎那头不再自动重连；玩家刷新页面才会再试。
+ *  - 页面被切走（切标签页、最小化）时引擎不走帧，HudState 也就不发了，但人还在房间里、对局里座位也还在：
+ *    切回来以后的第一包可能直接从 lobby 变成 playing（切走期间房主开了战），或者对局的时刻一下子跳了几秒到几十秒。
+ *    这都算正常，HUD 照“新的一局”/ 照最新的一包画，不要当成出了错。
  */
 export interface HudNet {
   /** connecting 正在进房间 · lobby 选职业等开战 · playing 对局中 · ended 打完了等房主 · lost 掉线了正在重连 · refused 进不去（原因在 notice 里） */
@@ -464,8 +471,10 @@ export type HudCommand =
    * 局域网对战：进房间。网址带 vs=1 时，页面打开后只发一次。
    * name = 想用的名字（网址的 name 参数 → 浏览器里存的 → 空串，空串由服务器起名）；aspect = 当时窗口的宽 ÷ 高（服务器按它算视野）；
    * build = 页脚里的 12 位版本号（“Game xxxxxxxxxxxx”），找不到是空串。
+   * token = 这个标签页上一次进房间时服务器给的口令（引擎用 'br-net-token' 交给页面存的，见 net-token-message.ts）；没存过就不带。
+   * 带着它，对局中刷新页面还是自己那个座位（1 分钟内）；口令过期了、服务器不认得，就当新人进。
    */
-  | { type: 'br-command'; kind: 'net-join'; name: string; aspect: number; build: string }
+  | { type: 'br-command'; kind: 'net-join'; name: string; aspect: number; build: string; token?: string }
   /** 局域网对战：房主在选职业界面点了“开战”。 */
   | { type: 'br-command'; kind: 'net-start' }
   /** 局域网对战：打完以后房主点了“再来一局”（所有人回到选职业）。 */
@@ -487,11 +496,12 @@ export function isHudCommand(data: unknown): data is HudCommand {
 export const HUD_NET_PHASES = ['connecting', 'lobby', 'playing', 'ended', 'lost', 'refused'] as const satisfies readonly HudNet['phase'][];
 
 /**
- * 是不是一条写对了的“进房间”命令：名字和版本号是字符串，宽高比是正的有限数。
- * 这三样都是页面给的，接对局的那一层转给服务器之前先过一遍。
+ * 是不是一条写对了的“进房间”命令：名字和版本号是字符串，宽高比是正的有限数，口令没带或者是字符串。
+ * 这几样都是页面给的，接对局的那一层转给服务器之前先过一遍。
  */
 export function isNetJoin(data: unknown): data is Extract<HudCommand, { kind: 'net-join' }> {
   if (!isHudCommand(data) || data.kind !== 'net-join') return false;
-  const c = data as { name?: unknown; aspect?: unknown; build?: unknown };
+  const c = data as { name?: unknown; aspect?: unknown; build?: unknown; token?: unknown };
+  if (c.token !== undefined && typeof c.token !== 'string') return false;
   return typeof c.name === 'string' && typeof c.build === 'string' && typeof c.aspect === 'number' && Number.isFinite(c.aspect) && c.aspect > 0;
 }

@@ -132,6 +132,10 @@ export const REFUSE = {
   full: 'full',
   badHello: 'bad-hello',
   flood: 'flood',
+  /** 同一个地址进房间的人已经到上限了。 */
+  crowded: 'crowded',
+  /** 房间里的一局还在用旧版本打（服务器已经换了新版）：新网页的人要等这一局打完，刷新没用。 */
+  oldRoom: 'old-room',
 } as const;
 
 // ───────────────────────── 安全地读客户端的消息 ─────────────────────────
