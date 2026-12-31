@@ -50,6 +50,7 @@ node tools/make-env-probe-glb.mjs --check                   # 只核对磁盘上
 node tools/headless-shot.mjs <输出目录> --url <preview_url>  # 无界面截图（见下）
 node tools/play-publish.mjs                                 # 把构建好的 dist 发布到长期试玩网址 http://localhost:8800/
 node tools/play-lan.mjs --urls                              # 打印局域网里的同事该打开的网址（局域网入口装没装、在不在跑看 pwsh tools/play-service.ps1 status -Lan）
+node tools/play-pack.mjs                                    # 把已发布的那一版打成压缩包（.play/packs/）：同事解压到短一点的路径、双击 start.bat，在他自己电脑上玩，不用装东西；只能单机
 node tools/readability.mjs <输出目录> --url <preview_url>   # 可读性量数：角色、怪、掉落物和地面的明暗差（改画面前后对照，见 docs/ground-detail.md）
 node tools/fps-read.mjs --url <preview_url> --query "showcase=4&seed=11"   # 无界面读帧率
 node tools/match-stats.mjs --classes --seeds 3001-4000      # 全 AI 整局统计，按职业出胜率 / 名次（调平衡用，见“职业系统”；不写 --classes 就是没有职业的对局）
