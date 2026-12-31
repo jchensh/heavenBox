@@ -136,13 +136,13 @@ describe('长期试玩服务', () => {
   it('局域网入口：只认真网卡的地址；发布时拷一份到服务目录，那一份加载得起来（找得到旁边的 server.mjs，里面有它要的函数）', () => {
     const card = (address: string, internal = false) => ({ address, family: 'IPv4', internal });
     expect(lanAddresses({
-      以太网: [card('172.18.69.7'), { address: 'fe80::1', family: 'IPv6', internal: false }],
+      以太网: [card('192.168.50.7'), { address: 'fe80::1', family: 'IPv6', internal: false }],
       'vEthernet (WSL)': [card('172.30.0.1')],
       'Loopback Pseudo-Interface 1': [card('127.0.0.1', true)],
       没插网线: [card('169.254.3.4')],
-    })).toEqual(['172.18.69.7']);
+    })).toEqual(['192.168.50.7']);
     // 读不出来的证书一律算“没写这个地址”，下一次启动会重做。
-    expect(certificateCovers('不是证书', ['172.18.69.7'])).toBe(false);
+    expect(certificateCovers('不是证书', ['192.168.50.7'])).toBe(false);
     build('one');
     publish({ dist, root, label: 'one', now: at(1) });
     const urls = (file: string): string => execFileSync(process.execPath, [file, '--urls', '--port', '9443'], { encoding: 'utf8' });

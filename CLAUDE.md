@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-烬冠之争（Embercrown Royale，项目 ID 仍是 `tiangong-royale`）：用天工引擎（ForgeaX Engine 0.7.0）做的 3D 第三人称 RPG 大逃杀，由 `game-3d` 模板改造。v1 是单机（1 个玩家 + 7 个 AI），以后做联机。玩法规则见 `README.md`。
+烬冠之争（Embercrown Royale，项目 ID 仍是 `tiangong-royale`）：用天工引擎（ForgeaX Engine 0.7.0）做的 3D 第三人称 RPG 大逃杀，由 `game-3d` 模板改造。平时是单机（1 个玩家 + 7 个 AI）；2026-12-31 起加了局域网对战（网址带 `?vs=1`，最多 8 个真人，不够的由 AI 补，见下面“局域网对战”和 `docs/lan-versus.md`）。玩法规则见 `README.md`。
 引擎官方的工作指南在 `AGENTS.md`，下面导入它；本文件只补充它没写、但这台机器和这个项目需要知道的内容。两者冲突时以本文件为准（例如 `pnpm exec`、`dev start`）。
 
 @AGENTS.md
@@ -16,8 +16,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **长期试玩网址 `http://localhost:8800/`**（制作人 2026-12-28 要的）：给人玩的固定地址，登录 Windows 自动在后台跑、没有窗口、意外退出 1 分钟内自己起来。它发的是 `.play/releases/` 里拷好的成品，和工作副本无关，构建、删副本都不影响它。
   更新：构建并验过以后 `node tools/play-publish.mjs`（工作副本里要加 `--root <主目录>/.play`），刷新网页就是新版，不用重启。开关：`pwsh tools/play-service.ps1 install | status | uninstall`。开发时自己验证仍然走上一条的预览工具，没验过的版本不要发布上去。
 - **局域网试玩入口 `https://<这台电脑的地址>:8843/`**（制作人 2026-12-31 要的）：同一个局域网里的同事用浏览器直接玩，发的和上一条是同一份成品。也是登录自启、没有窗口、掉了 1 分钟内自己起来，和 8800 各装各的：`pwsh tools/play-service.ps1 install -Lan | status -Lan | uninstall -Lan`（`status -Lan` 会打印同事该打开的网址）。
-  必须是 https（浏览器只在 localhost 或 https 下才给用显卡），证书是自己签的，放在 `.play/lan/`、不进仓库：同事第一次打开点“高级 → 继续前往”，**不要把证书导入系统**。这台电脑换了地址，下次启动自动按新地址重做证书。跑的是拷进 `.play` 的副本 `lan.mjs`（靠旁边的 `server.mjs` 发文件），`play-publish.mjs` 每次发布把两份一起换。
+  必须是 https（浏览器只在 localhost 或 https 下才给用显卡），证书是自己签的，放在 `.play/lan/`、不进仓库：同事第一次打开点“高级 → 继续前往”，**不要把证书导入系统**。这台电脑换了地址，下次启动自动按新地址重做证书。跑的是拷进 `.play` 的副本 `lan.mjs`（靠旁边的 `server.mjs` 发文件、`ws.mjs` / `host.mjs` 管对战），`play-publish.mjs` 每次发布把四份一起换。
   不改防火墙：同事连不上先 `status -Lan`，再查防火墙和公司网络。验证它用 `node tools/headless-shot.mjs <目录> --url https://<地址>:8843/ --insecure --query "class=auto"`。装着它 = 这台电脑开着就一直对局域网开着 8843 端口，不用了就 `uninstall -Lan`。
+- **局域网对战走同一个试玩服务**（2026-12-31）：网址后面加 `?vs=1`（可再加 `&name=名字`）就进房间，不加就是原来的单机。裁判是试玩服务那个进程（`host.mjs` 在 `/__vs` 上开一个房间，8800 和 8843 各有各的房间），规则源码由 `play-publish.mjs` 每次发布时拷进 `releases/<版本>/host/`，所以**发布以后又改了 `assets/sim` / `assets/net` 要重新构建再发布**，否则网页和裁判不是同一版。
+  **服务脚本读进内存就不再变**：`tools/play-*.mjs` 改过以后，正在跑的 8800 / 8843 要各重装一次才生效（`pwsh tools/play-service.ps1 install` / `install -Lan`）；`status` 那一行会写对战开没开。对局中不要发布新版（那时刷新页面的人这一局回不来）。
+  每局的录像在 `.play/replays/`（留最新 30 份），`node tools/replay-check.mjs <录像>` 重放核对并打印每个真人的操作统计：退出码 0 = 全对上，3 = 后面有一段没东西可对，1 = 对不上。
+  开发时自己验证：构建 → `node tools/play-publish.mjs --root <临时目录>` → `node tools/play-server.mjs --root <临时目录> --port 0`（只听本机，用它打印的 127.0.0.1 那个端口），不要发到真的 `.play`。
 - **绝不打开可见窗口**：不运行 `forgeax dev start`、`project play`、`project capture`、`project view`（有显示器时会弹出浏览器），不移动或聚焦窗口，不往桌面发按键。看画面只用 `tools/headless-shot.mjs`（无界面 Chrome）。
 - **Claude 桌面应用的内置浏览器跑不了这个游戏**（不能从 blob Worker 里再创建 Worker，会报 `render-worker-failed`）。验证画面用无界面 Chrome，真人试玩用前台 Chrome。
 - **测试只认 `assets/**/*.test.ts`**（`vitest.config.ts` 的 `include`）。去掉这个限制会扫到 `skills/` 里引擎自带的测试而大面积失败；新测试必须放在 `assets/` 下。
@@ -50,6 +54,7 @@ node tools/make-env-probe-glb.mjs --check                   # 只核对磁盘上
 node tools/headless-shot.mjs <输出目录> --url <preview_url>  # 无界面截图（见下）
 node tools/play-publish.mjs                                 # 把构建好的 dist 发布到长期试玩网址 http://localhost:8800/
 node tools/play-lan.mjs --urls                              # 打印局域网里的同事该打开的网址（局域网入口装没装、在不在跑看 pwsh tools/play-service.ps1 status -Lan）
+node tools/replay-check.mjs <录像文件>                      # 局域网对战的录像：重放核对 + 每个真人的操作统计（录像在 .play/replays/）
 node tools/play-pack.mjs                                    # 把已发布的那一版打成压缩包（.play/packs/）：同事解压到短一点的路径、双击 start.bat，在他自己电脑上玩，不用装东西；只能单机
 node tools/readability.mjs <输出目录> --url <preview_url>   # 可读性量数：角色、怪、掉落物和地面的明暗差（改画面前后对照，见 docs/ground-detail.md）
 node tools/fps-read.mjs --url <preview_url> --query "showcase=4&seed=11"   # 无界面读帧率
@@ -93,6 +98,13 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
 
 几条跨层的约定（改职业、怪物、首领、模型之前先看）：
 
+- **局域网对战**（2026-12-31，全文见 `docs/lan-versus.md`）：服务器当裁判，浏览器只是手柄加屏幕。
+  - **`assets/net/` 是第四块，纯 TypeScript、只许引入 `./` 和 `../sim/`**（服务器用 Node 直接装载它，`net-portability.test.ts` 守着）：消息和白名单（`net-protocol.ts` / `net-input.ts`）、谁能看到什么（`net-view-policy.ts` 一张表，`net-mask.ts` 照表遮）、只发变了的（`net-sync.ts`）、浏览器端的复制品（`net-replica.ts`）、房间（`net-room.ts`）、录像（`net-log.ts` / `net-audit.ts`）、浏览器端会话（`net-session.ts`）。
+  - **“我是几号”一律问 `selfId()`**（`assets/game/self-id.ts`；单机恒为 0，对战里是服务器分的座位）。画面层不要再写死 0 号；只在两局之间、`enterMatch` 之前改。
+  - **对战里画面层手上的对局是“复制品”，绝不拿去调 `stepMatch`**：`match-driver.ts` 的 `net !== null` 时走 `net-driver.ts`，每个固定步发一条操作、照服务器发来的补丁改复制品。没收到 `net-join` 命令时一条连接都不开，和单机逐项相同（有对照测试）。
+  - **往规则状态里加字段，要去 `net-view-policy.ts` 登记谁能看**（`assets/net/__tests__/` 的“互不干扰”测试会指出漏了什么）；往 `FighterInput` 里加东西要过 `net-input.ts` 的白名单。服务器每一步在 `stepMatch` 之前用只有它知道的钥匙搅一次随机数（`net-rng-veil.ts`），所以对战的局不能拿种子在本地重算，只能拿录像重放。
+  - **HUD 的规矩写在 `royale-protocol.ts` 的 `HudNet` 上方**：每包状态都带 `net`，选职业界面兼当房间，选了职业 = 准备好，房主才有“开战”和“再来一局”。
+
 - **职业系统**（2026-12-25；什么时候发生什么，全文在 `assets/sim/CONTRACT-CLASSES.md`）：
   - **`Fighter.classId === null` = 和加职业以前逐项相同**：`class-off.test.ts` 用三个种子的整局结果守着，标准答案是从旧版录的，**不要重录**，变红就是职业的改动漏到了没有职业的局里。只有 `createMatch({ classes: 'auto' })` 才发职业；正式游戏在 `royale.pack.ts` 末尾用 `config: { classes: true }` 打开，测试默认不开（所以多数预算测试量的是没有职业的局；真实对局、人人有职业的账在 `class-dress-session.test.ts`）。总开关是 `CLASS_SYSTEM.enabled`。
   - **代码在哪**：数值在 `config.ts` 的 `CLASS_SYSTEM` / `CLASSES` / `CLASS_MECHANICS`；查表、判断、几何在 `classes.ts`（纯函数；规则、AI、画面和发给 HUD 的数据都用它）；会改状态的规则在 `class-rules.ts`，由 `match.ts` / `movement.ts` / `combat.ts` / `strike.ts` / `damage.ts` 在固定的位置调用；AI 怎么用职业在 `bots.ts` 的 `playClass`，参数在文件开头，只影响 AI。
@@ -115,7 +127,7 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
   - **动画的先后**：摆画面的系统 `royale-view` 必须写明排在引擎的 `AnimationPlayback` 之前，否则每次换动作都会闪一帧张开双臂的初始姿势（`model-session.test.ts` 守着）。
   - **古龙的动作**（第 3 版）：三段攻击首尾相接，前一段的结尾就是后一段的蓄力（规则里出手当步结算、没有前摇），所以片段 2.3 秒比出手间隔 1.8 秒长，别去“修正”它，`manifest.ts` 里三段的先后也不能乱换。飞下来、怒吼、喷火（`dragon-fire.ts`，1 个实体）、砸地和镜头抖动都只是画面，由 `model-monster-layer.ts` 按动作播到哪来报，不碰规则。看全套动作用 `showcase=15`。
   - **边跑边打**：上半身和下半身各有一份权重、各自淡入淡出（`clip-map.ts` 的 `lower` / `upper`），遮罩由 `model-instance.ts` 照权重算；不要改回当帧换遮罩，武器会一帧跳出去（`overlay-blend.test.ts` 守着）。
-  - **主角（0 号）更显眼**（制作人 2026-12-24）：放大 1.4 倍、全身底色 ×1.6，只改画面，碰撞和攻击距离不变（`self-look.ts`；有职业时斗篷、披风这些大块布和标志件上的旧钢少提亮，否则发白，数在 `SELF_LOOK.cloth` / `sign`）；另有一盏补光和一盏身后的冷光跟着他（`glow-lights.ts` 的 `hero…`）。量模型原本尺寸 / 颜色的测试先调 `setSelfLook(false)`。
+  - **主角（`selfId()`，单机是 0 号）更显眼**（制作人 2026-12-24）：放大 1.4 倍、全身底色 ×1.6，只改画面，碰撞和攻击距离不变（`self-look.ts`；有职业时斗篷、披风这些大块布和标志件上的旧钢少提亮，否则发白，数在 `SELF_LOOK.cloth` / `sign`）；另有一盏补光和一盏身后的冷光跟着他（`glow-lights.ts` 的 `hero…`）。量模型原本尺寸 / 颜色的测试先调 `setSelfLook(false)`。
   - **打击反馈**（制作人 2026-12-24 定的三档：普通只闪白；暴击 / 回旋短顿加轻震；击杀 / 大阶 / 古龙砸地最重）：时长和幅度全在 `impact.ts` 的 `IMPACT`。“顿”只停出手者和挨打者的动作，位置照常跟规则走，不要用引擎的时间缩放。闪白是提亮的网格副本，盖在当前网格上，不占材质。雾影的雾刃打中人时，火花、暴击星、闪白和挨打的动作等刃尖飞到才亮，打死时爆开的土和烟团也等（`hitLag` / `bladeLag`，飞多快在 `blade-flight.ts`），别的都当场亮。声音在 `assets/ui/sfx.ts`，古龙的大动静由引擎发 `br-impact`。
   - **职业的声音**（2026-12-28）：自己放出来的走 `skill` 事件，16 米内别人放出来的走 `other-cast`（按远近 0.35～0.7 倍，永远比自己的轻；事件是整步跑完才发的，所以当场打死自己的那一下要看 `deathTick` 才发得出来，只判断 `alive` 会漏）。赤潮的低鸣是唯一的持续声：HUD 每收到一包状态就 `hum(true)` 续一次，断了 0.3 秒自己收，所以倒下、重开、加速、切后台都不会留尾巴，不要改成定死 4 秒的长音。改响度要量，不要凭感觉加：普通命中约 −37 LUFS，Q 放出 −26～−34，大招 −20～−25，低鸣约 −33。
   - **按职业换装**（2026-12-25）：清单的 `classes`（类型和规则在 `model-slots.ts`），节点叫 `sign_ / weapon_ / helmet_ / armor_<职业>`，文件里有就用、缺哪件哪件退回；别的职业的节点用 `stowNodes` 收起来，不占实体，不要改成只是藏着（8 个人会多 128 个实体）。模型有 `sign_<职业>` 就不画代码拼的背饰。没装备时手上的职业武器压成旧铁色（`BARE_IRON`）。战士文件现在是第 5 版，四套装束都在里面；节点表见 `assets/models/README.md` 第 4 节。逐风的两条飘带有自己的 6 根骨骼（`ribbon_l1～3` / `ribbon_r1～3`，挂在 `spine2` 下），怎么飘、怎么落地全写在模型的 10 段动作里，代码不管；以后加新动作也要给这 6 根写转动，不然播那一段时飘带是僵的。雾影的斗篷用自己的一块布 `team_cloth_mist`（清单 `classes.cloth`）。
@@ -169,6 +181,7 @@ node tools/headless-shot.mjs <输出目录> --url <preview_url> [--query "auto=1
 | `assets/sim/classes.ts` | 职业的纯函数，规则、AI、画面和发给 HUD 的数据（`hud-class.ts`）共用：`classOf` / `skillConfig` / `nextCast` / `ultReady` / `effectiveSpeed` / `skillReaches` / `styleTier` / `hasMainAffix` 等 |
 | `assets/sim/CONTRACT-CLASSES.md` | 职业的规矩：按键、前摇、战意、治疗和护盾、四个职业、一步里的先后。数字以 `config.ts` 为准 |
 | `assets/shared/royale-protocol.ts` | 引擎 ↔ HUD 的消息格式：`HudState`（`br-hud`，含首领状态 `boss`、职业面板 `self.cls`、选职业 `classSelect`）、`HudEvent`（`br-event`，含 `boss-spawn` / `boss-kill`，职业的 `cast` / `other-cast` / `class-proc` / `ult-ready` / `style-tier`）、`HudCommand`（`br-command`：`restart` / `autopilot` / `timescale`，搜刮和设置的几条，职业的 `select-class` / `change-class` / `auto-keep-main`）。没有职业时，和职业有关的字段一律不带 |
+| `assets/net/net-protocol.ts` | 局域网对战两头的消息格式（`NET_PROTOCOL` 版本号、各条消息、补丁 `NetPatch`、底稿 `NetBase`）。改了就要加版本号，服务器和网页必须是同一版 |
 | `assets/models/manifest.ts` | 模型槽位清单：每个槽位用哪个文件、怎么摆、动画叫什么、哪些材质要染色，以及几个调试开关（`debug.*`，默认都是关）。槽位名（如 `character.hero`、`monster.thornling`）被画面层和测试引用 |
 
 `forge.json#roots` 的 GUID 由各根 Pack 的 packageId 和输出键派生，不是手写的；改了 Pack 的 packageId 就要同步 `forge.json`。

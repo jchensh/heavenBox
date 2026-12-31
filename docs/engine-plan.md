@@ -43,6 +43,7 @@
 | 给测试 / 自动试玩读状态 | `gameHost.gameProjection.registerRead` | `royale.pack.ts`（id `royale.match`） | — |
 | 无渲染器整机测试 | `new World({ assets })` + `AssetRegistry` + 默认解码器 | `assets/game/__tests__/royale-harness.ts` | 只能证明逻辑和实体 / 材质数量，不能证明画面好看 |
 | 物理 | Rapier（@forgeax/engine/physics） | 不用 | 模拟是 2D 平面上的圆形碰撞，自己算；模板的 `physics.pack.json` 已删除 |
+| 局域网对战（2026-12-31） | 引擎有联机模块（目录里的 NetEndpoint / NetSession / Authority replication / Per-session replication visibility / Node WebSocket listener） | 不用：`assets/net/`（消息、谁能看到什么、只发变了的、房间、录像）+ `tools/play-ws.mjs` / `play-host.mjs`（试玩服务里的裁判）+ `assets/game/net-client.ts` / `net-driver.ts`（浏览器这一头） | **缺口**：引擎的同步是同步 World 里的实体和组件，裁判那一头得跑一个引擎 World；本项目的规则是引擎之外的纯数据（`assets/sim`），裁判是试玩服务那个 Node 进程，直接装载规则源码、不带引擎。所以自己写了一层：浏览器只发操作，服务器每步把“这个人该看到的那一份”和上一步比、只发变了的格子。浏览器端的 WebSocket 在引擎线程里用标准 `WebSocket` 开，没有用引擎的客户端。记在 `docs/feedback.md`，全貌见 `docs/lan-versus.md` |
 
 预算（`royale.match` 投影里能读到；上限是网格实体 900、材质 93，在 `royale.pack.ts`，是帧率的保险，不要调大）。无渲染器整机测试的实测数：
 
