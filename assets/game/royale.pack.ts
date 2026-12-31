@@ -554,6 +554,9 @@ export const royale: Plugin.Object<RoyaleConfig | undefined> = {
             },
             onEvent: onSimEvent,
             onSkippedEvent: onMissedEvent,
+            // 局域网对战里一口气追上：中间那些步里自己的出手没数进去、普通怪死了（还会沿用同一个编号复活）也没清，
+            // “这只怪我打了几下”已经不准了，从最后一步起重新数（单机永远不会走到这里）。
+            onCatchUp: () => hits.reset(),
           });
           // 首领出场前的预兆（地面上一圈圈往外长的红环）：只读模拟状态。
           fx.bossOmen(driver.state, world.getResource(Time).elapsed);

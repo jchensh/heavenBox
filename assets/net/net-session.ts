@@ -10,7 +10,7 @@
  *  - 房间：选职业 / 开战 / 再来一局，只在说得通的时候才发，别的时候本地就不理；
  *  - 对局：收到 begin 建一份新的复制品，之后的 tick 先排队，由接对局的那一层每个固定步来取（planTicks → applyNextTick）；
  *  - 每秒一次 ping、5 秒没动静就报“该重连了”；
- *  - 把这些拼成界面要的那一份房间状态（hudNet()，形状就是 royale-protocol.ts 的 HudNet，五条约定写在那个类型上面）。
+ *  - 把这些拼成界面要的那一份房间状态（hudNet()，形状就是 royale-protocol.ts 的 HudNet，几条约定写在那个类型上面）。
  *
  * 【接对局的那一层每一帧 / 每个固定步怎么调】
  *   每帧一次：  update()          到点就发 ping；太久没收到任何东西 → wantsReconnect 变 true（连接的主人看到就断开、重连）
@@ -27,7 +27,8 @@
  * 落后超过半秒（队列里多于 jumpBehindTicks = 30 条：切走窗口几秒再回来、网络卡了半秒以上）：不再一步 4 条地慢慢快进——
  * 那样玩家要看一两秒 4 倍速的旧画面，这期间按的键却作用在服务器的“现在”上。planTicks 这时一次返回“除了缓冲以外的全部”，
  * 接对局的那一层看到这个数比 maxTicksPerFrame 大，就一口气打完、中间那些步不放特效（见 assets/game/net-driver.ts）。
- * 积到 maxQueueTicks（3600 条，一分钟）还没人来取（窗口切走了一分钟以上）才放弃这条连接、重新要底稿。
+ * 积到 maxQueueTicks（3600 条，一分钟）还没人来取（窗口切走了一分钟以上）才放弃手里这些补丁、重新要底稿：
+ * 这时连接本身是好的（wantsFreshBase 为 true），连接的主人不用等，先连上新的再放开旧的，服务器那头这个人一直连着、电脑不会接管。
  *
  * 【补丁中间缺号行不行】行，但只限“服务器那一步没给他算补丁”的缺号：服务器比的是“上一次算给他的样子”，
  * 下一条补丁自然把落下的状态一起带上（落下的那几步的事件不补）。反过来，服务器算出来了、浏览器却没打上去的补丁，
@@ -192,6 +193,12 @@ export interface Session {
   /** wantsReconnect 是因为什么（给日志看的一句话）；没有是空串。 */
   readonly problem: string;
   /**
+   * wantsReconnect 只是因为“补丁攒得太多，要一份新底稿”（页面被切走一分钟以上）：连接本身是好的。
+   * 连接的主人这时不用等那一秒，而且该先连上新的、再放开旧的——服务器看到同一个口令从新连接进来，会直接把人换到新连接上，
+   * 中间没有“掉线了”的那一刻，电脑不会替他打，别人也看不到他掉线。
+   */
+  readonly wantsFreshBase: boolean;
+  /**
    * 被拒的原因（程序看的那个词，见 REFUSE；被别的窗口顶掉是 REFUSED_REPLACED）；没被拒是空串。被拒以后不要自动重连
    * （玩家自己要再试就再调 opened()，会清掉）。进了门以后“发得太快”被断开不算被拒（照常重连）。
    */
@@ -200,6 +207,11 @@ export interface Session {
   readonly queued: number;
   /** 界面要的房间状态（每次都是新对象）。 */
   hudNet(): SessionHudNet;
+  /**
+   * 连接的主人给的一句说明（比如“一直连不上，多半是打开网页用的名字服务器不认”）：还没进门、或者掉线正在重连的时候放在 hudNet().notice 里；
+   * 服务器给的话（被拒的原因、提示）优先。给空串 = 收回。进了门（收到房间名单）自动收回。
+   */
+  setLinkNote(text: string): void;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -274,7 +286,10 @@ export function createSession(options: SessionOptions): Session {
   let refusedReason = '';
   let refusedText = '';
   let wantsReconnect = false;
+  let wantsFreshBase = false;
   let problem = '';
+  /** 连接的主人给的说明（见 setLinkNote）。 */
+  let linkNote = '';
   let lastHeardAt = 0;
   let lastPingAt = 0;
   let pingMs = -1;
@@ -336,9 +351,10 @@ export function createSession(options: SessionOptions): Session {
     newestTick = -1;
   }
 
-  /** 这条连接不能再用了：复制品留着（画面停在原地），等重连以后的新底稿。 */
-  function fail(reason: string): void {
+  /** 这条连接不能再用了：复制品留着（画面停在原地），等重连以后的新底稿。freshBase = 连接本身是好的，只是要一份新底稿。 */
+  function fail(reason: string, freshBase = false): void {
     wantsReconnect = true;
+    wantsFreshBase = freshBase;
     problem = reason;
     synced = false;
     started = false;
@@ -381,6 +397,7 @@ export function createSession(options: SessionOptions): Session {
     room = next;
     roomFresh = true;
     everJoined = true;
+    linkNote = '';
     const me = self();
     if (me !== null) name = me.name;
     if (next.phase === 'lobby') dropMatch();
@@ -419,7 +436,7 @@ export function createSession(options: SessionOptions): Session {
     if (!isIndex(tick) || tick < newestTick) return;
     queue.push(message);
     newestTick = tick;
-    if (queue.length > maxQueueTicks) fail(`积压了 ${queue.length} 步，重新要底稿`);
+    if (queue.length > maxQueueTicks) fail(`积压了 ${queue.length} 步，重新要底稿`, true);
   }
 
   function onPong(raw: Record<string, unknown>): void {
@@ -439,6 +456,7 @@ export function createSession(options: SessionOptions): Session {
     let notice = '';
     if (phase === 'refused') notice = refusedText;
     else if (noticeText !== '' && now() - noticeAt < noticeMs) notice = noticeText;
+    else if (phase === 'connecting' || phase === 'lost') notice = linkNote;
     return { phase, host: isHost(), waiting: waitingNow(), players, notice, pingMs: pingMs < 0 ? -1 : Math.round(pingMs) };
   }
 
@@ -453,6 +471,7 @@ export function createSession(options: SessionOptions): Session {
       refusedReason = '';
       refusedText = '';
       wantsReconnect = false;
+      wantsFreshBase = false;
       problem = '';
       lastHeardAt = now();
       lastPingAt = lastHeardAt;
@@ -485,6 +504,7 @@ export function createSession(options: SessionOptions): Session {
           refusedReason = reason;
           refusedText = words;
           wantsReconnect = false;
+          wantsFreshBase = false;
           return;
         }
         case 'pong':
@@ -525,6 +545,7 @@ export function createSession(options: SessionOptions): Session {
       started = false;
       queue = [];
       wantsReconnect = false;
+      wantsFreshBase = false;
       if (code === CLOSE_REPLACED && refusedReason === '') {
         refusedReason = REFUSED_REPLACED;
         refusedText = REPLACED_TEXT;
@@ -671,6 +692,9 @@ export function createSession(options: SessionOptions): Session {
     get problem() {
       return problem;
     },
+    get wantsFreshBase() {
+      return wantsReconnect && wantsFreshBase;
+    },
     get refusedReason() {
       return refusedReason;
     },
@@ -678,5 +702,8 @@ export function createSession(options: SessionOptions): Session {
       return queue.length;
     },
     hudNet,
+    setLinkNote(text: string): void {
+      linkNote = shownText(text);
+    },
   };
 }

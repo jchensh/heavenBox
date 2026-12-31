@@ -17,10 +17,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   更新：构建并验过以后 `node tools/play-publish.mjs`（工作副本里要加 `--root <主目录>/.play`），刷新网页就是新版，不用重启。开关：`pwsh tools/play-service.ps1 install | status | uninstall`。开发时自己验证仍然走上一条的预览工具，没验过的版本不要发布上去。
 - **局域网试玩入口 `https://<这台电脑的地址>:8843/`**（制作人 2026-12-31 要的）：同一个局域网里的同事用浏览器直接玩，发的和上一条是同一份成品。也是登录自启、没有窗口、掉了 1 分钟内自己起来，和 8800 各装各的：`pwsh tools/play-service.ps1 install -Lan | status -Lan | uninstall -Lan`（`status -Lan` 会打印同事该打开的网址）。
   必须是 https（浏览器只在 localhost 或 https 下才给用显卡），证书是自己签的，放在 `.play/lan/`、不进仓库：同事第一次打开点“高级 → 继续前往”，**不要把证书导入系统**。这台电脑换了地址，下次启动自动按新地址重做证书。跑的是拷进 `.play` 的副本 `lan.mjs`（靠旁边的 `server.mjs` 发文件、`ws.mjs` / `host.mjs` 管对战），`play-publish.mjs` 每次发布把四份一起换。
-  不改防火墙：同事连不上先 `status -Lan`，再查防火墙和公司网络。验证它用 `node tools/headless-shot.mjs <目录> --url https://<地址>:8843/ --insecure --query "class=auto"`。装着它 = 这台电脑开着就一直对局域网开着 8843 端口，不用了就 `uninstall -Lan`。
-- **局域网对战走同一个试玩服务**（2026-12-31）：网址后面加 `?vs=1`（可再加 `&name=名字`）就进房间，不加就是原来的单机。裁判是试玩服务那个进程（`host.mjs` 在 `/__vs` 上开一个房间，8800 和 8843 各有各的房间），规则源码由 `play-publish.mjs` 每次发布时拷进 `releases/<版本>/host/`，所以**发布以后又改了 `assets/sim` / `assets/net` 要重新构建再发布**，否则网页和裁判不是同一版。
-  **服务脚本读进内存就不再变**：`tools/play-*.mjs` 改过以后，正在跑的 8800 / 8843 要各重装一次才生效（`pwsh tools/play-service.ps1 install` / `install -Lan`）；`status` 那一行会写对战开没开。对局中不要发布新版（那时刷新页面的人这一局回不来）。
-  每局的录像在 `.play/replays/`（留最新 30 份），`node tools/replay-check.mjs <录像>` 重放核对并打印每个真人的操作统计：退出码 0 = 全对上，3 = 后面有一段没东西可对，1 = 对不上。
+  不改防火墙：同事连不上先 `status -Lan`，再查防火墙和公司网络。同事要用 `status -Lan` 打印出来的那个地址打开：用别的名字（公司内网的域名、经过代理）打开时网页能开，但对战连不上（服务器只认自己的地址和名字）。验证它用 `node tools/headless-shot.mjs <目录> --url https://<地址>:8843/ --insecure --query "class=auto"`。装着它 = 这台电脑开着就一直对局域网开着 8843 端口，不用了就 `uninstall -Lan`。
+- **局域网对战走同一个试玩服务**（2026-12-31）：网址后面加 `?vs=1`（可再加 `&name=名字`）就进房间，不加就是原来的单机。裁判是试玩服务那个进程（`host.mjs` 在 `/__vs` 上开一个房间，8800 和 8843 各有各的房间），规则源码由 `play-publish.mjs` 每次发布时拷进 `releases/<版本>/host/`，所以**发布以后又改了 `assets/sim` / `assets/net` / `assets/shared` 要重新构建再发布**，否则网页和裁判不是同一版。`play-publish.mjs` 发布前会核对（成品首页里的版本号是仓库里的一个提交，而且这三个目录里要拷的文件和那个提交一模一样），对不上就不发布；确实要发加 `--force`。
+  默认同一个地址最多进 2 个人（本机回环不限）；几个同事从同一个地址出来（隔着一层路由器）时装服务加 `-PerAddress <几个>`。每一版里的 `host/` 试玩服务不发给任何人，压缩包里也不带。
+  **服务脚本读进内存就不再变**：`tools/play-*.mjs` 改过以后，正在跑的 8800 / 8843 要各重装一次才生效（`pwsh tools/play-service.ps1 install` / `install -Lan`；**在工作副本里运行要加 `-Root <主目录>\.play`**，不加会报“找不到服务目录”，自启任务指着别的目录时也不会装）；`status` 那一行会写对战开没开，没开会写原因和该做什么。
+  **对局中不要发布新版**（那时刷新页面的人这一局回不来），**也不要重装服务**（进程被强行停掉，这一局当场中断，录像没有结尾、核对出来是退出码 3）。`install` 发现房间里有一局正在打会停下来说明，确实要装加 `-Force`；`status` 会写“有一局正在打”。
+  每局的录像在 `.play/replays/`（留最新 30 份；发布工具清旧版本时会给还有录像指着的那几版留下规则源码），`node tools/replay-check.mjs <录像>` 重放核对并打印每个真人的操作统计：退出码 0 = 全对上，3 = 后面有一段没东西可对，1 = 对不上或者没法核对（比如不到 10 秒就停的一局、给的不是录像），2 = 用法不对。
   开发时自己验证：构建 → `node tools/play-publish.mjs --root <临时目录>` → `node tools/play-server.mjs --root <临时目录> --port 0`（只听本机，用它打印的 127.0.0.1 那个端口），不要发到真的 `.play`。
 - **绝不打开可见窗口**：不运行 `forgeax dev start`、`project play`、`project capture`、`project view`（有显示器时会弹出浏览器），不移动或聚焦窗口，不往桌面发按键。看画面只用 `tools/headless-shot.mjs`（无界面 Chrome）。
 - **Claude 桌面应用的内置浏览器跑不了这个游戏**（不能从 blob Worker 里再创建 Worker，会报 `render-worker-failed`）。验证画面用无界面 Chrome，真人试玩用前台 Chrome。

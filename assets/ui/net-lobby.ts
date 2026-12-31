@@ -100,7 +100,8 @@ export const REFUSED_TEXT = '进不了房间';
 /** 按钮下面那行字。 */
 export function lobbyNoteText(stage: LobbyStage, net: Pick<HudNet, 'host' | 'notice'>): string {
   switch (stage) {
-    case 'connecting': return '正在进房间…';
+    // 一直连不上时引擎会给一句原因（比如“请用地址打开”）：有就显示它，不能一直只是“正在进房间…”。
+    case 'connecting': return net.notice.trim() === '' ? '正在进房间…' : net.notice;
     case 'refused': return net.notice.trim() === '' ? REFUSED_TEXT : net.notice;
     case 'offline': return '和服务器断开了，正在重连…';
     case 'waiting': return '这一局已经开打了，等下一局';

@@ -58,7 +58,8 @@ export function findRules(root, head, project = join(TOOLS, '..')) {
     }
   }
   const local = join(project, 'assets');
-  if (hasRules(local)) return { dir: local, note: `项目里现在的规则（${local}）`, exact: false };
+  // 说明里不写目录：这段输出常被整段贴给别人看，不该带着这台电脑上的盘符和路径。
+  if (hasRules(local)) return { dir: local, note: '项目里现在的规则', exact: false };
   return null;
 }
 
@@ -78,10 +79,21 @@ function table(rows) {
 const percent = (share) => `${Math.round(share * 100)}%`;
 const seconds = (ticks) => `${(ticks / TICKS_PER_SECOND).toFixed(1)} 秒`;
 
-function standingsText(standings) {
+/** classNames = 职业代号 → 中文名（从重放用的那一版规则里读的；读不到的照代号写）。 */
+function standingsText(standings, classNames = {}) {
   const rows = [['名次', '名字', '座位', '职业', '击败']];
-  for (const s of standings) rows.push([s.rank > 0 ? String(s.rank) : '没打完', s.name, String(s.seat), s.classId ?? '无', String(s.kills)]);
+  for (const s of standings) rows.push([s.rank > 0 ? String(s.rank) : '没打完', s.name, String(s.seat), s.classId === null || s.classId === undefined ? '无' : (classNames[s.classId] ?? s.classId), String(s.kills)]);
   return table(rows);
+}
+
+/** 那一版规则里每个职业叫什么（config.ts 的 CLASSES）；读不到返回空的。 */
+async function loadClassNames(url) {
+  const names = {};
+  try {
+    const { CLASSES } = await import(url);
+    for (const [id, row] of Object.entries(CLASSES ?? {})) if (typeof row?.name === 'string' && row.name !== '') names[id] = row.name;
+  } catch { /* 旧的规则里没有职业：照代号写 */ }
+  return names;
 }
 
 function auditText(seats) {
@@ -125,7 +137,10 @@ async function main(argv) {
   const rootAt = argv.indexOf('--root');
   const rootOption = rootAt < 0 ? undefined : argv[rootAt + 1];
   const files = argv.filter((arg, i) => !arg.startsWith('--') && (rootAt < 0 || i !== rootAt + 1));
-  if (files.length !== 1 || (rootAt >= 0 && rootOption === undefined)) {
+  // 不认识的选项不能悄悄当没看见：写错了的人会以为它生效了。
+  const unknown = argv.filter((arg) => arg.startsWith('--') && arg !== '--root');
+  if (files.length !== 1 || unknown.length > 0 || (rootAt >= 0 && (rootOption === undefined || rootOption.startsWith('--')))) {
+    if (unknown.length > 0) console.error(`不认识的选项：${unknown.join(' ')}`);
     console.error('用法：node tools/replay-check.mjs <录像文件.ndjson> [--root <服务目录>]');
     return 2;
   }
@@ -134,20 +149,27 @@ async function main(argv) {
   try {
     text = readFileSync(file, 'utf8');
   } catch (error) {
-    console.error(`读不了录像：${error.message}`);
+    if (error?.code === 'ENOENT') console.error(`找不到这个录像文件：${files[0]}（录像在 <服务目录>\\replays\\ 里，文件名是 年月日-时分秒-对局编号.ndjson）`);
+    else if (error?.code === 'EISDIR') console.error(`给的是一个文件夹，不是录像文件：${files[0]}（要给里面的某一个 .ndjson 文件）`);
+    else console.error(`读不了录像：${error.message}`);
     return 1;
   }
   // 录像就在某个服务目录的 replays/ 里：那个目录就是服务目录。
   const beside = dirname(dirname(file));
   const root = resolve(rootOption ?? (basename(dirname(file)) === 'replays' && existsSync(join(beside, 'releases')) ? beside : join(TOOLS, '..', '.play')));
   const head = readHead(text);
+  // 第一行就不是录像的开头：直接说给错了文件，不往下找规则（免得先看到两行讲“规则是哪一版”的话，以为是录像坏了）。
+  if (head === null || head.k !== 'head') {
+    console.log(`没法核对：这不是对战录像文件（${basename(file)}）。录像是试玩服务写在 <服务目录>\\replays\\ 里的 .ndjson 文件。`);
+    return 1;
+  }
   const rules = findRules(root, head);
   if (rules === null) {
     console.error(`找不到重放要用的规则：${root} 里没有这一版，项目里也没有 assets/net 和 assets/sim。`);
     return 1;
   }
 
-  console.log(`录像：${file}`);
+  console.log(`录像：${basename(file)}`);
   if (head !== null && typeof head.matchId === 'number') {
     const started = typeof head.startedAt === 'number' ? new Date(head.startedAt).toLocaleString('zh-CN', { hour12: false }) : '不知道';
     console.log(`对局：编号 ${head.matchId}，${started} 开打，版本号 ${head.release === '' || head.release === undefined ? '（没有）' : head.release}，真人 ${head.options?.humanCount ?? '?'} 个`);
@@ -164,13 +186,14 @@ async function main(argv) {
     console.error(`规则装载不了：${error.message}`);
     return 1;
   }
+  const classNames = await loadClassNames(at('sim/config.ts'));
 
   console.log('');
   console.log(verdict(result));
   if (result.standings.length > 0) {
     console.log('');
     console.log(`名次（重放出来的${result.complete ? '' : '；这一局没打完，还活着的没有名次'}）：`);
-    console.log(standingsText(result.standings));
+    console.log(standingsText(result.standings, classNames));
   }
   if (result.seats.length > 0) {
     console.log('');

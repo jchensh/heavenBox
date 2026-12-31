@@ -13,6 +13,7 @@ import { MatchDriver, NO_INPUT } from '../match-driver.ts';
 import { isAnnouncement, UNACKED_MAX } from '../net-driver.ts';
 import { keyWait } from '../player-input.ts';
 import { selfId, setSelfId } from '../self-id.ts';
+import { placeLoot } from './loot-fixtures.ts';
 import { createVsKit, KIT_RELEASE, type VsKit } from './net-driver-kit.ts';
 
 afterEach(() => setSelfId(0));
@@ -23,8 +24,9 @@ const cmd = (command: Bare<HudCommand>): HudCommand => ({ type: 'br-command', ..
 interface Rig {
   readonly kit: VsKit;
   readonly driver: MatchDriver;
-  /** 最近一个固定步里：记了几次旧位置、照常放的事件、只当播报交上来的事件。 */
+  /** 最近一个固定步里：记了几次旧位置、照常放的事件、只当播报交上来的事件、说了几次“这一步是跳过去的”。 */
   before: number;
+  jumps: number;
   events: SimEvent[];
   skipped: SimEvent[];
   /** syncNet 说过几次“画面要重新进场”。 */
@@ -38,18 +40,25 @@ function startAlone(kit: VsKit = createVsKit(), classId: 'gale' | 'cleaver' = 'g
   let seeds = 0;
   const driver = new MatchDriver(() => 900 + seeds++, undefined, true, kit.env);
   const rig: Rig = {
-    kit, driver, before: 0, events: [], skipped: [], reentries: 0,
+    kit, driver, before: 0, jumps: 0, events: [], skipped: [], reentries: 0,
     frame(input = {}, n = 1) {
       for (let i = 0; i < n; i += 1) {
         kit.pump();
         if (driver.syncNet() !== null) rig.reentries += 1;
         rig.before = 0;
+        rig.jumps = 0;
         rig.events = [];
         rig.skipped = [];
         driver.step({ ...NO_INPUT, ...input }, {
           beforeStep: () => void (rig.before += 1),
           onEvent: (event) => void rig.events.push(event),
           onSkippedEvent: (event) => void rig.skipped.push(event),
+          // 要在最后一步之前说：最后一步的事件是照常交的，得数进新的一轮里。
+          onCatchUp: () => {
+            rig.jumps += 1;
+            expect(rig.before).toBe(0);
+            expect(rig.events).toEqual([]);
+          },
         });
       }
     },
@@ -126,12 +135,93 @@ describe('页面被切走（画面帧停了，网络和定时器照常）', () =
     expect(rig.skipped.every(isAnnouncement)).toBe(true);
     expect(driver.state.fighters[5]!.alive).toBe(false);
     expect(driver.netStarved).toBe(false);
+    // 这一步是跳过去的：画面层靠它把“这只怪我打了几下”重新数（中间那些步的出手、普通怪的死活它都没看到）。
+    expect(rig.jumps).toBe(1);
+    rig.frame();
+    expect(rig.jumps).toBe(0);
     // 落后不到半秒的照旧一步几条地追，每一条都记旧位置、放事件。
     kit.pump(20);
     rig.frame();
     expect(rig.before).toBeGreaterThanOrEqual(2);
     expect(rig.before).toBeLessThanOrEqual(4);
     expect(rig.skipped).toEqual([]);
+    expect(rig.jumps).toBe(0);
+  });
+
+  // 复审后补：补丁攒满一分钟（3600 条）要重新要底稿。改之前是断开、等 1 秒再连：这 1 秒里电脑替他打，别人看到“掉线了”“回来了”。
+  for (const seconds of [61, 75, 300]) {
+    it(`切走 ${seconds} 秒（超过一分钟）：回来当场换一条连接要新底稿，电脑一步都没替他打，别人看不到他掉线`, () => {
+      const rig = startAlone();
+      const { kit, driver } = rig;
+      // 对局中途进来的另一个人（没有座位，只收房间名单和提示）：看他眼里这个人掉没掉线。
+      const other = kit.raw('乙');
+      rig.frame({ moveX: 1 }, 30);
+      let botSteps = 0;
+      kit.server.afterStep = (state) => void (botSteps += state.fighters[0]!.isBot ? 1 : 0);
+      const seen = (): number => other.messages.length;
+      const before = seen();
+      kit.pump(seconds * 60);
+      expect(kit.sockets).toHaveLength(1);
+      // 回来：第一步就开了新连接（不等 1 秒），几步之内拿到新底稿接着走。
+      const backAt = kit.clock.now;
+      let lostFrames = 0;
+      for (let i = 0; i < 90; i += 1) {
+        rig.frame();
+        if (driver.hudNet!.phase !== 'playing') lostFrames += 1;
+      }
+      expect(kit.sockets).toHaveLength(2);
+      expect(kit.sockets[1]!.bornAt - backAt).toBeLessThan(100);
+      expect(lostFrames).toBeLessThanOrEqual(4);
+      expect(botSteps).toBe(0);
+      expect(server(rig).fighters[0]!.isBot).toBe(false);
+      expect(kit.room.snapshot().players.find((p) => p.name === '阿青')).toMatchObject({ connected: true, seat: 0 });
+      // 别人那里：没有“掉线了 / 回来了”的提示，名单里他也一直连着。
+      const news = other.messages.slice(before);
+      expect(news.filter((m) => m.t === 'notice')).toEqual([]);
+      for (const m of news) if (m.t === 'room') expect(m.players.find((p) => p.name === '阿青')?.connected).toBe(true);
+      // 同一局接上：不重建摆设，追到只差缓冲，操作照常到服务器；旧连接已经放开。
+      expect(rig.reentries).toBe(1);
+      expect(server(rig).tick - driver.state.tick).toBeLessThanOrEqual(4);
+      expect(kit.sockets[0]!.state).toBe('closed');
+      expect(kit.room.snapshot().connections).toBe(2);
+      rig.frame({ moveX: -1 }, 20);
+      expect(kit.sockets[1]!.sent.filter((t) => t.startsWith('{"t":"in"')).length).toBeGreaterThanOrEqual(15);
+      // 站了五分钟的那一次，人已经被风暴收走了：倒下的人的操作服务器不喂给规则。
+      if (server(rig).fighters[0]!.alive) expect(lastFed(rig)).toMatchObject({ moveX: -1 });
+      expect(kit.sockets).toHaveLength(2);
+    });
+  }
+
+  // 复审后补：画面帧停了以后替玩家发的那条“什么都不按”，在服务器眼里等于“松过手了”。
+  it('按着方向开的对比窗口，画面卡 1 秒：窗口不会被恢复以后还按着的方向键关掉（改之前必关）；真切走 5 秒以上才替他松手站住', () => {
+    const rig = startAlone();
+    const { kit, driver } = rig;
+    const me = server(rig).fighters[0]!;
+    me.autoDismantleBelow = 0;
+    placeLoot(server(rig), me.x - 1.2, me.z, 'helmet', 3);
+    rig.frame({}, 10);
+    rig.frame({ moveX: 1, interact: true });
+    rig.frame({ moveX: 1 }, 20);
+    expect(me.looting).toMatchObject({ moveArmed: false });
+    expect(driver.state.fighters[selfId()]!.looting).not.toBeNull();
+    // 画面卡 1 秒（网络和定时器照常），手一直按着方向。
+    kit.pump(60);
+    expect(me.looting).toMatchObject({ moveArmed: false });
+    rig.frame({ moveX: 1 }, 40);
+    expect(me.looting).not.toBeNull();
+    expect(kit.server.events.get('loot-close@0') ?? 0).toBe(0);
+    // 真的切走了（5 秒）：照发那条“站住”——窗口要是被别人拿空关掉了，人不能照着切走前的方向一直走下去。
+    kit.pump(5 * 60);
+    expect(lastFed(rig)).toMatchObject({ moveX: 0, moveZ: 0 });
+    expect(me.looting).toMatchObject({ moveArmed: true });
+  });
+
+  it('没开对比窗口时照旧：画面帧停半秒多一点就替他站住', () => {
+    const rig = startAlone();
+    rig.frame({ moveX: 1 }, 30);
+    expect(lastFed(rig)).toMatchObject({ moveX: 1 });
+    rig.kit.pump(70);
+    expect(lastFed(rig)).toMatchObject({ moveX: 0, moveZ: 0 });
   });
 
   it('哪些事件算播报：倒下、缩圈、决战、首领、对局结束、自己的装备和境界提示；出手、冲刺、前摇、掉落都不算', () => {
@@ -168,6 +258,41 @@ describe('上行卡住（Wi-Fi 抖了一下），攒下的操作一起到', () =
       expect(rig.reentries).toBe(0);
       expect(server(rig).fighters[0]!.isBot).toBe(false);
       expect(lastFed(rig)).toMatchObject({ moveZ: 1 });
+    });
+  }
+
+  // 复审后补：卡得再久一点、玩家又在连按键（发现没反应的人都会这么按），攒下的加上恢复后那一秒照常发的，以前会超过服务器一秒 120 条的上限。
+  for (const [frames, everyFrames] of [[270, 15], [294, 15], [270, 10], [480, 0], [570, 10]] as const) {
+    const what = everyFrames === 0 ? '只按着方向' : `每 ${everyFrames} 帧按一下空格 / Q / F`;
+    it(`卡 ${(frames / 60).toFixed(1)} 秒、${what}：恢复以后不会被服务器当成“发得太多太快”断开，电脑一步都没替他打`, () => {
+      const rig = startAlone();
+      const { kit, driver } = rig;
+      rig.frame({ moveZ: 1 }, 30);
+      const socket = kit.live!;
+      let botSteps = 0;
+      kit.server.afterStep = (state) => void (botSteps += state.fighters[0]!.isBot ? 1 : 0);
+      kit.holdUplink = true;
+      for (let i = 0; i < frames; i += 1) {
+        const press = everyFrames > 0 && i % everyFrames === 0;
+        const key = Math.floor(i / Math.max(1, everyFrames)) % 3;
+        rig.frame({ moveZ: 1, dash: press && key === 0, whirlwind: press && key === 1, interact: press && key === 2 });
+      }
+      kit.holdUplink = false;
+      // 攒下的（操作和每秒一条的 ping）在同一瞬间到服务器。
+      const burst = kit.releaseUplink();
+      expect(burst).toBeLessThan(100);
+      rig.frame({ moveZ: 1 }, 240);
+      expect(kit.sockets).toHaveLength(1);
+      expect(kit.live).toBe(socket);
+      expect(kit.reports).toEqual([]);
+      expect(driver.hudNet).toMatchObject({ phase: 'playing', notice: '' });
+      expect(rig.reentries).toBe(0);
+      expect(botSteps).toBe(0);
+      // 恢复以后操作照常到服务器，限速不会赖着不走：最后一秒还是每步一条。
+      expect(lastFed(rig)).toMatchObject({ moveZ: 1 });
+      const before = socket.sent.filter((t) => t.startsWith('{"t":"in"')).length;
+      rig.frame({ moveZ: 1 }, 60);
+      expect(socket.sent.filter((t) => t.startsWith('{"t":"in"')).length - before).toBe(60);
     });
   }
 

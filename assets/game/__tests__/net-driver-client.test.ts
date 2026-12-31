@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { CLOSE_REPLACED, REFUSED_REPLACED } from '../../net/net-session.ts';
 import { ROOM_CLOSE } from '../../net/net-room.ts';
-import { CONNECT_TIMEOUT_MS, createNetClient, NO_SERVICE_TEXT, REFUSED_NO_SERVICE, serviceUrls, type NetClient } from '../net-client.ts';
+import { CONNECT_TIMEOUT_MS, createNetClient, HANDSHAKE_HINT_AFTER, LINK_HINT_TEXT, NO_SERVICE_TEXT, REFUSED_NO_SERVICE, serviceUrls, type NetClient } from '../net-client.ts';
 import { createVsKit, FRAME_MS, KIT_RELEASE, type VsKit } from './net-driver-kit.ts';
 
 /** 让 fetch 的回答落地（几个微任务）。 */
@@ -107,18 +107,45 @@ describe('连接', () => {
       const client = open(kit, setup.noFetch === true ? { fetch: null } : {});
       run(kit, client, 50);
       await settle();
+      // 头两次没连上：不管状态页怎么说，都还只是“正在进房间”。
+      expect(client.session.hudNet()).toMatchObject({ phase: 'connecting', notice: '' });
       run(kit, client, 32_000);
       await settle();
       expect(client.session.phase).toBe('connecting');
-      expect(client.session.hudNet().notice).toBe('');
+      // 状态页说这里有对战服务、握手却连着几次都被拒（打开网页用的名字服务器不认、没报到的连接太多）：
+      // 改之前界面永远只有“正在进房间…”，没有任何原因。问不到状态页的（服务可能只是在重启）不乱猜。
+      expect(client.session.hudNet().notice).toBe(setup.playInfo !== undefined && setup.playInfo !== 'error' ? LINK_HINT_TEXT : '');
       expect(bornAfter(kit, start)).toEqual([0, 1, 3, 7, 15, 23, 31]);
       expect(kit.asked).toHaveLength(setup.noFetch === true ? 0 : 1);
-      // 服务起来了：下一次就连上。
+      // 服务起来了：下一次就连上，那句话也收掉。
       kit.reachable = true;
       run(kit, client, 9000);
       expect(client.session.phase).toBe('lobby');
+      expect(client.session.hudNet().notice).toBe('');
       expect(client.attempts).toBe(kit.sockets.length);
     }
+  });
+
+  it(`状态页说有对战服务：第 ${HANDSHAKE_HINT_AFTER} 次没连上才给那句话，之前不给；进过房间以后再断线不给（那是真的掉线）`, async () => {
+    const kit = createVsKit();
+    kit.reachable = false;
+    kit.playInfo = { vs: true };
+    const client = open(kit);
+    run(kit, client, 50);
+    await settle();
+    run(kit, client, 2000);
+    expect(kit.sockets).toHaveLength(HANDSHAKE_HINT_AFTER - 1);
+    expect(client.session.hudNet().notice).toBe('');
+    run(kit, client, 2000);
+    expect(kit.sockets).toHaveLength(HANDSHAKE_HINT_AFTER);
+    expect(client.session.hudNet()).toMatchObject({ phase: 'connecting', notice: LINK_HINT_TEXT });
+    kit.reachable = true;
+    run(kit, client, 5000);
+    expect(client.session.hudNet()).toMatchObject({ phase: 'lobby', notice: '' });
+    kit.reachable = false;
+    kit.cut(kit.live!);
+    run(kit, client, 20_000);
+    expect(client.session.hudNet()).toMatchObject({ phase: 'lost', notice: '' });
   });
 
   it('连接发出去没人答：5 秒算没连上，照常重连', () => {

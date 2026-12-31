@@ -241,8 +241,8 @@ function pointTo(name: string): void {
   writeFileSync(join(root, 'current.json'), `${JSON.stringify({ release: name })}\n`);
 }
 const removeDir = (dir: string): void => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-function replayCheck(file: string): { status: number | null; stdout: string; stderr: string } {
-  const run = spawnSync(process.execPath, [join(TOOLS, 'replay-check.mjs'), file, '--root', root], { encoding: 'utf8', timeout: 30_000 });
+function replayCheck(file: string, ...more: string[]): { status: number | null; stdout: string; stderr: string } {
+  const run = spawnSync(process.execPath, [join(TOOLS, 'replay-check.mjs'), file, '--root', root, ...more], { encoding: 'utf8', timeout: 30_000 });
   return { status: run.status, stdout: run.stdout, stderr: run.stderr };
 }
 
@@ -390,8 +390,10 @@ describe('对战接在试玩服务上', { timeout: 40_000 }, () => {
   it('两个人进房间、选职业、开战：每秒约 60 步、一步不跳；自己的操作让自己的角色动起来；别人的口令到不了自己手里；关服务关得干净', async () => {
     const before = replayFiles();
     const served = await serve();
-    expect((await (await fetch(`${served.url}/__play`)).json()).vs).toBe(true);
+    // 状态页：进得去；房间里有没有一局在打、有几个人（开关脚本靠它提醒“这时不要重装”）。
+    expect(await (await fetch(`${served.url}/__play`)).json()).toMatchObject({ vs: true, vsWhy: '', playing: false, players: 0 });
     const { a, b, beginA, beginB, welcomeA, welcomeB } = await startMatch(served.port, STAMP_ONE);
+    expect(await (await fetch(`${served.url}/__play`)).json()).toMatchObject({ vs: true, vsWhy: '', playing: true, players: 2 });
     expect(welcomeA).toMatchObject({ protocol: NET_PROTOCOL, release: STAMP_ONE, host: true });
     expect(welcomeB.host).toBe(false);
     expect([beginA.seat, beginB.seat]).toEqual([0, 1]);
@@ -484,6 +486,13 @@ describe('对战接在试玩服务上', { timeout: 40_000 }, () => {
       asked('https://192.168.1.20:8843', '192.168.1.20:8843'), asked('https://MY-PC:8843', 'my-pc:8843'), asked('https://localhost:8843', 'localhost:8843'),
       asked('http://127.0.0.1:8800', '127.0.0.1:8800'), asked('http://[::1]:8800', '[::1]:8800'), asked('https://[fe80::1]:8843', '[fe80::1]:8843'),
     ]).toEqual([true, true, true, true, true, true]);
+    // 主机名结尾带一个点（完整域名的写法，有的系统 / 习惯会这么写）和不带点是同一台电脑。
+    expect([
+      asked('https://my-pc.:8843', 'my-pc.:8843'), asked('https://MY-PC.:8843', 'my-pc.:8843'), asked('https://localhost.:8843', 'localhost.:8843'),
+      asked('https://192.168.1.20:8843', '192.168.1.20.:8843'),
+    ]).toEqual([true, true, true, true]);
+    // 带点也救不了别人的名字；端口不一样、点了两个点的照样不认。
+    expect([asked('https://evil.example.:8843', 'evil.example.:8843'), asked('https://my-pc.:8843', 'my-pc.:9999'), asked('https://my-pc..:8843', 'my-pc..:8843')]).toEqual([false, false, false]);
     expect([
       asked('https://192.168.1.21:8843', '192.168.1.21:8843'), asked('https://my-pc.evil.example:8843', 'my-pc.evil.example:8843'),
       asked('https://192.168.1.20:8843', '192.168.1.20:9999'), asked('null', '192.168.1.20:8843'), asked('', '192.168.1.20:8843'),
@@ -696,7 +705,8 @@ describe('对战接在试玩服务上', { timeout: 40_000 }, () => {
 
     const bare = release('bare', STAMP_TWO, 3);
     rmSync(join(root, 'releases', bare, 'host'), { recursive: true, force: true });
-    expect(await (await fetch(`${served.url}/__play`)).json()).toMatchObject({ release: bare, vs: false });
+    // 不带对战的原因是一个词（这一版没带规则源码）：status 照着它说“重新发布一次”。
+    expect(await (await fetch(`${served.url}/__play`)).json()).toMatchObject({ release: bare, vs: false, vsWhy: 'release', playing: false });
     const refused = await rawUpgrade(served.port, '/__vs');
     expect(refused.status).toBe(503);
     expect(refused.body).toContain('不带对战');
@@ -708,7 +718,7 @@ describe('对战接在试玩服务上', { timeout: 40_000 }, () => {
     const plain = createPlayServer(root) as Server;
     await new Promise<void>((done) => plain.listen(0, '127.0.0.1', done));
     cleanups.push(() => { plain.closeAllConnections(); plain.close(); });
-    expect((await (await fetch(`http://127.0.0.1:${(plain.address() as AddressInfo).port}/__play`)).json()).vs).toBe(false);
+    expect(await (await fetch(`http://127.0.0.1:${(plain.address() as AddressInfo).port}/__play`)).json()).toMatchObject({ vs: false, vsWhy: 'script' });
 
     pointTo(sharedOne);
     expect(await (await fetch(`${served.url}/__play`)).json()).toMatchObject({ release: sharedOne, vs: true });
@@ -784,7 +794,11 @@ describe('对战接在试玩服务上', { timeout: 40_000 }, () => {
     expect((await rawUpgrade(served.port, '/__vs')).status).toBe(503);
     expect((await rawUpgrade(served.port, '/__vs')).status).toBe(503);
     expect(complaints.filter((line) => line.includes('装载不了'))).toHaveLength(1);
-    expect(await (await fetch(`${served.url}/__play`)).json()).toMatchObject({ release: broken, vs: false });
+    // 原因只给一个词：报错原文里有这台电脑上的路径，状态页局域网里谁都看得到。
+    const info = await (await fetch(`${served.url}/__play`)).json() as Record<string, unknown>;
+    expect(info).toMatchObject({ release: broken, vs: false, vsWhy: 'rules' });
+    expect(JSON.stringify(info)).not.toContain(base.replace(/\\/g, '\\\\'));
+    expect(Object.keys(info).sort()).toEqual(['pid', 'players', 'playing', 'release', 'upSeconds', 'vs', 'vsWhy']);
     expect((await fetch(served.url)).status).toBe(200);
   });
 });
@@ -827,6 +841,11 @@ describe('录像', { timeout: 60_000 }, () => {
     // 中断那一行带着停下那一刻的指纹，所以最后一个 600 步的指纹以后的那一段也对过了。
     expect(typeof (JSON.parse(lines[lines.length - 1]!) as { hash?: unknown }).hash).toBe('number');
     expect(good.stdout).toMatch(/名次（/);
+    // 职业写中文名（重放用的那一版规则里的名字），不写程序里的代号；录像那一行只写文件名，不带这台电脑上的目录。
+    expect(good.stdout).toMatch(/甲\s+0\s+(裁锋|血契|逐风|雾影)\s/);
+    expect(good.stdout).not.toMatch(/cleaver|bloodpact|gale|mist/);
+    expect(good.stdout).toContain(`录像：${file!}`);
+    expect(good.stdout).not.toContain(root);
     expect(good.stdout).toMatch(/0\s+甲\s/);
     expect(good.stdout).toMatch(/1\s+乙\s/);
     expect(good.stdout).toContain('按键/分钟');
@@ -874,11 +893,30 @@ describe('录像', { timeout: 60_000 }, () => {
     const caught = replayCheck(tampered);
     expect(caught.stdout).toContain('核对不上');
     expect(caught.status).toBe(1);
-    // 根本不是录像的文件也不算通过。
-    writeFileSync(tampered, 'not a log\n');
-    const garbage = replayCheck(tampered);
-    expect(garbage.stdout).toContain('没法核对');
-    expect(garbage.status).toBe(1);
+    // 根本不是录像的文件也不算通过：直接说给错了文件，不先讲“规则是哪一版”。
+    for (const text of ['not a log\n', '# 说明\n这是一份文档\n', '{"name":"game","version":"1.0.0"}\n', '']) {
+      writeFileSync(tampered, text);
+      const garbage = replayCheck(tampered);
+      expect(garbage.stdout, text).toContain('没法核对：这不是对战录像文件');
+      expect(garbage.stdout, text).not.toContain('规则：');
+      expect(garbage.stdout, text).not.toContain('JSON');
+      expect(garbage.status, text).toBe(1);
+    }
+    // 文件不存在、给的是文件夹：各有一句中文，不是系统的英文报错。
+    const missing = replayCheck(join(root, 'replays', 'no-such.ndjson'));
+    expect(missing.stderr).toContain('找不到这个录像文件');
+    expect(missing.stderr).not.toMatch(/ENOENT|no such file/);
+    expect(missing.status).toBe(1);
+    const folder = replayCheck(join(root, 'replays'));
+    expect(folder.stderr).toContain('给的是一个文件夹');
+    expect(folder.stderr).not.toMatch(/EISDIR|illegal operation/);
+    expect(folder.status).toBe(1);
+    // 写错的选项不能悄悄当没看见：用法不对，退出码 2。
+    const typo = replayCheck(path, '--verbose');
+    expect(typo.stderr).toContain('不认识的选项：--verbose');
+    expect(typo.stderr).toContain('用法：');
+    expect(typo.stdout).toBe('');
+    expect(typo.status).toBe(2);
   });
 
   it('重放用哪一版规则：录像开头写的那个发布目录 → 版本号相同的一版 → 项目里现在的规则（要说清楚不一定是同一版）', () => {
@@ -892,7 +930,8 @@ describe('录像', { timeout: 60_000 }, () => {
     for (const head of [{ dir: '../../x', release: '' }, { dir: 'nothing', release: 'cccccccccccc' }, null, 'text']) {
       const local = rules(head);
       expect(local, JSON.stringify(head)).toMatchObject({ dir: ASSETS, exact: false });
-      expect(local!.note).toContain('项目里现在的规则');
+      // 说明里只说是哪一种，不带这台电脑上的目录（这段输出常被整段贴给别人看）。
+      expect(local!.note).toBe('项目里现在的规则');
     }
     expect(rules({ dir: sharedOne, release: STAMP_ONE }, join(base, 'no-such-root'))).toMatchObject({ dir: ASSETS, exact: false });
   });

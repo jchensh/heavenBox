@@ -19,14 +19,15 @@
  *
  * 【一口气追上】会话说这一步要打的条数比 JUMP_ABOVE 多（落后了半秒以上：切走窗口几秒再回来、网络卡了半秒以上）：
  * 全部打完，但只有最后一条照常（记旧位置、放事件）；中间那些步不记旧位置，事件里只把播报类的（见 isAnnouncement）
- * 交给 onSkippedEvent，特效、震屏、飘字都不放——不然几秒钟的动静会挤在一帧里。
+ * 交给 onSkippedEvent，特效、震屏、飘字都不放——不然几秒钟的动静会挤在一帧里。中间那些步打完、最后一条还没打的时候调一次 onCatchUp：
+ * 画面层靠事件数出来的东西（“这只怪我打了几下”）在跳过去的那一段里既没记也没清，要从这里重新数。
  *
  * 【插值】画面在“上一步的位置”和“这一步的位置”之间按固定步走到哪了来插值。
  *  - 这一步打了 2 条：每条之前各记一次旧位置，所以画面是从倒数第二条插到最后一条；
  *  - 这一步一条都没打（网络抖了一下 / 掉线了）：不记旧位置，并且 starved 为 true——画面这时直接停在最新的位置上，
  *    不再拿“走到哪了”去插值。不这样的话，屏幕刷新比每秒 60 次快的时候，同一段路会被从头再插一遍，人会往回跳一下。
  */
-import { BOSS_TIER } from '../sim/config.ts';
+import { BOSS_TIER, TICKS_PER_SECOND } from '../sim/config.ts';
 import type { FighterInput, MatchState, SimEvent } from '../sim/types.ts';
 import type { Session } from '../net/net-session.ts';
 import { createNetClient, type NetClient, type NetEnv } from './net-client.ts';
@@ -48,6 +49,14 @@ export const UNACKED_MAX = 20;
 export const UNACKED_SPACING = 4;
 /** 再怎么少发，隔这么多步也发一条（半秒）。 */
 export const UNACKED_WAIT_MAX = 30;
+/**
+ * 没被用到的操作到了这么多条：带着按键的也不再每条都发，并在一起、隔 UNACKED_WAIT_MAX 步才发一条（按键一下不丢，连按的几下并成一下——
+ * 服务器的队列本来也只留 4 条，多的它也是这么并的）。不封这个顶的话，卡住的时候连按键（发现没反应的人都会这么按），
+ * 四五秒就能攒出六七十条，再久一点光是攒下的就超过服务器一秒 120 条的上限。
+ */
+export const UNACKED_HARD_MAX = 60;
+/** 上行恢复以后，攒下的那些算在“一秒最多 INPUT_MAX_PER_SECOND 条”里多久（毫秒）：它们是在恢复的那一瞬间一起到服务器的。 */
+export const BACKLOG_COUNTS_MS = 1000;
 /** 一种按键发出去以后最多算这么多步“还在路上”（半秒）：再久就是丢了（连接断了、对局结束了），不能一直等。 */
 export const PRESS_PENDING_MAX_STEPS = 30;
 /** 会话说一步要打的条数比这个数多 = 要一口气追上（平时最多 4 条）。 */
@@ -67,16 +76,23 @@ export interface NetStepHooks {
   beforeStep?(state: MatchState): void;
   onEvent?(event: SimEvent, state: MatchState): void;
   onSkippedEvent?(event: SimEvent, state: MatchState): void;
+  onCatchUp?(state: MatchState): void;
 }
 
 /** 会分开记“还在路上”的三种按键。 */
 export type PressKind = 'dash' | 'whirlwind' | 'interact';
-/** 照复制品看，这一步的空格 / Q 交上去会不会真的放出来（不会的那种不用记“还在路上”，服务器本来就不理）。 */
+/**
+ * 照复制品看，这一步的空格 / Q 交上去会不会真的放出来（不会的那种不用记“还在路上”，服务器本来就不理）；
+ * opens = 这一步的 F 开不开得了对比窗口（够得着东西、人没在冲刺 / 前摇 / 被晕；不给就当开不了）。
+ */
 export interface PressStarts {
   readonly dash: boolean;
   readonly whirlwind: boolean;
+  readonly opens?: boolean;
 }
 const ALL_START: PressStarts = { dash: true, whirlwind: true };
+/** 自己刚按的 F 还在路上时，猜服务器上的对比窗口是什么样（和 player-input.ts 的 KeyWait.window 同一组词）。 */
+export type WindowGuess = 'none' | 'armed' | 'unarmed';
 
 /**
  * 一口气追上的时候，中间那些步的事件里还要交给 HUD 的：谁倒下了、缩圈、决战、首领出场和倒下、对局结束，
@@ -129,10 +145,17 @@ export class NetPlay {
   private readonly sentAt: number[] = [];
   /** 因为发得太密没发出去的那一条（下一条带上它的按键），和它当时“会不会真的放出来”。 */
   private held: FighterInput | null = null;
-  private heldStarts: PressStarts = { dash: false, whirlwind: false };
-  /** 最近发出去的那一条操作的流水号；服务器没在收的时候，离上一条“只有方向”的操作过了几步。 */
+  private heldStarts: PressStarts = { dash: false, whirlwind: false, opens: false };
+  /** 最近发出去的那一条操作的流水号；离上一条发出去的操作过了几步。 */
   private lastSeq = 0;
-  private sinceMoveOnly = 0;
+  private sinceSent = 0;
+  /** 上行正卡着：这一段里“没被用到的”最多攒到过几条（恢复的那一刻它们一起到服务器）。没卡着是 0。 */
+  private backlog = 0;
+  /** 刚恢复：攒下的那些有几条、算到什么时候为止（见 BACKLOG_COUNTS_MS）。 */
+  private owed = 0;
+  private owedUntil = -Infinity;
+  /** 自己刚按的 F 还在路上时，猜服务器上的对比窗口（见 pendingWindow）。 */
+  private windowGuess: WindowGuess = 'none';
   /** 这份复制品到手时已经发到第几条了（数“没被用到的”从它后面数起）。 */
   private ackFloor = 0;
   /** 每一种按键最近一次发出去的流水号（0 = 没有在路上的），和它已经等了几步。 */
@@ -165,35 +188,55 @@ export class NetPlay {
    * starts = 照复制品看，这一步的空格 / Q 交上去会不会真的放出来（不给就当会）：会的才记“还在路上”。
    * 返回 false = 没发出去（没连着 / 对局已经打完）：这一步的按键作废，调用的人要是带了设置得下次再带。
    * 发得太密（一秒超过 INPUT_MAX_PER_SECOND 条）时这一条先不发，按键并进下一条，也算“发了”。
-   * 服务器没在收（见 UNACKED_MAX）时，“只有方向”的操作隔几步才发一条，没发的那几条也算“发了”（服务器会照上一条的方向接着走）。
+   * 服务器没在收（见 UNACKED_MAX）时，“只有方向”的操作隔几步才发一条，没发的那几条也算“发了”（服务器会照上一条的方向接着走）；
+   * 攒到 UNACKED_HARD_MAX 条以后带按键的也并着、隔半秒才发一条。恢复以后的一秒里，攒下的那些也算在一秒的上限里（见 BACKLOG_COUNTS_MS）。
    */
   send(input: FighterInput, lootUid: number, starts: PressStarts = ALL_START): boolean {
     const at = this.now();
     const sent = this.sentAt;
     while (sent.length > 0 && at - sent[0]! >= 1000) sent.shift();
     const next = this.held === null ? input : mergePresses(this.held, input);
-    const nextStarts = this.held === null ? starts : { dash: starts.dash || this.heldStarts.dash, whirlwind: starts.whirlwind || this.heldStarts.whirlwind };
-    if (sent.length >= INPUT_MAX_PER_SECOND) {
+    const nextStarts = this.held === null ? starts : {
+      dash: starts.dash || this.heldStarts.dash, whirlwind: starts.whirlwind || this.heldStarts.whirlwind,
+      opens: starts.opens === true || this.heldStarts.opens === true,
+    };
+    const hold = (): true => {
       this.held = next;
       this.heldStarts = nextStarts;
       return true;
+    };
+    // 只数这份复制品到手以后发的（重连以后服务器的 ack 从 0 重新数，之前发的那些不算）。
+    const unacked = this.lastSeq - Math.max(this.session.lastAck, this.ackFloor);
+    if (unacked > UNACKED_MAX) {
+      if (unacked > this.backlog) this.backlog = unacked;
+    } else if (this.backlog > 0) {
+      // 服务器又在收了：卡住期间攒下的那些刚刚一起到它那里，接下来的一秒把它们也算进去。
+      this.owed = this.backlog;
+      this.owedUntil = at + BACKLOG_COUNTS_MS;
+      this.backlog = 0;
     }
+    const owed = at < this.owedUntil ? this.owed : 0;
+    this.sinceSent += 1;
+    if (sent.length + owed >= INPUT_MAX_PER_SECOND) return hold();
     const pressed = carriesPress(next);
     if (!pressed) {
-      // 只数这份复制品到手以后发的（重连以后服务器的 ack 从 0 重新数，之前发的那些不算）。
-      const unacked = this.lastSeq - Math.max(this.session.lastAck, this.ackFloor);
-      this.sinceMoveOnly += 1;
-      if (unacked > UNACKED_MAX && this.sinceMoveOnly < Math.min(unacked / UNACKED_SPACING, UNACKED_WAIT_MAX)) return true;
-    }
+      // 服务器没在收：越攒越稀。刚恢复：这一秒还剩多少份额就照多稀发，别一口气用完以后断半秒。
+      const spacing = unacked > UNACKED_MAX ? Math.min(unacked / UNACKED_SPACING, UNACKED_WAIT_MAX) : owed > 0 ? TICKS_PER_SECOND / (INPUT_MAX_PER_SECOND - owed) : 0;
+      if (this.sinceSent < spacing) return true;
+    } else if (unacked >= UNACKED_HARD_MAX && this.sinceSent < UNACKED_WAIT_MAX) return hold();
     this.held = null;
     const seq = this.session.sendInput(next, lootUid);
     if (seq === 0) return false;
     this.lastSeq = seq;
-    if (!pressed) this.sinceMoveOnly = 0;
+    this.sinceSent = 0;
     sent.push(at);
     if (next.dash && nextStarts.dash) this.markPress('dash', seq);
     if (next.whirlwind && nextStarts.whirlwind) this.markPress('whirlwind', seq);
-    if (next.interact) this.markPress('interact', seq);
+    if (next.interact) {
+      this.markPress('interact', seq);
+      // 开窗的那一步还按着方向 = 窗口是“没上膛”的（这时给方向服务器不理），松过一下才上膛（见 sim 的 LootingState.moveArmed）。
+      this.windowGuess = nextStarts.opens === true ? (next.moveX !== 0 || next.moveZ !== 0 ? 'unarmed' : 'armed') : 'none';
+    } else if (this.windowGuess === 'unarmed' && next.moveX === 0 && next.moveZ === 0) this.windowGuess = 'armed';
     return true;
   }
 
@@ -210,13 +253,27 @@ export class NetPlay {
     return this.pressSeq[kind] !== 0;
   }
 
+  /**
+   * 自己刚按的 F 发出去了、结果还没打到复制品上，而且照复制品看这一下开得了窗口：服务器上的窗口多半已经开了，
+   * 是“上膛”的还是“没上膛”的（开窗那一步按没按着方向、之后松没松过）。没有在路上的 F、或者那一下开不了窗口，是 'none'。
+   * 画面层这几步要照“窗口开着”的规矩处理空格和 Q（先留着、给方向的那一步一起交），不然它们发上去时窗口还开着，服务器不理。
+   */
+  pendingWindow(): WindowGuess {
+    return this.pressSeq.interact !== 0 ? this.windowGuess : 'none';
+  }
+
   /** 换了一份复制品（开了新的一局 / 重连接上）、回到房间：在路上的按键都不算了，“没被用到的操作”从现在重新数。 */
   forgetPresses(): void {
     for (const kind of ['dash', 'whirlwind', 'interact'] as const) this.pressSeq[kind] = 0;
+    this.windowGuess = 'none';
     this.held = null;
-    this.heldStarts = { dash: false, whirlwind: false };
+    this.heldStarts = { dash: false, whirlwind: false, opens: false };
     this.ackFloor = this.lastSeq;
-    this.sinceMoveOnly = 0;
+    this.sinceSent = 0;
+    // 新连接上服务器的“一秒几条”是重新数的：上一条连接攒下的不算了。
+    this.backlog = 0;
+    this.owed = 0;
+    this.owedUntil = -Infinity;
   }
 
   /** 过了一个固定步：这一步打到复制品上的补丁里服务器用到了第几条操作（没打就是 -1），据此把“在路上”的按键销掉。 */
@@ -227,6 +284,7 @@ export class NetPlay {
       this.pressAge[kind] += 1;
       if (appliedAck >= seq || this.pressAge[kind] >= PRESS_PENDING_MAX_STEPS) this.pressSeq[kind] = 0;
     }
+    if (this.pressSeq.interact === 0) this.windowGuess = 'none';
   }
 
   /** 把会话说这一步该打的补丁打到复制品上。返回打了几条。 */
@@ -239,6 +297,8 @@ export class NetPlay {
     let appliedAck = -1;
     for (let i = 0; i < planned; i += 1) {
       const quiet = i < quietBefore;
+      // 中间那些步都跳过去了、最后一步还没打：那些步里的出手、普通怪的死活都没交给画面层，靠它们数数的东西从这里重新数。
+      if (quietBefore > 0 && i === quietBefore) hooks.onCatchUp?.(state);
       if (!quiet) hooks.beforeStep?.(state);
       // 打不上（补丁坏了）：复制品没动，会话已经记下“该重连了”，下一个固定步的 update() 会去断开重连；画面留在最后一份好的上。
       const result = session.applyNextTick();

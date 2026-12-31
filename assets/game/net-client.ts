@@ -10,11 +10,22 @@
  * （引擎线程里的定时器不受页面隐藏影响），只做两件事：
  *  - 让会话照常发 ping、查“5 秒没动静”（session.update()）。要不要断开重连不在这里做，等画面帧回来由 update() 做；
  *  - 画面帧停了半秒以上：替玩家发一条“什么都不按”的操作，让自己的角色站住。不发的话服务器会照他切走前的方向一直走下去。
+ *    例外：自己的对比窗口开着（照复制品看）时先不发——窗口开着人本来就不动；而这条“什么都不按”在服务器眼里等于“松过手了”，
+ *    按着方向键开的窗口本来不会被自己关掉，发了它，画面卡一下以后还按着的方向键就会把窗口关掉。停了 3 秒以上（WINDOW_REST_STALL_MS，
+ *    那就不是卡一下、是真的切走了）照发：窗口要是在这期间被别人拿空而关了，人不能照着切走前的方向一直走下去。
  * 切走期间服务器发来的补丁照常进会话的队列，回来以后由接对局的那一层一口气追上（见 net-session.ts）。
  *
- * 【重连】连接断了、或者会话说“该重连了”（5 秒没动静、补丁打不上、积压太多……）：过 1 秒再连，再不行 2、4、8 秒，之后一直 8 秒一次；
+ * 【重连】连接断了、或者会话说“该重连了”（5 秒没动静、补丁打不上……）：过 1 秒再连，再不行 2、4、8 秒，之后一直 8 秒一次；
  * 进了房间以后重新从 1 秒算。被拒（session.phase 是 refused：版本不对、房间满了、被另一个窗口顶掉……）以后不再连。
  * 换了新连接以后，旧连接上迟到的消息和“断了”都不再转给会话。
+ * 例外：会话说“只是要一份新底稿”（session.wantsFreshBase：页面被切走一分钟以上，手里的补丁攒得太多）——连接本身是好的，
+ * 这时不等那 1 秒，而且先开新连接、旧的留着，等新连接进了门（服务器已经把这个人换到新连接上）才放开旧的。
+ * 这样服务器那头这个人一直连着：电脑不会替他打，别人也看不到“掉线了”。
+ *
+ * 【握手一直被拒】状态页说这里有对战服务（vs: true），连接却连着几次都没连上（HANDSHAKE_HINT_AFTER 次）：最常见的原因是
+ * 打开网页用的名字服务器不认（公司内网给这台电脑起的长域名、经过代理——服务器只认它自己的地址、电脑名和 localhost，
+ * 见 tools/play-host.mjs；握手被拒的原因浏览器不给网页看），或者没报到的连接太多。照常重连，但界面上要有一句话（LINK_HINT_TEXT），
+ * 不能一直只是“正在进房间…”。
  *
  * 【这个地址根本没有对战服务】（比如开发预览、同事自己电脑上解压的单机包）：
  *  - 这个线程里没有 WebSocket、或者认不出页面是从哪个地址来的：当场报“进不去”；
@@ -50,6 +61,11 @@ export const NO_SERVICE_TEXT = '这个地址没有对战服务';
 export const HEARTBEAT_MS = 500;
 /** 这么久没人调 update()（毫秒）= 画面帧停了（页面被切走了）。 */
 export const FRAME_STALL_MS = 500;
+/** 自己的对比窗口开着的时候，画面帧停了这么久（毫秒）才替玩家发“站住”（见文件开头）。 */
+export const WINDOW_REST_STALL_MS = 3000;
+/** 状态页说有对战服务、连接却连着这么多次都没连上：给界面一句说明。 */
+export const HANDSHAKE_HINT_AFTER = 3;
+export const LINK_HINT_TEXT = '一直连不上对战：请用开服务那台电脑的地址打开网页（不要用电脑名、域名或代理），或者过一会儿再试。';
 /** 画面帧停了以后替玩家发的那一条：什么都不按，站住。 */
 const REST_INPUT: FighterInput = { moveX: 0, moveZ: 0, dash: false, whirlwind: false, interact: false, lootChoice: 'none' };
 
@@ -181,6 +197,8 @@ export function createNetClient(options: NetClientOptions): NetClient {
 
   /** 现在用的那条连接；null = 没有（在等下一次重连，或者不再连了）。 */
   let socket: NetSocket | null = null;
+  /** 换连接时先留着的旧连接（见文件开头“只是要一份新底稿”）：新连接进了门、或者没连上，才关它。它再报什么都不理。 */
+  let stale: NetSocket | null = null;
   /** 现在这条连接连上了。 */
   let isOpen = false;
   /** 现在这条连接是什么时候发出去的。 */
@@ -194,8 +212,11 @@ export function createNetClient(options: NetClientOptions): NetClient {
   /** 进房间以后（或者从一开始）已经重连过几次：决定下一次等多久。 */
   let tries = 0;
   let attempts = 0;
-  /** /__play 问过了（只问一次）。 */
+  /** /__play 问过了（只问一次）；它说这里有对战服务。 */
   let asked = false;
+  let serviceHasVersus = false;
+  /** 从来没连上过，已经连着几次没连上了。 */
+  let failedOpens = 0;
   /** 上一次有人调 update() 是什么时候（画面帧还在不在走）；画面帧停了以后那条“站住”发过了没有。 */
   let lastFrameAt = now();
   let restSent = false;
@@ -216,17 +237,34 @@ export function createNetClient(options: NetClientOptions): NetClient {
     },
   });
 
-  /** 丢开现在这条连接（它以后再报什么都不理）。 */
-  function letGo(): void {
-    const old = socket;
-    socket = null;
-    isOpen = false;
+  function shut(old: NetSocket | null): void {
     if (old === null) return;
     try {
       old.close();
     } catch {
       // 已经关了，或者还没连上就关：不用管。
     }
+  }
+
+  /** 留着的旧连接可以关了。 */
+  function dropStale(): void {
+    const old = stale;
+    stale = null;
+    shut(old);
+  }
+
+  /** 丢开现在这条连接（它以后再报什么都不理）。 */
+  function letGo(): void {
+    const old = socket;
+    socket = null;
+    isOpen = false;
+    dropStale();
+    shut(old);
+  }
+
+  /** 状态页说有对战服务，却连着几次都没连上：给界面一句说明（照常重连）。 */
+  function hintIfStuck(): void {
+    if (serviceHasVersus && !everOpened && failedOpens >= HANDSHAKE_HINT_AFTER) session.setLinkNote(LINK_HINT_TEXT);
   }
 
   function scheduleRetry(): void {
@@ -269,6 +307,10 @@ export function createNetClient(options: NetClientOptions): NetClient {
           // 答的不是 JSON（别的服务的 404 页、首页）：这里不是试玩服务，更没有对战服务。
         }
         if (!has && !everOpened) refuseNoService();
+        else if (has) {
+          serviceHasVersus = true;
+          hintIfStuck();
+        }
       },
       () => {
         // 问不到：照常重连。
@@ -281,6 +323,7 @@ export function createNetClient(options: NetClientOptions): NetClient {
     const wasOpen = isOpen;
     socket = null;
     isOpen = false;
+    dropStale();
     session.closed(code);
     if (stopped) return;
     if (session.phase === 'refused') {
@@ -291,7 +334,12 @@ export function createNetClient(options: NetClientOptions): NetClient {
     }
     report(wasOpen ? `连接断了（${why}），稍后重连` : `没连上（${why}），稍后再试`);
     scheduleRetry();
-    if (!wasOpen) askOnce();
+    if (wasOpen) return;
+    if (!everOpened) {
+      failedOpens += 1;
+      hintIfStuck();
+    }
+    askOnce();
   }
 
   function connect(): void {
@@ -307,6 +355,7 @@ export function createNetClient(options: NetClientOptions): NetClient {
       next = new Socket(urls.ws);
     } catch (error) {
       report(`没连上（${error instanceof Error ? error.message : '开不了连接'}），稍后再试`);
+      dropStale();
       scheduleRetry();
       askOnce();
       return;
@@ -322,6 +371,8 @@ export function createNetClient(options: NetClientOptions): NetClient {
     };
     next.onmessage = (event) => {
       if (socket !== next || !isOpen) return;
+      // 新连接上服务器回话了 = 它已经把这个人换到新连接上：留着的旧连接可以放开了。
+      if (stale !== null) dropStale();
       session.receive(event?.data);
       if (session.refusedReason !== '') {
         // 服务器说不让进：不等它来关，自己关掉，以后不再连。
@@ -366,9 +417,19 @@ export function createNetClient(options: NetClientOptions): NetClient {
     if (socket === null || !isOpen) return;
     // 只发 ping、查“5 秒没动静”；它说要重连也先不动，等画面帧回来由 update() 断开重连。
     session.update();
-    if (restSent || now() - lastFrameAt < FRAME_STALL_MS) return;
+    const stalled = now() - lastFrameAt;
+    if (restSent || stalled < FRAME_STALL_MS) return;
+    // 自己的对比窗口开着：人本来就不动，这条“什么都不按”反而会让还按着的方向键在恢复以后把窗口关掉。停得久了才发（见文件开头）。
+    if (stalled < WINDOW_REST_STALL_MS && windowOpen()) return;
     // 画面帧停了：让自己的角色站住（没在对局里发不出去，下一秒再看）。
     restSent = session.sendInput(REST_INPUT, 0) !== 0;
+  }
+
+  /** 照复制品看，自己的对比窗口是不是开着。 */
+  function windowOpen(): boolean {
+    const seat = session.seat;
+    const self = seat === null ? undefined : session.replica?.fighters[seat];
+    return self !== undefined && self.looting !== null && self.looting !== undefined;
   }
 
   connect();
@@ -393,8 +454,20 @@ export function createNetClient(options: NetClientOptions): NetClient {
       if (socket !== null) {
         if (isOpen) {
           if (!session.update()) return;
-          // 会话说这条连接不能用了（太久没动静 / 补丁打不上 / 积压太多 / 发得太快被请出去）：断开，等一会儿带口令连回去。
           const why = session.problem;
+          if (session.wantsFreshBase) {
+            // 连接是好的，只是手里的补丁攒得太多、要一份新底稿（切走窗口一分钟以上）：不等，先开新连接，旧的留到新的进了门再放开。
+            // 服务器看到同一个口令从新连接进来会直接换过去，这个人在它那头一直连着——电脑不替他打，别人也看不到“掉线了”。
+            dropStale();
+            stale = socket;
+            socket = null;
+            isOpen = false;
+            session.closed();
+            report(`换一条连接：${why}`);
+            connect();
+            return;
+          }
+          // 会话说这条连接不能用了（太久没动静 / 补丁打不上 / 发得太快被请出去）：断开，等一会儿带口令连回去。
           letGo();
           session.closed();
           report(`重连：${why === '' ? '会话要求' : why}`);
@@ -410,7 +483,7 @@ export function createNetClient(options: NetClientOptions): NetClient {
     close(): void {
       stopBeat?.();
       stopBeat = null;
-      if (stopped && socket === null) return;
+      if (stopped && socket === null && stale === null) return;
       stopped = true;
       retryAt = null;
       const had = socket !== null;

@@ -281,6 +281,6 @@
 - Scope: Engine（联机模块）
 - Reproduction: 规则是引擎之外的纯数据（本项目的 `assets/sim`：一份普通对象的对局状态，每步一个函数往前走），要做“服务器当裁判、每个人只收到自己该看到的那一份”的局域网对战，裁判想放在一个不带引擎的 Node 进程里
 - Expected: 能把“一份普通数据 + 每个观看者的可见规则”交给引擎的 NetSession 去比差异、发补丁；或者文档写明这种用法该怎么接
-- Actual: 能力目录里的 Authority replication / Per-session replication visibility 同步的是 World 里的实体和组件，裁判那一头要跑一个引擎 World；没找到同步普通数据的入口
+- Actual: 引擎的差异同步（AuthorityCoordinator / defineReplication）只同步 World 里的实体和组件，裁判那一头要跑一个引擎 World；“按人可见”（ReplicationVisibility）也只到“整个实体看得见 / 看不见”，做不到按字段给粗略值（比如血量只给百分比、位置只给 0.1 米）。NetSession 能传任意字节（application 消息：sendToAuthority / sendToSession）并管重连、确认、重发，浏览器和 Node 两头也都有 WebSocket，但它不替普通数据比差异、不替你按人遮字段。能力目录里这一块只有名字和形态两列，API 索引里没有联机的条目；上面这些是读引擎包里 engine-net、engine-net-websocket 两份说明得出的
 - Evidence: `assets/net/`（自己写的消息、可见规则、差异补丁、房间、录像，约 400 条测试）、`tools/play-ws.mjs`（自己写的服务器端 WebSocket）、`docs/lan-versus.md`
 - Status: workaround — 自己写了一层，没有用引擎的联机模块。这是读文档和目录得出的结论，没有真的拿引擎的联机模块试过

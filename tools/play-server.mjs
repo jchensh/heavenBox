@@ -15,6 +15,9 @@
  *
  * 对战（网址带 ?vs=1）：浏览器连 /__vs，由旁边的 host 脚本接（见 play-host.mjs）。本机的两个监听（127.0.0.1 和 ::1）是同一个房间。
  * 旁边没有 host 脚本、或者它装载不了：照常发文件，只是没有对战，/__play 里 vs 是 false。
+ * /__play（状态页，JSON）：release、pid、upSeconds、vs，外加 vsWhy（不带对战的原因，一个词，见 play-host.mjs 的 versusStatus）、
+ * playing（房间里有一局正在打）、players（房间里几个人）——tools/play-service.ps1 的 status 靠它说清楚该做什么，install 靠它不掐断正在打的一局。
+ * 每一版里的 host/ 目录只给服务器自己装载，不发。
  *
  *   node server.mjs [--root <目录>] [--port 8800] [--per-address <几个>]
  *   --per-address：对战里同一个地址最多进几个人（默认 2；本机回环不受它限，见 play-host.mjs）。
@@ -52,13 +55,21 @@ export function currentRelease(root) {
   }
 }
 
+/** 每一版里放规则源码的目录名（tools/play-publish.mjs 拷进去的）：服务器自己装载用，不发给任何人。 */
+const HOST_DIR = 'host';
+
 function fileIn(dir, path) {
   const file = normalize(join(dir, path));
   // 结尾带分隔符的不认：Windows 上“文件名 + 斜杠”照样打得开那个文件，/./ 这样的网址会借此拿到 dir 旁边的东西。
   if (!file.startsWith(dir + sep) || file.endsWith(sep)) return null;
   try {
     const stat = statSync(file);
-    return stat.isFile() ? { file, stat } : null;
+    if (!stat.isFile()) return null;
+    // 规则源码不发：对战不靠藏源码，但也没必要把“服务器怎么限速、谁能看到什么”的细节递给想找漏洞的人。
+    // 照磁盘上真正的路径比（Windows 上 HOST、“host.”、“host::$INDEX_ALLOCATION”这些写法打开的是同一个目录）。
+    const inside = realpathSync.native(file).toLowerCase();
+    if (inside.startsWith(`${realpathSync.native(dir).toLowerCase()}${sep}${HOST_DIR}${sep}`)) return null;
+    return { file, stat };
   } catch {
     return null;
   }
@@ -115,6 +126,20 @@ export async function loadVersus(logger = console) {
   }
 }
 
+/** 状态页里和对战有关的几样。对战脚本没接上（null）、或者是没有 versusStatus 的旧脚本，都说得出来。 */
+function versusInfo(root, versus) {
+  const none = { vs: false, vsWhy: 'script', playing: false, players: 0 };
+  if (versus === null) return none;
+  try {
+    const vs = versus.versusReady(root) === true;
+    if (typeof versus.versusStatus !== 'function') return { ...none, vs, vsWhy: vs ? '' : 'release' };
+    const info = versus.versusStatus(root);
+    return { vs, vsWhy: vs ? '' : String(info.why || 'release'), playing: info.playing === true, players: Number.isInteger(info.players) ? info.players : 0 };
+  } catch {
+    return none;
+  }
+}
+
 /**
  * 处理一个请求的函数：本机的 http 服务和局域网的 https 入口（tools/play-lan.mjs）用同一个。
  * versus = loadVersus() 拿到的对战脚本；只用来回答 /__play 里的 vs（现在连对战进不进得去），不给就是 false。
@@ -128,7 +153,7 @@ export function playHandler(root, versus = null) {
     }
     if (path === '/__play') {
       res.writeHead(200, { ...ISOLATION, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify({ release: currentRelease(root), pid: process.pid, upSeconds: Math.round(process.uptime()), vs: versus !== null && versus.versusReady(root) === true }));
+      res.end(JSON.stringify({ release: currentRelease(root), pid: process.pid, upSeconds: Math.round(process.uptime()), ...versusInfo(root, versus) }));
       return;
     }
     const hit = resolveFile(root, path);

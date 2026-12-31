@@ -182,6 +182,15 @@ describe('还没进去：正在进房间 / 进不去', () => {
     click('pick-start');
     expect(commands()).toEqual(['net-join']);
   });
+  it('一直连不上时引擎给了一句原因（“请用地址打开”）：按钮下面那行显示它，不能一直只是“正在进房间…”；照样什么都不能点', () => {
+    const { port, on, text, commands, click } = setup('?vs=1');
+    port.deliver(makeState({ timeSec: 0, net: makeNet({ phase: 'connecting', notice: '一直连不上对战：请用地址打开网页' }) } as never));
+    expect(on('pick', 'on') && on('pick', 'locked')).toBe(true);
+    expect(text('pick-start')).toBe('正在进房间…');
+    expect(text('pick-note')).toBe('一直连不上对战：请用地址打开网页');
+    click('pick-start');
+    expect(commands()).toEqual(['net-join']);
+  });
   it('进不去：整屏只剩服务器给的那句原因，点什么、按什么都不发命令；没给原因写“进不了房间”', () => {
     const { parts, room, on, text, key, cards, commands, click } = setup('?vs=1');
     room({ phase: 'refused', notice: '房间满了（8 / 8）', players: [player('布兰德')] });

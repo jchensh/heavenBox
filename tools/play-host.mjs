@@ -12,7 +12,9 @@
  *  - 别的网站上的网页连不上（403）：网页自己的网址和它连的必须是同一个主机，而且这个主机名得是这台电脑自己的
  *    （localhost、127.x、::1、这台电脑的名字、它网卡上的地址）。光比“是不是同一个主机”不够：别的网站把自己的域名改成指向
  *    这台电脑（DNS 重绑定），两边的主机名就一样了。不是浏览器（没带 Origin）的照常接。
- *    同事要是用别的名字打开（公司内网给这台电脑起的长域名），网页打得开、对战连不上：让他改用地址。
+ *    同事要是用别的名字打开（公司内网给这台电脑起的长域名），网页打得开、对战连不上：让他改用地址
+ *    （握手被拒的原因浏览器不给网页看；浏览器那一头连着几次没连上会在界面上提示“请用地址打开”，见 assets/game/net-client.ts）。
+ *    主机名结尾带一个点（“电脑名.”，完整域名的写法）和不带点算同一个。
  *  - 连接的名额：还没报到的连接单独算，同一个地址最多 3 条、一共最多 24 条，超了回 503。报到了的由房间自己管
  *    （房间只坐 8 个人，同一个地址最多 2 个）。这样一个脚本占不满名额，带口令连回来的人总有位置。
  *    本机回环（127.x、::1）不按地址限：能从回环连进来的只有开服务器的这台电脑自己（同一台电脑开好几个标签页测试不受限）。
@@ -147,6 +149,9 @@ function ownHostNames() {
   return names;
 }
 
+/** 主机名结尾的那个点去掉（“电脑名.”是完整域名的写法，和“电脑名”是同一台）；后面跟着端口的也认。 */
+const rootless = (host) => host.replace(/\.(?=(:\d+)?$)/, '');
+
 /**
  * 让不让这个网页连：没带 Origin（不是浏览器）的让；带了的，网页的网址和它连的要是同一个主机，而且主机名是这台电脑自己的。
  * names = 这台电脑自己的名字和地址（不给就现读，测试里可以给）。
@@ -155,8 +160,8 @@ export function ownOrigin(origin, req, names = ownHostNames()) {
   if (origin === undefined) return true;
   try {
     const url = new URL(origin);
-    if (url.host !== String(req.headers.host ?? '').toLowerCase()) return false;
-    const name = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (rootless(url.host) !== rootless(String(req.headers.host ?? '').toLowerCase())) return false;
+    const name = rootless(url.hostname.toLowerCase()).replace(/^\[|\]$/g, '');
     return isLoopback(name) || names.has(name);
   } catch {
     return false;
@@ -479,6 +484,25 @@ function createHub(root, options) {
     }
   }
 
+  /** 状态页（/__play）要的那几样：进不进得去、进不去是因为什么（一个词，不带路径和报错原文）、房间里有没有一局在打、有几个人。 */
+  function status() {
+    const info = { ready: ready(), why: '', playing: false, players: 0 };
+    try {
+      if (!info.ready) {
+        const dir = currentRelease(root);
+        info.why = dir === null ? 'unpublished' : broken.has(dir) ? 'rules' : 'release';
+      }
+      if (active !== null) {
+        const room = active.room.snapshot();
+        info.playing = room.phase === 'playing';
+        info.players = room.players.length;
+      }
+    } catch (error) {
+      complain('读房间状态时出错', error);
+    }
+    return info;
+  }
+
   function snapshot() {
     return {
       dir: active === null ? null : active.dir,
@@ -528,7 +552,7 @@ function createHub(root, options) {
     return { ready, snapshot, close: () => detach(server) };
   }
 
-  return { attach, ready };
+  return { attach, ready, status };
 }
 
 /**
@@ -552,4 +576,16 @@ export function attachHost(server, options) {
 /** 这个进程在这个根目录上接了对战、而且现在进得去（/__play 里的 vs）。没接过是 false。 */
 export function versusReady(root) {
   return hubs.get(resolve(root))?.ready() === true;
+}
+
+/**
+ * 状态页（/__play）里和对战有关的几样（给 tools/play-service.ps1 的 status / install 看的）：
+ *   ready    现在连对战进不进得去
+ *   why      进不去的原因，一个词：unpublished 还没发布过 · release 现在这一版没带规则源码（用旧工具发布的）· rules 这一版的规则源码装载不了
+ *            · script 这个进程没接对战。进得去是空串。只给词，不给路径和报错原文（状态页局域网里谁都看得到）
+ *   playing  房间里有一局正在打（这时重装服务会把它掐断）
+ *   players  房间里有几个人（含掉线还留着座位的）
+ */
+export function versusStatus(root) {
+  return hubs.get(resolve(root))?.status() ?? { ready: false, why: 'script', playing: false, players: 0 };
 }

@@ -33,7 +33,7 @@
  */
 import { nextCast } from '../sim/classes.ts';
 import { AUTO_DISMANTLE_DEFAULT, AUTO_DISMANTLE_MAX, CLASS_IDS, CLASS_SYSTEM } from '../sim/config.ts';
-import { isCastBusy } from '../sim/index.ts';
+import { isCastBusy, lootReach } from '../sim/index.ts';
 import { createMatch, NO_INPUT, stepMatch } from '../sim/match.ts';
 import type { ClassId, Fighter, FighterInput, MatchState, SimEvent } from '../sim/types.ts';
 import { isNetJoin, type HudClassSelect, type HudCommand, type HudNet } from '../shared/royale-protocol.ts';
@@ -55,6 +55,11 @@ export interface StepHooks {
    * 这些步不调 beforeStep，别的事件（特效、飘字）不给。见 net-driver.ts。
    */
   onSkippedEvent?(event: SimEvent, state: MatchState): void;
+  /**
+   * 只在局域网对战里有：一口气追上时，中间那些步都打完了、最后一步还没打的时候调一次。
+   * 中间那些步里的出手、普通怪的死活都没交给画面层：靠事件数出来的东西（“这只怪我打了几下”）要从这里重新数。
+   */
+  onCatchUp?(state: MatchState): void;
 }
 
 /** 时间加速倍数：取整并限制在 1～16。 */
@@ -230,7 +235,12 @@ export class MatchDriver {
     // 没有职业、倒下了、被晕着：从来不留键（和 keyWait 一样）。
     if (self === undefined || self.classId === null || !self.alive || self.stunTicks > 0) return base;
     const dashing = net.pressPending('dash');
-    if (!dashing && !net.pressPending('whirlwind')) return base;
+    if (!dashing && !net.pressPending('whirlwind')) {
+      // 刚发出去的 F 多半已经在服务器上把对比窗口打开了，复制品上还没显出来：这几步照“窗口开着”的规矩办
+      // （空格 / Q 先留着，给方向关窗的那一步一起交）。不这样的话，F 后一两帧按的空格发上去时窗口正开着，服务器不理，白按。
+      const opening = base.window === 'none' ? net.pendingWindow() : 'none';
+      return opening === 'none' ? base : { dash: false, whirlwind: false, dashStarts: base.dashStarts, window: opening };
+    }
     return { dash: true, whirlwind: base.whirlwind || dashing, dashStarts: false, window: base.window };
   }
 
@@ -313,9 +323,12 @@ export class MatchDriver {
     // 窗口里正在看的那一件：服务器靠它核对“替换 / 分解”点的是不是眼前这一件（和 composeInput 里比的是同一个 uid）。
     const lootUid = self?.looting?.itemUid ?? 0;
     // 照复制品看，这一步的空格 / Q 会不会真的放出来（冷却没好、正在前摇的那种，服务器本来就不理，不用记“还在路上”）。
+    // 这一步的 F 开不开得了对比窗口（和规则里按 F 的条件一样：没开着窗口、没被晕、没在冲刺 / 前摇，而且够得着东西）。
     const starts = {
       dash: base === null || base.dashStarts,
       whirlwind: self !== undefined && self.classId !== null && !isCastBusy(self, state.tick) && nextCast(self) !== null,
+      opens: merged.interact && self !== undefined && self.alive && self.looting === null && self.stunTicks === 0 && self.dashTicks === 0
+        && !isCastBusy(self, state.tick) && lootReach(state, self).nearest !== null,
     };
     // 没发出去（没连着 / 已经打完）：这一步的按键作废；带着的设置下次再带。
     if (!net.send(merged, lootUid, starts) && (merged.autoDismantleBelow !== undefined || merged.autoKeepMain !== undefined)) this.settingDirty = true;
